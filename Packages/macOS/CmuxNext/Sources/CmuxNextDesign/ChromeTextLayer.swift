@@ -73,6 +73,10 @@ nonisolated public final class ChromeTextLayer: CALayer {
     private let fill = CALayer()
     private let glyphs = GlyphLayer()
     private var cachedLine: CTLine?
+    /// Prefix line for very long single-line `.end`-truncated strings, with its typographic width.
+    private var cachedCappedLine: (width: CGFloat, line: CTLine)?
+    /// Instance-scoped ellipsis token line keyed by font (avoids global static caches).
+    private var cachedEllipsis: (font: NSFont, line: CTLine)?
     private var cachedWordStarts: [TitleFadeGeometry.WordStart]?
     /// The stem weight of the ink ``glyphs`` shows.
     private var drawnWeight: Int?
@@ -176,7 +180,7 @@ nonisolated public final class ChromeTextLayer: CALayer {
     /// How far right the line's ink reaches from x 0: its advance or its glyphs' outlines, whichever
     /// is wider, and a point for smoothing, which spreads past the outline.
     private func inkWidth() -> CGFloat {
-        let line = line()
+        let line = line(maxWidth: max(bounds.width, keptWidth ?? 0))
         let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         return max(advance, CTLineGetImageBounds(line, nil).maxX) + 1
     }
@@ -217,11 +221,12 @@ nonisolated public final class ChromeTextLayer: CALayer {
 
     private func invalidate() {
         cachedLine = nil
+        cachedCappedLine = nil
         cachedWordStarts = nil
         redraw()
     }
 
-    private func line() -> CTLine {
+    private func line(maxWidth: CGFloat? = nil) -> CTLine {
         if let cachedLine { return cachedLine }
         // Color is applied at draw time from the context, so a color change
         // does not rebuild the line.
@@ -229,8 +234,43 @@ nonisolated public final class ChromeTextLayer: CALayer {
             .font: font,
             NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
         ]
+        // Single-line tail truncation never shows characters far beyond the layer's width: cap
+        // multi-KB strings to a generous scalar prefix when that prefix already overflows `maxWidth`.
+        if truncation == .end, let maxWidth, maxWidth > 0, maxWidth.isFinite, maxWidth < 1_000_000 {
+            let threshold = maxWidth + 16
+            if let cachedCappedLine, cachedCappedLine.width > threshold {
+                return cachedCappedLine.line
+            }
+            let cap = max(256, Int(maxWidth / 2))
+            if let prefix = Self.cappedPrefix(string, maxScalars: cap) {
+                let capped = CTLineCreateWithAttributedString(NSAttributedString(string: prefix, attributes: attributes))
+                let width = CGFloat(CTLineGetTypographicBounds(capped, nil, nil, nil))
+                if width > threshold {
+                    cachedCappedLine = (width, capped)
+                    return capped
+                }
+            }
+        }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
         cachedLine = line
+        return line
+    }
+
+    /// Returns the first `maxScalars` Unicode scalars of `text` only when `text` exceeds that count.
+    private static func cappedPrefix(_ text: String, maxScalars: Int) -> String? {
+        guard text.utf8.count > maxScalars else { return nil }
+        let scalars = text.unicodeScalars
+        guard let end = scalars.index(scalars.startIndex, offsetBy: maxScalars, limitedBy: scalars.endIndex),
+              end < scalars.endIndex else { return nil }
+        return String(text[..<end])
+    }
+
+    private func ellipsisLine() -> CTLine {
+        if let cachedEllipsis, cachedEllipsis.font == font { return cachedEllipsis.line }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: [
+            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        cachedEllipsis = (font, line)
         return line
     }
 
@@ -249,12 +289,9 @@ nonisolated public final class ChromeTextLayer: CALayer {
         // Kept glyphs (``keptWidth``) draw a new ink at the width their mask still has.
         let size = CGSize(width: keptWidth ?? bounds.width, height: bounds.height)
         glyphDraws &+= 1
-        var line = line()
+        var line = line(maxWidth: size.width)
         if let truncation, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) > size.width {
-            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: [
-                .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-            ]))
-            line = CTLineCreateTruncatedLine(line, Double(size.width), truncation, ellipsis) ?? line
+            line = CTLineCreateTruncatedLine(line, Double(size.width), truncation, ellipsisLine()) ?? line
         }
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let x: CGFloat = switch alignmentMode {

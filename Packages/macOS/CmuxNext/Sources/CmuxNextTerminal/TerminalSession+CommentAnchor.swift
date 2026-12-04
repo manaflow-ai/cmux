@@ -66,7 +66,7 @@ private func rectangleText(_ surface: ghostty_surface_t, from start: ghostty_poi
 
 /// The text side of a comment's scrollback anchor, no surface: which row holds a quote, and how
 /// many rows a quote covers.
-public struct TerminalCommentAnchor {
+public nonisolated struct TerminalCommentAnchor {
     public init() {}
     /// Characters of a quote's first line a row must contain: short enough to sit in one row of
     /// any terminal wider than it, long enough that a prompt or blank does not match by chance.
@@ -107,8 +107,15 @@ public struct TerminalCommentAnchor {
     }
 
     private static func firstLine(of quote: String) -> Substring? {
-        // main-actor-ok: one comment's quote (the person's selection), on a Comment… or Show click.
-        quote.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
+        var start = quote.startIndex
+        while start < quote.endIndex {
+            let end = quote[start...].firstIndex(where: \.isNewline) ?? quote.endIndex
+            let line = quote[start..<end]
+            if !line.allSatisfy(\.isWhitespace) { return line }
+            guard end < quote.endIndex else { return nil }
+            start = quote.index(after: end)
+        }
+        return nil
     }
 
     private static func key(of quote: String) -> String? {

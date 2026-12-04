@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+import CmuxNextWakeups
 import CryptoKit
 import Foundation
 
@@ -115,7 +116,7 @@ extension AgentPaneImageCopies {
             }
         case .dragFile(let path):
             guard model.replyLinks.mouseHeld() else { return AgentPaneModel.replyFailure(.gestureRequired) }
-            guard let file = draggedFile(path, in: model) else { return AgentPaneModel.replyFailure(.pathInvalid) }
+            guard let file = await draggedFile(path, in: model) else { return AgentPaneModel.replyFailure(.pathInvalid) }
             let out = handedOut(file, in: model.replyLinks.imageFolder)
             if out != file, await !model.replyLinks.rebuildCopy(file, out) { return AgentPaneModel.replyFailure(.imageRefused) }
             // The rebuild ran off the main actor: a chat that turned remote meanwhile drags
@@ -167,7 +168,7 @@ extension AgentPaneImageCopies {
     /// Finder. One click covers both.
     @MainActor static func reveal(_ src: String, name: String, path: String?, in model: AgentPaneModel) async -> [String: Any] {
         guard model.transport.gestures.consume() else { return AgentPaneModel.replyFailure(.gestureRequired) }
-        if let path, let file = shownFile(path, in: model), handedOut(file, in: model.replyLinks.imageFolder) == file {
+        if let path, let file = await shownFile(path, in: model), handedOut(file, in: model.replyLinks.imageFolder) == file {
             model.replyLinks.revealFile(file)
             return AgentPaneReply.success()
         }
@@ -182,26 +183,36 @@ extension AgentPaneImageCopies {
 
     /// The file `path` names when Finder may show it: a file (not a folder) inside the roots, not on
     /// the deny list, in a chat on this machine. Nil otherwise (the image's copy is shown instead).
-    @MainActor static func shownFile(_ path: String, in model: AgentPaneModel) -> URL? {
+    @MainActor static func shownFile(_ path: String, in model: AgentPaneModel) async -> URL? {
         guard !model.chatIsElsewhere else { return nil }
-        let paths = model.replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
-        guard let resolved, resolved.place == .root,
-              !resolved.isFolder, let canonical = AcpmuxPathPolicy.canonical(resolved.path),
-              !paths.isDenied(canonical) else { return nil }
-        return URL(fileURLWithPath: canonical, isDirectory: false)
+        let scope = model.replyPathScope()
+        let url = await AgentPaneModel.offMain(on: model.replyLinks.copyWork, priority: .userBlocking, lane: .files) { () -> URL? in
+            let paths = AgentPaneReplyPaths(scope)
+            let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
+            guard let resolved, resolved.place == .root,
+                  !resolved.isFolder, let canonical = AcpmuxPathPolicy.canonical(resolved.path),
+                  !paths.isDenied(canonical) else { return nil }
+            return URL(fileURLWithPath: canonical, isDirectory: false)
+        }
+        guard !model.chatIsElsewhere else { return nil }
+        return url
     }
 
     /// The file `path` names when it may be dragged out: a file or folder inside the roots, not on
     /// the deny list, in a chat on this machine.
-    @MainActor static func draggedFile(_ path: String, in model: AgentPaneModel) -> URL? {
+    @MainActor static func draggedFile(_ path: String, in model: AgentPaneModel) async -> URL? {
         guard !model.chatIsElsewhere else { return nil }
-        let paths = model.replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
-        guard let resolved, resolved.place == .root,
-              let canonical = AcpmuxPathPolicy.canonical(resolved.path),
-              !paths.isDenied(canonical) else { return nil }
-        return URL(fileURLWithPath: canonical, isDirectory: resolved.isFolder)
+        let scope = model.replyPathScope()
+        let url = await AgentPaneModel.offMain(on: model.replyLinks.copyWork, priority: .userBlocking, lane: .files) { () -> URL? in
+            let paths = AgentPaneReplyPaths(scope)
+            let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
+            guard let resolved, resolved.place == .root,
+                  let canonical = AcpmuxPathPolicy.canonical(resolved.path),
+                  !paths.isDenied(canonical) else { return nil }
+            return URL(fileURLWithPath: canonical, isDirectory: resolved.isFolder)
+        }
+        guard !model.chatIsElsewhere else { return nil }
+        return url
     }
 
     /// The file a path chip hands out (Copy, Save As…, Open With, Reveal in Finder, a drag): the

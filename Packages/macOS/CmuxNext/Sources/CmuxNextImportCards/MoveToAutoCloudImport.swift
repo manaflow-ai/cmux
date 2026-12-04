@@ -92,10 +92,8 @@ public struct MoveToAutoCloudImport {
             guard let binary = await bundled.resolve() else { throw MoveToAutoCloudFailure.noCLI }
             let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: nil, timeout: timeout,
                                                      stderrLine: line, clock: ContinuousClock())
-            let stderr = String(decoding: result.stderr, as: UTF8.self)
-            return Ran(status: result.status, output: result.stdout,
-                       // main-actor-ok: splits a failed run's short stderr for its last line
-                       reason: stderr.split(separator: "\n").last.map(String.init) ?? "exit \(result.status)")
+            let reason = await Self.lastStderrLine(result.stderr, status: result.status)
+            return Ran(status: result.status, output: result.stdout, reason: reason)
         }, confirm: { await Self.showPreview($0) })
     }
 
@@ -136,8 +134,7 @@ public struct MoveToAutoCloudImport {
     private func moving(_ file: URL, progress: (@MainActor (Double) -> Void)?) async throws -> Int? {
         let planned = try await cli(["migrate", "plan", "laptop", "--out", file.path, "--preview", "--json"], Self.planTimeout, nil)
         guard planned.status == 0 else { throw MoveToAutoCloudFailure.plan(planned.reason) }
-        // main-actor-ok: the planner's one preview reply, a few small fields
-        let preview = try JSONDecoder().decode(Preview.self, from: planned.output)
+        let preview = try await Self.decodeThrowing(Preview.self, from: planned.output)
         guard preview.moving > 0 else {
             Self.toast(preview.already > 0 ? MoveToAutoCloudStrings.allMoved(preview.already) : MoveToAutoCloudStrings.nothing)
             return nil
@@ -164,6 +161,16 @@ public struct MoveToAutoCloudImport {
     /// Apply's answer, decoded off the main actor (a run's reply can carry every project's row).
     @concurrent nonisolated private static func decoded<T: Decodable & Sendable>(_: T.Type, from data: Data) async -> T? {
         try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Planner's preview reply, decoded off the main actor while preserving decode errors.
+    @concurrent nonisolated private static func decodeThrowing<T: Decodable & Sendable>(_: T.Type, from data: Data) async throws -> T {
+        try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Last non-empty stderr line of a CLI run, decoded and split off the main actor.
+    @concurrent nonisolated private static func lastStderrLine(_ stderr: Data, status: Int32) async -> String {
+        String(decoding: stderr, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? "exit \(status)"
     }
 
     /// Apply's stderr lines into the card's progress: each step's line says how far the run is. The lines

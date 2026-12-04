@@ -4,7 +4,7 @@ import Foundation
 /// text, so the host decides, never the page: the path is expanded (`~/`, a relative path from
 /// the session's folder), made canonical (symlinks and `..` resolved, ``AcpmuxPathPolicy``), and
 /// compared with the session's folders by path components.
-nonisolated struct AgentPaneReplyPaths {
+nonisolated struct AgentPaneReplyPaths: Sendable {
     enum Place: String, Equatable, Sendable {
         /// Inside a root: the chip opens it.
         case root

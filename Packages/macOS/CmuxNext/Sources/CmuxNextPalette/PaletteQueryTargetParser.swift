@@ -13,7 +13,19 @@ public import Foundation
 /// File system access goes through `kind`, so tests pass a fake.
 public struct PaletteQueryTargetParser: Sendable {
     /// What is at a path: a file, a folder, or nothing.
-    public enum Kind: Sendable { case file, folder }
+    public nonisolated enum Kind: Sendable { case file, folder }
+
+    /// An off-main path lookup result, converted to ``PaletteQueryMatch`` on the main actor.
+    nonisolated struct ResolvedPath: Equatable, Sendable {
+        let path: String
+        let kind: Kind
+        let trailingText: String?
+
+        @MainActor var match: PaletteQueryMatch {
+            let url = URL(fileURLWithPath: path, isDirectory: kind == .folder)
+            return PaletteQueryMatch(target: kind == .folder ? .folder(url) : .file(url), trailingText: trailingText)
+        }
+    }
 
     public var home: String
     public var kind: @Sendable (String) -> Kind?
@@ -41,26 +53,80 @@ public struct PaletteQueryTargetParser: Sendable {
     /// The place `query` names, with any words after it; nil when it names none.
     /// `base` is the focused pane's folder, for relative paths.
     public func parse(_ query: String, base: String?) -> PaletteQueryMatch? {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        guard let parts = Self.splitQuery(query) else { return nil }
         // A path with spaces: the whole query, when it exists.
-        if text.contains(" "), let target = path(text, base: base) { return PaletteQueryMatch(target: target) }
-        let head: String
-        let rest: String?
-        if let space = text.firstIndex(where: \.isWhitespace) {
-            head = String(text[..<space])
-            let tail = text[space...].trimmingCharacters(in: .whitespacesAndNewlines)
-            rest = tail.isEmpty ? nil : tail
-        } else {
-            head = text
-            rest = nil
+        if parts.text.contains(" "), let target = path(parts.text, base: base) { return PaletteQueryMatch(target: target) }
+        if let target = path(parts.head, base: base) ?? web(parts.head) {
+            return PaletteQueryMatch(target: target, trailingText: parts.rest)
         }
-        if let target = path(head, base: base) ?? web(head) { return PaletteQueryMatch(target: target, trailingText: rest) }
         return nil
     }
 
-    /// An existing file or folder at `token`, read as a path.
-    func path(_ token: String, base: String?) -> PaletteQueryTarget? {
+    /// Pure syntactic web-address match for `query` (never touches the file system).
+    public func parseWeb(_ query: String) -> PaletteQueryMatch? {
+        guard let parts = Self.splitQuery(query), let target = web(parts.head) else { return nil }
+        return PaletteQueryMatch(target: target, trailingText: parts.rest)
+    }
+
+    /// Resolves `query` as an existing file or folder off the main actor.
+    public func resolvePath(_ query: String, base: String?) async -> PaletteQueryMatch? {
+        await Self.resolvePathOffMain(query, base: base, home: home, kind: kind)?.match
+    }
+
+    /// Resolves `query`'s file-system candidate off the main actor using `home` and `kind`.
+    @concurrent nonisolated static func resolvePathOffMain(
+        _ query: String,
+        base: String?,
+        home: String,
+        kind: @escaping @Sendable (String) -> Kind?
+    ) async -> ResolvedPath? {
+        guard !Task.isCancelled, let parts = splitQuery(query) else { return nil }
+        if parts.text.contains(" "), let found = resolveToken(parts.text, base: base, home: home, kind: kind) {
+            return ResolvedPath(path: found.path, kind: found.kind, trailingText: nil)
+        }
+        guard !Task.isCancelled else { return nil }
+        if let found = resolveToken(parts.head, base: base, home: home, kind: kind) {
+            return ResolvedPath(path: found.path, kind: found.kind, trailingText: parts.rest)
+        }
+        return nil
+    }
+
+    /// Pure syntactic check for whether `query` could name a file or folder under `base`
+    /// (never calls `stat()` or `standardizingPath`).
+    nonisolated static func mightBePath(_ query: String, base: String?) -> Bool {
+        guard let parts = splitQuery(query) else { return false }
+        let lower = parts.head.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return false }
+        if parts.text.contains(" "), isPathLikeToken(parts.text, base: base) { return true }
+        return isPathLikeToken(parts.head, base: base)
+    }
+
+    private nonisolated static func splitQuery(_ query: String) -> (text: String, head: String, rest: String?)? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if let space = text.firstIndex(where: \.isWhitespace) {
+            let head = String(text[..<space])
+            let tail = text[space...].trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text, head, tail.isEmpty ? nil : tail)
+        }
+        return (text, text, nil)
+    }
+
+    private nonisolated static func isPathLikeToken(_ token: String, base: String?) -> Bool {
+        if token.hasPrefix("file://") || token == "~" || token.hasPrefix("~/") || token.hasPrefix("/") {
+            return true
+        }
+        guard let base, base.hasPrefix("/") else { return false }
+        return token.hasPrefix("./") || token.hasPrefix("../") || token == "." || token == ".."
+            || token.contains("/") || token.contains(".")
+    }
+
+    private nonisolated static func resolveToken(
+        _ token: String,
+        base: String?,
+        home: String,
+        kind: @Sendable (String) -> Kind?
+    ) -> (path: String, kind: Kind)? {
         var raw = token
         if raw.hasPrefix("file://"), let url = URL(string: raw), url.isFileURL { raw = url.path }
         let absolute: String
@@ -76,8 +142,14 @@ public struct PaletteQueryTargetParser: Sendable {
         }
         let standardized = (absolute as NSString).standardizingPath
         guard let found = kind(standardized) else { return nil }
-        let url = URL(fileURLWithPath: standardized, isDirectory: found == .folder)
-        return found == .folder ? .folder(url) : .file(url)
+        return (standardized, found)
+    }
+
+    /// An existing file or folder at `token`, read as a path.
+    func path(_ token: String, base: String?) -> PaletteQueryTarget? {
+        guard let found = Self.resolveToken(token, base: base, home: home, kind: kind) else { return nil }
+        let url = URL(fileURLWithPath: found.path, isDirectory: found.kind == .folder)
+        return found.kind == .folder ? .folder(url) : .file(url)
     }
 
     /// A web address at `token`.

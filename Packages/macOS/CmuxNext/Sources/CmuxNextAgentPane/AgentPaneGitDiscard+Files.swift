@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// Whole-file Revert (``AgentPaneGitDiscard``), in this order so a failure part way leaves as little
@@ -11,8 +12,9 @@ import Foundation
 /// 4. Unstaged: the other tracked files get the index's content back.
 /// 5. The files that left the index, and those git lists as untracked, go to the Trash. Every one is
 ///    tried; the ones that did not move are named.
-extension AgentPaneGitDiscard {
-    static func revertFiles(_ paths: [String], scope: AgentPaneGitScope, in repository: String, trash mover: Trashing) async -> String? {
+nonisolated extension AgentPaneGitDiscard {
+    @concurrent static func revertFiles(_ paths: [String], scope: AgentPaneGitScope, in repository: String,
+                                        trash mover: @escaping Trashing, work: BackgroundWork? = nil) async -> String? {
         let git = Self.git(repository)
         let all = pathspecs(paths)
         let indexRead = await entries(git + ["ls-files", "-z", "--stage", "--"] + all, modeFirst: true)
@@ -55,7 +57,17 @@ extension AgentPaneGitDiscard {
         var failure: String?
         var notMoved: [String] = []
         for path in paths where !done.contains(path) && (untracked[path] != nil || newInIndex.contains(path)) {
-            if let message = trash(path, in: repository, using: mover) {
+            let message: String?
+            if let work {
+                do {
+                    message = try await work.run(.userBlocking, mayBlock: .files) { trash(path, in: repository, using: mover) }
+                } catch {
+                    message = trash(path, in: repository, using: mover)
+                }
+            } else {
+                message = trash(path, in: repository, using: mover)
+            }
+            if let message {
                 failure = failure ?? message
                 notMoved.append(path)
             }

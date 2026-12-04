@@ -703,7 +703,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// names this session's descendants; none from an older daemon), so the chat's Subagents
     /// summary shows them; `_acpmux/attach` subscribes (again: the daemon only pages);
     /// `_acpmux/events` pages.
-    private func page(_ method: String, _ page: AgentSessionPage, client: any AgentSessionRemoteClient) async throws -> Data {
+    @concurrent private func page(_ method: String, _ page: AgentSessionPage, client: any AgentSessionRemoteClient) async throws -> Data {
         if method == "_acpmux/events" {
             let events = try await client.events(page)
             if firstTokenIsOwed { tellFirstToken(in: (try? JSONSerialization.jsonObject(with: events)) as? [String: Any]) }
@@ -736,16 +736,16 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// wire notes into the hostless map, which only hostless lookups read. The tab's host and the
     /// daemon's store host are noted as aliases of one daemon, so the sidebar finds a parent tab under either.
     private func noteLinks(_ summaries: [[String: Any]]) {
-        guard host != nil || !summaries.isEmpty, JSONSerialization.isValidJSONObject(summaries),
-              let data = try? JSONSerialization.data(withJSONObject: summaries) else { return }
+        guard host != nil || !summaries.isEmpty else { return }
+        let pairs = RemoteAgentSessionLinks.parentLinks(from: summaries)
+        guard host != nil || !pairs.isEmpty else { return }
         // task-owner: one main-actor note of what the daemon answered; nothing waits on it
         let remoteHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
         Task { @MainActor in
-            let copy = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
             let links = RemoteAgentSessionLinks.shared
-            links.note(copy, host: remoteHost)
+            links.note(pairs, host: remoteHost)
             if let alias {
-                links.note(copy, host: alias)
+                links.note(pairs, host: alias)
                 if let remoteHost { links.noteAliases(remoteHost, alias) }
             }
         }

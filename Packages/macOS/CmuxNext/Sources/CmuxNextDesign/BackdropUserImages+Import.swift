@@ -33,10 +33,12 @@ nonisolated extension BackdropUserImages {
         guard await Self.isUsable(source) else { throw ImportError.notMedia }
         let images = self
         // The copy runs off the main actor: a movie can be hundreds of megabytes.
-        return try await Task.detached { try images.adopt(source) }.value
+        return try await Task.detached(priority: .userInitiated) { try images.adopt(source) }.value
     }
 
     /// Whether `url` holds a picture that decodes or a movie with a picture macOS can play.
+    /// `@concurrent`: ImageIO decode and asset inspection must never run on the caller's main actor.
+    @concurrent
     public nonisolated static func isUsable(_ url: URL) async -> Bool {
         if AppleWallpapers.isVideo(url.path) {
             let asset = AVURLAsset(url: url)
@@ -53,19 +55,21 @@ nonisolated extension BackdropUserImages {
     /// (``adoptChecked(_:)``) and removes its folder. The download stops as soon as it passes the
     /// cap for what the server says it is (``maximumImageBytes`` for a picture, else
     /// ``maximumVideoBytes``), so a huge file never lands on disk whole.
+    /// `@concurrent`: folder creation, byte sniffing, move, stat and cleanup run off the main actor.
+    @concurrent
     public nonisolated static func download(_ link: URL, configuration: URLSessionConfiguration = .ephemeral) async throws -> URL {
         guard isHTTPS(link) else { throw ImportError.notHTTPS }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-background-\(UUID().uuidString)", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appendingPathComponent("download")
+            try FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("download", isDirectory: false)
             let mimeType = try await LinkDownload(file: file).run(link, configuration: configuration)
             let named = try named(file, link: link, mimeType: mimeType)
-            let size = (try? named.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            let size = (try? named.blockingResourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
             guard size <= (AppleWallpapers.isVideo(named.path) ? maximumVideoBytes : maximumImageBytes) else { throw ImportError.tooLarge }
             return named
         } catch {
-            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.checked.removeItem(at: folder)
             throw error
         }
     }
@@ -108,7 +112,7 @@ nonisolated extension BackdropUserImages {
         guard named.deletingLastPathComponent().standardizedFileURL == file.deletingLastPathComponent().standardizedFileURL else {
             throw ImportError.notMedia
         }
-        try FileManager.default.moveItem(at: file, to: named)
+        try FileManager.checked.moveItem(at: file, to: named)
         return named
     }
 

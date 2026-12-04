@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextWakeups
 
 /// An attachment source's app icon for its chip's corner (`attachment.sourceIcon {bundleId}`): a
 /// small PNG data URL (the page reads no file, CSP `img-src data:`), drawn once per app and kept
@@ -60,16 +61,48 @@ import AppKit
         return made
     }
 
+    /// Off-main variant for `async` callers: checks the allowlist and cache on the main actor, then
+    /// runs LaunchServices lookup, icon drawing, PNG encode, and base64 encoding off-main.
+    func dataURLOffMain(_ bundleId: String, work: BackgroundWork? = nil) async -> String? {
+        guard bundleId == ownBundleId || dictationApps.contains(bundleId) || answered.contains(bundleId) else { return nil }
+        if let kept = cache[bundleId] { return kept }
+        guard workspace === NSWorkspace.shared else { return dataURL(bundleId) }
+        let made = await Self.renderDataURLOffMain(bundleId, work: work)
+        if cache.count >= Self.limit { cache = [:] }
+        cache[bundleId] = made
+        return made
+    }
+
+    @concurrent private nonisolated static func renderDataURLOffMain(_ bundleId: String, work: BackgroundWork?) async -> String? {
+        if let work {
+            do { return try await work.run(.userVisible, mayBlock: .system) { renderDataURLSync(bundleId) } }
+            catch {}
+        }
+        return renderDataURLSync(bundleId)
+    }
+
+    private nonisolated static func renderDataURLSync(_ bundleId: String) -> String? {
+        let workspace = NSWorkspace.shared
+        guard let app = workspace.urlForApplication(withBundleIdentifier: bundleId),
+              let data = renderPNG(workspace.icon(forFile: app.path)) else { return nil }
+        return "data:image/png;base64,\(data.base64EncodedString())"
+    }
+
     private func png(of app: URL) -> Data? {
-        let icon = workspace.icon(forFile: app.path)
+        Self.renderPNG(workspace.icon(forFile: app.path))
+    }
+
+    private nonisolated static func renderPNG(_ icon: NSImage) -> Data? {
         let side = Self.side
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
         icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
-        NSGraphicsContext.restoreGraphicsState()
+        context.flushGraphics()
         return rep.representation(using: .png, properties: [:])
     }
 }

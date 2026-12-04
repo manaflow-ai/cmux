@@ -249,9 +249,7 @@ enum PaletteFacts {
 
     /// "5 min. ago", "yesterday": how long ago `date` was.
     static func relative(_ date: Date, now: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.dateTimeStyle = .named
-        return formatter.localizedString(for: min(date, now), relativeTo: now)
+        let offset = min(0, date.timeIntervalSince(now))
+        return Date.now.addingTimeInterval(offset).formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }
 }

@@ -39,7 +39,7 @@ struct PaletteRowsAskedTests {
         #expect(list.cellsAsked - first == 3, "fewer rows asked for cells")
     }
 
-    @Test func anotherShapeAsksForEveryRow() throws {
+    @Test func anotherShapeAsksOnlyForShiftedHeader() throws {
         let (list, table, window) = try PaletteRowsKeptTests.host()
         defer { window.closeAfterTest() }
         list.setSections(PaletteRowsKeptTests.sections("a", [3, 4]))
@@ -47,6 +47,7 @@ struct PaletteRowsAskedTests {
         let first = list.cellsAsked
         list.setSections(PaletteRowsKeptTests.sections("b", [1, 6]))
         PaletteRowsKeptTests.settle(list)
-        #expect(list.cellsAsked - first >= table.numberOfRows, "another shape kept a row of another kind")
+        #expect(table.numberOfRows == 9)
+        #expect(list.cellsAsked - first == 1, "shifting 1 header should only ask for 1 new cell; asked for \(list.cellsAsked - first)")
     }
 }

@@ -27,7 +27,7 @@ public struct RecoveredDraftPage {
     static func item(for draft: RecoveryDraft, store: RecoveryDraftStore) -> PaletteItem {
         PaletteItem(
             id: draft.id, title: draft.title, subtitle: draft.filePath,
-            accessory: RelativeDateTimeFormatter().localizedString(for: draft.savedAt, relativeTo: Date()),
+            accessory: draft.savedAt.formatted(.relative(presentation: .numeric, unitsStyle: .wide)),
             symbol: "doc.badge.clock", keywords: [draft.filePath ?? ""], isEnabled: store.restoreHandler != nil,
             primary: PaletteCommand(id: "open", title: PaletteStrings.open, symbol: "return",
                                     effect: .perform { [weak store] in store?.restoreHandler?(draft) }))

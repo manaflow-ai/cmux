@@ -108,26 +108,21 @@ extension CEFEngine {
     /// Profiles the live page `browserID` with DevTools: the heap after GC and the page's counters, and over `seconds`
     /// (0: none) a CPU profile at 1 ms sampling. Read on request only; the caller checks that the page is cmux's own.
     public func pageProfile(browserID: Int32, seconds: Int) async throws -> CEFPageProfile {
-        func call(_ method: String, _ arguments: [String: any Sendable] = [:]) async throws -> [String: Any] {
+        func call(_ method: String, _ arguments: [String: any Sendable] = [:]) async throws -> String {
             guard let reply = try await devTools(browserID: browserID, method: method, params: arguments) else {
                 throw CEFPageProfileError.pageGone(browserID)
             }
-            // main-actor-ok: the heap, metrics and enable/disable replies are under a few KB; the CPU profile, which
-            // runs to MBs, is read by cpuProfileParts off the main actor.
-            return (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
+            return reply
         }
         var profile = CEFPageProfile()
         _ = try await call("HeapProfiler.enable")
         _ = try await call("HeapProfiler.collectGarbage")
-        let heap = try await call("Runtime.getHeapUsage")
-        profile.heapUsedBytes = (heap["usedSize"] as? Double) ?? 0
-        profile.heapTotalBytes = (heap["totalSize"] as? Double) ?? 0
+        let heapReply = try await call("Runtime.getHeapUsage")
+        (profile.heapUsedBytes, profile.heapTotalBytes) = await Self.heapUsage(heapReply)
         _ = try await call("HeapProfiler.disable")
         _ = try await call("Performance.enable", ["timeDomain": "threadTicks"])
-        let metrics = (try await call("Performance.getMetrics")["metrics"] as? [[String: Any]]) ?? []
-        for metric in metrics {
-            if let name = metric["name"] as? String { profile.metrics[name] = (metric["value"] as? Double) ?? 0 }
-        }
+        let metricsReply = try await call("Performance.getMetrics")
+        profile.metrics = await Self.performanceMetrics(metricsReply)
         _ = try await call("Performance.disable")
         guard seconds > 0 else { return profile }
         _ = try await call("Profiler.enable")
@@ -138,12 +133,25 @@ extension CEFEngine {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             window.schedule(after: .seconds(seconds)) { done.resume() }
         }
-        guard let stopped = try await devTools(browserID: browserID, method: "Profiler.stop", params: [:]) else {
-            throw CEFPageProfileError.pageGone(browserID)
-        }
+        let stopped = try await call("Profiler.stop")
         _ = try await call("Profiler.disable")
         (profile.cpuProfile, profile.topSelf) = await Self.cpuProfileParts(stopped)
         return profile
+    }
+
+    @concurrent nonisolated private static func heapUsage(_ reply: String) async -> (used: Double, total: Double) {
+        let heap = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
+        return ((heap["usedSize"] as? Double) ?? 0, (heap["totalSize"] as? Double) ?? 0)
+    }
+
+    @concurrent nonisolated private static func performanceMetrics(_ reply: String) async -> [String: Double] {
+        let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
+        let metrics = (object["metrics"] as? [[String: Any]]) ?? []
+        var parsed: [String: Double] = [:]
+        for metric in metrics {
+            if let name = metric["name"] as? String { parsed[name] = (metric["value"] as? Double) ?? 0 }
+        }
+        return parsed
     }
 
     /// `Profiler.stop`'s reply: its `profile` as JSON and the functions with the most self time in it. Off the main

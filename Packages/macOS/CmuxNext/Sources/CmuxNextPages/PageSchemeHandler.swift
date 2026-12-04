@@ -30,10 +30,19 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let body: Data
     }
 
+    /// Pure syntactic route (zero filesystem calls), safe on the main actor.
+    private nonisolated enum SyntacticRoute {
+        case artifact
+        case file(components: [String])
+        case sharedFile(name: String)
+        case dynamic(PageResourceRequest)
+    }
+
     struct Served {
         let page: PageDescriptor
         let root: URL
         weak var dynamicSource: (any PageDynamicResourceSource)?
+        var rootCanonical: Bool = false
     }
 
     private let resolve: (String) -> Served?
@@ -51,7 +60,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     init(page: PageDescriptor, root: URL, dynamicSource: (any PageDynamicResourceSource)? = nil,
          devServer: PageDevServer? = PageDevServer.current) {
         self.devServer = devServer
-        let served = Served(page: page, root: root.standardizedFileURL.resolvingSymlinksInPath(), dynamicSource: dynamicSource)
+        let served = Served(page: page, root: root.standardizedFileURL.resolvingSymlinksInPath(),
+                            dynamicSource: dynamicSource, rootCanonical: true)
         let host = page.id.lowercased()
         resolve = { $0 == host ? served : nil }
     }
@@ -84,7 +94,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let request = task.request
         guard request.httpMethod.map({ $0 == "GET" }) ?? true,
               let url = request.url, let served = served(url),
-              Self.route(for: url, page: served.page, root: served.root) != nil
+              let initialRoute = Self.syntacticRoute(for: url, page: served.page, root: served.root)
         else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
@@ -96,7 +106,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         // task-owner: one file read or dynamic lookup per scheme task; a stopped task is never answered
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let reply = await self.reply(to: url, range: range, webView: webView)
+            let reply = await self.reply(to: url, served: served, initialRoute: initialRoute, range: range, webView: webView)
             guard self.active.remove(id) != nil else { return }
             guard let reply else {
                 task.didFailWithError(URLError(.fileDoesNotExist))
@@ -118,8 +128,14 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     /// only a ranged dynamic source (``PageRangedResourceSource``) reads. `webView`'s request reads
     /// the update that page loaded with (``WebBundleServedViews``), any other the active one.
     func reply(to url: URL, range: String? = nil, webView: WKWebView? = nil) async -> Reply? {
-        guard let served = served(url) else { return nil }
-        if PageArtifactFrame.parentIDs.contains(served.page.id.lowercased()), PageArtifactFrame.isFrame(url) {
+        guard let served = served(url),
+              let initialRoute = Self.syntacticRoute(for: url, page: served.page, root: served.root) else { return nil }
+        return await reply(to: url, served: served, initialRoute: initialRoute, range: range, webView: webView)
+    }
+
+    private func reply(to url: URL, served: Served, initialRoute: SyntacticRoute,
+                       range: String?, webView: WKWebView?) async -> Reply? {
+        if case .artifact = initialRoute {
             return Self.artifactReply(url: url)
         }
         var live = liveOverride()
@@ -148,14 +164,23 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             await WebBundleOverlay.shared.root(for: served.root)
         }
         let root = live.overlayRoot(for: served.page, bundledRoot: served.root) ?? update
-        switch Self.route(for: url, page: served.page, root: root) {
+        let sameRoot = root == served.root
+        let route = sameRoot ? initialRoute : Self.syntacticRoute(for: url, page: served.page, root: root)
+        switch route {
         case nil:
             return nil
         case .artifact:
             return Self.artifactReply(url: url)
-        case .file(let file):
-            guard let data = await Self.read(file) else { return nil }
-            return Self.reply(url: url, page: served.page, status: 200, mimeType: Self.mimeType(forExtension: file.pathExtension), body: data)
+        case .file(let components):
+            guard let loaded = await Self.read(components: components, root: root, shared: false,
+                                               rootCanonical: sameRoot && served.rootCanonical) else { return nil }
+            return Self.reply(url: url, page: served.page, status: 200,
+                              mimeType: Self.mimeType(forExtension: loaded.pathExtension), body: loaded.data)
+        case .sharedFile(let name):
+            guard let loaded = await Self.read(components: [name], root: root, shared: true,
+                                               rootCanonical: sameRoot && served.rootCanonical) else { return nil }
+            return Self.reply(url: url, page: served.page, status: 200,
+                              mimeType: Self.mimeType(forExtension: loaded.pathExtension), body: loaded.data)
         case .dynamic(let request):
             if let ranged = served.dynamicSource as? any PageRangedResourceSource {
                 return await Self.rangedReply(url: url, page: served.page, request: request, range: range, source: ranged)
@@ -236,7 +261,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     /// The dynamic request `url` makes of `page`, nil when it is not under one of the page's dynamic
     /// prefixes (another origin, a static file, a `.` or `..` component).
     nonisolated static func dynamicRequest(for url: URL, page: PageDescriptor) -> PageResourceRequest? {
-        guard case .dynamic(let request)? = route(for: url, page: page, root: URL(fileURLWithPath: "/", isDirectory: true)) else {
+        guard case .dynamic(let request)? = syntacticRoute(for: url, page: page, root: URL(fileURLWithPath: "/", isDirectory: true)) else {
             return nil
         }
         return request
@@ -285,10 +310,21 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         return PagePackedFile.read(file)
     }
 
-    /// Where `url` goes: a dynamic prefix of the page, else the file it names inside `root`. Nil
-    /// for another scheme or page, a path with `.` or `..` components, or a path that leaves
-    /// `root`. An empty path is the page's ``PageDescriptor/entry``.
-    nonisolated static func route(for url: URL, page: PageDescriptor, root: URL) -> Route? {
+    /// Canonicalizes symlinks, checks containment, applies downloaded language-pack overlays,
+    /// and reads the file off the main actor.
+    @concurrent nonisolated private static func read(
+        components: [String],
+        root: URL,
+        shared: Bool,
+        rootCanonical: Bool
+    ) async -> (pathExtension: String, data: Data)? {
+        guard let file = resolveFile(components: components, root: root, shared: shared, rootCanonical: rootCanonical),
+              let data = await read(file) else { return nil }
+        return (file.pathExtension, data)
+    }
+
+    /// Pure syntactic check of `url` against `page` and `root` (zero filesystem calls).
+    private nonisolated static func syntacticRoute(for url: URL, page: PageDescriptor, root: URL) -> SyntacticRoute? {
         if PageArtifactFrame.isArtifactURL(url) {
             return PageArtifactFrame.parentIDs.contains(page.id.lowercased()) && PageArtifactFrame.isFrame(url) ? .artifact : nil
         }
@@ -306,12 +342,22 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         if components.first == "__shared", FirstPartyPages.shippedIDs.contains(page.id.lowercased()),
            root.lastPathComponent == page.resource, root.deletingLastPathComponent().lastPathComponent == "pages" {
             guard components.count == 2, ["js", "css"].contains((components[1] as NSString).pathExtension.lowercased()) else { return nil }
-            let shared = root.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()
-                .appendingPathComponent("__shared", isDirectory: true)
-            guard shared.standardizedFileURL == shared.standardizedFileURL.resolvingSymlinksInPath() else { return nil }
-            return fileURL(components: Array(components.dropFirst()), root: shared).map(Route.file)
+            return .sharedFile(name: components[1])
         }
-        return fileURL(components: components, root: root).map(Route.file)
+        return .file(components: components)
+    }
+
+    /// Where `url` goes: a dynamic prefix of the page, else the file it names inside `root`. Nil
+    /// for another scheme or page, a path with `.` or `..` components, or a path that leaves
+    /// `root`. An empty path is the page's ``PageDescriptor/entry``.
+    nonisolated static func route(for url: URL, page: PageDescriptor, root: URL) -> Route? {
+        switch syntacticRoute(for: url, page: page, root: root) {
+        case nil: nil
+        case .artifact: .artifact
+        case .dynamic(let request): .dynamic(request)
+        case .sharedFile(let name): resolveFile(components: [name], root: root, shared: true, rootCanonical: false).map(Route.file)
+        case .file(let components): resolveFile(components: components, root: root, shared: false, rootCanonical: false).map(Route.file)
+        }
     }
 
     /// The file `url` names inside `root`, or nil (see ``route(for:page:root:)``). A path under
@@ -321,10 +367,19 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         return file
     }
 
-    private nonisolated static func fileURL(components: [String], root: URL) -> URL? {
-        let base = root.standardizedFileURL.resolvingSymlinksInPath()
-        let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
-        guard file.path.hasPrefix(base.path + "/") else { return nil }
+    private nonisolated static func resolveFile(components: [String], root: URL, shared: Bool, rootCanonical: Bool) -> URL? {
+        let base = rootCanonical ? root : root.standardizedFileURL.resolvingSymlinksInPath()
+        if shared {
+            let sharedRoot = base.deletingLastPathComponent().appendingPathComponent("__shared", isDirectory: true).standardizedFileURL
+            guard sharedRoot == sharedRoot.resolvingSymlinksInPath() else { return nil }
+            return fileURL(components: components, canonicalBase: sharedRoot)
+        }
+        return fileURL(components: components, canonicalBase: base)
+    }
+
+    private nonisolated static func fileURL(components: [String], canonicalBase: URL) -> URL? {
+        let file = components.reduce(canonicalBase) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
+        guard file.path.hasPrefix(canonicalBase.path + "/") else { return nil }
         // A NIGHTLY ships a page's string table in English only; the person's language comes in
         // the downloaded language pack (CMUX-570).
         return Bundle.languagePackFile(for: file) ?? file

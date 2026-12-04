@@ -1,3 +1,5 @@
+import CmuxNextCompat
+import CmuxNextWakeups
 public import Foundation
 
 /// Why a file the person dropped into a chat whose agent runs on an ssh peer (acpmux peering, a
@@ -58,12 +60,24 @@ extension AcpmuxStatusClient {
     }
 
     /// Streams a staged peer file without loading its whole contents into memory.
-    @concurrent static func putFile(socketPath: String, sessionId: String, name: String, file: URL,
-                                    deadline: Duration = .seconds(120)) async throws -> String {
-        let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+    @concurrent nonisolated static func putFile(socketPath: String, sessionId: String, name: String, file: URL,
+                                                deadline: Duration = .seconds(120),
+                                                work: BackgroundWork? = nil) async throws -> String {
+        let size: Int = if let work {
+            try await work.run(.userVisible, mayBlock: .files) {
+                (try FileManager.checked.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+            }
+        } else {
+            (try FileManager.checked.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+        }
         if size <= legacyFilePutBytes {
+            let data: Data = if let work {
+                try await work.run(.userVisible, mayBlock: .files) { try Data(blockingContentsOf: file) }
+            } else {
+                try Data(blockingContentsOf: file)
+            }
             return try await putFile(socketPath: socketPath, sessionId: sessionId, name: name,
-                                     data: try Data(contentsOf: file), deadline: deadline)
+                                     data: data, deadline: deadline)
         }
         return try await putFileChunked(sessionId: sessionId, name: name, size: size, file: file) { method, params in
             try await call(socketPath: socketPath, method: method, params: params, deadline: deadline,
@@ -72,8 +86,8 @@ extension AcpmuxStatusClient {
     }
 
     /// ``putFile(socketPath:sessionId:name:data:deadline:)`` with `send`, which runs the request.
-    static func putFile(sessionId: String, name: String, data: Data,
-                        send: @Sendable (_ params: [String: any Sendable]) async throws -> [String: Any]) async throws -> String {
+    @concurrent nonisolated static func putFile(sessionId: String, name: String, data: Data,
+                                                send: @Sendable (_ params: [String: any Sendable]) async throws -> [String: Any]) async throws -> String {
         let result: [String: Any]
         do {
             result = try await send(["sessionId": sessionId, "fileName": name, "data": data.base64EncodedString()])
@@ -86,8 +100,8 @@ extension AcpmuxStatusClient {
 
     /// Streams a larger upload over begin/chunk/finish requests. Each request is a fresh bounded
     /// exchange, so a peer WebSocket never receives the entire base64 file in one frame.
-    static func putFileChunked(sessionId: String, name: String, data: Data,
-                               send: @escaping @Sendable (_ method: String, _ params: [String: any Sendable]) async throws -> [String: Any]) async throws -> String {
+    @concurrent nonisolated static func putFileChunked(sessionId: String, name: String, data: Data,
+                                                       send: @escaping @Sendable (_ method: String, _ params: [String: any Sendable]) async throws -> [String: Any]) async throws -> String {
         var upload: String?
         let started: [String: Any]
         do {
@@ -114,8 +128,8 @@ extension AcpmuxStatusClient {
         }
     }
 
-    private static func putFileChunked(sessionId: String, name: String, size: Int, file: URL,
-                                       send: @escaping @Sendable (_ method: String, _ params: [String: any Sendable]) async throws -> [String: Any]) async throws -> String {
+    @concurrent nonisolated private static func putFileChunked(sessionId: String, name: String, size: Int, file: URL,
+                                                               send: @escaping @Sendable (_ method: String, _ params: [String: any Sendable]) async throws -> [String: Any]) async throws -> String {
         var upload: String?
         do {
             let started = try await send(filePutBeginMethod, ["sessionId": sessionId, "fileName": name, "size": size])
@@ -125,7 +139,7 @@ extension AcpmuxStatusClient {
             defer { try? handle.close() }
             var offset = 0
             while offset < size {
-                let piece = try handle.read(upToCount: min(filePutChunkBytes, size - offset)) ?? Data()
+                let piece = try handle.blockingRead(upToCount: min(filePutChunkBytes, size - offset)) ?? Data()
                 guard !piece.isEmpty else { throw AgentPaneFilePutFailure.failed }
                 let end = offset + piece.count
                 let answer = try await send(filePutChunkMethod, ["sessionId": sessionId, "uploadId": id,
@@ -147,8 +161,8 @@ extension AcpmuxStatusClient {
     /// Drops staged upload `upload` on the peer (`_acpmux/file_put_cancel`), from a fresh task: the
     /// put's own task may be the one that was cancelled (the page's x), and a call made from it is
     /// torn down before it is sent, which would leave the upload staged on the peer.
-    private static func cancelStaged(_ upload: String, sessionId: String,
-                                     send: @escaping @Sendable (_ method: String, _ params: [String: any Sendable]) async throws -> [String: Any]) async {
+    @concurrent nonisolated private static func cancelStaged(_ upload: String, sessionId: String,
+                                                             send: @escaping @Sendable (_ method: String, _ params: [String: any Sendable]) async throws -> [String: Any]) async {
         // task-owner: one cleanup call, bounded by the call's own deadline and awaited right here;
         // unstructured so it does not inherit the put's cancellation.
         await Task {

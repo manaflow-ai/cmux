@@ -36,14 +36,32 @@ public final class DemandTimer: Sendable {
     private struct State {
         var generation: UInt64 = 0
         var task: Task<Void, Never>?
+        /// Reused across resets: resumed once on creation, parked via `.distantFuture`, cancelled only in `destroy()`.
         var source: DispatchSourceTimer?
+        var armed = false
 
-        var isPending: Bool { task != nil || source != nil }
+        var isPending: Bool { task != nil || armed }
 
-        /// Drops the pending deadline's sleep or dispatch timer.
-        mutating func stop() {
+        /// Disarms the pending sleep or parks the reusable dispatch timer without tearing it down.
+        mutating func park(_ systemClock: SystemClock?) {
             task?.cancel()
             task = nil
+            guard armed else { return }
+            armed = false
+            guard let source, let systemClock else { return }
+            switch systemClock {
+            case .continuous: source.schedule(wallDeadline: .distantFuture, leeway: .nanoseconds(0))
+            case .suspending: source.schedule(deadline: .distantFuture, leeway: .nanoseconds(0))
+            }
+            source.setEventHandler(handler: nil)
+        }
+
+        /// Drops the pending sleep and permanently cancels the dispatch timer (`deinit`).
+        mutating func destroy() {
+            task?.cancel()
+            task = nil
+            armed = false
+            source?.setEventHandler(handler: nil)
             source?.cancel()
             source = nil
         }
@@ -67,7 +85,7 @@ public final class DemandTimer: Sendable {
     }
 
     deinit {
-        state.withLock { $0.stop() }
+        state.withLock { $0.destroy() }
         coalescer.remove(coalescerID)
     }
 
@@ -85,25 +103,29 @@ public final class DemandTimer: Sendable {
         let clock = clock
         let systemClock = systemClock
         let generation = state.withLock { state in
-            state.stop()
+            state.task?.cancel()
+            state.task = nil
             state.generation &+= 1
             let generation = state.generation
             if let systemClock {
-                // The handler only claims the fire and starts its action: a shared system queue, no thread of its own.
-                let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                // Reuse the timer source across resets so debounces do not recreate kernel timers.
+                let created = state.source == nil
+                let source = state.source ?? DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                if created { state.source = source }
                 let nanos = Int(clamping: Self.nanoseconds(delay))
+                let leeway = Self.leeway(nanos)
                 switch systemClock {
                 // Wall time goes on while the Mac sleeps, as ContinuousClock does; uptime does not.
                 case .continuous:
-                    source.schedule(wallDeadline: .now() + .nanoseconds(nanos), leeway: Self.leeway(nanos))
-                case .suspending: source.schedule(deadline: .now() + .nanoseconds(nanos), leeway: Self.leeway(nanos))
+                    source.schedule(wallDeadline: .now() + .nanoseconds(nanos), leeway: leeway)
+                case .suspending: source.schedule(deadline: .now() + .nanoseconds(nanos), leeway: leeway)
                 }
                 source.setEventHandler { [weak self] in
                     guard let self, self.take(generation) else { return }
                     self.fired(reason: reason, action)
                 }
-                source.resume()
-                state.source = source
+                state.armed = true
+                if created { source.resume() }
             } else {
                 state.task = Task { [weak self] in
                     do { try await clock.sleep(for: delay) } catch { return }
@@ -160,8 +182,9 @@ public final class DemandTimer: Sendable {
     }
 
     public func cancel() {
+        let systemClock = systemClock
         state.withLock { state in
-            state.stop()
+            state.park(systemClock)
             state.generation &+= 1
         }
         coalescer.remove(coalescerID)
@@ -170,13 +193,13 @@ public final class DemandTimer: Sendable {
     /// Claims the fire for `generation`; false when it was reset or cancelled. `cancelSleep`: the fire runs on
     /// another wake, so its own sleep ends now.
     private func take(_ generation: UInt64, cancelSleep: Bool = false) -> Bool {
-        state.withLock { state in
+        let systemClock = systemClock
+        return state.withLock { state in
             guard state.generation == generation, cancelSleep || !Task.isCancelled else { return false }
             if cancelSleep { state.task?.cancel() }
             state.task = nil
-            // A fired dispatch timer is done; a ride's own deadline must not wake the process later.
-            state.source?.cancel()
-            state.source = nil
+            // Park the dispatch timer: drop its handler closure and ensure a ride's deadline cannot wake later.
+            if systemClock != nil { state.park(systemClock) }
             // Claimed once: the deadline's own fire and a ride on another wake race for the same schedule.
             state.generation &+= 1
             return true

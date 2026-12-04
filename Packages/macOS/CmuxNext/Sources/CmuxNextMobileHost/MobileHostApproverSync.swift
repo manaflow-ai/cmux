@@ -1,4 +1,6 @@
 import CmuxNextAgentPane
+import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation
 import os
@@ -127,11 +129,55 @@ final class MobileHostApproverSync {
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
         proven = false
+        let batch = MainActorLineBatch<DecodedLine> { [weak self] drain in
+            guard let self, self.connection === line else { return }
+            if drain.overflowed {
+                line.cancel()
+                self.lost(line)
+                return
+            }
+            for decoded in drain.values {
+                guard self.connection === line else { return }
+                self.handle(decoded, on: line)
+            }
+            if drain.closed { self.lost(line) }
+        }
         line.start(send: Self.frame(id: 1, method: "initialize", params: [
             "protocolVersion": 1, "clientInfo": ["name": "cmux-next-iphone-approvers", "version": "1"],
             "clientCapabilities": [String: Any](),
-        ]), onLine: { [weak self] data in Task { @MainActor in self?.handle(data, on: line) } },
-           onClose: { [weak self] in Task { @MainActor in self?.lost(line) } })
+        ]), onLine: { data in
+            if let decoded = Self.decodeLine(data) { batch.submit(decoded) }
+        }, onClose: {
+            batch.close()
+        })
+    }
+
+    private nonisolated struct DecodedLine: Sendable {
+        let id: Int
+        let payload: CmuxNextDaemon.JSONValue
+    }
+
+    nonisolated private static func decodeLine(_ data: Data) -> DecodedLine? {
+        guard let value = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data),
+              case .object = value,
+              let number = value["id"]?.doubleValue, number.isFinite else { return nil }
+        return DecodedLine(id: Int(number), payload: value)
+    }
+
+    private static func foundationValue(_ value: CmuxNextDaemon.JSONValue) -> Any {
+        switch value {
+        case .null: NSNull()
+        case .bool(let flag): flag
+        case .number(let number):
+            if number.isFinite, number.rounded() == number, number >= Double(Int.min), number < Double(Int.max) {
+                Int(number)
+            } else {
+                number
+            }
+        case .string(let text): text
+        case .array(let items): items.map(foundationValue)
+        case .object(let fields): fields.mapValues(foundationValue)
+        }
     }
 
     private static func frame(id: Int, method: String, params: [String: Any]) -> Data {
@@ -141,10 +187,10 @@ final class MobileHostApproverSync {
         return data
     }
 
-    private func handle(_ data: Data, on line: AcpmuxCheckedLine) {
-        guard connection === line,
-              let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = (message["id"] as? NSNumber)?.intValue else { return }
+    private func handle(_ decoded: DecodedLine, on line: AcpmuxCheckedLine) {
+        guard connection === line, case .object(let fields) = decoded.payload else { return }
+        let id = decoded.id
+        let message = fields.mapValues(Self.foundationValue)
         switch id {
         case 1:
             let meta = ((message["result"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]

@@ -110,27 +110,21 @@ final class TerminalThemeStore {
         await lastWrite?.value
     }
 
+    nonisolated static func write(_ values: [String: String], to url: URL, label: String, logger: Logger) {
+        do {
+            if !values.isEmpty, let data = try? JSONEncoder().encode(values) {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } else if values.isEmpty, FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        } catch { logger.error("\(label, privacy: .public) write failed: \(String(describing: error), privacy: .public)") }
+    }
+
     private func save() {
         guard let url, !keepsFile else { return }
-        guard isLoaded else {
-            saveAfterLoad = true
-            return
-        }
-        let data = try? JSONEncoder().encode(themes)
-        let empty = themes.isEmpty
-        let previous = lastWrite, logger = logger
-        lastWrite = Task.detached(priority: .utility) {
-            await previous?.value
-            do {
-                if let data, !empty {
-                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try data.write(to: url, options: .atomic)
-                } else if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
-                }
-            } catch {
-                logger.error("terminal themes write failed: \(String(describing: error), privacy: .public)")
-            }
-        }
+        guard isLoaded else { saveAfterLoad = true; return }
+        let snapshot = themes, previous = lastWrite, logger = logger
+        lastWrite = Task.detached(priority: .utility) { await previous?.value; Self.write(snapshot, to: url, label: "terminal themes", logger: logger) }
     }
 }

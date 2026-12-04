@@ -837,7 +837,7 @@ public final class AgentPaneModel {
         case .attachSource(let kind, let names, let gestureAt): return await attachSource(kind, names: names, gestureAt: gestureAt)
         case .attachExternal: return await takeExternalAttachments()
         case .attachmentSourceIcon(let bundleId):
-            return AgentPaneReply.success(sourceIcons.dataURL(bundleId).map { ["src": $0] } ?? [:])
+            return AgentPaneReply.success((await sourceIcons.dataURLOffMain(bundleId, work: replyLinks.copyWork)).map { ["src": $0] } ?? [:])
         // A GitHub repository with no folder (`github:owner/name`): only a Cloud start clones one (``AgentPaneCloudStart/repository``).
         case .useFolder(let cwd, _) where AgentPaneGitHubFolder.isRepository(cwd):
             return AgentPaneReply.failure(code: AgentPaneGitHubFolder.cloudOnlyReason, message: Self.gitHubFolderCloudOnlyMessage)

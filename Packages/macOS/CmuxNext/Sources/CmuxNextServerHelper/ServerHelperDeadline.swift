@@ -1,5 +1,6 @@
-import Foundation
 import CmuxNextCompat
+import Dispatch
+import Foundation
 
 /// A helper call or a `pmset` run took longer than its limit.
 public nonisolated struct ServerHelperTimedOut: Error, Equatable {
@@ -88,6 +89,7 @@ public struct ServerHelperDeadline {
 final nonisolated class FixChild: @unchecked Sendable {
     private let process = Process()
     private let pipe = Pipe()
+    private let cancelled = Mutex(false)
 
     init(_ executable: URL, _ arguments: [String]) {
         process.executableURL = executable
@@ -98,24 +100,38 @@ final nonisolated class FixChild: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
     }
 
-    func start() async throws -> FixRunResult {
+    @concurrent func start() async throws -> FixRunResult {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { self.runOnQueue(continuation) }
+        }
+    }
+
+    private func runOnQueue(_ continuation: CheckedContinuation<FixRunResult, any Error>) {
+        guard !cancelled.withLock({ $0 }) else {
+            continuation.resume(throwing: ServerHelperTimedOut())
+            return
+        }
         let pipe = pipe
-        return try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { finished in
+        process.terminationHandler = { finished in
                 // concurrency-allow: Process.terminationHandler runs on a background queue, never the main thread; pmset -g custom prints about 1 KiB, far below the pipe buffer, so it never blocks the child before exit
                 let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
                 continuation.resume(returning: FixRunResult(status: finished.terminationStatus, output: String(decoding: data.prefix(65_536), as: UTF8.self)))
-            }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: error)
-            }
+        }
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            continuation.resume(throwing: error)
+            return
+        }
+        if cancelled.withLock({ $0 }), process.isRunning {
+            Darwin.kill(process.processIdentifier, SIGKILL)
         }
     }
 
     /// Kills only this child (the process the helper started).
     func kill() {
+        cancelled.withLock { $0 = true }
         guard process.isRunning else { return }
         Darwin.kill(process.processIdentifier, SIGKILL)
     }

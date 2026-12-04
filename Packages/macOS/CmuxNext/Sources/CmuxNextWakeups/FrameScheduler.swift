@@ -97,6 +97,9 @@ public final class FrameScheduler: NSObject {
     /// in this order, and a client that ran moves to the back, so one saturating client never
     /// keeps the others of its class from ticking (round-robin).
     private var budgetedOrder: [ObjectIdentifier] = []
+    /// Reused per-frame scratch buffers (swapped out during delivery for re-entrancy safety, cleared on exit).
+    private var frameLockedScratch: [FrameClient] = []
+    private var budgetedOrderScratch: [ObjectIdentifier] = []
     private var link: (any FrameLink)? {
         didSet {
             // This scheduler may have the address of a freed one whose entry no sweep has reached yet: end
@@ -384,19 +387,33 @@ public final class FrameScheduler: NSObject {
         lastTarget = max(lastTarget ?? target, target)
         let tick = FrameTick(timestamp: now, elapsed: min(max(elapsed, 1.0 / 240.0), 1.0 / 30.0),
                              refreshInterval: refreshInterval, targetTimestamp: target, frameElapsed: shown)
-        // Visible motion (not batch work) explains CPU use to the busy watchdog.
-        if clients.values.contains(where: { $0.isActive && $0.isAnimation }) {
-            ExpectedActivity.shared.note(.animationFrame)
+        var ticking: [FrameClient] = []
+        swap(&ticking, &frameLockedScratch)
+        defer {
+            ticking.removeAll(keepingCapacity: true)
+            frameLockedScratch = ticking
         }
+        var hasAnimation = false
+        for client in clients.values where client.isActive {
+            if client.isAnimation { hasAnimation = true }
+            if !client.workClass.isBudgeted { ticking.append(client) }
+        }
+        // Visible motion (not batch work) explains CPU use to the busy watchdog.
+        if hasAnimation { ExpectedActivity.shared.note(.animationFrame) }
         // Clients activated during this frame tick next frame. Frame-locked clients first, every
         // frame; then (only on the scheduler that holds the budget) the budgeted batches in class
         // order, each only while its class may run (a held one stays active and ticks next frame:
         // input pending, or the class's budget spent).
-        let ticking = clients.values.filter(\.isActive)
-        let order = budgetedOrder
+        var order: [ObjectIdentifier] = []
+        swap(&order, &budgetedOrderScratch)
+        defer {
+            order.removeAll(keepingCapacity: true)
+            budgetedOrderScratch = order
+        }
+        if budget != nil { order.append(contentsOf: budgetedOrder) }
         budget?.beginFrame(timestamp: timestamp, refreshInterval: refreshInterval)
         let outOfSight = isOutOfSight
-        for client in ticking where !client.workClass.isBudgeted {
+        for client in ticking {
             // A window that went out of sight between frames: its animations end, the rest tick.
             if outOfSight, client.isAnimation { end(client) } else { fire(client, tick) }
         }
@@ -407,8 +424,8 @@ public final class FrameScheduler: NSObject {
                 guard budget.mayRun(workClass) else { break }
                 fire(client, tick)
                 // It ran: the clients of its class that did not get to run go first next frame.
-                if clients[id] != nil {
-                    budgetedOrder.removeAll { $0 == id }
+                if clients[id] != nil, let index = budgetedOrder.firstIndex(of: id) {
+                    budgetedOrder.remove(at: index)
                     budgetedOrder.append(id)
                 }
             }

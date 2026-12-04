@@ -27,6 +27,7 @@ final class BookmarkChromiumSync {
     /// Store to its cmux profile, for stores whose sync waits for the tree to load.
     private var waiting: [String: String] = [:]
     private var scheduled: [String: DemandTimer] = [:]
+    private var syncGeneration: [String: UInt64] = [:]
     private var homeObservation: Task<Void, Never>?
 
     init(service: BookmarkService) {
@@ -116,35 +117,31 @@ final class BookmarkChromiumSync {
         return .create(.bookmark(node.title, url: url, in: parent, id: id, created: created), index: node.index)
     }
 
-    /// Syncs `store` once its events have settled for `settle`; a later
-    /// call starts the wait again.
+    /// Syncs `store` once its events have settled for `settle`; a later call starts the wait again.
     private func schedule(_ store: String, profile: String) {
-        // One debounce per store: a later schedule replaces the pending deadline.
+        syncGeneration[store, default: 0] &+= 1
         let timer = scheduled[store] ?? DemandTimer(owner: "BookmarkChromiumSync.settle")
         scheduled[store] = timer
-        timer.schedule(after: Self.settle) { @MainActor [weak self] in
-            self?.sync(store, profile: profile)
-        }
+        timer.schedule(after: Self.settle) { @MainActor [weak self] in await self?.sync(store, profile: profile) }
     }
 
-    /// Syncs once cmux's tree of `profile` is loaded: a sync before would
-    /// empty Chromium's model. Reading the tree starts its fetch, whose
-    /// `changed` comes back here.
-    private func sync(_ store: String, profile: String) {
+    /// Syncs once cmux's tree of `profile` is loaded, encoding the snapshot off-main.
+    private func sync(_ store: String, profile: String) async {
         guard let service else { return }
-        guard service.isLoaded(profile) else {
-            waiting[store] = profile
-            _ = service.tree(profile)
-            return
-        }
+        guard service.isLoaded(profile) else { waiting[store] = profile; _ = service.tree(profile); return }
         waiting[store] = nil
-        if bridge.sync(store: store, treeJSON: Self.json(service.tree(profile))) < 0 {
+        let generation = syncGeneration[store, default: 0]
+        let treeJSON = await Self.encodeJSON(service.tree(profile))
+        guard self.service != nil, syncGeneration[store, default: 0] == generation else { return }
+        if bridge.sync(store: store, treeJSON: treeJSON) < 0 {
             logger.error("chrome.bookmarks sync refused for a store of \(profile, privacy: .public)")
         }
     }
 
+    @concurrent nonisolated private static func encodeJSON(_ tree: BookmarkTree) async -> String { json(tree) }
+
     /// {"nodes": [...]} in the tree's preorder.
-    static func json(_ tree: BookmarkTree) -> String {
+    nonisolated static func json(_ tree: BookmarkTree) -> String {
         let nodes: [[String: Any]] = tree.ordered.map { node in
             var object: [String: Any] = [
                 "id": chromiumID(node.id), "parent": chromiumID(node.parent),
@@ -159,14 +156,14 @@ final class BookmarkChromiumSync {
     }
 
     /// `bm_<32 hex>` as a lowercase UUID; roots unchanged.
-    static func chromiumID(_ id: String) -> String {
+    nonisolated static func chromiumID(_ id: String) -> String {
         guard BookmarkID.isValid(id) else { return id }
         let hex = Array(id.dropFirst(3))
         return [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(hex[$0]) }.joined(separator: "-")
     }
 
     /// A Chromium UUID as `bm_<32 hex>`; roots unchanged.
-    static func cmuxID(_ id: String) -> String {
+    nonisolated static func cmuxID(_ id: String) -> String {
         guard !BookmarkRoot.isRoot(id) else { return id }
         return "bm_" + id.replacingOccurrences(of: "-", with: "").lowercased()
     }

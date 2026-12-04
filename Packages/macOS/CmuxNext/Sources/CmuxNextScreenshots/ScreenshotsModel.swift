@@ -25,7 +25,13 @@ public final class ScreenshotsModel {
     /// The folders shown, in menu order.
     public private(set) var sources: [ScreenshotSource] = []
     /// Every listed file of every folder, newest first.
-    public private(set) var listing = ScreenshotListing()
+    public private(set) var listing = ScreenshotListing() {
+        didSet {
+            listingGeneration &+= 1
+            visibleCache = nil
+            countsCache = nil
+        }
+    }
     /// Folders that could not be read (missing permission, removed).
     public private(set) var unreadableSourceIDs: Set<String> = []
     /// The source the grid shows, nil for all.
@@ -41,6 +47,9 @@ public final class ScreenshotsModel {
     /// The sources' bookkeeping (cmux-screenshots `pane.rs`): which folders each read covered, which
     /// failed, what to watch and what a watch event means.
     @ObservationIgnored private let pane: RustHandle
+    @ObservationIgnored private var listingGeneration: UInt64 = 0
+    @ObservationIgnored private var visibleCache: (generation: UInt64, query: String, sourceID: String?, items: [FileGridItem])?
+    @ObservationIgnored private var countsCache: (generation: UInt64, counts: [String: Int])?
 
     /// Whether the folders are read and watched (``startListing()``).
     public private(set) var isListing: Bool
@@ -82,7 +91,25 @@ public final class ScreenshotsModel {
 
     /// The files the grid shows: the selected source's (or all), matching the search, newest first.
     public var visibleItems: [FileGridItem] {
-        listing.filtered(query: query, sources: selectedSourceID.map { [$0] })
+        // Read tracked properties unconditionally so Observation registers them even on a cache hit.
+        let listing = self.listing, query = self.query, sourceID = self.selectedSourceID
+        let generation = listingGeneration
+        if let cached = visibleCache, cached.generation == generation, cached.query == query, cached.sourceID == sourceID {
+            return cached.items
+        }
+        let items = listing.filtered(query: query, sources: sourceID.map { [$0] })
+        visibleCache = (generation, query, sourceID, items)
+        return items
+    }
+
+    /// The number of items of each source, memoized per listing change.
+    public var countsBySource: [String: Int] {
+        let listing = self.listing
+        let generation = listingGeneration
+        if let cached = countsCache, cached.generation == generation { return cached.counts }
+        let counts = listing.countsBySource
+        countsCache = (generation, counts)
+        return counts
     }
 
     /// Where a drop is saved: the selected source when it takes drops, else the first that does

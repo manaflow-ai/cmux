@@ -47,8 +47,7 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
         case zsh, bash, fish
     }
 
-    private let shell: String
-    private let engine: Engine
+    private let shellCandidate: String
     private let environment: [String: String]
     private let home: String
     /// When the shell is killed (``deadline`` in the app; tests that do not test it pass a long one).
@@ -60,15 +59,7 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
         home: String = NSHomeDirectory(),
         timeout: Duration = AgentPaneShellCompletion.deadline
     ) {
-        let candidate = shell ?? ""
-        let usable = candidate.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: candidate)
-        let name = (candidate as NSString).lastPathComponent
-        switch name {
-        case "bash" where usable: (self.shell, engine) = (candidate, .bash)
-        case "fish" where usable: (self.shell, engine) = (candidate, .fish)
-        case "zsh" where usable: (self.shell, engine) = (candidate, .zsh)
-        default: (self.shell, engine) = ("/bin/zsh", .zsh)
-        }
+        self.shellCandidate = shell ?? ""
         var environment = environment
         environment["PAGER"] = "cat"
         environment["GIT_PAGER"] = "cat"
@@ -77,15 +68,27 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
         self.timeout = timeout
     }
 
+    private static func resolveShell(_ candidate: String) -> (shell: String, engine: Engine) {
+        let usable = candidate.hasPrefix("/") && FileManager.checked.isExecutableFile(atPath: candidate)
+        let name = (candidate as NSString).lastPathComponent
+        switch name {
+        case "bash" where usable: return (candidate, .bash)
+        case "fish" where usable: return (candidate, .fish)
+        case "zsh" where usable: return (candidate, .zsh)
+        default: return ("/bin/zsh", .zsh)
+        }
+    }
+
     /// The candidates for the word before the end of `line` (the text before the caret).
-    public func complete(_ line: String, cwd: String?) async throws(Failure) -> Result {
+    @concurrent public func complete(_ line: String, cwd: String?) async throws(Failure) -> Result {
         let folder = cwd ?? home
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
+        guard FileManager.checked.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw .folderMissing
         }
+        let (shell, engine) = Self.resolveShell(shellCandidate)
         let word = Self.word(in: line)
-        let (arguments, extra) = invocation(line: line, word: word)
+        let (arguments, extra) = invocation(line: line, word: word, shell: shell, engine: engine)
         let output = try await CompletionProcess.run(path: shell, arguments: arguments, environment: environment.merging(extra) { $1 },
                                                      folder: folder, timeout: timeout)
         let parsed = Self.parse(output, engine: engine)
@@ -103,12 +106,12 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
 
     // MARK: Shells
 
-    private func invocation(line: String, word: Word) -> (arguments: [String], environment: [String: String]) {
+    private func invocation(line: String, word: Word, shell: String, engine: Engine) -> (arguments: [String], environment: [String: String]) {
         switch engine {
         case .zsh:
             // `~/Library/Caches/cmux-next`, a DEV build's own (BuildStatePaths).
             let caches: URL? = BuildStatePaths.current.shellCompletionCache
-            if let caches { try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true) }
+            if let caches { try? FileManager.checked.createDirectory(at: caches, withIntermediateDirectories: true) }
             let dump = environment["CMUX_COMPLETE_DUMP"]
                 ?? caches?.appending(path: "zcompdump-shell-mode").path
                 ?? "\(home)/.zcompdump-cmux-shell-mode"

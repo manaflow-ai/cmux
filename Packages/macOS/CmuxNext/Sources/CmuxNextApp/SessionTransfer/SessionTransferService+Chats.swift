@@ -71,7 +71,7 @@ extension SessionTransferService {
                                                    as: Arguments.self)?.arguments else { throw Failure.unavailable }
         // A pull past its deadline starts no move nobody waits for.
         try Task.checkCancellation()
-        guard let result = try await Self.runToEnd(own.executable, arguments, environment: environment, limit: Self.chatMoveLimit) else {
+        guard let result = try await Self.runToEnd(own.executable, arguments, environment: environment, limit: Self.chatMoveLimit, work: services.work) else {
             throw Failure.chatInChats
         }
         return try Self.chatResult(session, result)
@@ -94,7 +94,7 @@ extension SessionTransferService {
     }
 
     /// Whether `environment`'s acpmux has chat `session`, not closed.
-    private nonisolated static func hasOpenChat(_ session: String, in environment: AcpmuxEnvironment) async -> Bool {
+    @concurrent private nonisolated static func hasOpenChat(_ session: String, in environment: AcpmuxEnvironment) async -> Bool {
         var variables = ProcessInfo.processInfo.environment
         variables.merge(environment.childEnvironment) { $1 }
         guard let result = try? await ProcessRunner.run(executable: environment.executable, arguments: ["--json", "info", session],
@@ -152,46 +152,36 @@ extension SessionTransferService {
     /// after `limit` or the caller is cancelled; it is never ended early. Output goes to files
     /// (a daemon it starts cannot hold an end-of-file wait open), which go once it exits.
     /// Throws when it could not start.
-    private nonisolated static func runToEnd(_ executable: URL, _ arguments: [String], environment: [String: String],
-                                             limit: Duration) async throws -> (status: Int32, stdout: Data, stderr: Data)? {
-        let files = FileManager.default
-        let directory = files.temporaryDirectory.appendingPathComponent("cmux-transfer-\(UUID().uuidString)")
-        let stdoutURL = directory.appendingPathComponent("stdout"), stderrURL = directory.appendingPathComponent("stderr")
-        let process = Process()
-        do {
-            try files.createDirectory(at: directory, withIntermediateDirectories: true)
-            files.createFile(atPath: stdoutURL.path, contents: nil)
-            files.createFile(atPath: stderrURL.path, contents: nil)
-            let stdout = try FileHandle(forWritingTo: stdoutURL), stderr = try FileHandle(forWritingTo: stderrURL)
-            defer { try? stdout.close(); try? stderr.close() }
-            process.executableURL = executable
-            process.arguments = arguments
-            process.environment = environment
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = stdout
-            process.standardError = stderr
-            try Task.checkCancellation()
-            // The first of exit, `limit` and cancellation resumes the caller once (a continuation race,
-            // as ControlDeadline does): nothing waits on a loser.
-            let outcome = FirstOutcome<(status: Int32, stdout: Data, stderr: Data)?>()
-            // Also after the wait gave up: the output is read and its files go.
-            process.terminationHandler = { process in
-                let out = (try? Data(contentsOf: stdoutURL)) ?? Data(), err = (try? Data(contentsOf: stderrURL)) ?? Data()
-                try? FileManager.default.removeItem(at: directory)
-                outcome.resolve((process.terminationStatus, out, err))
+    @concurrent private nonisolated static func runToEnd(_ executable: URL, _ arguments: [String], environment: [String: String],
+                                                         limit: Duration, work: BackgroundWork) async throws -> (status: Int32, stdout: Data, stderr: Data)? {
+        let outcome = FirstOutcome<(status: Int32, stdout: Data, stderr: Data)?>()
+        try await work.run(.userVisible, mayBlock: .system) {
+            let files = FileManager.default
+            let directory = files.temporaryDirectory.appendingPathComponent("cmux-transfer-\(UUID().uuidString)")
+            let stdoutURL = directory.appendingPathComponent("stdout"), stderrURL = directory.appendingPathComponent("stderr")
+            do {
+                try files.createDirectory(at: directory, withIntermediateDirectories: true)
+                files.createFile(atPath: stdoutURL.path, contents: nil)
+                files.createFile(atPath: stderrURL.path, contents: nil)
+                let stdout = try FileHandle(forWritingTo: stdoutURL), stderr = try FileHandle(forWritingTo: stderrURL)
+                defer { try? stdout.close(); try? stderr.close() }
+                let process = Process()
+                (process.executableURL, process.arguments, process.environment) = (executable, arguments, environment)
+                (process.standardInput, process.standardOutput, process.standardError) = (FileHandle.nullDevice, stdout, stderr)
+                process.terminationHandler = { process in
+                    let out = (try? Data(contentsOf: stdoutURL)) ?? Data(), err = (try? Data(contentsOf: stderrURL)) ?? Data()
+                    try? FileManager.default.removeItem(at: directory)
+                    outcome.resolve((process.terminationStatus, out, err))
+                }
+                try process.run()
+            } catch {
+                try? files.removeItem(at: directory)
+                throw error is CancellationError ? error : Failure.chatNotMoved(String(describing: error))
             }
-            try process.run()
-            let bound = DemandTimer(owner: "SessionTransfer.runToEnd")
-            bound.schedule(after: limit) { outcome.resolve(nil) }
-            defer { bound.cancel() }
-            return await withTaskCancellationHandler {
-                await outcome.value()
-            } onCancel: {
-                outcome.resolve(nil)
-            }
-        } catch {
-            try? files.removeItem(at: directory)
-            throw error is CancellationError ? error : Failure.chatNotMoved(String(describing: error))
         }
+        let bound = DemandTimer(owner: "SessionTransfer.runToEnd")
+        bound.schedule(after: limit) { outcome.resolve(nil) }
+        defer { bound.cancel() }
+        return await withTaskCancellationHandler { await outcome.value() } onCancel: { outcome.resolve(nil) }
     }
 }

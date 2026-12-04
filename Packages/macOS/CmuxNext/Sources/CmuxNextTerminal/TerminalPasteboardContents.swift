@@ -34,8 +34,10 @@ extension TerminalPasteboardContents {
         guard TerminalPasteboard.pasteText(from: self)?.isEmpty ?? true else { return }
         png = pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.png.identifier))
         jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier))
-        if png == nil, jpeg == nil, pasteboard.canReadObject(forClasses: [NSImage.self], options: nil) {
-            tiff = NSImage(pasteboard: pasteboard)?.tiffRepresentation
+        if png == nil, jpeg == nil {
+            tiff = pasteboard.data(forType: .tiff)
+                ?? (pasteboard.canReadObject(forClasses: [NSImage.self], options: nil)
+                    ? NSImage(pasteboard: pasteboard)?.tiffRepresentation : nil)
         }
     }
 }

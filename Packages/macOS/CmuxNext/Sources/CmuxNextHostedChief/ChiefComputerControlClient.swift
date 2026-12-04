@@ -109,7 +109,7 @@ public struct ChiefComputerControlClient: Sendable {
     /// One of a Chief of this Mac's own verbs on its computer (`cloud_computer` through `cloud.chiefComputer`):
     /// `{op, …}` as `chief-vm computer` takes it; answers the route's value (done, image, windows, control).
     @MainActor
-    public func act(agent: String, _ body: [String: Any]) async throws -> [String: Any] {
+    public func act(agent: String, _ body: sending [String: Any]) async throws -> [String: Any] {
         try await request("POST", agent, "computer/act", body: body)
     }
 
@@ -121,10 +121,20 @@ public struct ChiefComputerControlClient: Sendable {
     }
 
     @MainActor
-    private func request(_ method: String, _ agent: String, _ route: String, body: [String: Any]?) async throws -> [String: Any] {
+    private func request(_ method: String, _ agent: String, _ route: String, body: sending [String: Any]?) async throws -> [String: Any] {
         guard let base = HomeChiefComputerRoute.base(of: agent) else { throw Failure(status: 0, code: "not_found", message: nil) }
-        // main-actor-ok: one request's action or op and its few args (a point, keys, a line of text).
-        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        let data: Data? = if let body { try await Self.encode(body) } else { nil }
+        return try await requestEncoded(method, base: base, route: route, data: data)
+    }
+
+    @MainActor
+    func requestEncoded(_ method: String, _ agent: String, _ route: String, data: Data?) async throws -> [String: Any] {
+        guard let base = HomeChiefComputerRoute.base(of: agent) else { throw Failure(status: 0, code: "not_found", message: nil) }
+        return try await requestEncoded(method, base: base, route: route, data: data)
+    }
+
+    @MainActor
+    private func requestEncoded(_ method: String, base: String, route: String, data: Data?) async throws -> [String: Any] {
         let reply = try await send(method, "\(base)/\(route)", data)
         let root = await Self.root(reply.body)
         guard (200..<300).contains(reply.status), root["ok"] as? Bool == true else {
@@ -135,6 +145,11 @@ public struct ChiefComputerControlClient: Sendable {
     }
 
     // MARK: JSON
+
+    /// A route's request body, encoded off the main actor.
+    @concurrent nonisolated private static func encode(_ body: sending [String: Any]) async throws -> Data {
+        try JSONSerialization.data(withJSONObject: body)
+    }
 
     /// A route's reply body (an act's answer can carry a screenshot), parsed off the main actor.
     @concurrent nonisolated private static func root(_ body: Data) async -> sending [String: Any] {
@@ -162,7 +177,7 @@ public struct ChiefComputerControlClient: Sendable {
     }
 
     /// A button number in xdotool's order (1 left, 2 middle, 3 right) as the route names it.
-    static func buttonName(_ button: Int) -> String {
+    nonisolated static func buttonName(_ button: Int) -> String {
         switch button {
         case 2: "middle"
         case 3: "right"
@@ -171,7 +186,7 @@ public struct ChiefComputerControlClient: Sendable {
     }
 
     /// One input as the input route takes it.
-    public static func inputBody(_ input: HomeChiefComputerInput) -> [String: Any] {
+    nonisolated public static func inputBody(_ input: HomeChiefComputerInput) -> sending [String: Any] {
         switch input {
         case .click(let x, let y, let button, let count):
             ["op": "click", "x": x, "y": y, "button": buttonName(button), "count": count]

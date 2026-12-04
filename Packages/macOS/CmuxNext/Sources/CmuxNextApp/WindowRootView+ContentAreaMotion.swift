@@ -35,15 +35,11 @@ extension WindowRootView {
                 }
                 return
             }
-            // Flush layout at the landed width before content hears the motion ended: the
-            // workspace sizes its layout in `layout()` (an empty autoresizing mask), so the subtree is
-            // laid out now, or a terminal would settle at a stale width and report a stale grid.
-            layoutSubtreeIfNeeded()
             let roots = contentAreaMotionRoots.allObjects
             contentAreaMotionRoots.removeAllObjects()
             for root in roots { root.contentAreaMotionDidChange(active: false) }
-            // The panes it kept out of the viewport at their old size lay out at their final one.
-            if !roots.isEmpty { layoutSubtreeIfNeeded() }
+            // Flush layout once at the landed width (including panes kept offscreen) before content hears settle.
+            layoutSubtreeIfNeeded()
             notifyPaneMotionSettled()
         }
     }

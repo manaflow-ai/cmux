@@ -53,8 +53,7 @@ public final class SettingsHistoryPage: PageProvider {
         guard Self.ops.contains(op) else { throw PageError.unknownOp(op) }
         if op == "cmux.settings.history" {
             guard let data = try await read() else { throw PageError.unknownOp(op) }
-            // main-actor-ok: one settings history row's JSON (a few hundred bytes)
-            return try JSONDecoder().decode(JSONValue.self, from: data)
+            return try await Self.decodeJSON(data)
         }
         let writer = self.writer(context)
         guard writer == .user else { throw personOnly }
@@ -77,18 +76,24 @@ public final class SettingsHistoryPage: PageProvider {
         for field in ["revision", "group"] { if let value = params[field] { fields[field] = value } }
         let answer: Data?
         do {
-            answer = try await write("settings." + op.dropFirst("cmux.settings.".count),
-                                    // main-actor-ok: one settings history row's fields (a few hundred bytes)
-                                    JSONEncoder().encode(JSONValue.object(fields)), key)
+            let body = try await Self.encodeJSON(.object(fields))
+            answer = try await write("settings." + op.dropFirst("cmux.settings.".count), body, key)
         } catch {
             throw PageError.failed(error, code: "cmux.settings.history_refused")
         }
         guard let answer else { throw PageError.unknownOp(op) }
-        // main-actor-ok: the daemon's one-row write answer (a few hundred bytes)
-        let written = try JSONDecoder().decode(JSONValue.self, from: answer)
+        let written = try await Self.decodeJSON(answer)
         // The page reads the scope next; this load makes it current, as reset_all does.
         await settings.reload()
         return reply(keys: written["keys"] ?? .array([]), revision: written["history_revision"] ?? .null)
+    }
+
+    @concurrent nonisolated private static func decodeJSON(_ data: Data) async throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    @concurrent nonisolated private static func encodeJSON(_ value: JSONValue) async throws -> Data {
+        try JSONEncoder().encode(value)
     }
 
     /// The page's mutation result (webviews ops.ts `HistoryMutationResult`): the host's load revision,

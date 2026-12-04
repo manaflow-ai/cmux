@@ -192,11 +192,12 @@ public final class PageInputReadiness {
         Task { [weak self] in
             for _ in 0..<Self.refreshLimit {
                 guard let before = self?.notReadyReports else { return }
-                let state = await self?.readState()
+                let raw = await self?.readState()
                 guard let self, !isReady else { self?.refreshing = false; return }
-                if notReadyReports == before, let state = Self.parseState(state), state["ready"] as? Bool == true {
+                if notReadyReports == before, let state = await Self.parseState(raw),
+                   notReadyReports == before, !isReady, state.ready == true {
                     trace("refresh ready")
-                    receive(state)
+                    receive(state.dictionary)
                     refreshing = false
                     return
                 }
@@ -223,8 +224,9 @@ public final class PageInputReadiness {
     /// the old element (1 to 9 of 600 per launch, hq#15723).
     public func epochAfterRefusedInsert(at expected: Int) async -> Int? {
         let before = notReadyReports
-        guard let state = Self.parseState(await readState()), notReadyReports == before else { return nil }
-        receive(state)
+        let raw = await readState()
+        guard notReadyReports == before, let state = await Self.parseState(raw), notReadyReports == before else { return nil }
+        receive(state.dictionary)
         guard isReady, isEditableFocused, focusEpoch != expected else { return nil }
         trace("refused insert at \(expected), page at \(focusEpoch)")
         return focusEpoch
@@ -239,11 +241,38 @@ public final class PageInputReadiness {
         return try? await webView?.callAsyncJavaScript("return \(Self.stateExpression);", arguments: [:], in: nil, contentWorld: .page) as? String
     }
 
+    nonisolated struct ParsedState: Sendable {
+        let epoch: Int?
+        let commandFocus: String?
+        let ready: Bool?
+        let list: Bool?
+        let editing: Bool?
+        let sideways: Bool?
+
+        var dictionary: [String: Any] {
+            var out: [String: Any] = [:]
+            if let epoch { out["epoch"] = epoch }
+            if let commandFocus { out["commandFocus"] = commandFocus }
+            if let ready { out["ready"] = ready }
+            if let list { out["list"] = list }
+            if let editing { out["editing"] = editing }
+            if let sideways { out["sideways"] = sideways }
+            return out
+        }
+    }
+
     /// The state ``stateExpression`` read, as the readiness script's message; nil for anything else.
-    static func parseState(_ json: String?) -> [String: Any]? {
-        guard let data = json?.data(using: .utf8) else { return nil }
-        // main-actor-ok: the readiness state is a few short fields, read once per refresh.
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    @concurrent nonisolated static func parseState(_ json: String?) async -> ParsedState? {
+        guard let data = json?.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return ParsedState(
+            epoch: object["epoch"] as? Int,
+            commandFocus: object["commandFocus"] as? String,
+            ready: object["ready"] as? Bool,
+            list: object["list"] as? Bool,
+            editing: object["editing"] as? Bool,
+            sideways: object["sideways"] as? Bool
+        )
     }
 
     func report(_ ready: Bool) {

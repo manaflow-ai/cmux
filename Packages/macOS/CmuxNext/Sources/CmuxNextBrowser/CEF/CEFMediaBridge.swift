@@ -21,6 +21,8 @@ final class CEFMediaBridge {
     private var observation: ObservationLoop?
     /// The committed document the binding was last added for.
     private var boundDocument: (url: URL?, phase: BrowserLoadPhase)?
+    /// Serializes off-main media report JSON decodes so frame updates apply in arrival order.
+    private var pendingMediaTask: Task<Void, Never>?
 
     init(tab: CEFTab) { self.tab = tab }
 
@@ -86,6 +88,18 @@ final class CEFMediaBridge {
             tab?.emit(.protectedMediaUnavailable(refused))
             return true
         }
+        // Canonical Chromium wire order: match `params.name` without parsing JSON on the main actor,
+        // then decode the outer envelope and inner payload off main.
+        if Self.hasCanonicalBindingPrefix(head.json, binding: BrowserWebNotificationScript.channel) {
+            let json = head.json
+            deliverNotification { await Self.parseNotificationBinding(json) }
+            return true
+        }
+        if Self.hasCanonicalBindingPrefix(head.json, binding: BrowserMediaState.channel) {
+            let json = head.json
+            enqueueMediaParse { await Self.parseMediaBinding(json) }
+            return true
+        }
         if let payload = Self.payload(of: head, binding: BrowserWebNotificationScript.channel) {
             notified(payload)
             return true
@@ -98,9 +112,7 @@ final class CEFMediaBridge {
     /// One frame's media report (a binding call's payload, or a page channel post): untrusted JSON,
     /// `{frame, report}` (``BrowserMediaState/frameReport(json:)``).
     func report(_ payload: String) {
-        guard let tab, let report = BrowserMediaState.frameReport(json: payload) else { return }
-        tab.machine.apply(.mediaChanged(report.media, frame: report.frame))
-        tab.keepAudioMute(after: report.media)
+        enqueueMediaParse { await Self.parseMediaPayload(payload) }
     }
 
     /// A refused protected media request: the key system's name, untrusted.
@@ -113,20 +125,78 @@ final class CEFMediaBridge {
     /// becomes a banner only when the tab's site has notifications allowed in the prompt bar's
     /// store, read for the page showing now, so a page cannot post for another site.
     func notified(_ payload: String) {
-        guard let tab, let posted = BrowserWebNotificationScript.posted(json: payload),
-              let origin = tab.state.url.flatMap(PageInfoSite.origin(of:)) else { return }
+        deliverNotification { await Self.parseNotificationPayload(payload) }
+    }
+
+    private func enqueueMediaParse(_ parse: @escaping @Sendable () async -> (frame: String, media: BrowserMediaState?)?) {
+        guard tab != nil else { return }
+        let previous = pendingMediaTask
+        // task-owner: serialized per-bridge media JSON decode; drops once drained or when bridge/tab deallocates
+        pendingMediaTask = Task { [weak self] in
+            _ = await previous?.value
+            guard let parsed = await parse(), let self, let tab = self.tab else { return }
+            tab.machine.apply(.mediaChanged(parsed.media, frame: parsed.frame))
+            tab.keepAudioMute(after: parsed.media)
+        }
+    }
+
+    private func deliverNotification(_ parse: @escaping @Sendable () async -> BrowserWebNotificationScript.Posted?) {
+        guard let tab, let origin = tab.state.url.flatMap(PageInfoSite.origin(of:)) else { return }
         let store = tab.sitePermissions
+        // task-owner: one-shot notification decode and permission check; guarded weakly by tab
         Task { [weak tab] in
+            guard let posted = await parse() else { return }
             await store.whenLoaded()
             guard let tab, store.setting(.notifications, for: origin) == .allow,
                   tab.state.url.flatMap(PageInfoSite.origin(of:)) == origin else { return }
             let site = BrowserWebNotificationScript.site(of: origin)
             tab.emit(.webNotification(BrowserWebNotification(title: posted.title, body: posted.body, site: site) { [weak tab] in
                 guard let tab else { return }
-                let script = BrowserWebNotificationScript.clickScript(id: posted.id)
-                Task { _ = try? await tab.evaluate(script, world: .page, gesture: .cmux) }
+                Task {
+                    let script = await Self.notificationClickScript(id: posted.id)
+                    _ = try? await tab.evaluate(script, world: .page, gesture: .cmux)
+                }
             }))
         }
+    }
+
+    private static func hasCanonicalBindingPrefix(_ json: String, binding: String) -> Bool {
+        let prefix = #"{"method":"Runtime.bindingCalled","params":{"name":""# + binding + "\""
+        guard json.utf8.starts(with: prefix.utf8) else { return false }
+        let after = json.utf8.index(json.utf8.startIndex, offsetBy: prefix.utf8.count)
+        guard after < json.utf8.endIndex else { return false }
+        let next = json.utf8[after]
+        return next == UInt8(ascii: ",") || next == UInt8(ascii: "}")
+    }
+
+    @concurrent nonisolated private static func parseMediaPayload(_ payload: String) async -> (frame: String, media: BrowserMediaState?)? {
+        BrowserMediaState.frameReport(json: payload)
+    }
+
+    @concurrent nonisolated private static func parseMediaBinding(_ json: String) async -> (frame: String, media: BrowserMediaState?)? {
+        guard let payload = decodeBindingPayload(json, binding: BrowserMediaState.channel) else { return nil }
+        return BrowserMediaState.frameReport(json: payload)
+    }
+
+    @concurrent nonisolated private static func parseNotificationPayload(_ payload: String) async -> BrowserWebNotificationScript.Posted? {
+        BrowserWebNotificationScript.posted(json: payload)
+    }
+
+    @concurrent nonisolated private static func parseNotificationBinding(_ json: String) async -> BrowserWebNotificationScript.Posted? {
+        guard let payload = decodeBindingPayload(json, binding: BrowserWebNotificationScript.channel) else { return nil }
+        return BrowserWebNotificationScript.posted(json: payload)
+    }
+
+    @concurrent nonisolated private static func notificationClickScript(id: String) async -> String {
+        BrowserWebNotificationScript.clickScript(id: id)
+    }
+
+    private nonisolated static func decodeBindingPayload(_ json: String, binding: String) -> String? {
+        guard let data = json.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              message["method"] as? String == "Runtime.bindingCalled",
+              let params = message["params"] as? [String: Any], params["name"] as? String == binding else { return nil }
+        return params["payload"] as? String
     }
 
     /// The payload of a `Runtime.bindingCalled` of `binding`, nil for any other message.

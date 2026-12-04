@@ -44,12 +44,13 @@ final class AgentActivityPageProvider: PageProvider {
     }
 
     private func schedulePush() {
-        guard !pushScheduled else { return }
+        guard !pushScheduled, !listeners.isEmpty else { return }
         pushScheduled = true
         // task-owner: one coalesced state event per main-actor turn; ends at once
         Task { [weak self] in
             guard let self else { return }
             pushScheduled = false
+            guard !listeners.isEmpty else { return }
             let state = Self.json(requests.state())
             for listener in listeners.values { listener(state) }
         }

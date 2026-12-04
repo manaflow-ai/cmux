@@ -60,6 +60,10 @@ public final class BackdropShaderView: NSView {
     /// caught by motion that starts, not motion already under way (Abrams and Christ 2003), so the
     /// wallpaper never jumps from a held frame to full speed.
     public static let resumeRampSeconds = 2.5
+    /// Seconds without pointer movement, clicks, or shader changes before pausing the frame client
+    /// (matching ``BackdropLiveView``'s 20 s idle hold). Pointer entry/motion, clicks, resizes,
+    /// appearance flips, and sight changes wake it via events without polling.
+    public static let idleHoldSeconds = 20.0
 
     private let renderer: BackdropShaderRenderer?
     private var frameClient: FrameClient?
@@ -67,17 +71,31 @@ public final class BackdropShaderView: NSView {
     /// backdrop wires it in (`WindowMaterialView`) and calls ``sightChanged()`` on each change.
     var sight: (() -> (screensAsleep: Bool, sessionInactive: Bool))?
     private let clicks = BackdropClickMonitor()
+    private var tracking: NSTrackingArea?
+    private weak var followedSightWindow: NSWindow?
+    /// Cached system and window sight state, refreshed on event callbacks instead of per display tick.
+    private var cachedThermalState: ProcessInfo.ThermalState = .nominal
+    private var cachedLowPower = false
+    private var cachedWindowVisible = false
+    private var cachedAnimatesLoops = true
+    private var cachedSight = (screensAsleep: false, sessionInactive: false)
+    private var hasCachedSightState = false
     /// The renderer's queue holds a frame; the next waits for it.
     private let inFlight = InFlightFrame()
+    /// Whether the first drawn frame for the current shader has faded `metalLayer` in from opacity 0.
+    private var fadedIn = false
     /// A held frame was asked for (a resize, an appearance flip) while one was being encoded: it is
     /// drawn when that one lands.
     private var stillPending = false
     /// The drawable's size in pixels: one per point. Main keeps it; the render queue sizes the
     /// layer's drawables to it, so only that queue touches the layer's drawable state.
     private(set) var pixelSize = CGSize(width: 1, height: 1)
+    private var lastLayoutSize: CGSize = .zero
     private var uniforms = BackdropShaderUniforms()
     private var lastFrame: CFTimeInterval?
     private var sinceDrawn: Double = .infinity
+    private var lastActivity: CFTimeInterval = 0
+    private var idleHeld = false
     /// The most frames a second the Mac's heat allows now, set on each ``update(redraw:)`` (a thermal
     /// change calls it): ``warmFramesPerSecond`` while warm, else ``maximumFramesPerSecond``.
     public private(set) var ceilingFramesPerSecond = BackdropShaderView.maximumFramesPerSecond
@@ -87,7 +105,7 @@ public final class BackdropShaderView: NSView {
     private var moving = false
     private var sinceResumed: Double = .infinity
     /// Frames presented (tests, `debug.themes`).
-    public private(set) var framesDrawn = 0
+    public var framesDrawn: Int { inFlight.drawnCount }
 
     public init(frame frameRect: NSRect, renderer: BackdropShaderRenderer?) {
         self.renderer = renderer
@@ -117,13 +135,44 @@ public final class BackdropShaderView: NSView {
 
     override public func layout() {
         super.layout()
+        let resized = bounds.size != lastLayoutSize
+        lastLayoutSize = bounds.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metalLayer.frame = bounds
         syncDrawableSize()
         CATransaction.commit()
         // A resized window that is holding still redraws its frame at the new size.
-        if !moves { drawStill() }
+        if !moves {
+            drawStill()
+        } else if idleHeld, resized {
+            noteActivity()
+        }
+    }
+
+    override public func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        updateTracking()
+    }
+
+    private func updateTracking() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = nil
+        guard shader != nil, window != nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override public func mouseMoved(with event: NSEvent) { noteActivity() }
+    override public func mouseEntered(with event: NSEvent) { noteActivity() }
+
+    private func noteActivity() {
+        lastActivity = CACurrentMediaTime()
+        guard idleHeld else { return }
+        idleHeld = false
+        update()
     }
 
     /// One drawable pixel per point of the view.
@@ -137,72 +186,111 @@ public final class BackdropShaderView: NSView {
         let changed = shader != self.shader
         self.dark = dark
         uniforms.dark = dark ? 1 : 0
+        lastActivity = CACurrentMediaTime()
+        idleHeld = false
         guard changed else { return update(redraw: true) }
         self.shader = shader
         uniforms.time = shader?.startTime ?? 0
         uniforms.rings = (.zero, .zero, .zero, .zero)
         uniforms.energy = 0
         lastPointer = nil
+        fadedIn = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metalLayer.opacity = 0
         CATransaction.commit()
         syncDrawableSize()
         isHidden = shader == nil
+        updateTracking()
         update(redraw: true)
+    }
+
+    private func refreshSightState() {
+        cachedThermalState = ProcessInfo.processInfo.thermalState
+        cachedLowPower = LowPowerMode.system.isEnabled
+        cachedAnimatesLoops = Motion.panes.animatesLoops
+        cachedWindowVisible = window.map {
+            $0.occlusionState.contains(.visible) && !$0.isMiniaturized && !NSApp.isHidden
+        } ?? false
+        cachedSight = sight?() ?? (screensAsleep: false, sessionInactive: false)
+        hasCachedSightState = true
     }
 
     /// Whether the shader moves now: shown, seen and allowed to.
     public var moves: Bool {
-        let lowPower = lowPowerOverride ?? LowPowerMode.system.isEnabled
-        let reduced = reduceMotionOverride ?? !Motion.panes.animatesLoops
+        let lowPower = lowPowerOverride ?? (hasCachedSightState ? cachedLowPower : LowPowerMode.system.isEnabled)
+        let reduced = reduceMotionOverride ?? !(hasCachedSightState ? cachedAnimatesLoops : Motion.panes.animatesLoops)
         let hot = thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         return onScreen && !lowPower && !hot && !reduced
     }
 
     private var thermalState: ProcessInfo.ThermalState {
-        thermalOverride ?? ProcessInfo.processInfo.thermalState
+        thermalOverride ?? (hasCachedSightState ? cachedThermalState : ProcessInfo.processInfo.thermalState)
     }
 
     /// Shown in a window that is on screen, with the screens awake and the session active.
     private var onScreen: Bool {
         guard shader != nil, !isHidden, renderer != nil, let window else { return false }
-        let visible = visibleOverride ?? (window.occlusionState.contains(.visible) && !window.isMiniaturized && !NSApp.isHidden)
-        let state = sight?() ?? (screensAsleep: false, sessionInactive: false)
+        let visible = visibleOverride ?? (hasCachedSightState
+            ? cachedWindowVisible
+            : (window.occlusionState.contains(.visible) && !window.isMiniaturized && !NSApp.isHidden))
+        let state = hasCachedSightState ? cachedSight : (sight?() ?? (screensAsleep: false, sessionInactive: false))
         return visible && !state.screensAsleep && !state.sessionInactive
     }
 
     private func update(redraw: Bool = false) {
+        refreshSightState()
         ceilingFramesPerSecond = thermalState == .fair ? Self.warmFramesPerSecond : Self.maximumFramesPerSecond
         if moves {
-            if !moving { resumed() }
-            moving = true
-            if frameClient == nil {
-                frameClient = FrameClient(owner: "backdrop-shader", view: self) { [weak self] tick in
-                    self?.tick(tick) ?? false
-                }
-            }
-            lastFrame = nil
-            frameClient?.activate()
             clicks.start(in: self)
+            if idleHeld {
+                moving = false
+                frameClient?.deactivate()
+                if redraw || framesDrawn == 0 { drawStill() }
+            } else {
+                if !moving {
+                    resumed()
+                    sinceDrawn = .infinity
+                    lastActivity = CACurrentMediaTime()
+                }
+                stillPending = false
+                moving = true
+                if frameClient == nil {
+                    frameClient = FrameClient(owner: "backdrop-shader", view: self) { [weak self] tick in
+                        self?.tick(tick) ?? false
+                    }
+                }
+                lastFrame = nil
+                frameClient?.activate()
+            }
         } else {
             moving = false
+            idleHeld = false
             frameClient?.deactivate()
             clicks.stop()
             if redraw || framesDrawn == 0 { drawStill() }
         }
     }
 
-    /// One display frame: advance the clock and the pointer, then draw when a frame is due and
-    /// the last one was encoded.
+    /// One display frame: throttle ticks without polling system state or cursor position, advancing
+    /// and drawing only when a frame is due, and releasing the frame client after ``idleHoldSeconds``
+    /// of calm inactivity.
     private func tick(_ tick: FrameTick) -> Bool {
-        guard moves else { return false }
-        let elapsed = lastFrame.map { min(max(tick.targetTimestamp - $0, 0), FrameScheduler.catchUpLimit) } ?? tick.frameElapsed
+        guard moving else { return false }
+        let step = lastFrame.map { min(max(tick.targetTimestamp - $0, 0), FrameScheduler.catchUpLimit) } ?? tick.frameElapsed
         lastFrame = tick.targetTimestamp
-        advance(by: elapsed)
-        sinceDrawn += elapsed
+        sinceDrawn += step
         guard sinceDrawn >= 1 / framesPerSecond - 0.002 else { return true }
+        let drawnElapsed = sinceDrawn.isFinite ? min(sinceDrawn, FrameScheduler.catchUpLimit) : step
         sinceDrawn = 0
+        advance(by: drawnElapsed)
+        if lively {
+            lastActivity = tick.targetTimestamp
+        } else if fadedIn, tick.targetTimestamp - lastActivity >= Self.idleHoldSeconds {
+            idleHeld = true
+            moving = false
+            return false
+        }
         draw()
         return true
     }
@@ -280,6 +368,7 @@ public final class BackdropShaderView: NSView {
         uniforms.setRing(ring, at: nextRing)
         nextRing = (nextRing + 1) & 3
         uniforms.energy = min(1, uniforms.energy + 0.3)
+        noteActivity()
     }
 
     /// The uniforms the next frame draws with (tests).
@@ -292,43 +381,75 @@ public final class BackdropShaderView: NSView {
             uniforms.mouse = SIMD2(Float(pointer.x * drawableScale.width), Float(pointer.y * drawableScale.height))
             uniforms.pointer = uniforms.mouse
         }
-        if !draw() { stillPending = true }
+        if !draw() {
+            if inFlight.requestNotifyIfBusy() {
+                stillPending = true
+            } else if !draw() {
+                stillPending = true
+                _ = inFlight.requestNotifyIfBusy()
+            }
+        }
     }
 
     /// Hands one frame to the renderer's queue; false while the last is still being encoded.
     @discardableResult
     private func draw() -> Bool {
         guard let shader, let renderer else { return true }
-        guard inFlight.begin() else { return false }
+        guard inFlight.begin(notify: !fadedIn || stillPending) else { return false }
         var next = uniforms
         next.resolution = SIMD2(Float(pixelSize.width), Float(pixelSize.height))
         let frame = next, target = BackdropShaderTarget(layer: metalLayer), inFlight = self.inFlight
         renderer.queue.async {
             let drawn = renderer.draw(shader, uniforms: frame, into: target)
-            inFlight.end()
-            MainDelivery().run { [weak self] in self?.frameEnded(drawn: drawn) }
+            if inFlight.end(drawn: drawn) {
+                MainDelivery().run { [weak self] in self?.frameEnded(drawn: drawn) }
+            }
         }
         return true
     }
 
-    /// A frame left the render queue: count it, fade the first one in over the poster (the motion
-    /// policy's fade), and draw a held frame that was asked for meanwhile.
+    /// A frame left the render queue (only called while fading in or draining a pending still):
+    /// fade the first one in over the poster, and draw a held frame that was asked for meanwhile.
     private func frameEnded(drawn: Bool) {
-        if stillPending, !moves {
+        if stillPending {
             stillPending = false
-            drawStill()
+            if !moving {
+                drawStill()
+                return
+            }
         }
-        guard drawn else { return }
-        framesDrawn += 1
-        guard metalLayer.opacity == 0, window != nil, shader != nil else { return }
+        guard drawn, !fadedIn else { return }
+        guard metalLayer.opacity == 0, window != nil, shader != nil else {
+            fadedIn = metalLayer.opacity > 0
+            return
+        }
+        fadedIn = true
         Motion.panes.set(metalLayer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
     }
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let previous = followedSightWindow {
+            FrameScheduler.unfollowSight(of: previous, owner: self)
+            followedSightWindow = nil
+        }
+        moving = false
         frameClient?.deactivate()
         frameClient = nil
-        guard window != nil else { return clicks.stop() }
+        updateTracking()
+        guard let window else {
+            cachedWindowVisible = false
+            hasCachedSightState = false
+            idleHeld = false
+            return clicks.stop()
+        }
+        // Standalone views without WindowMaterialView's shared sight callback follow FrameScheduler's single occlusion observer.
+        if sight == nil {
+            followedSightWindow = window
+            FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.sightChanged() }
+        }
+        lastActivity = CACurrentMediaTime()
+        idleHeld = false
         update(redraw: true)
     }
 
@@ -340,6 +461,8 @@ public final class BackdropShaderView: NSView {
     /// video wallpaper view's observers, `WindowMaterialView`): move or hold.
     public func sightChanged(closing: Bool = false) {
         guard !closing else {
+            moving = false
+            idleHeld = false
             frameClient?.deactivate()
             return clicks.stop()
         }
@@ -384,20 +507,47 @@ nonisolated struct BackdropShaderTarget: @unchecked Sendable {
 
 /// Whether a frame is on the renderer's queue: claimed on main, cleared on the queue.
 private nonisolated final class InFlightFrame: Sendable {
+    private struct State {
+        var busy = false
+        var notify = false
+        var drawnCount = 0
+    }
+
     // carve-out: main claims the slot synchronously in its frame tick and the render queue clears it;
     // an actor would make the claim an await and let two frames in.
-    private let busy = Mutex(false)
+    private let state = Mutex(State())
+
+    var drawnCount: Int {
+        state.withLock { $0.drawnCount }
+    }
 
     /// Claims the slot; false while a frame is still being encoded.
-    func begin() -> Bool {
-        busy.withLock { busy in
-            guard !busy else { return false }
-            busy = true
+    func begin(notify: Bool) -> Bool {
+        state.withLock { state in
+            guard !state.busy else { return false }
+            state.busy = true
+            state.notify = notify
             return true
         }
     }
 
-    func end() {
-        busy.withLock { $0 = false }
+    /// Asks the in-flight frame to notify main when it completes; false if no frame is in flight.
+    func requestNotifyIfBusy() -> Bool {
+        state.withLock { state in
+            guard state.busy else { return false }
+            state.notify = true
+            return true
+        }
+    }
+
+    /// Releases the slot, records whether a frame drew, and returns whether main asked to be notified.
+    func end(drawn: Bool) -> Bool {
+        state.withLock { state in
+            if drawn { state.drawnCount += 1 }
+            let shouldNotify = state.notify
+            state.busy = false
+            state.notify = false
+            return shouldNotify
+        }
     }
 }

@@ -67,6 +67,18 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
         JSONValue(foundation: AgentPaneDictation.payload(update)).map { AgentPageEvent(kind: "dictation", value: $0) }
     }
 
+    /// A dictation update for the composer, encoding any inline WAV bytes off the main actor.
+    @MainActor static func dictationOffMain(_ update: DictationUpdate) async -> AgentPageEvent? {
+        let messages = AgentPaneDictation.phaseMessages(for: update.phase)
+        return await dictationEventOffMain(update, messages: messages)
+    }
+
+    @concurrent private static func dictationEventOffMain(_ update: DictationUpdate,
+                                                          messages: AgentPaneDictation.PhaseMessages) async -> AgentPageEvent? {
+        let payload = AgentPaneDictation.buildPayload(update, messages: messages)
+        return JSONValue(foundation: payload).map { AgentPageEvent(kind: "dictation", value: $0) }
+    }
+
     /// A hand-off from the Toggle Dictation shortcut that did not happen (`{code}`): the composer
     /// shows why, as for the mic's click (webviews dictation.ts).
     public static func dictationHandoff(failure code: String) -> AgentPageEvent {

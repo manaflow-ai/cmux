@@ -75,14 +75,17 @@ final class ControlSnapshotPublisher {
         observers.removeAll()
     }
 
-    /// Schedules one publish on the next frame (coalesced: every change before it lands in that publish).
+    /// Marks stale and schedules one publish on the next frame (skipped if `fresh()` already rebuilt it).
+    /// Keeps frame publishing even without waiters because direct `snapshots.current` and barrier waiters exist.
     func invalidate() {
-        guard !isScheduled, !isStopped else { return }
+        guard !isStopped else { return }
+        router.snapshots.markStale()
+        guard !isScheduled else { return }
         isScheduled = true
         frames.scheduleFrame { [weak self] in
             guard let self else { return }
             self.isScheduled = false
-            self.publishNow()
+            self.publishIfStale()
         }
     }
 

@@ -1,3 +1,5 @@
+import CmuxNextCompat
+import CmuxNextWakeups
 import Foundation
 
 /// Attachment bytes over one daemon connection: a chunked upload by SHA-256
@@ -45,17 +47,19 @@ struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep
                     pieces.append((variant, previewFile, preview.byteCount))
                 }
             }
+            let work = BackgroundWork(label: "com.cmuxterm.next.work.attachments")
             let total = max(1, pieces.reduce(0) { $0 + $1.size })
             var sent = 0
             for piece in pieces {
-                let handle = try FileHandle(forReadingFrom: piece.url)
-                defer { try? handle.close() }
+                let handle = try await work.run(.userVisible, mayBlock: .files) { try FileHandle(forReadingFrom: piece.url) }
+                defer { work.post(.bestEffort, mayBlock: .files) { try? handle.close() } }
                 var offset = 0
                 // Ends at the declared size; a file shorter than declared ends at its EOF
                 // and the commit refuses it (`incomplete`).
                 while offset < piece.size {
                     try Task.checkCancellation()
-                    let bytes = try handle.read(upToCount: min(ConversationClient.attachmentChunkBytes, piece.size - offset)) ?? Data()
+                    let count = min(ConversationClient.attachmentChunkBytes, piece.size - offset)
+                    let bytes = try await work.run(.userVisible, mayBlock: .files) { try handle.read(upToCount: count) ?? Data() }
                     guard !bytes.isEmpty else { break }
                     _ = try await connection.request(Upload(step: .chunk(upload: upload, piece: piece.variant, offset: offset, bytes: bytes)),
                                                      timeout: chunkTimeout)
@@ -79,17 +83,23 @@ struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep
     /// into place only when complete, so a cancelled read leaves nothing.
     /// Returns the variant's mime type.
     func download(conversation: String, hash: String, variant: ConversationAttachmentVariant, to destination: URL) async throws -> String {
+        let work = BackgroundWork(label: "com.cmuxterm.next.work.attachments")
         let directory = destination.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).partial")
-        FileManager.default.createFile(atPath: temporary.path, contents: nil)
-        var moved = false
-        defer { if !moved { try? FileManager.default.removeItem(at: temporary) } }
-        let handle = try FileHandle(forWritingTo: temporary)
+        let handle = try await work.run(.userVisible, mayBlock: .files) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: temporary.path, contents: nil)
+            do {
+                return try FileHandle(forWritingTo: temporary)
+            } catch {
+                try? FileManager.default.removeItem(at: temporary)
+                throw error
+            }
+        }
         var offset = 0
         var mimeType = "application/octet-stream"
+        var closed = false
         do {
-            defer { try? handle.close() }
             var eof = false
             // Ends at the owner's eof; a read that moves no bytes before it is an error.
             while !eof {
@@ -98,21 +108,42 @@ struct AttachmentTransfer<Upload: AttachmentUploadStep, Read: AttachmentReadStep
                     Read(read: ConversationAttachmentReadRequest(conversation: conversation, hash: hash, variant: variant, offset: offset,
                                                                  length: ConversationClient.attachmentChunkBytes)),
                     timeout: readTimeout)
-                guard let bytes = Data(base64Encoded: reply.data) else { throw DaemonError.malformedResponse("attachment read: data is not base64") }
-                try handle.write(contentsOf: bytes)
-                offset += bytes.count
+                let encoded = reply.data
+                let written = try await work.run(.userVisible, mayBlock: .files) { () throws -> Int in
+                    guard let bytes = Data(base64Encoded: encoded) else { throw DaemonError.malformedResponse("attachment read: data is not base64") }
+                    try handle.write(contentsOf: bytes)
+                    return bytes.count
+                }
+                offset += written
                 mimeType = reply.mimeType
                 eof = reply.eof
-                guard eof || !bytes.isEmpty else { throw DaemonError.malformedResponse("attachment read: no progress before eof") }
+                guard eof || written > 0 else { throw DaemonError.malformedResponse("attachment read: no progress before eof") }
             }
-            try handle.synchronize()
+            try await work.run(.userVisible, mayBlock: .files) {
+                defer { try? handle.close() }
+                try handle.synchronize()
+            }
+            closed = true
+            try await work.run(.userVisible, mayBlock: .files) {
+                do {
+                    try FileManager.checked.moveItem(at: temporary, to: destination)
+                } catch where FileManager.checked.fileExists(atPath: destination.path) {
+                    // A concurrent read of the same variant placed identical bytes first.
+                    try? FileManager.checked.removeItem(at: temporary)
+                }
+            }
+            return mimeType
+        } catch {
+            let needsClose = !closed
+            // Uncancellable cleanup: runs even when the caller's task was cancelled so no partial file remains.
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                work.post(.userVisible, mayBlock: .files) {
+                    if needsClose { try? handle.close() }
+                    try? FileManager.checked.removeItem(at: temporary)
+                    continuation.resume()
+                }
+            }
+            throw error
         }
-        do {
-            try FileManager.default.moveItem(at: temporary, to: destination)
-            moved = true
-        } catch where FileManager.default.fileExists(atPath: destination.path) {
-            // A concurrent read of the same variant placed identical bytes first.
-        }
-        return mimeType
     }
 }

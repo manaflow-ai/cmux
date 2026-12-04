@@ -250,8 +250,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
     }
 
     /// ``startChatPreflight(local:)`` with its size: a pass that could not run is a pass with no size.
-    public func startChatPreflightAnswer(local: String) async -> StartChatPreflight {
-        struct Call: Encodable { var verb = "start-chat-preflight"; var local: String }
+    @concurrent public func startChatPreflightAnswer(local: String) async -> StartChatPreflight {
+        struct Call: Encodable, Sendable { var verb = "start-chat-preflight"; var local: String }
         guard let read = try? await run(Call(local: local), reading: "reservation"), let object = read.object,
               let answer = try? JSONSerialization.jsonObject(with: object) as? [String: Any] else { return .passed(bytes: nil, size: nil) }
         return StartChatPreflight(answer: answer)
@@ -282,7 +282,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// repository root, when it is in one) in the new or empty folder `local` (Transfer to This Mac). `adopt` (the
     /// chat moves here) keeps the sync records on both sides, so the move's pull and Bring Back build on it.
     public func transferFetch(socket: String, local: String, remote: String, adopt: Bool) async throws -> Answer {
-        struct Call: Encodable { var verb = "transfer-fetch"; var socket: String, local: String, remote: String, adopt: Bool }
+        struct Call: Encodable, Sendable { var verb = "transfer-fetch"; var socket: String, local: String, remote: String, adopt: Bool }
         return try await run(Call(socket: socket, local: local, remote: remote, adopt: adopt)).answer
     }
 
@@ -293,10 +293,10 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// Cloud API's answer for this app on the link in use. `login`: the owner's agent login, on stdin only
     /// (`--login-stdin`), which the machine starts the moved chat's agent with. The Mac's acpmux
     /// socket lets the CLI recheck Cloud consent for the saved connection after the frozen copy.
-    public func agentMove(from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync? = nil, thenSync: FrozenSync? = nil,
-                          askFirst: Bool = false, vmKind: String? = nil, toPID: Int32? = nil, login: CloudAgentCredential? = nil,
-                          loginConnection: String? = nil, loginSocket: String? = nil) async throws -> Answer {
-        struct Call: Encodable {
+    @concurrent public func agentMove(from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync? = nil, thenSync: FrozenSync? = nil,
+                                      askFirst: Bool = false, vmKind: String? = nil, toPID: Int32? = nil, login: CloudAgentCredential? = nil,
+                                      loginConnection: String? = nil, loginSocket: String? = nil) async throws -> Answer {
+        struct Call: Encodable, Sendable {
             var verb = "agent-move"
             var from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync?, thenSync: FrozenSync?, askFirst: Bool, vmKind: String?
             var toPid: Int32?
@@ -320,7 +320,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
     /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318), nil when the move goes on (Leo's 40+ s, 2026-12-03).
     public func refusalBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> String? {
-        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
+        struct Call: Encodable, Sendable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
         return try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight").refusal
     }
 
@@ -330,7 +330,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// update, which a machine whose updater never takes an older build than it applied kept waiting for its 25-minute outcome while
     /// the start, and every later update in the app's one queue, waited behind it (2026-11-16).
     public func machineUpdate(socket: String, toBundled: Bool = false, ifOlder: Bool = false, within: Duration? = nil) async throws -> Answer {
-        struct Call: Encodable { var verb = "machine-update"; var socket: String, toBundled: Bool, ifOlder: Bool }
+        struct Call: Encodable, Sendable { var verb = "machine-update"; var socket: String, toBundled: Bool, ifOlder: Bool }
         do {
             return try await run(Call(socket: socket, toBundled: toBundled, ifOlder: ifOlder), reading: "machine-update", limit: within).answer
         } catch let error as DaemonError {
@@ -352,8 +352,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// gateway serves only its own machines. `held`: the install token the app holds and the API that issued it, on stdin, so
     /// the CLI mints none (its `cmux auth token --team`, up to 25 s, overran this read's 10 s bound: hq#19758); nil for a team
     /// whose token the app does not hold (the person's own team), whose token the CLI mints (#51322).
-    public func inferenceGatewayStatus(team: String, held: (token: String, apiOrigin: URL)? = nil) async -> CloudSetup.GatewayRead {
-        struct Call: Encodable { var verb = "inference-gateway-status"; var team: String; var held: Bool }
+    @concurrent public func inferenceGatewayStatus(team: String, held: (token: String, apiOrigin: URL)? = nil) async -> CloudSetup.GatewayRead {
+        struct Call: Encodable, Sendable { var verb = "inference-gateway-status"; var team: String; var held: Bool }
         let stdin = held.flatMap { try? JSONSerialization.data(withJSONObject: ["access_token": $0.token, "api_origin": $0.apiOrigin.absoluteString]) }
         let out: Data
         do { out = try await output(Call(team: team, held: held != nil), stdin: stdin).stdout }
@@ -370,7 +370,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// Rust validates reservation fields; the native app supplies only its trusted origin/team.
     /// `install`: the install token, whose team Rust names the reservation in (the spare warm's, `install_team`).
     public func startChatReservation(release: Bool, request: String, access: String, install: String? = nil) async throws -> Data {
-        struct Call: Encodable { var verb = "start-chat-reservation"; var release: Bool, request: String }
+        struct Call: Encodable, Sendable { var verb = "start-chat-reservation"; var release: Bool, request: String }
         let read = try await run(Call(release: release, request: request), reading: "reservation", stdin: Data((access + "\n" + (install ?? "") + "\n").utf8))
         return read.object ?? Data(#"{"ok":false,"error_code":"bad_answer"}"#.utf8)
     }
@@ -401,14 +401,16 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// With `claimed`, it asks no warm: a reserve's or a claim's answer named that machine, and Rust answers the copy onto
     /// it unless a copy onto it is already in flight or given (keyed per machine, cmux-tui `spare_warm`).
     /// With `ready`, likewise no warm: the platform said that spare became ready, and Rust answers its copy the same way.
-    public func startChatWarmSpare(platform: URL, account: String, access: String, install: String, end: SpareWarmEnd? = nil,
-                                   claimed: String? = nil, ready: String? = nil, generation: String? = nil,
-                                   scope: [String: String]? = nil, currentScope: [String: String]? = nil) async -> SpareWarm? {
+    @concurrent public func startChatWarmSpare(platform: URL, account: String, access: String, install: String, end: SpareWarmEnd? = nil,
+                                               claimed: String? = nil, ready: String? = nil, generation: String? = nil,
+                                               scope: [String: String]? = nil, currentScope: [String: String]? = nil) async -> SpareWarm? {
         var request = Self.spareWarmRequest(platform: platform, account: account, end: end, claimed: claimed, ready: ready)
         request["generation"] = generation
         if let scope { request["scope"] = scope }
         if let currentScope { request["currentScope"] = currentScope }
-        return Self.spareCopy(await spareWarmReply(request, access: access, install: install), account: account)
+        guard let payload = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),
+              let object = await spareWarmReply(payload, access: access, install: install) else { return nil }
+        return Self.spareCopy((try? JSONSerialization.jsonObject(with: object)) as? [String: Any], account: account)
     }
 
     /// A warm's spare as Rust answered it: the machine it names and its team, and the login copy onto it when one is asked
@@ -421,10 +423,12 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// ``startChatWarmSpare(platform:account:access:install:end:claimed:ready:generation:scope:currentScope:)``'s warm,
     /// with the spare it named whether or not a copy is asked; nil with no spare, a teammate's, or a refusal.
-    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String,
-                                     size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) async -> WarmedSpare? {
+    @concurrent public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String,
+                                                 size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) async -> WarmedSpare? {
         let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil, size: size)
-        return Self.warmedSpare(await spareWarmReply(request, access: access, install: install), account: account)
+        guard let payload = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),
+              let object = await spareWarmReply(payload, access: access, install: install) else { return nil }
+        return Self.warmedSpare((try? JSONSerialization.jsonObject(with: object)) as? [String: Any], account: account)
     }
 
     /// The spare a warm's `reply` names (``WarmedSpare``).
@@ -441,14 +445,10 @@ public nonisolated struct CloudMoveCLI: Sendable {
         return SpareWarm(machineID: machineID, account: account, team: team, generation: copy["generation"] as? String)
     }
 
-    /// One `warm-spare` call's answer object; nil when it did not run or answer one.
-    private func spareWarmReply(_ request: [String: Any], access: String, install: String) async -> [String: Any]? {
-        struct Call: Encodable { var verb = "start-chat-warm-spare"; var request: String }
-        guard let payload = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),
-              let read = try? await run(Call(request: String(decoding: payload, as: UTF8.self)), reading: "reservation",
-                                        stdin: Data((access + "\n" + install + "\n").utf8)),
-              let object = read.object else { return nil }
-        return try? JSONSerialization.jsonObject(with: object) as? [String: Any]
+    /// One `warm-spare` call's answer bytes; nil when it did not run or answer one.
+    @concurrent private func spareWarmReply(_ payload: Data, access: String, install: String) async -> Data? {
+        struct Call: Encodable, Sendable { var verb = "start-chat-warm-spare"; var request: String }
+        return (try? await run(Call(request: String(decoding: payload, as: UTF8.self)), reading: "reservation", stdin: Data((access + "\n" + install + "\n").utf8)))?.object
     }
 
     /// The `warm-spare` request: a warm, the end of its copy (`end`), or the copy a reserve's or claim's machine asks for (`claimed`).
@@ -483,8 +483,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// A start's wait on a spare warm's login copy onto `machine` (Rust's `wait-copy`, at most 80 s): returns once no
     /// copy of `provider`'s login onto it is in flight, at once for a provider the warm does not copy.
-    public func startChatWaitCopy(machine: String, provider: String) async {
-        struct Call: Encodable { var verb = "start-chat-warm-spare"; var request: String }
+    @concurrent public func startChatWaitCopy(machine: String, provider: String) async {
+        struct Call: Encodable, Sendable { var verb = "start-chat-warm-spare"; var request: String }
         let wait: [String: Any] = ["account": "wait", "waitCopy": ["machine": machine, "provider": provider]]
         guard let payload = try? JSONSerialization.data(withJSONObject: wait, options: [.sortedKeys]) else { return }
         _ = try? await run(Call(request: String(decoding: payload, as: UTF8.self)), reading: "reservation", stdin: nil)
@@ -492,8 +492,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// The teams the Cloud wire subscribes in (Rust's `wireTeams`, the `install` token on stdin): `active` first, then
     /// the install token's team when it is another. Nil on any failure (the caller keeps `active` alone).
-    public func startChatWireTeams(active: String?, install: String?) async -> [String]? {
-        struct Call: Encodable { var verb = "start-chat-warm-spare"; var request: String }
+    @concurrent public func startChatWireTeams(active: String?, install: String?) async -> [String]? {
+        struct Call: Encodable, Sendable { var verb = "start-chat-warm-spare"; var request: String }
         let ask: [String: Any] = ["account": "wire", "wireTeams": active.map { ["active": $0] } ?? [String: String]()]
         guard let payload = try? JSONSerialization.data(withJSONObject: ask, options: [.sortedKeys]),
               let read = try? await run(Call(request: String(decoding: payload, as: UTF8.self)), reading: "reservation",
@@ -512,8 +512,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// Whether a warm installed `account`'s `provider` login on `machine` recently and no newer copy onto it is in flight
     /// (Rust's `loginReceipt`): the start then checks and passes no login of its own. False on any failure.
-    public func startChatLoginReceipt(machine: String, account: String, provider: String, scope: [String: String]? = nil) async -> Bool {
-        struct Call: Encodable { var verb = "start-chat-warm-spare"; var request: String }
+    @concurrent public func startChatLoginReceipt(machine: String, account: String, provider: String, scope: [String: String]? = nil) async -> Bool {
+        struct Call: Encodable, Sendable { var verb = "start-chat-warm-spare"; var request: String }
         var ask: [String: Any] = ["account": account, "loginReceipt": ["machine": machine, "provider": provider]]
         if let scope { ask["scope"] = scope }
         guard let payload = try? JSONSerialization.data(withJSONObject: ask, options: [.sortedKeys]),
@@ -534,7 +534,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// its setup. The wire's `cloud.environment.boot` is not live on cmux-api or cmux-platform (`CLOUD_LIVE_OPS`), and it
     /// reads CloudDO's own table, which holds none of these. `key`'s UUID part is the ensure's workspace and client key, so
     /// a Retry with the same key gets the same machine; `access` is the person's cmux access token (stdin). The machine's id.
-    public func machineInEnvironment(_ environment: String, key: String, platform: String?, access: String) async throws -> String {
+    @concurrent public func machineInEnvironment(_ environment: String, key: String, platform: String?, access: String) async throws -> String {
         var call = ["verb": "start-chat-ensure", "key": String(key.suffix(36)), "environment": environment]
         call["platform"] = platform
         let read = try await run(call, reading: "reservation", stdin: Data((access + "\n").utf8))
@@ -558,7 +558,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// `cmux link start-chat strand`: the start of the send `key` can't go on and gives up `machine`, the one made for
     /// it. True only when no other send is on the machine, so the App may delete it (under the ledger lock later sends
     /// pin under, so a chat that took the machine first keeps it). Any failure answers false: nothing is deleted.
-    public func startChatStrand(key: String, account: String, machine: String) async -> Bool {
+    @concurrent public func startChatStrand(key: String, account: String, machine: String) async -> Bool {
         struct Reply: Decodable { var ok: Bool; var delete: Bool? }
         guard let read = try? await run(["verb": "start-chat-strand", "key": key, "account": account, "machine": machine], reading: "reservation"),
               let object = read.object, let reply = try? JSONDecoder().decode(Reply.self, from: object) else { return false }
@@ -615,7 +615,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// (`trusted`, `untrusted` or `unknown`), read before any machine is taken: a start's copy is trusted on its
     /// machine only when this Mac trusts the folder. Nil when it could not be read (the start goes on, as before).
     public func startChatTrust(folder: String, acpmuxHome: String) async -> String? {
-        struct Call: Encodable { var verb = "start-chat-trust"; var folder: String, acpmuxHome: String }
+        struct Call: Encodable, Sendable { var verb = "start-chat-trust"; var folder: String, acpmuxHome: String }
         return try? await run(Call(folder: folder, acpmuxHome: acpmuxHome), reading: "start-chat-trust").trust?.level
     }
 
@@ -657,16 +657,16 @@ public nonisolated struct CloudMoveCLI: Sendable {
         return answer
     }
 
-    private struct StartChatCopyCall: Encodable {
+    private struct StartChatCopyCall: Encodable, Sendable {
         var verb = "start-chat-copy"
         var key: String, account: String, machine: String, socket: String, local: String, subpath: String
         var workRoots: [String], acpmuxHome: String?, store: Bool, onSeedRefusal: SeedRefusal
     }
 
     /// What Rust read of one run.
-    private struct Read: Decodable {
-        struct Copy: Decodable { var chat: String, folder: String, copied: Bool, sourceTrusted: Bool }
-        struct Trust: Decodable { var level: String? }
+    private struct Read: Decodable, Sendable {
+        struct Copy: Decodable, Sendable { var chat: String, folder: String, copied: Bool, sourceTrusted: Bool }
+        struct Trust: Decodable, Sendable { var level: String? }
         var answer: Answer
         var plan: StartChatPlan?
         var copy: Copy?
@@ -696,8 +696,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
     private struct Invocation: Decodable { var args: [String], timeoutSeconds: Int?, minTimeoutSeconds: Int? }
 
     /// `bound`: a caller's shorter limit for this one run (``machineUpdate(socket:toBundled:ifOlder:within:)``).
-    private func output<Call: Encodable>(_ call: Call, stdin: Data? = nil, stderrLine: (@Sendable (String) -> Void)? = nil,
-                                         bound: Duration? = nil) async throws -> ProcessResult {
+    @concurrent private func output<Call: Encodable & Sendable>(_ call: Call, stdin: Data? = nil, stderrLine: (@Sendable (String) -> Void)? = nil,
+                                                                 bound: Duration? = nil) async throws -> ProcessResult {
         guard let invocation = CloudMoveCore().call("cli_invocation", call, as: Invocation.self) else { throw CloudMoveCLIUnanswered() }
         let own = invocation.timeoutSeconds.map { Duration.seconds($0) } ?? max(timeout, .seconds(invocation.minTimeoutSeconds ?? 0))
         let limit = bound.map { min($0, own) } ?? own
@@ -705,8 +705,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
                                            timeout: limit, stderrLine: stderrLine, clock: ContinuousClock())
     }
 
-    private func run<Call: Encodable>(_ call: Call, reading: String = "plain", stdin: Data? = nil,
-                                      stderrLine: (@Sendable (String) -> Void)? = nil, limit: Duration? = nil) async throws -> Read {
+    @concurrent private func run<Call: Encodable & Sendable>(_ call: Call, reading: String = "plain", stdin: Data? = nil,
+                                                             stderrLine: (@Sendable (String) -> Void)? = nil, limit: Duration? = nil) async throws -> Read {
         let result = try await output(call, stdin: stdin, stderrLine: stderrLine, bound: limit)
         let stdout = String(decoding: result.stdout, as: UTF8.self)
         let request = ReadRequest(reading: reading, stdout: stdout,

@@ -10,7 +10,7 @@ extension AcpmuxEnvironment {
     /// - Returns: Cached, non-secret observations for this environment's owner.
     /// - Throws: `AcpmuxRPCError` when unavailable or unsupported, or a transport
     ///   or decoding error when the owner cannot return a valid snapshot.
-    public nonisolated func harnessInventory() async throws -> AcpmuxHarnessInventory {
+    @concurrent public nonisolated func harnessInventory() async throws -> AcpmuxHarnessInventory {
         let result: [String: Any]
         do {
             result = try await AcpmuxStatusClient.call(socketPath: socketPath, method: "_acpmux/harness/health",

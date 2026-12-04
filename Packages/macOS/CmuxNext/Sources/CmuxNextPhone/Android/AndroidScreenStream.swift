@@ -17,6 +17,8 @@ final class AndroidScreenStream {
     private let serial: String
     private var process: Process?
     private var running = false
+    private var sampleTask: Task<Void, Never>?
+    private var sampleContinuation: AsyncStream<AndroidFrameAssembler.Sample>.Continuation?
     /// Called on the main thread with each frame, ready to enqueue.
     var onSample: (@MainActor (CMSampleBuffer) -> Void)?
     /// Called when the stream cannot start or adb ended with an error.
@@ -36,11 +38,17 @@ final class AndroidScreenStream {
     /// Ends the stream: no adb process, no frames.
     func stop() {
         running = false
+        sampleContinuation?.finish()
+        sampleContinuation = nil
+        sampleTask?.cancel()
+        sampleTask = nil
         if let process { launcher.terminate(process) }
         process = nil
     }
 
     private func launch() {
+        sampleContinuation?.finish()
+        sampleTask?.cancel()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: adb)
         process.arguments = ["-s", serial, "exec-out", "screenrecord", "--output-format=h264", "--bit-rate", "8000000", "-"]
@@ -48,37 +56,47 @@ final class AndroidScreenStream {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         let decoder = AndroidFrameAssembler()
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let (samples, continuation) = AsyncStream.makeStream(of: AndroidFrameAssembler.Sample.self, bufferingPolicy: .bufferingNewest(8))
+        sampleContinuation = continuation
+        pipe.fileHandleForReading.readabilityHandler = { handle in
             let data: Data
             switch handle.readReady() {
             case .bytes(let ready): data = ready
             case .retry: return
-            case .end: handle.readabilityHandler = nil; try? handle.close(); return
+            case .end: handle.readabilityHandler = nil; try? handle.close(); continuation.finish(); return
             }
-            for sample in decoder.samples(from: data) {
-                // task-owner: one main-actor hop per frame; it ends when the frame is enqueued.
-                Task { @MainActor [weak self] in self?.onSample?(sample.buffer) }
-            }
+            for sample in decoder.samples(from: data) { continuation.yield(sample) }
         }
         let reader = pipe.fileHandleForReading
         process.terminationHandler = { [weak self] finished in
             // screenrecord restarts every few minutes; an adb helper holding its stdout would keep one pipe per restart.
-            ChildOutputEnds.closeAfterExit(reading: [reader])
+            ChildOutputEnds.closeAfterExit(reading: [reader]) { continuation.finish() }
             let status = finished.terminationStatus
             // task-owner: restarts screenrecord after its time limit, or reports the failure; ends at once.
             Task { @MainActor [weak self] in self?.ended(finished, status: status) }
         }
         self.process = process
+        // task-owner: AndroidScreenStream.sampleTask; bounded drain of decoded H.264 samples, cancelled in stop() or relaunch.
+        sampleTask = Task { @MainActor [weak self] in
+            for await sample in samples {
+                guard let self, self.process === process else { break }
+                self.onSample?(sample.buffer)
+            }
+        }
         // The spawn runs off main, in order with a later stop's terminate.
         let writer = pipe.fileHandleForWriting
         launcher.launch(process) { error in
             // It never ran: the write end is still ours, so no end of file would ever come.
             ChildOutputEnds.closeNow(reading: [reader], writing: [writer])
+            continuation.finish()
             let message = error.localizedDescription
             Task { @MainActor [weak self] in
                 guard let self, self.process === process else { return }
                 self.running = false
                 self.process = nil
+                self.sampleContinuation = nil
+                self.sampleTask?.cancel()
+                self.sampleTask = nil
                 self.onError?(.commandFailed(command: "adb screenrecord", status: -1, stderr: message))
             }
         }

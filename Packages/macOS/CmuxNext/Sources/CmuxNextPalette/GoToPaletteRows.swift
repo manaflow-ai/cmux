@@ -61,3 +61,105 @@ struct GoToPaletteRows {
         [match.target.display, match.trailingText].compactMap { $0 }.joined(separator: " ")
     }
 }
+
+/// Resolves go-to rows for a palette page without synchronous `stat()` calls on the main actor.
+///
+/// Web addresses match synchronously (``PaletteQueryTargetParser/parseWeb(_:)``). Path-like
+/// queries probe the file system off the main actor with query-generation cancellation and a
+/// small instance-scoped cache; when a path exists, `onPathResolved` asks the page to re-deliver.
+final class GoToPaletteResolver {
+    private nonisolated struct CacheKey: Hashable, Sendable {
+        let query: String
+        let base: String?
+    }
+
+    private enum CachedPath {
+        case missing
+        case found(PaletteQueryTargetParser.ResolvedPath)
+    }
+
+    static let cacheLimit = 64
+
+    private let parser: PaletteQueryTargetParser
+    private var cache: [CacheKey: CachedPath] = [:]
+    private var cacheOrder: [CacheKey] = []
+    private var generation = 0
+    private var pendingKey: CacheKey?
+    private var task: Task<Void, Never>?
+
+    init(parser: PaletteQueryTargetParser = PaletteQueryTargetParser()) {
+        self.parser = parser
+    }
+
+    nonisolated deinit {}
+
+    func items(
+        _ query: String,
+        source: (any PaletteGoToSource)?,
+        onPathResolved: @escaping @MainActor () -> Void
+    ) -> [PaletteItem] {
+        guard let source else { return [] }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            cancelPending()
+            return []
+        }
+        let base = source.baseDirectory()
+        let key = CacheKey(query: text, base: base)
+        if let cached = cache[key] {
+            cancelPending()
+            let match: PaletteQueryMatch? = switch cached {
+            case .found(let resolved): resolved.match
+            case .missing: parser.parseWeb(text)
+            }
+            return match.map { GoToPaletteRows.items($0, source: source) } ?? []
+        }
+        if PaletteQueryTargetParser.mightBePath(text, base: base) {
+            if task == nil || pendingKey != key {
+                scheduleResolve(key: key, onPathResolved: onPathResolved)
+            }
+        } else {
+            cancelPending()
+        }
+        return parser.parseWeb(text).map { GoToPaletteRows.items($0, source: source) } ?? []
+    }
+
+    private func cancelPending() {
+        generation += 1
+        pendingKey = nil
+        task?.cancel()
+        task = nil
+    }
+
+    private func scheduleResolve(key: CacheKey, onPathResolved: @escaping @MainActor () -> Void) {
+        cancelPending()
+        let requestGeneration = generation
+        pendingKey = key
+        let home = parser.home
+        let kind = parser.kind
+        // task-owner: held in `self.task`; cancelled by the next query or cleared on completion
+        task = Task { [weak self] in
+            let resolved = await PaletteQueryTargetParser.resolvePathOffMain(
+                key.query, base: key.base, home: home, kind: kind
+            )
+            guard !Task.isCancelled, let self, self.generation == requestGeneration else { return }
+            self.pendingKey = nil
+            self.task = nil
+            self.record(resolved.map(CachedPath.found) ?? .missing, for: key)
+            if resolved != nil {
+                onPathResolved()
+            }
+        }
+    }
+
+    private func record(_ entry: CachedPath, for key: CacheKey) {
+        if cache[key] == nil {
+            if cacheOrder.count >= Self.cacheLimit {
+                let evicted = cacheOrder.removeFirst()
+                cache.removeValue(forKey: evicted)
+            }
+            cacheOrder.append(key)
+        }
+        cache[key] = entry
+    }
+}

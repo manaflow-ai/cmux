@@ -23,7 +23,7 @@ nonisolated final class CompletionProcess: Sendable {
 
     private init(pid: pid_t) { self.pid = pid }
 
-    static func run(path: String, arguments: [String], environment: [String: String], folder: String, timeout: Duration)
+    @concurrent static func run(path: String, arguments: [String], environment: [String: String], folder: String, timeout: Duration)
         async throws(AgentPaneShellCompletion.Failure) -> Data {
         var pipe: [Int32] = [-1, -1]
         guard Darwin.pipe(&pipe) == 0 else { throw .spawnFailed(errno) }
@@ -119,7 +119,7 @@ nonisolated final class CompletionProcess: Sendable {
         let variables = environment.map { "\($0.key)=\($0.value)" }
         var pid: pid_t = 0
         let status = withCStrings(arguments) { argv in
-            withCStrings(variables) { envp in posix_spawn(&pid, path, &actions, &attributes, argv, envp) }
+            withCStrings(variables) { envp in blockingPosixSpawn(&pid, path, &actions, &attributes, argv, envp) }
         }
         guard status == 0 else { throw .spawnFailed(status) }
         return pid

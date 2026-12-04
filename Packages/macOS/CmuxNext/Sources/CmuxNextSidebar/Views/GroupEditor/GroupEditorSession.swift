@@ -83,7 +83,9 @@ final class GroupEditorIcons {
     func dataURL(_ name: IconName) -> String? {
         if let url = drawn[name] { return url }
         let image = NSImage.icon(name, size: Self.pointSize)
-        guard let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        var rect = NSRect(origin: .zero, size: NSSize(width: Self.pointSize, height: Self.pointSize))
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let png = cgImage.unfilteredPNGData()
         else { return nil }
         let url = "data:image/png;base64," + png.base64EncodedString()
         drawn[name] = url

@@ -57,7 +57,7 @@ public nonisolated struct CloudApprovalAnswer: Sendable {
     /// approved run's answer (`{machine, …}`) when the backend carried it in the
     /// same call, so the create needs no same-key retry; nil otherwise.
     @discardableResult
-    public func approve(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
+    @concurrent nonisolated public func approve(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
         do {
             return try await checkedApprove(request: request, op: op, params: params, team: team)
         } catch let failure as Failure {
@@ -70,7 +70,7 @@ public nonisolated struct CloudApprovalAnswer: Sendable {
 
     /// Rust decides every call and the outcome (cmux-cloud-start-core `approval_answer`, op `cloud_approval_next`): the
     /// one-call `integration.approval.approve`, or the three calls on a backend without it. This only makes the calls.
-    private func checkedApprove(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
+    @concurrent nonisolated private func checkedApprove(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
         if let answered, await answered(request, team) { throw Failure.answered(request: request) }
         let confirmed = try JSONSerialization.jsonObject(with: params)
         var steps: [Any] = []

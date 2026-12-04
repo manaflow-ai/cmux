@@ -105,7 +105,11 @@ public final class AgentActivitySocketSource: AgentActivitySource {
     nonisolated static func request(_ configuration: Configuration, _ method: String, _ args: [String: Any]) async throws -> [String: Any] {
         let line = AgentActivityWire.requestLine(method: method, name: nil, args: args, authToken: configuration.authToken,
                                                  hostAuthToken: configuration.hostAuthToken)
-        let data = try await AgentActivityLineConnection.oneShot(path: configuration.socketPath, send: line, deadline: .seconds(5),
+        return try await sendLine(path: configuration.socketPath, line: line)
+    }
+
+    @concurrent nonisolated private static func sendLine(path: String, line: Data) async throws -> sending [String: Any] {
+        let data = try await AgentActivityLineConnection.oneShot(path: path, send: line, deadline: .seconds(5),
                                                                  acceptsServer: isOwnUser)
         guard let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentActivitySourceError.malformed
@@ -177,8 +181,12 @@ public final class AgentActivitySocketSource: AgentActivitySource {
 
     public func image(for frame: AgentActivityFrameRef) async -> NSImage? {
         guard let data = await self.frame(frame, size: .thumb, session: nil),
-              let bytes = Data(base64Encoded: data.base64) else { return nil }
+              let bytes = await Self.decodeBase64(data.base64) else { return nil }
         return NSImage(data: bytes)
+    }
+
+    @concurrent nonisolated private static func decodeBase64(_ base64: String) async -> Data? {
+        Data(base64Encoded: base64)
     }
 
     /// The host's bytes for `frame`. A `full` request the host cannot answer
@@ -219,11 +227,12 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         directoryWatch = nil
         let connection = AgentActivityLineConnection(path: config.socketPath, acceptsServer: Self.isOwnUser)
         subscription = connection
+        let machine = config.machine, machineName = config.machineName
         connection.start(
             send: AgentActivityWire.requestLine(method: "activity_subscribe", args: ["sessions": true, "events_for": []],
                                                 authToken: config.authToken, hostAuthToken: config.hostAuthToken),
-            // One main-actor batch at a time, never a Task per line (MainActorLineBatch).
-            decode: { $0 }) { [weak self, weak connection] drain in
+            // Decode on the socket queue; one main-actor batch at a time (MainActorLineBatch).
+            decode: { Self.decodeLine($0, machine: machine, machineName: machineName) }) { [weak self, weak connection] drain in
                 guard let self, let connection, subscription === connection else { return }
                 for line in drain.values { handle(line) }
                 if drain.overflowed, !drain.closed { connection.cancel() }
@@ -231,24 +240,43 @@ public final class AgentActivitySocketSource: AgentActivitySource {
             }
     }
 
-    private func handle(_ line: Data) {
-        guard let config = configuration else { return }
-        guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+    private nonisolated enum DecodedLine: Sendable {
+        case unreachable
+        case sessions([AgentActivitySession])
+        case events(String)
+        case other
+    }
+
+    private nonisolated static func decodeLine(_ line: Data, machine: String, machineName: String) -> DecodedLine? {
+        guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
         guard reply["ok"] as? Bool == true, let result = reply["result"] as? [String: Any] else {
-            sink?(.connection(machine: config.machine, .unreachable))
-            return
+            return .unreachable
         }
-        backoff.reset()
         switch result["type"] as? String {
         case "sessions":
             let rows = result["sessions"] as? [[String: Any]] ?? []
-            let sessions = rows.compactMap { AgentActivityWire.session($0, machine: config.machine, machineName: config.machineName) }
+            return .sessions(rows.compactMap { AgentActivityWire.session($0, machine: machine, machineName: machineName) })
+        case "events":
+            return (result["session"] as? String).map(DecodedLine.events) ?? .other
+        default:
+            return .other
+        }
+    }
+
+    private func handle(_ decoded: DecodedLine) {
+        guard let config = configuration else { return }
+        switch decoded {
+        case .unreachable:
+            sink?(.connection(machine: config.machine, .unreachable))
+        case .sessions(let sessions):
+            backoff.reset()
             sink?(.connection(machine: config.machine, .connected))
             sink?(.sessions(machine: config.machine, sessions))
-        case "events":
-            if let session = result["session"] as? String, followed.contains(session) { fetchTimeline(session) }
-        default:
-            break
+        case .events(let session):
+            backoff.reset()
+            if followed.contains(session) { fetchTimeline(session) }
+        case .other:
+            backoff.reset()
         }
     }
 

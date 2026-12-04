@@ -13,6 +13,11 @@ extension CEFRuntime {
             shim.profileFetch?(browser, id, url.absoluteString, Int32(clamping: maxBytes)) ?? 0
         }
         guard let reply, reply.value > 0 else { return nil }
-        return (Int(reply.value), Data(base64Encoded: reply.json) ?? Data())
+        let body = reply.json.isEmpty ? Data() : await Self.decodeBase64(reply.json)
+        return (Int(reply.value), body)
+    }
+
+    @concurrent nonisolated private static func decodeBase64(_ base64: String) async -> Data {
+        Data(base64Encoded: base64) ?? Data()
     }
 }

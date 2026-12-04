@@ -6,7 +6,7 @@ import Foundation
 /// rather than `gh pr view`, so the review threads and Create PR work with no `gh` login: the
 /// repository is the one `gh` would pick (a remote marked `gh-resolved = base`, else `upstream`,
 /// `github`, `origin`, else the first), and the head is the branch on its push remote.
-extension AgentPaneGitPullRequest {
+nonisolated extension AgentPaneGitPullRequest {
     /// The branch's pull request as GitHub answers it (REST `pulls`): open or not.
     nonisolated struct BranchPullRequest: Equatable, Sendable {
         var url: String
@@ -16,7 +16,7 @@ extension AgentPaneGitPullRequest {
     }
 
     /// Where the branch's pull request lives and is looked up.
-    struct BranchPlace: Equatable {
+    struct BranchPlace: Equatable, Sendable {
         /// `owner/name` of the base repository.
         var repository: String
         var branch: String
@@ -30,9 +30,7 @@ extension AgentPaneGitPullRequest {
         let branch = symbolic.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard symbolic.status == 0, !branch.isEmpty else { return nil }
         let listed = await git(["remote"])
-        // main-actor-ok: constant-size: the checkout's few remote names. The git runs themselves are
-        // AsyncProcess's (@concurrent: spawn and wait off the main thread), on a Create PR click or a review-threads read.
-        let remotes = listed.text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let remotes = await parseRemotes(listed.text)
         var base: String?
         for remote in remotes {
             if await configValue("remote.\(remote).gh-resolved", git: git) == "base" {
@@ -96,13 +94,24 @@ extension AgentPaneGitPullRequest {
         }
         let repo = await github(["op": "get", "repo": place.repository, "path": ""])
         guard let object = repo.object, let url = object["html_url"] as? String, let defaultBranch = object["default_branch"] as? String,
-              let shaped = try? JSONSerialization.data(withJSONObject: ["url": url, "defaultBranchRef": ["name": defaultBranch]]), // main-actor-ok: two keys
-              let form = await formURL(branch: branch, base: target, repo: String(decoding: shaped, as: UTF8.self), git: git),
+              let shaped = await shapedRepositoryJSON(url: url, defaultBranch: defaultBranch),
+              let form = await formURL(branch: branch, base: target, repo: shaped, git: git),
               let link = URL(string: form) else {
             return .refused(repo.ok ? mergeChangedMessage : repo.refusal)
         }
         guard await openInBrowser(link) else { return .opened(url: form, number: nil) }
         return .formOpened(url: form)
+    }
+
+    @concurrent private static func parseRemotes(_ text: String) async -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    @concurrent private static func shapedRepositoryJSON(url: String, defaultBranch: String) async -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["url": url, "defaultBranchRef": ["name": defaultBranch]]) else {
+            return nil
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Opens `link` off the main thread; whether it opened.

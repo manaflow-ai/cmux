@@ -73,27 +73,23 @@ extension WebKitDriver {
         let record = CookieBackupRecord(site: host, profile: tab.profileID.rawValue.uuidString,
                                         createdAt: (Date().timeIntervalSince1970 * 1000).rounded(),
                                         cookies: matched.map(BackedUpCookie.init))
-        let plain: Data
-        do {
-            plain = try JSONEncoder().encode(record)
-        } catch {
-            throw DriverError(.invalid, "cookies.clear: the backup could not be encoded")
-        }
-        // Files and the Keychain off the main actor (a Keychain prompt must not block the UI).
-        let saved: Result<String, CookieBackupError>
+        // Encoding, files and the Keychain run off the main actor (a Keychain prompt must not block the UI).
+        let saved: CookieBackupSave
         do throws(CookieBackupError) {
-            saved = try await Self.backupIO { () throws(CookieBackupError) -> Result<String, CookieBackupError> in
+            saved = try await Self.backupIO { () throws(CookieBackupError) -> CookieBackupSave in
+                guard let plain = Self.encodeBackup(record) else { return .encodeFailed }
                 backups.pruneExpired()
-                if let full = backups.full(plainBytes: plain.count) { return .failure(CookieBackupError(full)) }
-                return .success(try backups.save(plain))
+                if let full = backups.full(plainBytes: plain.count) { return .full(full) }
+                return .saved(try backups.save(plain))
             }
         } catch {
             throw DriverError(.unsupported, "cookies.clear: \(error.message); nothing was cleared")
         }
         let restoreID: String
         switch saved {
-        case .success(let id): restoreID = id
-        case .failure(let full): throw DriverError(.forbidden, "cookies.clear: \(full.message)")
+        case .saved(let id): restoreID = id
+        case .full(let message): throw DriverError(.forbidden, "cookies.clear: \(message)")
+        case .encodeFailed: throw DriverError(.invalid, "cookies.clear: the backup could not be encoded")
         }
         for cookie in matched { await store.deleteCookie(cookie) }
         return .object(["cleared": .number(Double(matched.count)), "restoreId": .string(restoreID), "site": .string(host)])
@@ -110,14 +106,14 @@ extension WebKitDriver {
         }
         let record: CookieBackupRecord
         do throws(CookieBackupError) {
-            let plain = try await Self.backupIO { () throws(CookieBackupError) -> Data in
+            record = try await Self.backupIO { () throws(CookieBackupError) -> CookieBackupRecord in
                 backups.pruneExpired()
-                return try backups.load(restoreID)
+                let plain = try backups.load(restoreID)
+                guard let decoded = Self.decodeBackup(plain) else {
+                    throw CookieBackupError("the backup \(restoreID) is damaged")
+                }
+                return decoded
             }
-            guard let decoded = try? JSONDecoder().decode(CookieBackupRecord.self, from: plain) else {
-                throw CookieBackupError("the backup \(restoreID) is damaged")
-            }
-            record = decoded
         } catch {
             throw DriverError(.invalid, "cookies.restore: \(error.message)")
         }
@@ -152,6 +148,14 @@ extension WebKitDriver {
         _ body: @escaping @Sendable () throws(CookieBackupError) -> T
     ) async throws(CookieBackupError) -> T {
         try await Task.detached { Result<T, CookieBackupError>(catching: body) }.value.get()
+    }
+
+    private nonisolated static func encodeBackup(_ record: CookieBackupRecord) -> Data? {
+        try? JSONEncoder().encode(record)
+    }
+
+    private nonisolated static func decodeBackup(_ plain: Data) -> CookieBackupRecord? {
+        try? JSONDecoder().decode(CookieBackupRecord.self, from: plain)
     }
 
     /// Cookie reads with no target: the session's first tab names the profile.
@@ -259,6 +263,12 @@ nonisolated struct BackedUpCookie: Codable, Sendable {
         }
         return HTTPCookie(properties: properties)
     }
+}
+
+private nonisolated enum CookieBackupSave: Sendable {
+    case saved(String)
+    case full(String)
+    case encodeFailed
 }
 
 /// What one backup file holds (encrypted).

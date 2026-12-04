@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import CmuxNextWakeups
+public import CmuxNextWakeups
 import Darwin
 public import Foundation
 
@@ -108,17 +108,24 @@ public final class AgentPaneShell {
 
     private var runs: [String: Run] = [:]
     private var order: [String] = []
-    private let shell: String
+    private var pendingSpawns = 0
+    private let shellCandidate: String
+    private var resolvedShell: String?
     private let environment: [String: String]
     private let home: String
+
+    private nonisolated struct Spawned: Sendable {
+        let pid: pid_t
+        let readFD: Int32
+        let shell: String
+    }
 
     public init(
         shell: String? = ProcessInfo.processInfo.environment["SHELL"],
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: String = NSHomeDirectory()
     ) {
-        let candidate = shell ?? ""
-        self.shell = candidate.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: candidate) ? candidate : "/bin/zsh"
+        self.shellCandidate = shell ?? ""
         var environment = environment
         // Output is shown as text: no colors or cursor movement, and no pager waiting for keys.
         environment["TERM"] = "dumb"
@@ -128,25 +135,33 @@ public final class AgentPaneShell {
         self.home = home
     }
 
-    /// Starts `command` in `cwd` (the home folder when nil) and returns its id.
-    public func run(_ command: String, cwd: String?) throws(Failure) -> String {
-        guard runs.values.filter({ $0.exit == nil }).count < Self.maximumRunning else { throw .tooMany }
+    /// Starts `command` in `cwd` (the home folder when nil) off the main actor and returns its id.
+    public func run(_ command: String, cwd: String?, work: BackgroundWork? = nil) async throws(Failure) -> String {
+        guard !closed else { throw .spawnFailed(ECANCELED) }
+        guard runs.values.filter({ $0.exit == nil }).count + pendingSpawns < Self.maximumRunning else { throw .tooMany }
         let folder = cwd ?? home
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw .folderMissing
+        let candidate = shellCandidate
+        let cachedShell = resolvedShell
+        let environment = self.environment
+        pendingSpawns += 1
+        let outcome = await Self.spawnOffMain(
+            command: command, folder: folder, shellCandidate: candidate,
+            resolvedShell: cachedShell, environment: environment, work: work
+        )
+        pendingSpawns -= 1
+        let spawned: Spawned
+        switch outcome {
+        case .success(let value): spawned = value
+        case .failure(let error): throw error
         }
-        var pipe: [Int32] = [-1, -1]
-        guard Darwin.pipe(&pipe) == 0 else { throw .spawnFailed(errno) }
-        let pid: pid_t
-        do {
-            pid = try spawn(command, folder: folder, output: pipe[1])
-        } catch {
-            Darwin.close(pipe[0])
-            Darwin.close(pipe[1])
-            throw error
+        resolvedShell = spawned.shell
+        guard !closed else {
+            kill(-spawned.pid, SIGHUP)
+            kill(-spawned.pid, SIGCONT)
+            Darwin.close(spawned.readFD)
+            throw .spawnFailed(ECANCELED)
         }
-        Darwin.close(pipe[1])
+        let pid = spawned.pid
         let id = UUID().uuidString
         let run = Run(pid: pid)
         runs[id] = run
@@ -155,7 +170,7 @@ public final class AgentPaneShell {
         // The main actor drains this as events come; past the cap the oldest output goes first (the
         // run keeps only its last ``maximumBuffer`` bytes anyway), never the end and exit events.
         let (events, continuation) = AsyncStream<Event>.makeStream(bufferingPolicy: .bufferingNewest(Self.maximumEvents))
-        let reader = FileHandle(fileDescriptor: pipe[0], closeOnDealloc: true)
+        let reader = FileHandle(fileDescriptor: spawned.readFD, closeOnDealloc: true)
         reader.readabilityHandler = { handle in
             switch handle.readReady() {
             case .bytes(let data): continuation.yield(.output(data))
@@ -304,7 +319,54 @@ public final class AgentPaneShell {
         }
     }
 
-    private func spawn(_ command: String, folder: String, output: Int32) throws(Failure) -> pid_t {
+    private nonisolated static func spawnOffMain(
+        command: String, folder: String, shellCandidate: String,
+        resolvedShell: String?, environment: [String: String], work: BackgroundWork?
+    ) async -> Result<Spawned, Failure> {
+        let body: @Sendable () -> Result<Spawned, Failure> = {
+            prepareAndSpawn(command: command, folder: folder, shellCandidate: shellCandidate,
+                            resolvedShell: resolvedShell, environment: environment)
+        }
+        if let work {
+            do {
+                return try await work.run(.userBlocking, mayBlock: .system, body)
+            } catch {
+                return .failure(.spawnFailed(ECANCELED))
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: body())
+            }
+        }
+    }
+
+    private nonisolated static func prepareAndSpawn(
+        command: String, folder: String, shellCandidate: String,
+        resolvedShell: String?, environment: [String: String]
+    ) -> Result<Spawned, Failure> {
+        let shell = resolvedShell
+            ?? (shellCandidate.hasPrefix("/") && FileManager.checked.isExecutableFile(atPath: shellCandidate) ? shellCandidate : "/bin/zsh")
+        var isDirectory: ObjCBool = false
+        guard FileManager.checked.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return .failure(.folderMissing)
+        }
+        var pipe: [Int32] = [-1, -1]
+        guard Darwin.pipe(&pipe) == 0 else { return .failure(.spawnFailed(errno)) }
+        let pid: pid_t
+        do {
+            pid = try spawn(command, shell: shell, folder: folder, environment: environment, output: pipe[1])
+        } catch {
+            Darwin.close(pipe[0])
+            Darwin.close(pipe[1])
+            return .failure(error)
+        }
+        Darwin.close(pipe[1])
+        return .success(Spawned(pid: pid, readFD: pipe[0], shell: shell))
+    }
+
+    private nonisolated static func spawn(_ command: String, shell: String, folder: String,
+                                          environment: [String: String], output: Int32) throws(Failure) -> pid_t {
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { throw .spawnFailed(errno) }
@@ -325,14 +387,14 @@ public final class AgentPaneShell {
         var pid: pid_t = 0
         let status = Self.withCStrings(arguments) { argv in
             Self.withCStrings(variables) { envp in
-                posix_spawn(&pid, shell, &actions, &attributes, argv, envp)
+                blockingPosixSpawn(&pid, shell, &actions, &attributes, argv, envp)
             }
         }
         guard status == 0 else { throw .spawnFailed(status) }
         return pid
     }
 
-    private static func withCStrings<R>(_ strings: [String], _ body: ([UnsafeMutablePointer<CChar>?]) -> R) -> R {
+    private nonisolated static func withCStrings<R>(_ strings: [String], _ body: ([UnsafeMutablePointer<CChar>?]) -> R) -> R {
         let pointers = strings.map { strdup($0) } + [nil]
         defer { for pointer in pointers { free(pointer) } }
         return body(pointers)

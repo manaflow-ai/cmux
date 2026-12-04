@@ -311,6 +311,11 @@ final class WorkspaceRowView: SidebarRowView {
         if let window { isNeedsYouWindowVisible = window.occlusionState.contains(.visible) }
     }
 
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        syncStaleRelativeTime()
+    }
+
     private struct Content: Hashable {
         var ws: SidebarWorkspace
         var group: GroupID?
@@ -340,7 +345,10 @@ final class WorkspaceRowView: SidebarRowView {
             agentBadges: tunables.agentBadges,
             row: row.content, signature: signatureGlyph
         )
-        guard needsConfigure(content) else { return }
+        guard needsConfigure(content) else {
+            syncStaleRelativeTime()
+            return
+        }
         // A placeholder with a title (a connecting SSH machine, cx-gaq9) draws its text, not the bar.
         isShowingPlaceholder = ws.rowState == .placeholder && ws.title.isEmpty
         isPlaceholderRow = ws.rowState.isPending
@@ -458,8 +466,49 @@ final class WorkspaceRowView: SidebarRowView {
                                               title: shown.subagentOf.map(Strings.subagentOf)
                                                   ?? ws.spokenRowTitle(content.rowTitle, inheritsSingleChat: content.rowTitleSingleChat),
                                               pill: pill?.title)
+        syncStaleRelativeTime()
         needsLayout = true
         needsDisplay = true
+    }
+
+    /// Updates only the displayed relative timestamp label in place (`SidebarListView.refreshVisibleRelativeTimes`).
+    func applyRelativeTime(content shown: WorkspaceRowContent, row: SidebarRow) {
+        if let last = lastConfiguration {
+            lastConfiguration = (last.0, row, last.2)
+        }
+        if var cached = configuredContent?.base as? Content {
+            cached.row = shown
+            configuredContent = AnyHashable(cached)
+        }
+        let newTime: String? = if let time = shown.time {
+            time
+        } else if shown.trailingStatus == nil, rowBadgeStyle != .trailing, !isShowingPlaceholder {
+            shown.badgeTime
+        } else {
+            timeText
+        }
+        guard newTime != timeText else { return }
+        timeText = newTime
+        timeLabel.setString(newTime ?? "")
+        needsLayout = true
+    }
+
+    /// Refreshes a realized row's relative age label when `displayed` was laid out in an earlier minute
+    /// (e.g. an offscreen row scrolled into view after an in-place relative-times tick skipped a full reload).
+    func syncStaleRelativeTime(now: Date = Date()) {
+        guard let list = superview as? SidebarListView,
+              list.model.showsTimestamps, list.model.relativeTimestamps,
+              let options = list.spliceBase?.options, options.relativeTimes,
+              let last = lastConfiguration,
+              let rowAge = last.0.rowAge,
+              let content = last.1.content else { return }
+        let minute = SidebarListView.relativeTimeMinute(for: now)
+        guard minute != options.now,
+              let updated = SidebarListView.updatedRelativeTime(content, rowAge: rowAge, minute: minute, ages: options.ages) else { return }
+        var row = last.1
+        row.content = updated
+        list.displayed.setContent(updated, for: row.key)
+        applyRelativeTime(content: updated, row: row)
     }
 
     /// Applies a title-only transition after the row's content has been set.

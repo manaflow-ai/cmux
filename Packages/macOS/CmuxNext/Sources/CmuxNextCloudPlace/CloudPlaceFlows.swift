@@ -83,8 +83,8 @@ public final class CloudPlaceFlows {
     /// page never shows a finished move again. The view stays for Evacuate's rows; the next move's begin shows it again.
     public private(set) var settled: Set<String> = []
 
-    /// Each session's flow, as the reducer last returned it.
-    @ObservationIgnored private var flows: [String: Data] = [:]
+    /// Each session's flow, as the reducer last returned it (kept parsed to avoid JSON roundtrips per step).
+    @ObservationIgnored private var flows: [String: [String: Any]] = [:]
     /// Each session's ``views`` entry, parsed once when it is set: a header, Auto's sweep and the move menu read it per chat.
     @ObservationIgnored private var parsedViews: [String: [String: Any]] = [:]
     /// The control facts last asked of Rust (`cloud_move_place_control`) and its answer per session under them: a header
@@ -131,21 +131,31 @@ public final class CloudPlaceFlows {
     /// Each chat's pending linger (``finished(_:)``); dropped once it fires.
     @ObservationIgnored private var lingers: [String: DemandTimer] = [:]
 
+    @ObservationIgnored private var editedLegacy: (modes: Set<String>, priorities: Set<String>, machines: Set<String>)?
     public init(defaults: UserDefaults = .standard, key: String = "cmux.cloud.placeModes", core: Core? = nil, clock: (@Sendable () -> UInt64)? = nil,
                 liveLinger: Duration = .milliseconds(2500)) {
-        self.defaults = defaults
-        self.liveLinger = liveLinger
-        modesKey = key
+        (self.defaults, self.liveLinger, modesKey) = (defaults, liveLinger, key)
         self.core = core ?? { operation, request in CloudStartCore().callData(operation, request) }
         self.clock = clock ?? { UInt64(ProcessInfo.processInfo.systemUptime * 1000) }
         if let kept = defaults.stringArray(forKey: key + ".autoMoved") { autoMoved = Set(kept) }
         if let kept = defaults.stringArray(forKey: key + ".evacuated") { evacuated = Set(kept) }
-        // main-actor-ok: read once at launch; one session id and one short word per chat the person picked a mode for.
-        if let data = defaults.data(forKey: key), let kept = try? JSONDecoder().decode([String: String].self, from: data) { modes = kept }
-        // main-actor-ok: read once at launch; one session id and a timestamp per chat with Keep Running on.
-        if let data = defaults.data(forKey: key + ".priority"), let kept = try? JSONDecoder().decode([String: UInt64].self, from: data) { priorities = kept }
-        // main-actor-ok: read once at launch; one session id and machine id per chat brought back from Cloud.
-        if let data = defaults.data(forKey: key + ".lastMachine"), let kept = try? JSONDecoder().decode([String: String].self, from: data) { lastMachines = kept }
+        if let kept = defaults.dictionary(forKey: key) as? [String: String] { modes = kept }
+        if let kept = defaults.dictionary(forKey: key + ".priority") { priorities = kept.compactMapValues { ($0 as? NSNumber)?.uint64Value } }
+        if let kept = defaults.dictionary(forKey: key + ".lastMachine") as? [String: String] { lastMachines = kept }
+        let raw = (defaults.data(forKey: key), defaults.data(forKey: key + ".priority"), defaults.data(forKey: key + ".lastMachine"))
+        guard raw.0 != nil || raw.1 != nil || raw.2 != nil else { return }
+        editedLegacy = ([], [], [])
+        // task-owner: CloudPlaceFlows.init: one-time off-main decode of legacy JSON UserDefaults blobs.
+        Task { @MainActor [weak self] in
+            let kept = await Self.decodeLegacy(raw)
+            guard let self, let edited = editedLegacy else { return }; editedLegacy = nil
+            if raw.0 != nil { for (k, v) in kept.0 ?? [:] where !edited.modes.contains(k) { modes[k] = v }; defaults.set(modes, forKey: modesKey) }
+            if raw.1 != nil { for (k, v) in kept.1 ?? [:] where !edited.priorities.contains(k) { priorities[k] = v }; savePriorities() }
+            if raw.2 != nil { for (k, v) in kept.2 ?? [:] where !edited.machines.contains(k) { lastMachines[k] = v }; saveLastMachines() }
+        }
+    }
+    @concurrent nonisolated private static func decodeLegacy(_ raw: (Data?, Data?, Data?)) async -> ([String: String]?, [String: UInt64]?, [String: String]?) {
+        (raw.0.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }, raw.1.flatMap { try? JSONDecoder().decode([String: UInt64].self, from: $0) }, raw.2.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) })
     }
 
     /// This computer's own name, as the move names the place it leaves or reaches.
@@ -171,9 +181,7 @@ public final class CloudPlaceFlows {
 
     public func setMode(_ mode: String, of session: String) {
         guard ["local", "cloud", "auto"].contains(mode), mode != "auto" || autoAllowed(), modes[session] != mode else { return }
-        modes[session] = mode
-        // main-actor-ok: on the person's pick; one session id and one short word per chat the person picked a mode for.
-        if let data = try? JSONEncoder().encode(modes) { defaults.set(data, forKey: modesKey) }
+        editedLegacy?.modes.insert(session); modes[session] = mode; defaults.set(modes, forKey: modesKey)
     }
 
     /// The chat's priority as the slot rule reads it: `high` with Keep Running on, else `normal`.
@@ -186,17 +194,16 @@ public final class CloudPlaceFlows {
         case "normal" where priorities[session] != nil: priorities[session] = nil
         default: return
         }
-        // main-actor-ok: on the person's toggle; one session id and a timestamp per chat with Keep Running on.
-        if let data = try? JSONEncoder().encode(priorities) { defaults.set(data, forKey: modesKey + ".priority") }
+        editedLegacy?.priorities.insert(session); savePriorities()
     }
+    private func savePriorities() { defaults.set(priorities.mapValues(NSNumber.init(value:)), forKey: modesKey + ".priority") }
 
     // MARK: The machine a chat ran on
 
     /// A Bring Back of `session` (its id on this Mac) committed off `machineID`: kept for the chat's next move to Cloud.
     public func rememberMachine(_ machineID: String, for session: String) {
         guard lastMachines[session] != machineID else { return }
-        lastMachines[session] = machineID
-        saveLastMachines()
+        editedLegacy?.machines.insert(session); lastMachines[session] = machineID; saveLastMachines()
     }
 
     /// The machine `session` ran on before it was brought back, when it was.
@@ -205,13 +212,9 @@ public final class CloudPlaceFlows {
     /// The move ledger names the chat's machine again (a move to Cloud committed): this one is no longer needed.
     public func forgetMachine(of session: String) {
         guard lastMachines.removeValue(forKey: session) != nil else { return }
-        saveLastMachines()
+        editedLegacy?.machines.insert(session); saveLastMachines()
     }
-
-    private func saveLastMachines() {
-        // main-actor-ok: on a committed move; one session id and machine id per chat brought back from Cloud.
-        if let data = try? JSONEncoder().encode(lastMachines) { defaults.set(data, forKey: modesKey + ".lastMachine") }
-    }
+    private func saveLastMachines() { defaults.set(lastMachines, forKey: modesKey + ".lastMachine") }
 
     // MARK: Reporting a move
 
@@ -351,20 +354,17 @@ public final class CloudPlaceFlows {
 
     private func report(_ session: String, _ event: [String: Any]) -> Next {
         var request: [String: Any] = ["event": event]
-        // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
-        if let flow = flows[session], let object = try? JSONSerialization.jsonObject(with: flow) { request["flow"] = object }
+        if let flow = flows[session] { request["flow"] = flow }
         // main-actor-ok: the same one chat's flow plus one event.
         guard let body = try? JSONSerialization.data(withJSONObject: request), let reply = core("cloud_move_place_reduce", body),
               // main-actor-ok: the reducer's answer, that chat's next flow and one word.
               let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return .go }
         // The reducer answers `"flow": null` for an event with no move to fold into (it ignored it): keep what
         // was there. `data(withJSONObject:)` raises an uncatchable exception on a bare NSNull (review of #51824, F1).
-        guard let flow = answer["flow"] as? [String: Any], JSONSerialization.isValidJSONObject(flow),
-              // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
-              let kept = try? JSONSerialization.data(withJSONObject: flow) else {
+        guard let flow = answer["flow"] as? [String: Any], JSONSerialization.isValidJSONObject(flow) else {
             return (answer["next"] as? String).flatMap(Next.init(rawValue:)) ?? .go
         }
-        flows[session] = kept
+        flows[session] = flow
         let nowMs = nowMs
         // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes and a clock reading.
         if let viewRequest = try? JSONSerialization.data(withJSONObject: ["flow": flow, "nowMs": nowMs] as [String: Any]),

@@ -1,13 +1,15 @@
 import AppKit
+import CmuxNextCompat
+import CmuxNextWakeups
 
 /// Owns the native save panel for one agent pane: the inspector's log and side panel documents.
 @MainActor
 final class AgentPaneSavePanel {
     private var isSaving = false
 
-    /// Asks where to save `save` and writes its text there. Returns false when the user cancels
-    /// or a save panel is already up.
-    func save(_ save: AgentPaneSave, window: NSWindow?) async throws -> Bool {
+    /// Asks where to save `save` and writes its text there off the main actor. Returns false when
+    /// the user cancels or a save panel is already up.
+    func save(_ save: AgentPaneSave, window: NSWindow?, work: BackgroundWork? = nil) async throws -> Bool {
         guard !isSaving else { return false }
         isSaving = true
         defer { isSaving = false }
@@ -27,7 +29,18 @@ final class AgentPaneSavePanel {
             response = panel.runModal()
         }
         guard response == .OK, let url = panel.url else { return false }
-        try Data(save.text.utf8).write(to: url, options: .atomic)
+        let text = save.text
+        if let work {
+            try await work.run(.userBlocking, mayBlock: .files, shutdown: .blockShutdown) {
+                try Data(text.utf8).blockingWrite(to: url, options: .atomic)
+            }
+        } else {
+            try await Self.writeOffMain(text, to: url)
+        }
         return true
+    }
+
+    @concurrent private nonisolated static func writeOffMain(_ text: String, to url: URL) async throws {
+        try Data(text.utf8).blockingWrite(to: url, options: .atomic)
     }
 }
