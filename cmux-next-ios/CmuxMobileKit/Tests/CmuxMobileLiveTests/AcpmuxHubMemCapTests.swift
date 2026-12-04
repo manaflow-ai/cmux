@@ -30,6 +30,9 @@ import Testing
         private var calls: [(String, [String: Any])] = []
         /// `{ids}` reads still to refuse (a timeout on the link, as the phone sees it).
         var failIDReads = 0
+        /// Chats whose ask is answered on the Mac right after its next pending-set read.
+        var answerAfterPendingRead: [Int] = []
+        private var answered: Set<Int> = []
 
         init(count: Int, pendingEvery: Int = 1000, capabilities: [String] = []) {
             self.count = count
@@ -52,7 +55,7 @@ import Testing
                 + #""lastTurn":{"status":"completed","turnId":"t\#(i)","endedAt":\#(Int(stamp))}}"#
         }
 
-        func isPending(_ i: Int) -> Bool { (i + 1) % pendingEvery == 0 }
+        func isPending(_ i: Int) -> Bool { (i + 1) % pendingEvery == 0 && !lock.withLock { answered.contains(i) } }
 
         func page(_ range: Range<Int>) -> String {
             let rows = range.clamped(to: 0..<count).map { Self.row($0, pending: isPending($0)) }.joined(separator: ",")
@@ -86,6 +89,7 @@ import Testing
             case "_acpmux/sessions" where params["pendingOnly"] as? Bool == true:
                 let rows = (0..<count).filter(isPending).map { Self.row($0, pending: true) }.joined(separator: ",")
                 answer = reply(#"{"sessions":[\#(rows)]}"#)
+                lock.withLock { answered.formUnion(answerAfterPendingRead) }
             case "_acpmux/sessions" where params["ids"] != nil && lock.withLock({
                 guard failIDReads > 0 else { return false }
                 failIDReads -= 1

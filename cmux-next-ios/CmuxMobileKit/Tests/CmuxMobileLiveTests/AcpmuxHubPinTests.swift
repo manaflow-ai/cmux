@@ -185,6 +185,75 @@ import Testing
         #expect(hub.sessions.count <= AcpmuxSessionCap.limit)
     }
 
+    /// The Feed's refresh reads the pending set, then the newest rows: an ask answered between the
+    /// two reads is answered (the later read wins), so its asks are not read as open again.
+    @Test func feedRefreshTakesTheNewestRowOverAnEarlierPendingOne() async throws {
+        let mac = Mac(count: 2_000, pendingEvery: 500, capabilities: Self.capped)
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, mac)
+        let store = FeedStore(items: [])
+        let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        store.actions = feed
+        // s499 waits on an ask and is one of the newest rows; it is answered between the reads.
+        mac.answerAfterPendingRead = [499]
+        let before = mac.calls("_acpmux/events").count
+        await store.refresh()
+        #expect(store.refreshError == nil)
+        let read = mac.calls("_acpmux/events").dropFirst(before).compactMap { $0["sessionId"] as? String }
+        #expect(!read.contains("s499"), "the refresh read the asks of a chat whose ask was answered before its newest row")
+        // s999 still waits (not one of the newest rows): its asks are read.
+        #expect(read.contains("s999"))
+    }
+
+    /// A read by id answers with the row the hub holds when a notice told of the chat since the
+    /// watch began: the notice's row is newer than a read that left before it, and a Feed told of
+    /// the read must not find the ask the notice brought answered.
+    @Test func aReadByIDReturnsTheRowANoticeToldSince() async throws {
+        let mac = Mac(count: 10, capabilities: Self.capped)
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, mac)
+        mac.notify("_acpmux/session_changed", #"{"session":\#(Mac.row(5, pending: true)),"kind":"updated"}"#)
+        await AcpmuxHubMemCapTests.waitUntil { hub.sessions["s5"]?.pendingPermissions == 1 }
+        let stale = try Self.session("s5", updated: 1, pending: false)
+        let read = hub.layRead([stale], missing: [])
+        #expect(read.first?.pendingPermissions == 1, "the read said the ask a newer notice brought was answered")
+        #expect(hub.sessions["s5"]?.pendingPermissions == 1)
+    }
+
+    /// A purge notice for a chat the hub does not hold lets no other row go: the held rows did not
+    /// grow. It used to add the row, trim the held rows to make room, then remove it.
+    @Test func aPurgeOfAChatTheHubDoesNotHoldLetsNoneGo() async throws {
+        let mac = Mac(count: 2_000, capabilities: Self.capped)
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, mac)
+        let fill = AcpmuxSessionCap.limit - hub.sessions.count
+        #expect(fill > 0)
+        for n in 0..<fill {
+            let row = Mac.row(20_000 + n, pending: false, updated: Mac.epoch + Double(n + 1) * 1000)
+            mac.notify("_acpmux/session_changed", #"{"session":\#(row),"kind":"updated"}"#)
+        }
+        await AcpmuxHubMemCapTests.waitUntil { hub.sessions.count == AcpmuxSessionCap.limit }
+        #expect(hub.sessions.count == AcpmuxSessionCap.limit)
+        let evicted = hub.evictedCount
+        mac.notify("_acpmux/session_changed", #"{"session":\#(Mac.row(30_000, pending: false)),"kind":"purged"}"#)
+        await AcpmuxHubMemCapTests.waitUntil { hub.purgedSinceWatch.contains("s30000") }
+        #expect(hub.purgedSinceWatch.contains("s30000"))
+        #expect(hub.evictedCount == evicted, "a purge of a chat the hub did not hold let other rows go")
+        #expect(hub.sessions.count == AcpmuxSessionCap.limit)
+    }
+
+    /// A chat a connection found missing is not missing on the next one: it may have come back while
+    /// the phone was away, and the new connection's list says again.
+    @Test func aReconnectForgetsWhatTheLastConnectionFoundMissing() async throws {
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, Mac(count: 10))
+        hub.pin(["s50"], for: .openedChat)
+        #expect(hub.isMissing("s50"))
+        await AcpmuxHubMemCapTests.load(hub, Mac(count: 60))
+        #expect(hub.sessions["s50"] != nil)
+        #expect(!hub.isMissing("s50"), "a chat the new connection lists still reads as missing")
+    }
+
     #if os(iOS)
     /// Agent Chats over the hub, as `LiveAgentChats.swift` reads it.
     final class HubChats: AgentChatsBackend {

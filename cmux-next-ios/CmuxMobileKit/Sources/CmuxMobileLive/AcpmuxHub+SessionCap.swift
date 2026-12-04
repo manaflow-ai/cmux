@@ -290,15 +290,20 @@ extension AcpmuxHub {
 
     /// Rows read by id or as the pending set, laid over `sessions` in one write (a page's, which
     /// names no chat: a list re-checks the rows it shows), unless a notice told the chat since the
-    /// watch began (newer) or it was purged since. Returns the rows read, purged ones left out:
-    /// current on this connection, whether or not they changed what the hub held.
+    /// watch began (newer) or it was purged since. Returns the rows as the hub holds them after,
+    /// purged ones left out: current on this connection, whether or not they changed what the hub
+    /// held. A chat a notice told keeps the notice's row, and that is the row returned: a read
+    /// that left while the notice was on its way must not say an ask the notice brought is gone.
     func layRead(_ rows: [AcpmuxSession], missing: [String]) -> [AcpmuxSession] {
         var next = sessions
         var read: [AcpmuxSession] = []
         for row in rows where !purgedSinceWatch.contains(row.id) {
             if missingIDs.contains(row.id) { missingIDs.remove(row.id) }
+            if toldSinceWatch.contains(row.id), let told = next[row.id] {
+                read.append(told)
+                continue
+            }
             read.append(row)
-            if toldSinceWatch.contains(row.id), next[row.id] != nil { continue }
             next[row.id] = row
         }
         for id in missing where next[id] == nil && !missingIDs.contains(id) { missingIDs.insert(id) }

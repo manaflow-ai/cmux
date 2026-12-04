@@ -226,6 +226,9 @@ public final class AcpmuxHub {
         readingRest = false
         // Reads by id under way belong to the old connection: this one reads its pins again.
         if !resolvingIDs.isEmpty { resolvingIDs = [] }
+        // What the old connection found missing may have come back while the phone was away:
+        // this connection's list read (or a read by id) says again.
+        if !missingIDs.isEmpty { missingIDs = [] }
         unreadSince = [:]
         if let old = connection { Task { await old.close() } }
         connection = nil
@@ -615,7 +618,8 @@ public final class AcpmuxHub {
             heard[session.id] = Date()
             if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
             // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
-            if added { capSessions() }
+            // Not for a purge: its row leaves below, so the held rows did not grow.
+            if added, params["kind"]?.stringValue != "purged" { capSessions() }
             let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
             let seq = Int(params["seq"]?.numberValue ?? 0)
             // A title generated after the chat opened names it in the open chat too.

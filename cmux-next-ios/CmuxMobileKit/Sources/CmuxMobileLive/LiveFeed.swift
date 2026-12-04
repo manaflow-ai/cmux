@@ -214,7 +214,9 @@ public final class LiveFeed: FeedActions {
             // MEM-CAP: the newest rows and every waiting chat, not the whole list (30-38 MB from a
             // Mac with 10,000 chats).
             let newest = try await hub.newestChats(timeout: .seconds(20))
-            byID = Dictionary((newest + waiting).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            // The newest rows were read after the pending set: a chat in both is as they say (an
+            // ask answered between the two reads is answered).
+            byID = Dictionary((waiting + newest).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             sessions = Array(byID.values)
         } else {
             sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
