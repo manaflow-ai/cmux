@@ -68,6 +68,12 @@ async fn a_peer_chats_fork_is_left_for_the_peer() {
     assert_eq!(live["_meta"]["acpmux"]["harness"], "codex");
     assert_eq!(live["_meta"]["acpmux"]["model"], "m");
     assert_eq!(live["_meta"]["acpmux"]["startLater"], true);
+    assert!(live["_meta"]["acpmux"].get("replaces").is_none(), "a side fork replaces nothing");
+    // The pane's in-place switch of a peer's chat: the peer stops its waiting continuation
+    // (cmux#71740).
+    let mut switch = json!({"sessionId": "hb/peer-chat-1", "live": true, "harness": "codex", "replaces": true});
+    as_session_fork(&hub, method::ACP_SESSION_FORK, &mut switch).await.unwrap();
+    assert_eq!(switch["_meta"]["acpmux"]["replaces"], true);
     let mut named = json!({"sessionId": "hb/peer-chat-1", "live": true, "name": "fh-x"});
     as_session_fork(&hub, method::ACP_SESSION_FORK, &mut named).await.unwrap();
     assert_eq!(named["_meta"]["acpmux"]["name"], "fh-x");

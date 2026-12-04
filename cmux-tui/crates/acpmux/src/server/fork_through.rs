@@ -98,6 +98,14 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
 }
 
 /// Whether `session/fork` params ask for a switch onto another harness.
+/// The pane's in-place switch (`direct.ts` `forkTo`): the fork takes the chat's place, here or
+/// on the peer that owns the chat (`replaced`).
+fn carry_replaces(params: &Value, mux: &mut serde_json::Map<String, Value>) {
+    if params.get("replaces").and_then(Value::as_bool) == Some(true) {
+        mux.insert("replaces".into(), json!(true));
+    }
+}
+
 pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
 }
@@ -237,6 +245,8 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
                 mux.insert(key.into(), value.clone());
             }
         }
+        // That machine stops the chat's waiting continuation when it switches in place.
+        carry_replaces(params, &mut mux);
         mux.insert("startLater".into(), json!(true));
         return Ok(json!({"sessionId": key, "_meta": {"acpmux": mux}}));
     }
@@ -304,10 +314,7 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         if let Some(request) = &request {
             mux.insert("requestId".into(), json!(request));
         }
-        // The pane's in-place switch (`direct.ts` `forkTo`): the fork takes the chat's place.
-        if params.get("replaces").and_then(Value::as_bool) == Some(true) {
-            mux.insert("replaces".into(), json!(true));
-        }
+        carry_replaces(params, &mut mux);
         mux.insert("startLater".into(), json!(true));
         out.set("_meta", json!({"acpmux": mux}));
         return Ok(out);
