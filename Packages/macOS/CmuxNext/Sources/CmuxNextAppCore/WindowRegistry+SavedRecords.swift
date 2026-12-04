@@ -4,7 +4,7 @@ public import CoreGraphics
 
 // Persistence: the registry is saved in the daemon's `personal` window
 // projection (`WindowStateStore`), one `WindowRecord` per window, together
-// with that window's own `WindowState` fields (the App's `WindowRegistry+Records`).
+// with that window's own `WindowState` fields (`WindowRegistry+Records`).
 
 @MainActor extension WindowRegistry {
     /// Rebuilds membership from saved records, front window first. A

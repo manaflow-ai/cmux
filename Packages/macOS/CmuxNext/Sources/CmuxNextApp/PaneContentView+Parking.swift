@@ -2,6 +2,7 @@ import AppKit
 public import CmuxNextAgentPane
 import CmuxNextBrowser
 public import CmuxNextDesign
+import CmuxNextLayout
 import CmuxNextTerminal
 
 /// Content a pane keeps in place, hidden, while another tab shows (browser
@@ -57,10 +58,10 @@ extension PaneContentView {
             return
         }
         parked.removeAll { $0.view == nil || $0.view === view }
-        if let frame = parkedFrame(of: view), frame != contentHost.bounds || contentHost.keepsOutOfTabRowInHold(view), view.frame == frame || contentHost.isHolding {
+        if let frame = parkedFrame(of: view), frame != contentHost.bounds || contentHost.keepsOutOfTabRowInHold(view) {
             // A chat parked at the size it shows at (`layoutParked`) keeps it: the pane's next layout moves the host under the
             // tab row and puts the chat at its origin, same size (sized to the host first, its page jumped as it showed). The Home shown inside a key hold (`keepsOutOfTabRowInHold`) goes this way also when its parked frame IS the host's (the tab before was a chat in the tab row): with the fill mask it was held at the whole pane's size with its row while the host went under the strip.
-            if view.frame != frame { view.frame = frame } // parked through a key hold (`layoutParked` waits for its end): one size, the one it shows at
+            if view.frame != frame { view.frame = frame } // parked through a key hold or a layout motion (`layoutParked` waits for its end): one size, the one it shows at
             view.autoresizingMask = []
             needsLayout = true
         } else {
@@ -142,9 +143,13 @@ extension PaneContentView {
         return contentHost.convert(shown, from: self)
     }
 
-    /// Sizes the hidden pages that share the tab row to the frame they show at (`parkedFrame`), from
-    /// `layout()` after the host's frame: a window resize still reaches them, a tab switch does not.
-    func layoutParked() {
+    /// Sizes the hidden pages that share the tab row to the frame they show at (`parkedFrame`), from `layout()` after the
+    /// host's frame: a window resize still reaches them, a tab switch does not. Not in a live resize of the window or a
+    /// layout motion (a divider drag, a spring; `held`, nil: read now): a Chromium page's resize is synchronous, and one
+    /// per frame of each hidden page cost every frame of the drag. Its end sizes them once (``parkedLayoutRests()``); a
+    /// show before it sizes the page it shows (`install`).
+    func layoutParked(held: Bool? = nil) {
+        if held ?? (window?.inLiveResize == true || sequence(first: self as NSView, next: \.superview).lazy.compactMap({ $0 as? LayoutRootView }).first?.isInLayoutMotion == true) { return }
         for entry in parked {
             guard let view = entry.view, view.superview === contentHost, view !== content, view.isHidden,
                   let frame = parkedFrame(of: view) else { continue }
@@ -152,6 +157,10 @@ extension PaneContentView {
             if view.frame != frame { view.frame = frame }
         }
     }
+
+    /// A live resize ended or a layout motion landed: the hidden pages take the size they show at, once.
+    func parkedLayoutRests() { if !contentHost.isHolding { layoutParked(held: false) } }
+    override func viewDidEndLiveResize() { super.viewDidEndLiveResize(); parkedLayoutRests() }
 
     /// Parked content whose tab closed, moved away or got a new view leaves the window. `liveContent`: the pane's tabs' content
     /// now (every kind: a page tab that parks is never dropped as closed); a browser tab keeps the pane's one browser chrome.

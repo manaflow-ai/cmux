@@ -87,14 +87,14 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// The latest mapping that came while off screen: applied once, at rest, when it shows.
     private var deferredApply: LayoutMapping.Result?
 
-    /// Parks this content before its window shows another workspace. Its attention rings draw
-    /// nothing while parked, so it stops following them (a global change wakes no parked workspace),
-    /// and its layout changes wait until it shows (``apply(_:force:_:_:)``).
+    /// Parks this content before its window shows another workspace. Its attention rings draw nothing while parked: a
+    /// change of what they read ends their observation with nothing read again (``observeAttention()``), and its layout
+    /// changes wait until it shows (``apply(_:force:_:_:)``).
     func park(serial: UInt64) {
         parkedSerial = serial
         isParked = true
         isOffScreen = true
-        attentionObservation?.cancel(); layoutView.dropAttentionHold() // parked before it showed: its pending release does nothing
+        layoutView.dropAttentionHold() // parked before it showed: its pending release does nothing
         setDrawsNothing(true)
         paneSpare.isWanted = false // a spare made stays hidden in this hidden workspace: a switch moves no view out of the window
     }
@@ -242,17 +242,23 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         }
     }
 
-    /// Panes whose shown tab reads unread (a notification or Mark as Unread) draw the attention
-    /// ring; this window's tab selection decides which tab a pane shows.
+    /// Panes whose shown tab reads unread (a notification or Mark as Unread) draw the attention ring; this window's tab
+    /// selection decides which tab a pane shows. Off screen a change of what the rings read arms nothing and ends the
+    /// observation (a cancel left its tracking registered on what it read, one more on each park); shown again with it
+    /// still armed (nothing changed meanwhile), the rings are read once, untracked, and the same observation goes on.
     private func observeAttention() {
         layoutModel.readsAttentionOnEntry = { [weak self] pane, click in self.map { $0.services.notifications.readOnEntry(pane, click: click, in: $0) } ?? false }
         layoutModel.setAttention(currentAttention(), readByEntry: [])
-        attentionObservation?.cancel(); attentionObservation = Task { [weak self] in
-            for await marks in ObservationStream({ [weak self] in self?.currentAttention() ?? [:] }) { guard let self else { return }; self.applyAttention(marks) }
+        guard attentionObservation == nil else { return }
+        attentionObservation = Task { [weak self] in
+            for await marks in ObservationStream({ [weak self] () -> [LayoutPaneID: AttentionMark]? in
+                guard let self, !self.isOffScreen else { self?.attentionObservation = nil; return nil }
+                return self.currentAttention()
+            }) { guard let self, let marks else { return }; self.applyAttention(marks) }
         }
     }
     /// A tab click's mouse-up: the rings catch up with its press's selection now, not on the observation's next turn, so going in blinks one out (cmux#46908).
-    func refreshAttention() { if attentionObservation?.isCancelled == false { applyAttention(currentAttention()) } }
+    func refreshAttention() { if !isOffScreen, attentionObservation?.isCancelled == false { applyAttention(currentAttention()) } }
     private func currentAttention() -> [LayoutPaneID: AttentionMark] { // a pane shows the tab this window's strip selects
         services.notifications.attentionMarks(for: workspace) { [weak self] pane in self?.panes[LayoutPaneID(pane.id)]?.stripModel.selectedID?.rawValue }
     }
@@ -380,22 +386,6 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         services.machines.emptyWorkspaceRepair(daemon.machineID, local: services.emptyWorkspaces)
     }
 
-    // MARK: Focus
-
-    /// The coordinator's focused pane; while it names none with a controller, the layout's mirror of its last pick, never
-    /// a guess while one is known; else the first pane in layout order (deterministic; never dictionary order).
-    var focusedPane: PaneController? {
-        if let controller = focus.state.pane.flatMap({ panes[LayoutPaneID($0)] }) ?? layoutModel.focusedPane.flatMap({ panes[$0] }) { return controller }
-        return layoutModel.screens.flatMap(\.panes).lazy.compactMap { self.panes[$0] }.first
-    }
-
-    /// The controller of the pane with daemon id `key`.
-    func paneController(key: String) -> PaneController? { panes[LayoutPaneID(key)] }
-
-    func pane(for handle: DaemonPaneID) -> PaneController? {
-        handles.paneIDs[handle].flatMap { panes[$0] }
-    }
-
     // MARK: LayoutPaneContentProvider
 
     func makeContentView(for pane: LayoutPaneID) -> NSView {
@@ -426,7 +416,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     func refillPaneSpare() {
         guard contentView.window != nil else { return paneSpare.isWanted = false } // torn down, or not shown yet
         if paneSpareMotion == nil { paneSpareMotion = layoutView.observeLayoutMotion { [weak self] moving in
-            if moving { self?.paneSpare.isWanted = false } else { AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } } } }
+            if moving { self?.paneSpare.isWanted = false } else { self?.panes.values.forEach { $0.view.parkedLayoutRests() }; AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } } } } // parked pages: one size
         paneSpare.isWanted = !isParked && !layoutView.isInLayoutMotion // shown and still
         paneSpare.fill()
     }
