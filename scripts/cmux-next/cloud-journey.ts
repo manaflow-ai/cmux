@@ -523,6 +523,17 @@ export function preclaimPublicMeta(): Record<string, string> {
 /** The step a throw outside every step is recorded as (Journey.unrecorded). */
 export const UNRECORDED_THROW_STEP = "journey stopped outside a step";
 
+/**
+ * `cmux inference setup` probes the model route (`coderouter.cmux.internal`) from the machine. That route is masked on
+ * the remote hosts on purpose (Leo, 2026-12-02: "it's fine we're just pausing non-local/non-cmux34 stuff for a bit"), so
+ * a probe that cannot resolve it is the pause, not a code bug: the step reports skip (paused-expected), not fail.
+ */
+export class ModelRoutePaused extends Error {}
+export const MODEL_ROUTE_UNRESOLVED = /Could not resolve host: coderouter\.cmux\.internal/;
+export function modelRouteUnresolved(output: string): boolean {
+  return MODEL_ROUTE_UNRESOLVED.test(output);
+}
+
 /** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
 export function stepErrorRetryable(error: unknown): boolean {
   const m = String((error as Error)?.message ?? error);
@@ -574,7 +585,7 @@ export class Journey {
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
-      if (unrecorded?.(error)) throw error;
+      if (unrecorded?.(error) || error instanceof ModelRoutePaused) throw error;
       const call = stepCall(error, env);
       const said = withNotes(String((error as Error)?.message ?? error)).slice(0, 1000 - (call ? 80 : 0));
       this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: call ? `${said}${callSuffix(call)}` : said, ...(call ? { call } : {}) });
@@ -8646,6 +8657,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           if (team) args.push("--team", team);
           const r = spawnSync(gatewayCmux, args, { encoding: "utf8", timeout: 600_000, env: { PATH: process.env.PATH ?? "", HOME: dir } });
           const out = scrub(`${r.stdout ?? ""}${r.stderr ?? ""}`, J.secrets);
+          if (r.status !== 0 && modelRouteUnresolved(out)) throw new ModelRoutePaused(`the model route does not resolve in the machine: ${headTail(out)}`);
           if (r.status !== 0 || !out.includes("Path: gateway")) throw new Error(`exit ${r.status}: ${headTail(out)}`);
           return { value: null, detail: out.trim().split("\n").filter((l) => l.startsWith("Path:") || l.startsWith("This machine")).join(" ").slice(0, 300) };
         } finally {
@@ -8685,6 +8697,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           if (team) args.push("--team", team);
           const r = spawnSync(gatewayLocal, args, { encoding: "utf8", timeout: 600_000, env: { PATH: process.env.PATH ?? "", HOME: dir } });
           const out = scrub(`${r.stdout ?? ""}${r.stderr ?? ""}`, J.secrets);
+          if (r.status !== 0 && modelRouteUnresolved(out)) throw new ModelRoutePaused(`the model route does not resolve in the machine: ${headTail(out)}`);
           if (r.status !== 0 || !out.includes("Path: gateway")) throw new Error(`exit ${r.status}: ${headTail(out)}`);
           return { value: null, detail: out.trim().split("\n").filter((l) => l.startsWith("Path:") || l.startsWith("This machine")).join(" ").slice(0, 300) };
         } finally {
@@ -9821,7 +9834,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   } catch (error) {
     // The failed step is recorded (a throw outside every step, here). What the machine says, then the journey-only
     // checks the failure cut off; cleanup below.
-    J.unrecorded(error);
+    if (error instanceof ModelRoutePaused) J.skip("cmux inference setup", `paused-expected: ${error.message}`);
+    else J.unrecorded(error);
     await readFailureFacts();
     // A red run is the one whose trace matters most: save it before cleanup deletes the machine.
     await saveSendTraceOnce();

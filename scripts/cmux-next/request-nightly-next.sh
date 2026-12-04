@@ -576,7 +576,14 @@ ffi_pin_current() { # <sha>
   [[ -f "$checker" ]] || return 0
   git cat-file -e "$1:Packages/macOS/CmuxNext/app-ffi-pin.json" 2>/dev/null || return 0
   out="$(python3 -I "$checker" --repo "$repo_root" --rev "$1" --check-modified --report --max-findings 1 2>&1)" && return 0
-  ffi_pin_reason="its app FFI pin lags its FFI sources ($(grep -m1 '^app-ffi-op-pin: pin=' < <(printf '%s\n' "$out") || echo 'check_app_ffi_ops.py --check-modified failed'); first: $(grep -m1 -E '^red: |^app-ffi-op-pin: [a-z]' < <(printf '%s\n' "$out") | grep -v '^app-ffi-op-pin: pin=' || echo none))"
+  # The nightly pins, in its own tree, the published release of the commit's FFI sources when the committed pin lags
+  # (nightly-app-ffi-tip-pin.sh in app-build-release.sh, #73593): promotable once that release is out.
+  local tip_pin="$repo_root/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" pinned_out
+  if [[ -f "$tip_pin" ]] && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
+    echo "${1:0:12}: $(printf '%s\n' "$pinned_out" | tail -1)" >&2
+    return 0
+  fi
+  ffi_pin_reason="its app FFI pin lags its FFI sources ($(grep -m1 '^app-ffi-op-pin: pin=' < <(printf '%s\n' "$out") || echo 'check_app_ffi_ops.py --check-modified failed'); first: $(grep -m1 -E '^red: |^app-ffi-op-pin: [a-z]' < <(printf '%s\n' "$out") | grep -v '^app-ffi-op-pin: pin=' || echo none); and no published release carries its FFI sources yet)"
   return 1
 }
 
