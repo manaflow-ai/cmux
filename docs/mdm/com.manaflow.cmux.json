@@ -6790,10 +6790,28 @@
       "title" : "More Screenshot Folders",
       "type" : "array"
     },
+    "sessions.agentResumeNeverAsk" : {
+      "description" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]. Nested; see `cmux settings schema` for its shape.",
+      "items" : {
+        "maxLength" : 64,
+        "minLength" : 1,
+        "type" : "string"
+      },
+      "maxItems" : 64,
+      "title" : "Never Offer Resume For",
+      "type" : "array",
+      "uniqueItems" : true
+    },
     "sessions.allowFullAccess" : {
       "default" : true,
       "description" : "Off, cmux won't switch an agent into a mode that skips approvals.",
       "title" : "Allow Full-Access Modes",
+      "type" : "boolean"
+    },
+    "sessions.askAgentResume" : {
+      "default" : true,
+      "description" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
+      "title" : "Offer Resume for Other Agents",
       "type" : "boolean"
     },
     "sessions.keepAwake" : {

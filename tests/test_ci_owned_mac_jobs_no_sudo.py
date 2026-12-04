@@ -69,6 +69,9 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         4, "safe: one `sudo -n /sbin/pfctl` call (pf()), never prompts; its failure records the flap leg as NOT RUN, "
         "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
     "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
+    "scripts/ci/macos-tailnet-keep-dns.sh": (
+        4, "safe: reached only when tailscale/github-action already set the tailnet resolver with its own sudo "
+        "networksetup on this job, so the job has root there; with no 100.100.100.100 service it runs no sudo (#73868)"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "
