@@ -950,7 +950,7 @@ class GuardTest(unittest.TestCase):
         # Goal base-batch-reverts-culprit: "reverts it with no person". The label is next_autoland's hand-off.
         calls = []
         line = pmb.hand_off("o/r", 12, "", api=lambda path, **kw: calls.append((path, kw)))
-        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land"]}})])
+        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land", "nightly-blocker"]}})])
         self.assertIn("ready-to-land", line)
         calls.clear()
         self.assertIn("Held for lucasr1b", pmb.hand_off("o/r", 12, "lucasr1b", api=lambda path, **kw: calls.append(path)))

@@ -475,8 +475,22 @@ def land_patch(args: argparse.Namespace, cwd: Path, out: dict, api=pmb.gh_api, p
     body.append("Opened by .github/workflows/fixit-handoff.yml (scripts/ci/oops/fixit_handoff.py land --patch).")
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title, "body": "\n\n".join(body)}) or {}
+    label_nightly(args.repo, created, api=api)
     out.update(action="pr", url=created.get("html_url", ""), kind="patch")
     return out
+
+
+def label_nightly(repo: str, created: dict, api=pmb.gh_api) -> None:
+    """The opened fix or revert unblocks the NIGHTLY (a red feat-cmux-next holds it): label it pmb.NIGHTLY_LABEL, so an
+    App approves its head at compile-green (leo-workspace tools/review_approve.py). Leo, 2026-12-04: "we cant have
+    approval holds for these. we need to remove these in thsi case". A refused label is one stderr line."""
+    number = str(created.get("number") or str(created.get("html_url") or "").rstrip("/").rsplit("/", 1)[-1])
+    if not number.isdigit():
+        return
+    try:
+        api(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [pmb.NIGHTLY_LABEL]})
+    except RuntimeError as err:
+        print(f"label {pmb.NIGHTLY_LABEL} on #{number}: {err}", file=sys.stderr)
 
 
 def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.start_branch,
@@ -531,6 +545,8 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title,
                           "body": revert_body(args, author, who, refusal)}) or {}
+    if not author:  # a teammate's held revert is theirs: no agent labels it (post_merge_batch TEAMMATE_HOLD)
+        label_nightly(args.repo, created, api=api)
     out.update(action="held" if author else "pr", url=created.get("html_url", ""), author=author)
     return out
 
