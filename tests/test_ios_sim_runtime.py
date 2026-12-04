@@ -145,15 +145,24 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "")
         self.assertIn("device=iPhone 99 Ultra", p.stderr)
-        self.assertIn("available iPhone types: iPad mini (A17 Pro), iPhone 16e, iPhone 17, iPhone 17 Pro, "
-                      "iPhone 17 Pro Max, iPhone SE (3rd generation)", p.stderr)
-        self.assertNotIn("iPad Pro", p.stderr.split("available iPhone types:")[1])
+        self.assertIn("available iPhone types: iPad Pro 11-inch (M5), iPad mini (A17 Pro), iPhone 16e, iPhone 17, "
+                      "iPhone 17 Pro, iPhone 17 Pro Max, iPhone SE (3rd generation)", p.stderr)
 
     def test_an_ipad_is_not_an_iphone(self):
-        p = run(FLEET, "23F77", ["--device", "iPad Pro 11-inch (M5)"])
+        p = run(FLEET, "23F77", ["--device", "iPad (A16)"])
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "")
-        self.assertIn("no such iPhone, iPad mini or 13-inch iPad device type", p.stderr)
+        self.assertIn("no such iPhone, iPad mini, 13-inch or 11-inch iPad device type", p.stderr)
+
+    # 2026-12-03: App Review rejected 1.0.0 on an iPad Air 11-inch (M3); ipad-11 walks that device.
+    def test_ipad_11_takes_the_rejections_11_inch_ipad_first(self):
+        ipads = {"runtimes": [runtime("26.5", "23F77", phones=SIZES + ("iPad Air 11-inch (M3)",))]}
+        p = run(ipads, "23F77", ["--device", "ipad-11", "--with-name"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.rstrip("\n").split(" ", 2)[2], "iPad Air 11-inch (M3)")
+        p = run(FLEET, "23F77", ["--device", "ipad-11", "--with-name"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.rstrip("\n").split(" ", 2)[2], "iPad Pro 11-inch (M5)")
 
     # 2026-11-27: a swipe-back proof on App Review's 13-inch iPad (cmux#56847) exited 3 here, while
     # ios-review-gate.yml's iPad leg runs on exactly that device (app_review_pick_simulator.py).
@@ -187,6 +196,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
     def test_step_script_builds_iphone_only_on_the_13_inch_ipad(self):
         text = SCRIPT.read_text()
         self.assertIn('"iPad Pro 13-inch"* | "iPad Air 13-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
+        self.assertIn('"iPad Pro 11-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
         for array in ("build_settings+=", "ui_prebuild_args+=", "    ${family_settings[@]+"):
             self.assertIn(array, text)
 
