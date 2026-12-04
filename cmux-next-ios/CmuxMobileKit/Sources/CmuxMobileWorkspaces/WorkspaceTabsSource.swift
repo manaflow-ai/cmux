@@ -1553,6 +1553,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             heldTranscriptTab = nil
         }
         guard hold, let id = activeTabID, workspaceTab(id)?.kind == .agent else { return }
+        surface(id).zoomCardScale = cardScale
         surface(id).holdsTranscript = true
         surface(id).onHeldChange = { [weak self] in self?.chatChanged() }
         heldTranscriptTab = id

@@ -114,6 +114,7 @@ fn the_named_verbs_are_all_there() {
 fn the_cli_routes_by_the_table() {
     assert_eq!(cli_route(&["machine", "info", "--json"]), CliRoute::Verb("where"));
     assert_eq!(cli_route(&["machine", "request", "--vcpu", "8"]), CliRoute::Verb("resize"));
+    assert_eq!(cli_route(&["machine", "resize", "L", "--for", "x"]), CliRoute::Verb("resize"));
     assert_eq!(cli_route(&["chat", "move", "--on", "local"]), CliRoute::Verb("move-chat"));
     assert!(matches!(cli_route(&["machine", "pause"]), CliRoute::Missing(_)));
     assert!(matches!(cli_route(&["workspace", "rename", "x"]), CliRoute::Missing(_)));
@@ -137,7 +138,7 @@ fn the_cli_routes_by_the_table() {
 fn the_refusal_names_the_list_and_no_missing_verb() {
     let text = refusal_text("vm resize dev");
     assert!(text.starts_with("`cmux vm resize dev` is not available from a Cloud machine."));
-    assert!(text.contains("`cmux machine request`") && text.contains("`cmux machine info`"));
+    assert!(text.contains("`cmux machine resize`") && text.contains("`cmux machine info`"));
     assert!(!text.contains("machine pause"), "{text}");
 }
 

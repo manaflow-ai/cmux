@@ -197,3 +197,8 @@ fn open_persistent_bench() {
         .unwrap();
     }
 }
+
+// The reads the app waits on at launch, at 5 and 120 workspaces (manual, `--ignored`).
+#[cfg(unix)]
+#[path = "launch_read_bench_tests.rs"]
+mod launch_read_bench_tests;
