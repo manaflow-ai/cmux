@@ -45,6 +45,9 @@ public final class SidebarSameTurn {
         /// Whether a value changed since the last run (asked once: the next answer is false).
         func take() -> Bool { stale.exchange(false, ordering: .acquiringAndReleasing) }
 
+        /// Whether a value changed since the last run (asked without clearing it).
+        var isStale: Bool { stale.load(ordering: .acquiring) }
+
         func finish() { wake.finish() }
     }
 
@@ -172,6 +175,10 @@ public final class SidebarSameTurn {
         show()
         if listsAnotherSpace(than: space()) { syncNow(rows: true) }
     }
+
+    /// No pass has a change it has not run for: every pass's observation is armed (a test that counts wakes per step
+    /// brings the sidebar here with `syncNow`, so the count does not depend on when the passes' own hops ran).
+    public var isAtRest: Bool { !changes.contains { $0.isStale } }
 
     public func cancel() {
         for task in tasks { task.cancel() }

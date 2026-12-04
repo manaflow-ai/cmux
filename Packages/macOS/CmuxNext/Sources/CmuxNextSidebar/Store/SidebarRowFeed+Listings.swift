@@ -128,7 +128,7 @@ extension SidebarRowFeed {
     }
 
     /// Runs the stale listings' rules again (a pass may have run them first) and wakes the pass once if one flipped.
-    private func checkListings() {
+    func checkListings() {
         listingCheckScheduled = false
         let ids = staleListings
         staleListings.removeAll(keepingCapacity: true)
