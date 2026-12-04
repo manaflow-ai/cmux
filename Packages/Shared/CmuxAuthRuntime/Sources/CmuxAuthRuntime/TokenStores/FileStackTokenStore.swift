@@ -116,7 +116,12 @@ public actor FileStackTokenStore: StackAuthTokenStoreProtocol {
     private func currentSignature() -> FileSignature? {
         var info = stat()
         guard stat(fileURL.path, &info) == 0 else { return nil }
-        let modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
+        #if canImport(Darwin)
+        let mtime = info.st_mtimespec
+        #else
+        let mtime = info.st_mtim
+        #endif
+        let modified = TimeInterval(mtime.tv_sec) + TimeInterval(mtime.tv_nsec) / 1e9
         return FileSignature(inode: UInt64(info.st_ino), size: UInt64(info.st_size), modified: modified)
     }
 

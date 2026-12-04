@@ -1,6 +1,8 @@
 public import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 
 /// One refresher per session store, across processes: an exclusive `flock` on a lock file next to the
