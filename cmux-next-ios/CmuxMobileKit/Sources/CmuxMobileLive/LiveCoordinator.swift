@@ -390,7 +390,9 @@ public final class LiveCoordinator {
         store.tracksMacData = true
         store.macData = [:]
         store.macConnection = [:]
+        store.macLinkReport = [:]
         store.teamDataState = .loading
+        serveLinkReports()
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
@@ -1168,6 +1170,8 @@ public final class LiveCoordinator {
         registeredTeamID = nil
         startedTeamID = nil
         closeAllSessions()
+        store.readLinkReports = nil
+        store.macLinkReport = [:]
         let link = idleSession.link
         Task { await link.resetWarmState() }
     }
