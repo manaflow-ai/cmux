@@ -1511,6 +1511,38 @@ class CountTests(unittest.TestCase):
             self.assertNotIn(leak, text)
         self.assertEqual(set(json.loads(out)), {"row_count", "pointer"})
 
+    def test_gaps_keeps_each_machines_pauses_and_wakes_with_no_id(self):
+        def ev(ms, msg, machine, eid, **extra):
+            e = event({"msg": msg, "team": TEAM, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + ms
+            e["$metadata"]["id"] = eid
+            return e
+        evs = [ev(1_000, "cloud.machine.pausing_told", VM, "a"),
+               ev(31_000, "cloud.machine.woken_behind_ledger", VM, "b", paused_for_ms=30_000),
+               ev(40_000, "cloud provider call failed", VM, "c", op="start", code="cloud.provider.capacity"),
+               ev(41_000, "cloud provider call failed", VM, "d", op="create", code="cloud.provider.capacity"),
+               ev(5_000, "cloud.machine.pausing_told", "vm_other", "e")]
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": "gaps", "needles": "gaps", "days": "1",
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                code = logs.main()
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, header, rows = up.call_args.args
+        self.assertEqual((header["id_kind"], header["machines"]), ("gaps", 2))
+        self.assertEqual([r["e"] for r in rows], ["0p 30i 9F", "0p"])
+        self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
+
     def test_count_sums_the_agent_reapers_deletes(self):
         def report(n):
             e = event(f'timestamp=2026-11-28T21:10:01.000Z level=INFO fiber=#3 message="cmux-vm agent reaper" '

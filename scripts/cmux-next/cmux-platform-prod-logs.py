@@ -1987,7 +1987,7 @@ def count_totals(by_needle, days):
     return head, out[:MAX_ROWS]
 
 
-def count_main(args, service, needles):
+def count_main(args, service, needles, gaps=False):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2013,6 +2013,8 @@ def count_main(args, service, needles):
     def read(a, b, needle):
         return fetch(token, service, a, b, needle)
 
+    if gaps:
+        needles = list(GAP_KINDS)
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2022,13 +2024,92 @@ def count_main(args, service, needles):
             reads += n
             cut += c
         by_needle[needle] = (events, reads, cut)
-    head, rows = count_totals(by_needle, days)
+    if gaps:
+        per, rows = gap_rows(by_needle)
+        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "kept_any": bool(rows),
+                "rows_cut": False}
+    else:
+        head, rows = count_totals(by_needle, days)
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
-        "service": service, "id_kind": COUNT, "id": COUNT, "range_utc": [started, days],
+        "service": service, "id_kind": GAPS if gaps else COUNT, "id": GAPS if gaps else COUNT, "range_utc": [started, days],
         "truncated": any(v[2] for v in by_needle.values()), **head}, rows)
     print(json.dumps({"row_count": len(rows), "pointer": pointer}))
     return 0
+
+
+GAPS = "gaps"
+# `gaps`: each machine's pauses and wakes over whole days, for the RFD 0017 pause-policy replay (Leo, 2026-12-04: "say
+# like some sort of exponential or whtaever good timing heuristics for how paused and how resumed things go"). Each
+# machine is a row named only by its index in the run; its events are seconds since the previous one and a one-letter
+# kind, so no id, team or clock time leaves the run. The needles are fixed: every pause (CloudCore tells its pausing
+# notice before each pause call), each wake the platform logs with the machine, a person's first reply after a start,
+# and the provider's failed start calls (a capacity refusal is one).
+GAP_KINDS = {
+    "cloud.machine.pausing_told": "p",
+    "cloud.machine.woken_behind_ledger": "i",
+    "cloud.machine.ledger_wake": "l",
+    "cloud.machine.exec_wake": "e",
+    "cloud.parked_wake": "k",
+    "cloud.start.first_reply": "s",
+    "cloud.machine.person_pause_rewoken": "r",
+    "cloud provider call failed": "f",
+}
+GAPS_EVENTS_PER_ROW = 2500
+
+
+def gap_event(e, needle):
+    """(machine id, ms, kind) of one event of `needle`, or None when its line is not that msg or names no machine."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or j.get("msg") != needle:
+        return None
+    machine = j.get("machine")
+    ts = base.dig(e, "timestamp") or base.dig(e, "$metadata", "timestamp")
+    if not isinstance(machine, str) or not machine or not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return None
+    kind = GAP_KINDS[needle]
+    if kind == "f":
+        if j.get("op") != "start":
+            return None
+        # A capacity refusal is `F`; any other failed start call is `f`.
+        code = j.get("code")
+        kind = "F" if isinstance(code, str) and "capacity" in code else "f"
+    elif kind == "i":
+        # The wake's own pause length (paused_for_ms) is implied by the pause before it; only the kind is kept.
+        pass
+    elif kind == "l" and j.get("ok") is False:
+        kind = "L"
+    return machine, int(ts), kind
+
+
+def gap_rows(by_needle):
+    """(per-needle counts, rows): each machine's events in time order, as `<seconds since previous><kind>` tokens."""
+    per, seen, timelines = {}, set(), {}
+    for needle, (events, reads, cut) in by_needle.items():
+        kept = 0
+        for e in events:
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                if eid in seen:
+                    continue
+                seen.add(eid)
+            g = gap_event(e, needle)
+            if g is None:
+                continue
+            kept += 1
+            timelines.setdefault(g[0], []).append((g[1], g[2]))
+        per[needle] = {"events": kept, "reads": reads, "chunks_cut": cut}
+    rows = []
+    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _ in kv[1]))):
+        evs.sort()
+        first, prev, toks = evs[0][0], evs[0][0], []
+        for t, k in evs:
+            toks.append(f"{(t - prev) // 1000}{k}")
+            prev = t
+        for part in range(0, len(toks), GAPS_EVENTS_PER_ROW):
+            rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW]),
+                         **({"start_s": first // 1000 % 86_400} if part == 0 else {})})
+    return per, rows
 
 
 def query(token, service, frm, to, offset=None, needle=None):
@@ -2093,6 +2174,10 @@ def main():
     ident = given(args.ident, "id")
     team_of = TEAM_OF.fullmatch(ident) if isinstance(ident, str) else None
     resolve_from = team_of.group(1) if team_of else None
+    if ident == GAPS:
+        if service in VM_SERVICES:
+            sys.exit("id: `gaps` reads cmux-platform's own lines")
+        return count_main(args, service, [], gaps=True)
     kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
     if service in VM_SERVICES and kind not in (WINDOW, COUNT):
         sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
