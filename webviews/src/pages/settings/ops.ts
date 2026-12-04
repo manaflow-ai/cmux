@@ -115,6 +115,11 @@ export type HostListRow = {
    * (`_acpmux/peers` health `autoCloud`). Read-only; absent until it answered or if too old.
    */
   autocloud?: MachineAutoCloud;
+  /**
+   * A machine's GitHub login as the last `sync-github-login` answered (RFD 0241): the reconciler's
+   * `state`, its `label` and the one `next_step`. Absent unless the flagged sync ran for it.
+   */
+  github_login?: { state: string; label: string; next_step: string | null };
 };
 
 /** A machine's AutoCloud enrollment as the host sends it (acpmux `autoCloud`, v1). */

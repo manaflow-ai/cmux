@@ -41,7 +41,7 @@
 //! (`cmux github login check`, cmux#68634).
 //!
 //! Plan: `{"ok": true, "machines": [{"id", "action", "state", "when",
-//! "next_step"?}]}`. `action` is `carry` (also a replace), `forget` or
+//! "label", "next_step"?}]}`; `label` is the state as Settings shows it. `action` is `carry` (also a replace), `forget` or
 //! `none`; `when` is `now` or `awake` (the machine sleeps: do it when it
 //! wakes, never wake it for this).
 //!
@@ -217,6 +217,30 @@ pub(super) enum State {
 }
 
 impl State {
+    /// The state as Settings shows it on a machine's line (Settings > Cloud >
+    /// Use my GitHub login), one short phrase for every state.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::PolicyOff => "Off by policy",
+            Self::Forgetting => "Removing",
+            Self::NoGhLogin => "No gh login on this Mac",
+            Self::Syncing => "Syncing",
+            Self::Synced => "Synced",
+            Self::WaitingForMachine => "Waiting for the machine to wake",
+            Self::TokenChanged => "Updating the token",
+            Self::AccountSwitched => "Switching accounts",
+            Self::PinnedAccountGone => "Account signed out on this Mac",
+            Self::SignedOutOnMac => "Signed out on this Mac",
+            Self::RejectedOnMac => "Rejected by GitHub",
+            Self::RejectedOnMachine => "Rejected on the machine",
+            Self::SsoRequired => "Needs SSO authorization",
+            Self::MissingScopes => "Missing the repo scope",
+            Self::Unverified => "Not checked: no answer",
+            Self::SharedMachine => "Team machine",
+        }
+    }
+
     /// The one next step the app shows, when there is one.
     pub(super) fn next_step(self) -> Option<&'static str> {
         Some(match self {
@@ -446,6 +470,7 @@ pub(super) fn observe_with_token(
 pub(super) fn step_line(step: &Step) -> Value {
     let mut line = json!({
         "id": step.id, "action": step.action, "state": step.state, "when": step.when,
+        "label": step.state.label(),
     });
     if let (Some(next), Some(map)) = (step.state.next_step(), line.as_object_mut()) {
         map.insert("next_step".into(), json!(next));

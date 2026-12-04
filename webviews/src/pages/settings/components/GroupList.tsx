@@ -1,11 +1,11 @@
 import {
   memo,
   startTransition,
-  useCallback,
   useEffect,
-  useMemo,
   useState,
   Fragment,
+  useCallback,
+  useMemo,
   type CSSProperties,
   type FocusEvent,
   type ReactNode,
@@ -15,6 +15,8 @@ import type { CategoryGroup } from "../categories";
 import { locale, text } from "../strings";
 import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
+import { USE_MY_GITHUB_LOGIN_KEY } from "./gitHubLoginStates";
+import { GitHubLoginStatesRow } from "./GitHubLoginStatesRow";
 import { SettingRow } from "./SettingRow";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
@@ -138,6 +140,8 @@ export function GroupList({
                       <SettingRow row={entry.row} focused={entry.row.key === focus} />
                       {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                       {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                      {/* Each machine's GitHub login state under its toggle (RFD 0241). */}
+                      {entry.row.key === USE_MY_GITHUB_LOGIN_KEY && <GitHubLoginStatesRow />}
                     </Fragment>
                   ),
                 )
@@ -147,6 +151,8 @@ export function GroupList({
                     <SettingRow row={row} focused={row.key === focus} />
                     {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                    {/* Each machine's GitHub login state under its toggle (RFD 0241). */}
+                    {row.key === USE_MY_GITHUB_LOGIN_KEY && <GitHubLoginStatesRow />}
                   </Fragment>
                 ))}
             {/* The card's More Options row and the rows it opens (rowLevels.ts). */}
