@@ -58,9 +58,11 @@ public final class SessionStateStore {
     func apply(_ item: SessionStreamItem, in store: DaemonStore) {
         switch item {
         case .snapshot(let snapshot):
-            snapshotAttention = snapshot.tabs.compactMapValues { $0.attention?.requestID }
+            // Compared first: an equal write still wakes every reader (the generation is what says "a new snapshot").
+            let attention = snapshot.tabs.compactMapValues { $0.attention?.requestID }
+            if snapshotAttention != attention { snapshotAttention = attention }
             snapshotGeneration &+= 1
-            hasCurrentSnapshot = true
+            if !hasCurrentSnapshot { hasCurrentSnapshot = true }
             if mirror != snapshot { mirror = snapshot }
             if !known { known = true }
             publishClosed()

@@ -113,6 +113,12 @@ final class ControlSnapshotPublisher {
         topologyDirty.store(false, ordering: .releasing)
         // What the build walks unobserved: the windows, each one's mounted content and panes, and the active window.
         let shape = services.windows.controllers.flatMap { [ObjectIdentifier($0)] + ($0.content.map { [ObjectIdentifier($0)] + $0.panes.values.map { ObjectIdentifier($0) }.sorted() } ?? []) }
+        // The chat titles first, outside the tracking below; the tracked build then finds each workspace's kept. Each
+        // workspace's titles are tracked on their own (ControlTabTitleCache, which schedules the next publish). Built
+        // inside the publisher's tracking, each rebuilt workspace's reads were merged into the outer access list, and
+        // Observation's merge copies that whole list: O(rebuilt x read) per publish (4% of main at 1,200 workspaces), and
+        // the outer tracking then woke on every tab field a title read.
+        _ = TabSearchFactsBuilder.titles(services.machines.allWorkspaces.map(\.0), TabTitleResolver(services: services), cache: workspaceInfos)
         let (built, settings, tabSearch) = tracking.track(shape: shape + (services.windows.active.map { [ObjectIdentifier($0)] } ?? [])) {
             (Self.topology(services, cache: workspaceInfos, sequences: false), services.settings?.snapshot.root, TabSearchFactsBuilder.facts(services, cache: workspaceInfos))
         } onChange: { [weak self, snapshots = router.snapshots] in
@@ -132,9 +138,7 @@ final class ControlSnapshotPublisher {
         let elapsed = ContinuousClock.now - started
         // The cache keeps the tab count as entries change: no walk of every tab per publish.
         DebugTimings.controlPublished(tabs: workspaceInfos.tabCount, elapsed)
-        if elapsed > .milliseconds(2) {
-            logger.debug("control snapshot took \(elapsed.components.attoseconds / 1_000_000_000_000_000) ms for \(self.workspaceInfos.tabCount) tabs")
-        }
+        if elapsed > .milliseconds(2) { logger.debug("control snapshot took \(elapsed.components.attoseconds / 1_000_000_000_000_000) ms for \(self.workspaceInfos.tabCount) tabs") }
     }
 
     /// Re-arms the daemon sequence observation: each applied batch either rides on the pending
