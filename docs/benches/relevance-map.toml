@@ -341,7 +341,7 @@ budget_s = 10.0
 name = "Main-actor work in the app target"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextApp"]
 situations = ["main-thread"]
-benches = ["MainTaskRecordBench", "ActionBudgetMonitorBench", "stress", "typing-native"]
+benches = ["MainTaskRecordBench", "ActionBudgetMonitorBench", "stress", "typing-native", "scale-interaction"]
 tests = ["python3 scripts/cmux-next/check-main-actor-work.py", "swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextAppTests"]
 
 [[area]]

@@ -281,8 +281,19 @@ class Session:
     def column(self, workspace, pane):
         """New Column after `pane`'s column, aimed by id; the new pane, or None."""
         before = set(self.panes(workspace))
-        self.stress.action("newColumn", target=f"pane:{pane}")
-        made = self.module.wait(lambda: next((p for p in self.panes(workspace) if p not in before), None), 15, step=0.1)
+        made = None
+        for _ in range(3):
+            refused = len(self.stress.refusals)
+            self.stress.action("newColumn", target=f"pane:{pane}")
+            if len(self.stress.refusals) == refused:
+                made = self.module.wait(lambda: next((p for p in self.panes(workspace) if p not in before), None), 15, step=0.1)
+                break
+            # Refused: a workspace shown a moment ago does not have its pane in the window yet. The focus waits
+            # until the window has it; then the action is asked again.
+            try:
+                self.stress.focus_pane(pane)
+            except self.module.StressShapeError:
+                pass
         if not made:
             self.note(f"New Column made no pane in {workspace} (refusals: {self.stress.refusals[-2:]})")
             return None
@@ -892,6 +903,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     runp = sub.add_parser("run")
     runp.add_argument("--app", required=True)
+    runp.add_argument("--tag", help="unused: the app's own name gives the tag (the fleet entry passes it)")
     runp.add_argument("--out", required=True)
     runp.add_argument("--json", required=True)
     runp.add_argument("--workspaces", type=int, default=1100, help="agent chats, one workspace each")

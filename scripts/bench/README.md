@@ -195,3 +195,37 @@ shas this way and posts the before/after table to the run summary. The head side
 --pin-strict` on the worker W the base side ran on, so the two numbers always come from one machine, even once a
 second Mac advertises `bench`; the run's artifact lists both workers in `workers.txt`.
 
+## Actions at session scale
+
+`scale-interaction` (`benches/scale_interaction.py`) measures what the size of a session costs an everyday action.
+Lawrence, 2026-12-03: opening a split, closing a tab and a new tab lag in a session of about 1,200 workspaces. The
+harness is `scripts/cmux-next/scale-interaction-bench.py`, run by `scripts/measure/split-spring.sh
+--suite=scale-interaction`. It builds one session with a lot of everything (a measured grid of 14 panes with six
+tabs each, a strip of columns, page, grid, column and terminal workspaces up to the Mac's terminal limit, 1,100
+agent chats) and runs the same 14 flows in three states: `light` (the measured workspaces alone), `scale` (the
+whole session, quiet) and `scale_churn` (the whole session while terminals print and chats change state). `scale`
+against `light` is the cost of size; `scale_churn` against `scale` is the cost of activity.
+
+Rows carry labels `{phase, flow}`, and `{op}` for a timed action:
+
+| Metric | Meaning |
+|---|---|
+| `visible` | the key to the first display frame that shows the result (the app's own probe) |
+| `commit`, `commit_end` | the app's commit that shows the result, for the actions with no frame probe |
+| `state` | the socket saw the result (read every 5 ms: an upper bound) |
+| `key`, `call`, `apply`, `settled` | the action's own turn on the main thread, its call, and its motion |
+| `main_busy` | the main thread's busy time as a share of the flow's time |
+| `missed_frames` | display refreshes with no frame in time |
+| `stalls`, `stall_total`, `main_gap_max` | main-thread stalls over 33 ms: count, sum, and the longest gap |
+| `host_free_memory` | the Mac's free memory at the start of the phase (a condition, `better = none`) |
+
+```bash
+scripts/bench/cmux-bench scale-interaction --build SHA
+scripts/bench/cmux-bench scale-interaction --build SHA --arg phases=light,scale --arg runs=4 --arg workspaces=200
+scripts/bench/cmux-bench scale-interaction --import report.json   # a saved report
+scripts/bench/cmux-bench compare scale-interaction@sha:A scale-interaction@sha:B
+```
+
+It is a measurement, not a gate: the harness fails only when the app or the session cannot be made. The report
+keeps each stall's call stack (`phases.<phase>.<flow>.stalls.frames`), which names the code to fix; run the harness
+with `--sample` for a fourth phase with whole call graphs.
