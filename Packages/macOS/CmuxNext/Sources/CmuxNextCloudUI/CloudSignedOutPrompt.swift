@@ -27,7 +27,7 @@ public enum CloudSignedOutPrompt {
                              reportSignOut: @escaping @MainActor (_ ending: String, _ reason: String) -> Void) -> Task<Void, Never> {
         auth.observeSignOuts(reportSignOut)
         // task-owner: the caller holds and cancels it; reads only the auth state and the window.
-        return Task { @MainActor in
+        return Task {
             var gate = SignedOutPromptGate()
             var handle: CmuxToastHandle?
             for await state in ObservationStream({ (auth.sessionEndedOnItsOwn, window() != nil) }) {
