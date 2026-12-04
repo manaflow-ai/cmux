@@ -152,11 +152,13 @@ struct CardPalette {
     let ink: Color
     let dim: Color
     let faint: Color
+    /// Text that must stay readable without being the chosen one (at least 4.5:1 on `page`).
+    let muted: Color
 
     static var light: CardPalette { CardPalette(page: Color(hex: "#FFFFFF"), chrome: Color(hex: "#F2F2F7"), ink: Color(hex: "#1C1C1E"),
-                                   dim: Color(hex: "#AEAEB2"), faint: Color(hex: "#D1D1D6")) }
+                                   dim: Color(hex: "#AEAEB2"), faint: Color(hex: "#D1D1D6"), muted: Color(hex: "#6C6C70")) }
     static var dark: CardPalette { CardPalette(page: Color(hex: "#0B0B0D"), chrome: Color(hex: "#1C1C1E"), ink: Color(hex: "#F2F2F7"),
-                                  dim: Color(hex: "#636366"), faint: Color(hex: "#3A3A3C")) }
+                                  dim: Color(hex: "#636366"), faint: Color(hex: "#3A3A3C"), muted: Color(hex: "#98989D")) }
 
     /// The app icon's chevron gradient (`LaunchMark`: cyan at the top left to indigo at the point).
     static var brand: LinearGradient {

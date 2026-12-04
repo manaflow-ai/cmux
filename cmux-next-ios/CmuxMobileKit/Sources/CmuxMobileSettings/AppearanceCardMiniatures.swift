@@ -202,6 +202,8 @@ private struct MiniWindow: View {
                 .background(palette.page)
             }
         }
+        // The window's own page under its translucent sidebar, never the Settings row behind the card.
+        .background(palette.page)
     }
 }
 
@@ -261,7 +263,8 @@ struct ChevronSplit: Shape {
 }
 
 /// `type`: the look's name set in monospace as a command line. The chosen one stands behind the
-/// prompt chevron, in the ink, with a cursor; the others are dim. System's name is cut across the
+/// prompt chevron, in the ink, with a cursor; the others are muted (still readable: the name is the
+/// card's only label). System's name is cut across the
 /// middle: its top half dark on light, its bottom half light on dark.
 struct TypeCard: View {
     let mode: AppearanceMode
@@ -302,7 +305,7 @@ struct TypeCard: View {
                 .opacity(selected ? 1 : 0)
             Text(verbatim: mode.title.lowercased())
                 .font(.system(size: nameSize, weight: selected ? .semibold : .regular, design: .monospaced))
-                .foregroundStyle(selected ? palette.ink : palette.dim)
+                .foregroundStyle(selected ? palette.ink : palette.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             RoundedRectangle(cornerRadius: 1)
