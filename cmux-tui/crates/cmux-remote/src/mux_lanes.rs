@@ -11,7 +11,7 @@ const MAX_TRACKED_REQUESTS: usize = 4096;
 #[derive(Default)]
 pub(crate) struct MuxLaneTracker {
     state: Mutex<MuxLaneState>,
-    /// RFD 0164 A6 (no dead view), on by default ([`crate::client::SNAPSHOT_RESUME_ENV`]):
+    /// RFD 0164 A6 (no dead view), off by default ([`crate::client::SNAPSHOT_RESUME_ENV`]):
     /// a snapshot viewer's READY rides the control lane, so the screen the
     /// daemon has now reaches the phone before the bulk lane's replay of the
     /// output missed during a drop. The receiving side

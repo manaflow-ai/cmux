@@ -22,21 +22,15 @@ use crate::services::{MessageStream, ServicesError};
 /// `transport`.
 pub const SESSION_UNAVAILABLE_CODE: &str = "session-unavailable";
 
-/// RFD 0164 A6 (no dead view), on by default: sends terminal snapshots on the
-/// control lane so a snapshot taken when the link returns is not queued behind
-/// the bulk lane's replay of the output missed during the drop. Set to `0`,
-/// `off`, or `false` to opt out. [`WorkspaceClient::set_snapshot_resume`]
-/// overrides it per client.
+/// RFD 0164 A6 (no dead view), off by default: set to `1` to send terminal
+/// snapshots on the control lane, so a snapshot taken when the link returns
+/// is not queued behind the bulk lane's replay of the output missed during
+/// the drop. [`WorkspaceClient::set_snapshot_resume`] overrides it per client.
 pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
 
-pub(crate) fn snapshot_resume_enabled(value: Option<&str>) -> bool {
-    !value.is_some_and(|raw| {
-        matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
-    })
-}
-
 pub(crate) fn snapshot_resume_from_env() -> bool {
-    snapshot_resume_enabled(std::env::var(SNAPSHOT_RESUME_ENV).ok().as_deref())
+    std::env::var(SNAPSHOT_RESUME_ENV)
+        .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
 }
 
 type PendingResponse = Result<RpcResponse, RpcError>;
@@ -927,21 +921,5 @@ fn attach_process_handle(
             "invalid-argument",
             "process handle can be attached only to a spawn-process request",
         )),
-    }
-}
-
-#[cfg(test)]
-mod snapshot_resume_flag_tests {
-    use super::snapshot_resume_enabled;
-
-    #[test]
-    fn snapshot_resume_is_on_by_default_and_off_values_disable_it() {
-        assert!(snapshot_resume_enabled(None));
-        assert!(snapshot_resume_enabled(Some("1")));
-        assert!(snapshot_resume_enabled(Some("on")));
-        assert!(snapshot_resume_enabled(Some("true")));
-        for off in ["0", "off", "false", "FALSE", " 0 "] {
-            assert!(!snapshot_resume_enabled(Some(off)), "{off}");
-        }
     }
 }
