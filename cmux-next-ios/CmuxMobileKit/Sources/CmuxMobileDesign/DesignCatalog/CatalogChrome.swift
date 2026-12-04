@@ -51,15 +51,84 @@ struct StateCell<Content: View>: View {
     }
 }
 
-/// A two-column grid of states that wraps on narrow phones and at large text sizes.
+/// A grid of states that wraps on narrow phones; one column at accessibility sizes (§3.2: content
+/// reflows, it never squeezes a word onto one letter a line).
 struct StateGrid<Content: View>: View {
     var minimum: CGFloat = 150
     @ViewBuilder let content: () -> Content
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16, alignment: .topLeading)],
-                  alignment: .leading, spacing: 16) {
-            content()
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 16) { content() }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16, alignment: .topLeading)],
+                      alignment: .leading, spacing: 16) {
+                content()
+            }
+        }
+    }
+}
+
+/// States (or a token's name, sample and value) side by side; stacked at accessibility sizes.
+struct StateRow<Content: View>: View {
+    var alignment: VerticalAlignment = .top
+    var spacing: CGFloat = 16
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content() }
+    }
+}
+
+extension View {
+    /// A fixed-width label column beside its sample; its own line, full width, at accessibility sizes.
+    func catalogLabelColumn(_ width: CGFloat) -> some View { modifier(CatalogLabelColumn(width: width)) }
+
+    /// A state name laid in the row's bottom corner; under the row at accessibility sizes, where an
+    /// overlay would sit on the row's own text.
+    func stateCaption(_ text: String, _ t: CatalogTokens, trailing: Bool = false, inset: CGFloat = 8) -> some View {
+        modifier(CatalogStateCaption(text: text, t: t, trailing: trailing, inset: inset))
+    }
+}
+
+private struct CatalogLabelColumn: ViewModifier {
+    let width: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            content.frame(width: width, alignment: .leading)
+        }
+    }
+}
+
+private struct CatalogStateCaption: ViewModifier {
+    let text: String
+    let t: CatalogTokens
+    let trailing: Bool
+    let inset: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        let label = Text(verbatim: text).font(.caption2.monospaced()).foregroundStyle(t.label3)
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                content
+                label.padding(.leading, 16).padding(.bottom, 8)
+            }
+        } else {
+            content.overlay(alignment: trailing ? .bottomTrailing : .bottomLeading) {
+                label
+                    .padding(trailing ? .trailing : .leading, inset)
+                    .padding(.bottom, 2)
+            }
         }
     }
 }

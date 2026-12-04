@@ -18,7 +18,7 @@ struct CatalogButtonsPage: View {
                         }
                     }
                     if kind == .primary {
-                        HStack(spacing: 10) {
+                        StateRow(spacing: 10) {
                             ForEach([40.0, 34.0], id: \.self) { height in
                                 StateCell(state: "\(Int(height)) pt", t: t) {
                                     CatButton(kind: .primary, height: height, state: .normal, title: "Approve", symbol: "checkmark", t: t)
@@ -43,7 +43,7 @@ struct CatalogButtonsPage: View {
         }
         CatalogGroup(id: "fab", title: "FloatingActionButton and IconAction", t: t) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 18) {
+                StateRow(spacing: 18) {
                     StateCell(state: "default", t: t, alignment: .center) { CatCircle(symbol: "plus", size: 56, look: .normal, t: t) }
                     StateCell(state: "pressed", t: t, alignment: .center) { CatCircle(symbol: "plus", size: 56, look: .pressed, t: t) }
                     StateCell(state: "hidden (scrolling)", t: t, alignment: .center) {
@@ -55,7 +55,7 @@ struct CatalogButtonsPage: View {
                                               ("New terminal", "terminal", false, false)])
                         .frame(maxWidth: 240)
                 }
-                HStack(spacing: 22) {
+                StateRow(spacing: 22) {
                     ForEach([("default", "doc.on.doc"), ("pressed", "doc.on.doc"), ("done", "checkmark")], id: \.0) { state, symbol in
                         StateCell(state: "IconAction \(state)", t: t, alignment: .center) {
                             Image(systemName: symbol)
@@ -270,7 +270,7 @@ struct CatalogRowsPage: View {
                     Spacer()
                 }
                 .frame(minHeight: 52)
-                .overlay(alignment: .bottomLeading) { caption("destructive (alone)") }
+                .stateCaption("destructive (alone)", t)
             }
         }
         CatalogGroup(id: "toggle", title: "Switch", note: "System Toggle, green when on", t: t) {
@@ -288,11 +288,7 @@ struct CatalogRowsPage: View {
     }
 
     private func labeled<V: View>(_ state: String, @ViewBuilder _ row: () -> V) -> some View {
-        row().overlay(alignment: .bottomTrailing) { caption(state).padding(.trailing, 8) }
-    }
-
-    private func caption(_ text: String) -> some View {
-        Text(verbatim: text).font(.caption2.monospaced()).foregroundStyle(t.label3).padding(.bottom, 2).padding(.leading, 8)
+        row().stateCaption(state, t, trailing: true)
     }
 
     private func swipeAction(_ title: String, _ symbol: String, _ fill: Color, _ ink: Color) -> some View {
@@ -322,35 +318,45 @@ struct CatalogRowsPage: View {
     }
 
     private func settingsRow(_ state: String, _ title: String, _ symbol: String, value: String?, background: Color?, disabled: Bool = false) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).foregroundStyle(disabled ? t.label3 : t.label).frame(width: 22)
-            Text(verbatim: title).foregroundStyle(disabled ? t.label3 : t.label)
-            Spacer()
-            if let value {
-                Text(verbatim: value).foregroundStyle(t.label2)
-            } else {
-                CmuxSpinner(size: 14, tint: t.label2)
+        StateRow(alignment: .center, spacing: 14) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).foregroundStyle(disabled ? t.label3 : t.label).frame(width: 22)
+                Text(verbatim: title).foregroundStyle(disabled ? t.label3 : t.label)
             }
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(t.label3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                if let value {
+                    Text(verbatim: value).foregroundStyle(t.label2)
+                } else {
+                    CmuxSpinner(size: 14, tint: t.label2)
+                }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(t.label3)
+            }
         }
         .font(.body)
         .padding(.horizontal, 16)
+        .padding(.vertical, 6)
         .frame(minHeight: 52)
         .background(background ?? .clear)
-        .overlay(alignment: .bottomLeading) { caption(state).padding(.leading, 44) }
+        .stateCaption(state, t, inset: 52)
     }
 
     private func toggleRow(_ state: String, _ on: Bool, disabled: Bool, pending: Bool) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: "bell").foregroundStyle(disabled ? t.label3 : t.label).frame(width: 22)
-            Text(verbatim: "Notifications").foregroundStyle(disabled ? t.label3 : t.label)
-            Spacer()
-            if pending { CmuxSpinner(size: 14, tint: t.label2) }
-            Toggle(isOn: .constant(on)) { EmptyView() }.labelsHidden().disabled(disabled)
+        StateRow(alignment: .center, spacing: 14) {
+            HStack(spacing: 14) {
+                Image(systemName: "bell").foregroundStyle(disabled ? t.label3 : t.label).frame(width: 22)
+                Text(verbatim: "Notifications").foregroundStyle(disabled ? t.label3 : t.label)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                if pending { CmuxSpinner(size: 14, tint: t.label2) }
+                Toggle(isOn: .constant(on)) { EmptyView() }.labelsHidden().disabled(disabled)
+            }
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, 6)
         .frame(minHeight: 52)
-        .overlay(alignment: .bottomLeading) { caption(state).padding(.leading, 44) }
+        .stateCaption(state, t, inset: 52)
     }
 }
 
@@ -423,7 +429,7 @@ struct CatalogTabGridPage: View {
 
     var body: some View {
         CatalogGroup(id: "default", title: "Tab-grid card", note: "Concentric corners: display corner minus inset", t: t) {
-            HStack(alignment: .top, spacing: 12) {
+            StateRow(spacing: 12) {
                 StateCell(state: "default", t: t) { tabCard("zsh", look: .normal) }
                 StateCell(state: "pressed (0.97)", t: t) { tabCard("zsh", look: .pressed) }
             }
@@ -437,7 +443,7 @@ struct CatalogTabGridPage: View {
             }
         }
         CatalogGroup(id: "loading", title: "Snapshot loading and failed", t: t) {
-            HStack(alignment: .top, spacing: 12) {
+            StateRow(spacing: 12) {
                 StateCell(state: "snapshot loading", t: t) { tabCard("htop", look: .loading) }
                 StateCell(state: "snapshot failed", t: t) { tabCard("logs", look: .failed) }
             }
@@ -511,7 +517,7 @@ struct CatalogChipsPage: View {
             }
         }
         CatalogGroup(id: "badges", title: "Badge", t: t) {
-            HStack(spacing: 24) {
+            StateRow(spacing: 24) {
                 StateCell(state: "count", t: t, alignment: .center) { CatBadge(count: 7, t: t) }
                 StateCell(state: "99+", t: t, alignment: .center) { CatBadge(count: 128, t: t) }
                 StateCell(state: "dot 10", t: t, alignment: .center) { CatBadge(dot: 10, t: t) }
@@ -526,7 +532,7 @@ struct CatalogChipsPage: View {
             }
         }
         CatalogGroup(id: "spinner", title: "Spinner", note: "One 2 s turn; Reduce Motion holds a still frame", t: t) {
-            HStack(spacing: 28) {
+            StateRow(spacing: 28) {
                 ForEach([12.0, 16.0, 20.0], id: \.self) { size in
                     StateCell(state: "\(Int(size)) pt", t: t, alignment: .center) { CmuxSpinner(size: size, tint: t.label2) }
                 }
@@ -536,7 +542,7 @@ struct CatalogChipsPage: View {
             }
         }
         CatalogGroup(id: "avatars", title: "Avatar, TeamAvatar, CmuxMark", t: t) {
-            HStack(alignment: .top, spacing: 18) {
+            StateRow(spacing: 18) {
                 StateCell(state: "avatar 45", t: t, alignment: .center) { CatAvatar(initials: "AA", t: t) }
                 StateCell(state: "team 36", t: t, alignment: .center) {
                     Text(verbatim: "🛠").font(.title3).frame(width: 36, height: 36)

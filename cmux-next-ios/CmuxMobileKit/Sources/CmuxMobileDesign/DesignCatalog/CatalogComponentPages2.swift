@@ -142,7 +142,8 @@ struct CatalogTranscriptPage: View {
         let fill: Color = added == true ? t.color(CatalogColors.addRow) : added == false ? t.color(CatalogColors.delRow) : (gutter.isEmpty ? t.color(CatalogColors.hunk) : .clear)
         let ink: Color = added == true ? t.color(CatalogColors.addText) : added == false ? t.color(CatalogColors.delText) : (gutter.isEmpty ? t.label2 : t.label)
         return HStack(spacing: 8) {
-            Text(verbatim: gutter).catalogType(.diffGutter, t.direction).foregroundStyle(t.label3).frame(width: 28, alignment: .trailing)
+            Text(verbatim: gutter).catalogType(.diffGutter, t.direction).foregroundStyle(t.label3)
+                .fixedSize().frame(minWidth: 28, alignment: .trailing)
             Text(verbatim: sign + text).catalogType(.code, t.direction).foregroundStyle(ink).lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -186,15 +187,21 @@ struct CatalogTerminalPage: View {
             .frame(height: 150, alignment: .top)
             .background(Color(catalogRGBA: palette.bg))
             if alt { Rectangle().fill(t.separator).frame(height: 1) }
+            // The key bar scrolls sideways when its keys outgrow the width (large text), as the app's does.
             HStack(spacing: 6) {
-                ForEach(["esc", "ctrl", "tab", "↑", "↓", "←", "→"], id: \.self) { key in
-                    Text(verbatim: key)
-                        .font(.system(.footnote, weight: .medium))
-                        .foregroundStyle(readOnly ? t.label3 : t.label)
-                        .frame(minWidth: 34, minHeight: 34)
-                        .background(t.fillRest, in: RoundedRectangle(cornerRadius: t.radiusPress, style: .continuous))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(["esc", "ctrl", "tab", "↑", "↓", "←", "→"], id: \.self) { key in // visible-only: a fixed catalog sample of at most 30 items
+                            Text(verbatim: key)
+                                .font(.system(.footnote, weight: .medium))
+                                .foregroundStyle(readOnly ? t.label3 : t.label)
+                                .fixedSize()
+                                .padding(.horizontal, 8)
+                                .frame(minWidth: 34, minHeight: 34)
+                                .background(t.fillRest, in: RoundedRectangle(cornerRadius: t.radiusPress, style: .continuous))
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
                 Image(systemName: readOnly ? "lock.fill" : "keyboard").foregroundStyle(t.label2)
             }
             .padding(8)
@@ -491,18 +498,21 @@ struct CatalogSwitchesPage: View {
     }
 
     private func row(_ title: String, value: String, changed: Bool, state: String, mono: Bool = false) -> some View {
-        HStack(spacing: 10) {
-            Circle().fill(changed ? t.needsYou : .clear).frame(width: 8, height: 8).frame(width: 22)
-            Text(verbatim: title).font(mono ? .body.monospaced() : .body).foregroundStyle(t.label)
-            Spacer()
-            Text(verbatim: value).foregroundStyle(t.label2).lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(t.label3)
+        StateRow(alignment: .center, spacing: 10) {
+            HStack(spacing: 10) {
+                Circle().fill(changed ? t.needsYou : .clear).frame(width: 8, height: 8).frame(width: 22)
+                Text(verbatim: title).font(mono ? .body.monospaced() : .body).foregroundStyle(t.label)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(verbatim: value).foregroundStyle(t.label2)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(t.label3)
+            }
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, 6)
         .frame(minHeight: 52)
-        .overlay(alignment: .bottomLeading) {
-            Text(verbatim: state).font(.caption2.monospaced()).foregroundStyle(t.label3).padding(.leading, 48).padding(.bottom, 2)
-        }
+        .stateCaption(state, t, inset: 48)
     }
 }
 #endif

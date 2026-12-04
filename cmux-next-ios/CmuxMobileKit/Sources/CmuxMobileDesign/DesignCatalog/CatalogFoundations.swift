@@ -185,8 +185,8 @@ struct CatalogLayoutPage: View {
         CatalogGroup(id: "spacing", title: "Spacing", note: "4 pt grid, one 2 pt half step; 1-6 equal the Mac's --ds-space", t: t) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach([("half", 2), ("1", 4), ("2", 8), ("3", 12), ("4", 16), ("margin", 20), ("5", 24), ("6", 32), ("7", 48)], id: \.0) { name, value in
-                    HStack(spacing: 12) {
-                        Text(verbatim: "space.\(name)").font(.footnote.monospaced()).foregroundStyle(t.label).frame(width: 110, alignment: .leading)
+                    StateRow(alignment: .center, spacing: 12) {
+                        Text(verbatim: "space.\(name)").font(.footnote.monospaced()).foregroundStyle(t.label).catalogLabelColumn(110)
                         Rectangle().fill(name == "margin" ? t.needsYou : t.label2).frame(width: CGFloat(value) * 3, height: 14)
                         Text(verbatim: "\(value)").font(.footnote.monospacedDigit()).foregroundStyle(t.label2)
                     }
@@ -218,7 +218,7 @@ struct CatalogLayoutPage: View {
             }
         }
         CatalogGroup(id: "elevation", title: "Elevation", note: "Depth comes from glass; shadows only for content that lifts", t: t) {
-            HStack(spacing: 16) {
+            StateRow(spacing: 16) {
                 ForEach([("elevation.1", 2.0, 1.0, 0.12), ("elevation.2", 6.0, 2.0, 0.16), ("lift", 24.0, 8.0, 0.30)], id: \.0) { name, blur, y, alpha in
                     StateCell(state: name, t: t) {
                         RoundedRectangle(cornerRadius: t.radiusCodeBox, style: .continuous).fill(t.card)
@@ -231,22 +231,22 @@ struct CatalogLayoutPage: View {
         }
         CatalogGroup(id: "glass", title: "Glass", note: t.isB ? "B: opaque ink chrome; glass only where the OS forces it" : "Glass is the navigation layer only; never glass on glass", t: t) {
             VStack(alignment: .leading, spacing: 12) {
-                ZStack {
-                    CatalogBackdrop(t: t).frame(height: 120).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    HStack(spacing: 14) {
-                        StateCell(state: "glass.control", t: t, alignment: .center) { CatCircle(symbol: "arrow.down", look: .normal, t: t) }
-                        StateCell(state: "glass.notice", t: t, alignment: .center) {
-                            Text(verbatim: "Reconnecting…").font(.footnote.weight(.medium)).foregroundStyle(t.label)
-                                .padding(.horizontal, 12).frame(height: 32)
-                                .catalogGlass(t.isB ? AnyInsettable.rect(8) : AnyInsettable.capsule, t)
-                        }
-                        StateCell(state: "composer", t: t, alignment: .center) {
-                            Text(verbatim: "Message").font(.footnote).foregroundStyle(t.label3)
-                                .frame(width: 90, height: 40)
-                                .catalogGlass(AnyInsettable.rect(t.radiusComposer / 2), t)
-                        }
+                StateRow(alignment: .center, spacing: 14) {
+                    StateCell(state: "glass.control", t: t, alignment: .center) { CatCircle(symbol: "arrow.down", look: .normal, t: t) }
+                    StateCell(state: "glass.notice", t: t, alignment: .center) {
+                        Text(verbatim: "Reconnecting…").font(.footnote.weight(.medium)).foregroundStyle(t.label)
+                            .padding(.horizontal, 12).frame(minHeight: 32)
+                            .catalogGlass(t.isB ? AnyInsettable.rect(8) : AnyInsettable.capsule, t)
+                    }
+                    StateCell(state: "composer", t: t, alignment: .center) {
+                        Text(verbatim: "Message").font(.footnote).foregroundStyle(t.label3)
+                            .frame(minWidth: 90, minHeight: 40)
+                            .catalogGlass(AnyInsettable.rect(t.radiusComposer / 2), t)
                     }
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: 120)
+                .background(CatalogBackdrop(t: t).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)))
                 Text(verbatim: "Reduce Transparency: our glass becomes surface + cardStroke. Increase Contrast: a 1 pt cardStroke rim.")
                     .font(.caption).foregroundStyle(t.label2)
             }
@@ -263,10 +263,10 @@ struct CatalogMotionPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach([("quick", 80, "Pressed fills, leaving"), ("micro", 120, "Chip, popover"),
                          ("standard", 180, "Row moves, folds"), ("large", 240, "The ceiling")], id: \.0) { name, ms, use in
-                    HStack(spacing: 10) {
-                        Text(verbatim: name).font(.footnote.monospaced()).foregroundStyle(t.label).frame(width: 74, alignment: .leading)
+                    StateRow(alignment: .center, spacing: 10) {
+                        Text(verbatim: name).font(.footnote.monospaced()).foregroundStyle(t.label).catalogLabelColumn(74)
                         Capsule().fill(t.label2).frame(width: CGFloat(ms) * 0.7, height: 10)
-                        Text(verbatim: "\(ms) ms · \(use)").font(.caption).foregroundStyle(t.label2).lineLimit(1)
+                        Text(verbatim: "\(ms) ms · \(use)").font(.caption).foregroundStyle(t.label2)
                     }
                 }
             }
@@ -275,8 +275,8 @@ struct CatalogMotionPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach([("snap", 0.18, 0.0), ("smooth", 0.24, 0.0), ("arrive", 0.24, 0.0), ("screen", 0.24, 0.0),
                          ("drawer", 0.42, 0.0), ("springBack", 0.30, 0.15)], id: \.0) { name, duration, bounce in
-                    HStack(spacing: 10) {
-                        Text(verbatim: name).font(.footnote.monospaced()).foregroundStyle(t.label).frame(width: 90, alignment: .leading)
+                    StateRow(alignment: .center, spacing: 10) {
+                        Text(verbatim: name).font(.footnote.monospaced()).foregroundStyle(t.label).catalogLabelColumn(90)
                         GeometryReader { proxy in
                             Circle().fill(t.accent).frame(width: 14, height: 14)
                                 .offset(x: played ? proxy.size.width - 14 : 0)
@@ -298,9 +298,9 @@ struct CatalogMotionPage: View {
                          ("Ask arrives", "warning"), ("Error", "error"), ("Pairing, sign-in", "success"),
                          ("Team switch, chip, picker", "selection"), ("Threshold crossed", "impact light 0.5"),
                          ("Copy", "impact light 0.7"), ("Terminal key bar", "impact light 0.5")], id: \.0) { event, feedback in
-                    HStack {
+                    StateRow(alignment: .firstTextBaseline, spacing: 8) {
                         Text(verbatim: event).font(.subheadline).foregroundStyle(t.label)
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Text(verbatim: feedback).font(.footnote.monospaced()).foregroundStyle(t.label2)
                     }
                 }
@@ -330,7 +330,7 @@ struct CatalogIconsPage: View {
             }
         }
         CatalogGroup(id: "rules", title: "Selected and toggled", t: t) {
-            HStack(spacing: 24) {
+            StateRow(spacing: 24) {
                 ForEach([("bubble.left.and.bubble.right", "Chiefs"), ("square.grid.2x2", "Workspaces"), ("gearshape", "Settings")], id: \.0) { symbol, title in
                     StateCell(state: title, t: t, alignment: .center) {
                         HStack(spacing: 10) {
