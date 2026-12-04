@@ -29,9 +29,9 @@ public struct AgentTabIDResolver {
         if candidates.count == 1, let only = candidates.first { return only }
         guard candidates.isEmpty else { return AgentTabKey(machine: "", key: resolve(id)) }
         // No state yet: the machines whose tree lists the tab, under `id` or under the provisional
-        // id that `id` replaced there.
+        // id that `id` replaced there (the alias map's value index: never a walk of every alias).
         candidates.formUnion(listed(id))
-        for (alias, real) in aliases where real == id && listed(alias.key).contains(alias) { candidates.insert(alias) }
+        for alias in aliases.keys(naming: id) where listed(alias.key).contains(alias) { candidates.insert(alias) }
         if candidates.count == 1, let only = candidates.first { return only }
         return AgentTabKey(machine: "", key: resolve(id))
     }

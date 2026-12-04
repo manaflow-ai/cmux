@@ -387,7 +387,7 @@ extension AgentTabStore {
         remoteSeeds[scoped] = nil
         remoteCreations[scoped] = nil
         remoteStarts.removeValue(forKey: scoped)?.cancel()
-        adoptions = adoptions.filter { $0.value != scoped.relaunchKeyCandidates[0] }
+        if adoptions.values.contains(scoped.relaunchKeyCandidates[0]) { adoptions = adoptions.filter { $0.value != scoped.relaunchKeyCandidates[0] } } // no write (and its encode) for a tab no chat adopted
         aliases.removeAliases(of: key, machine: scoped.machine)
         remoteAliases.removeAliases(of: key, machine: scoped.machine)
         linkedSessions.remove(tabKey(key, machine: machine))
@@ -408,8 +408,7 @@ extension AgentTabStore {
     /// not listed yet (its creation just answered) is kept.
     func releaseGoneTabs(in store: DaemonStore) {
         guard store.liveTabListRevision != nil else { return }
-        for entry in tabStores.entries where entry.value === store {
-            let scoped = entry.key
+        for scoped in tabStores.keys(holding: ObjectIdentifier(store)) { // the store's own keys, from the map's value index
             if store.liveTreeLists(tab: scoped.key) == true {
                 seenLive.insert(scoped); openedInPane[scoped] = nil // a pane lists it now
             } else if seenLive.contains(scoped) {
@@ -441,9 +440,8 @@ extension AgentTabStore {
         }
     }
 
-    private func forgetUnusedStores() {
-        let used = Set(tabStores.values.map { ObjectIdentifier($0) })
-        for id in watches.keys where !used.contains(id) {
+    private func forgetUnusedStores() { // one index read per watched store (a machine), never a walk of every tab
+        for id in watches.keys where tabStores.keys(holding: id).isEmpty {
             watches.removeValue(forKey: id)?.cancel()
         }
     }
