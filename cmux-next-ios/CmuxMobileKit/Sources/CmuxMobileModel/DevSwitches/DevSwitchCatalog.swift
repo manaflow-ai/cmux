@@ -29,5 +29,6 @@ extension DevSwitches {
         .featuresLongPressMenus,
         .featuresVoice,
         .tabsQuickSlideLanding,
+        .browserKeybar,
     ]
 }
