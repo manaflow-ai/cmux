@@ -90,7 +90,8 @@ import Testing
         #expect(store.turns.first?.id == "t160")
         #expect(store.turnsOnDisk == 160)
         while store.turnsOnDisk > 0 { await store.loadEarlierFromDisk() }
-        #expect(store.turns.map(\.id) == (0..<160).map { "t\($0)" } + (220..<300).map { "t\($0)" })
+        // Only the evicted turns (t180...t219) are missing; page 8 (t160...t179) came back first.
+        #expect(store.turns.map(\.id) == (0..<180).map { "t\($0)" } + (220..<300).map { "t\($0)" })
         #expect(!store.hasEarlierHistory)
         #expect(!store.isLoadingEarlier)
     }
