@@ -77,6 +77,8 @@ export type ComposerBoxProps = {
   /// attached at once), so a paste right after it counts it. Unset, the box keeps its own.
   attachmentsRef?: RefObject<ComposerAttachment[]>;
   attachError?: string;
+  /// Chips after the attachments that are not attachments: the draft's annotations chip.
+  trailingChips?: React.ReactNode;
   /// Codex's attachments say they go as files (AttachmentStrip).
   codex?: boolean;
   onRemoveAttachment(id: string): void;
@@ -166,6 +168,7 @@ export function ComposerBox({
   setAttachments,
   attachmentsRef,
   attachError,
+  trailingChips,
   codex = false,
   onRemoveAttachment,
   onCancelAttachment,
@@ -502,6 +505,7 @@ export function ComposerBox({
               }
             : {})}
           {...(attachError ? { error: attachError } : {})}
+          trailing={trailingChips}
           codex={codex}
           onRemove={(id) => {
             inline.remove(id);

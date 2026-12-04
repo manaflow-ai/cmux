@@ -209,6 +209,14 @@ import { attachmentViewMenu } from "./composer/attachmentViewMenu";
 import { focusRoute } from "../../ui/focusRoute";
 import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
+import {
+  clearAnnotations,
+  setAnnotationComposer,
+  useAnnotationDraft,
+  withAnnotations,
+  type ResponseAnnotation,
+} from "./annotations/annotationModel";
+import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
 
@@ -1131,6 +1139,10 @@ function ComposerFrame({
   const resumeInFlight = useRef<{ sessionId?: string } | undefined>(undefined);
   const [resumePending, setResumePending] = useState<{ sessionId?: string } | undefined>(undefined);
   const readOnly = useTranscriptReadOnly();
+  /// The chat's response annotations (annotations/annotationModel.ts): they go before the words.
+  const annotationDraft = useAnnotationDraft(sessionId);
+  const annotationsRef = useRef<readonly ResponseAnnotation[]>(annotationDraft.annotations);
+  annotationsRef.current = annotationDraft.annotations;
   /// Newest submit, for the handle's `send` (rendered after the trust answer lands).
   const submitNow = useRef<(force: boolean, steer?: boolean, gesture?: SendGesture, route?: "side") => boolean>(
     () => false,
@@ -2270,7 +2282,9 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
-    if (!prompt.trim() && placed.attachments.length === 0) {
+    // Annotations go with a command's words never: they wait for the next prompt.
+    const sentAnnotations = isCommand ? [] : annotationsRef.current;
+    if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
       plusDraft.current = undefined;
       return false;
     }
@@ -2295,7 +2309,12 @@ function ComposerFrame({
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts).
-    const taken = onSend(customizeMessage(marked.text) ?? marked.text, sent, steer, kept);
+    const taken = onSend(
+      withAnnotations(customizeMessage(marked.text) ?? marked.text, sentAnnotations),
+      sent,
+      steer,
+      kept,
+    );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
@@ -2304,6 +2323,8 @@ function ComposerFrame({
       const went = new Set(sent.map((attachment) => attachment.id));
       box.current?.sent(went);
       setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+      if (sentAnnotations.length && sessionId)
+        clearAnnotations(sessionId, new Set(sentAnnotations.map((item) => item.id)));
       setAttachError(undefined);
       plusDraft.current = undefined;
       if (field.current && rest) field.current.type(rest);
@@ -2498,7 +2519,23 @@ function ComposerFrame({
   const running = !shell && (snapshot.isWorking || holding || handingOver);
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
-  const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
+  const hasDraft = Boolean(!facts.empty || attachments.length || pending.length || annotationDraft.annotations.length);
+  // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
+  // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
+  const annotationSend = useRef<(annotations: readonly ResponseAnnotation[]) => boolean>(() => false);
+  annotationSend.current = (annotations) => {
+    if (!remote.canSend || sending.current) return false;
+    const taken = onSend(withAnnotations("", annotations), [], followUpSteers("return", followUpMode, followUp));
+    return taken !== false;
+  };
+  useEffect(
+    () =>
+      setAnnotationComposer(sessionId, {
+        send: (annotations) => annotationSend.current(annotations),
+        focus: () => field.current?.focus(),
+      }),
+    [sessionId],
+  );
   // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
   const claimsNow = useRef({ queued: 0, hasDraft: false });
   useEffect(() => {
@@ -3509,6 +3546,11 @@ function ComposerFrame({
         attachmentsRef={attachmentsRef}
         // A held send says so under the prompt (Leo, 2026-11-30, the composer status dot removed).
         attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
+        trailingChips={
+          annotationDraft.annotations.length && sessionId ? (
+            <AnnotationChip annotations={annotationDraft.annotations} sessionId={sessionId} />
+          ) : undefined
+        }
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
         onRemoveAttachment={(id) => {
           setAttachments((current) => current.filter((item) => item.id !== id));
