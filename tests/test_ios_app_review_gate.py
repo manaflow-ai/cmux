@@ -613,6 +613,19 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_common_rejection_rules({})
         self.assertEqual([f for f in lint.findings if f.rule == "metadata.hidden-feature"], [])
 
+    def test_the_app_store_version_is_iphone_only(self) -> None:
+        self.privacy_link()
+        project = self.root / "cmux-next-ios/project.yml"
+        base = project.read_text()
+        project.write_text(base.replace("    settings:\n      base:\n", "    settings:\n      base:\n        TARGETED_DEVICE_FAMILY: \"1,2\"\n", 1))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertIn("device.iphone-only", {f.rule for f in lint.findings})
+        project.write_text(base.replace("    settings:\n      base:\n", "    settings:\n      base:\n        TARGETED_DEVICE_FAMILY: \"1\"\n", 1))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertNotIn("device.iphone-only", {f.rule for f in lint.findings})
+
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.
         self.write_no_sale('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n')

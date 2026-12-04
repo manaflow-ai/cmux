@@ -111,6 +111,7 @@ APP"):
 | `metadata.keyword-trademark` | 2.3.7 | keywords that name another company or product |
 | `metadata.iap-claim` (warning) | 2.3.1 | a build that sells nothing whose en-US description says it sells in the app |
 | `metadata.hidden-feature` | 2.3.1, 2.3.3 | a listing field in any locale, or a screenshot file name, that names a feature whose release gate is off in the sources the app links: the Feed (`FeedGate.feedShipped`), cmux Cloud (`CloudGate.enabled`), Screen Sharing, Claude/Codex Teams, Chief calls, WebRTC transport, Match Mac theme and Long-Press Menus (`UnfinishedFeature.releaseEnabled`), billing (`BillingGate.billingEnabled`) |
+| `device.iphone-only` | 2.3.3 | App Store lane: a shipping configuration of the app target builds for iPad (`TARGETED_DEVICE_FAMILY` includes 2). The first App Store version is iPhone-only (Aziz, 2026-12-03): no iPad build, no iPad screenshots |
 
 ## Standing rule: the store page is the app as it ships
 

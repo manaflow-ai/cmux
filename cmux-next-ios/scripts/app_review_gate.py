@@ -1005,6 +1005,15 @@ class Lint:
                              f"{bundle} sells nothing in the app{' (BillingGate.billingEnabled = false)' if billing_off else ''}, "
                              f"but the store description says {claim.search(description).group(0)!r}", rel)
         self.check_listing_matches_app(texts, meta)
+        # The first App Store version is iPhone-only (Aziz, 2026-12-03): no shipping configuration
+        # of the app target builds for iPad, so App Review judges the iPhone app and the listing
+        # carries no iPad screenshots.
+        project = self.root / PROJECT_YML
+        if self.lane == "appstore" and project.is_file() and DEVICE_FAMILY_RE.search(project.read_text(errors="ignore")) \
+                and "2" in app_device_families(self.root):
+            self.add("device.iphone-only", "2.3.3", "blocker",
+                     "a shipping configuration of the app target builds for iPad (TARGETED_DEVICE_FAMILY includes 2); "
+                     "the App Store version is iPhone-only", PROJECT_YML)
         # 2.1: the reviewer gets sign-in steps (a demo account) in the notes.
         if self.strict:
             notes_rel = REVIEW_NOTES_BY_LANE.get(self.lane, REVIEW_NOTES)
