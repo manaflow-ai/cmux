@@ -156,6 +156,11 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
         run: |
           set -euo pipefail
+          # The helper builds run `cargo +<toolchain>`, which only rustup's cargo shim understands; a
+          # hosted image can put a plain cargo first on PATH ("no such command: `+1.95.0`"). Put the
+          # shim first for these builds only, not in GITHUB_PATH, so it never hides setup-zig's zig.
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "cargo: $(command -v cargo)"
           bash scripts/ci/nightly-steps/chief-build.sh
           bash scripts/ci/nightly-steps/app-build-mobile-host.sh
 
