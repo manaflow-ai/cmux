@@ -27,9 +27,8 @@ enum DebugNewTabBench {
         } until: { _ in true }
     }
 
-    /// `bench_open`: Cmd-T in the focused pane; `visible_ms`: the first frame whose strip shows the tab and whose pane shows its page's
-    /// pixels or picture, no hold keeping the tab before it (until 2026-12-04: the frame that installed the page's view, under a hold that
-    /// drew the old tab up to 500 ms more). `opening`: a spare adopted, and whether it changed size; `frames.first_tick_ms`: the key's first frame.
+    /// `bench_open`: Cmd-T in the focused pane; `pane_model_ms` (no pixel time: the page's own paint report and its geometry, or its picture's view set): the
+    /// first frame whose strip shows the tab and whose pane holds nothing. `opening`: a spare adopted, and whether it changed size; `frames.first_tick_ms`: the key's first frame.
     static func open(_ params: [String: JSONValue], _ controller: WindowController, _ services: AppServices) async -> JSONValue {
         guard let pane = controller.content?.focusedPane else { return .object(["error": .string("no focused pane")]) }
         let before = services.newTabSpares.openings.count
@@ -41,6 +40,7 @@ enum DebugNewTabBench {
         }
         if case .object(var fields) = result {
             let opening = services.newTabSpares.openings.count > before ? services.newTabSpares.openings.last : nil
+            fields["pane_model_ms"] = fields.removeValue(forKey: "visible_ms") ?? .null
             fields["opening"] = opening.map { .object(["spare": .bool($0.spare), "idle": .bool($0.idle), "refit": .bool($0.refit), "ms": .number($0.milliseconds)]) } ?? .null
             result = .object(fields)
         }
