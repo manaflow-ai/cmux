@@ -11,9 +11,11 @@
 //! the app points at its daemon's socket (`ChiefAppLinks`), so the host is
 //! derived from the link's target at each call and follows the app.
 //!
-//! Order: `CMUX_BROWSER_HOST_SOCKET` when set (a daemon's own terminals, a test
-//! host), else the named daemon's host, else the per-user default
-//! (`$XDG_RUNTIME_DIR/cmux/browser-host.sock`, else
+//! Order: with a daemon named, its host, unless `CMUX_BROWSER_HOST_SOCKET`
+//! names another host that is not a per-user default pin (the daemon's own
+//! terminals name its host; a test harness names its own), or the daemon runs
+//! none. Without a daemon, `CMUX_BROWSER_HOST_SOCKET`, else the per-user
+//! default (`$XDG_RUNTIME_DIR/cmux/browser-host.sock`, else
 //! `$TMPDIR/cmux-<uid>/browser-host.sock`) for a client outside cmux.
 
 use std::ffi::OsString;
@@ -76,13 +78,17 @@ pub fn resolve(env: impl Fn(&str) -> Option<OsString>) -> (PathBuf, Source) {
     let daemon = env("CMUX_TUI_SOCKET").or_else(|| env("CMUX_MUX_SOCKET")).map(PathBuf::from);
     if let Some(daemon) = daemon {
         let host = for_daemon(&daemon_target(&daemon));
-        // A named host that is not the daemon's is a pin another
-        // environment left (acpmux's per-session pin, inherited by an
-        // acpmux started inside a session): the daemon's host, which the
-        // app's provider dials, wins whenever the daemon runs one.
+        // A per-user default host named beside a daemon is a pin another
+        // environment left (acpmux's per-session pin, inherited by an acpmux
+        // started inside a session): the daemon's host, which the app's
+        // provider dials, wins whenever the daemon runs one. Any other named
+        // host (a test harness's own, the daemon's own) stays the choice.
         match named {
-            Some(named) if named == host || !host.exists() => return (named, Source::Named),
-            _ => return (host, Source::Daemon(daemon)),
+            Some(named) if named != host && is_default_shaped(&named) && host.exists() => {
+                return (host, Source::Daemon(daemon));
+            }
+            Some(named) => return (named, Source::Named),
+            None => return (host, Source::Daemon(daemon)),
         }
     }
     if let Some(named) = named {
@@ -93,6 +99,19 @@ pub fn resolve(env: impl Fn(&str) -> Option<OsString>) -> (PathBuf, Source) {
         None => std::env::temp_dir().join(user_dir()),
     };
     (base.join(SOCKET_FILE), Source::Default)
+}
+
+/// A path of the per-user default shape (`.../cmux-<uid>/browser-host.sock`
+/// or `$XDG_RUNTIME_DIR/cmux/browser-host.sock`), as acpmux pins it.
+fn is_default_shaped(path: &Path) -> bool {
+    let folder = path.parent().and_then(Path::file_name).and_then(|n| n.to_str());
+    path.file_name().is_some_and(|name| name == SOCKET_FILE)
+        && folder.is_some_and(|folder| {
+            folder == "cmux"
+                || folder.strip_prefix("cmux-").is_some_and(|uid| {
+                    !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit())
+                })
+        })
 }
 
 /// [`resolve`] on this process's environment.

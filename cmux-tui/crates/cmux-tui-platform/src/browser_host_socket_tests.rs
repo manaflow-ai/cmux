@@ -94,6 +94,25 @@ fn the_named_host_serves_where_no_daemon_host_exists() {
         ("CMUX_BROWSER_HOST_SOCKET", named_s),
     ]));
     assert_eq!((socket, source), (named.clone(), Source::Named), "daemon without a host");
+    // A harness run from a cmux terminal (tests/browser-parity/run.mjs keeps
+    // CMUX_TUI_SOCKET) names its own host: it stays, even when the daemon
+    // runs one.
+    let daemon_host = for_daemon(&daemon);
+    std::fs::create_dir_all(daemon_host.parent().unwrap()).unwrap();
+    std::fs::write(&daemon_host, b"").unwrap();
+    let (socket, source) = resolve(env(&[
+        ("CMUX_TUI_SOCKET", daemon.to_str().unwrap()),
+        ("CMUX_BROWSER_HOST_SOCKET", named_s),
+    ]));
+    assert_eq!((socket, source), (named.clone(), Source::Named), "a harness's own host");
+    // No daemon host: even a default-shaped pin is the answer.
+    let lone = dir.path().join("lone.sock");
+    let pin = dir.path().join("T/cmux-501/browser-host.sock");
+    let (socket, _) = resolve(env(&[
+        ("CMUX_TUI_SOCKET", lone.to_str().unwrap()),
+        ("CMUX_BROWSER_HOST_SOCKET", pin.to_str().unwrap()),
+    ]));
+    assert_eq!(socket, pin, "a daemon without a host keeps the pin");
     let own = for_daemon(&daemon);
     let (socket, source) = resolve(env(&[
         ("CMUX_TUI_SOCKET", daemon.to_str().unwrap()),
