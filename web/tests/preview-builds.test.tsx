@@ -32,9 +32,9 @@ const {
   groupPreviewFiles,
   parsePreviewManifest,
   pickPreviewDownloads,
-} = await import("../app/lib/preview-builds");
+} = await import("../app/[locale]/(landing)/fp/manifest");
 const { PREVIEW_BUILDS_DEFAULT_BASE_URL, fetchPreviewManifest, previewBuildsBaseUrl } = await import(
-  "../app/lib/preview-builds-source"
+  "../app/[locale]/(landing)/fp/manifest-source"
 );
 const { PreviewBuild } = await import("../app/[locale]/(landing)/fp/preview-build");
 const { generateMetadata } = await import("../app/[locale]/(landing)/fp/page");

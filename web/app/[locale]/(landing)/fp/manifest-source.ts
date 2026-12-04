@@ -1,6 +1,6 @@
 import { cacheLife } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import { parsePreviewManifest, type PreviewManifest } from "./preview-builds";
+import { parsePreviewManifest, type PreviewManifest } from "./manifest";
 
 /**
  * Where the release pipeline publishes cmux preview builds: `<base>/latest.json`

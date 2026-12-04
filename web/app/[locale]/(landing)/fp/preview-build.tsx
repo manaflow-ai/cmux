@@ -7,8 +7,8 @@ import {
   type PreviewFile,
   type PreviewManifest,
   type PreviewSystem,
-} from "@/app/lib/preview-builds";
-import type { PreviewBuildState } from "@/app/lib/preview-builds-source";
+} from "./manifest";
+import type { PreviewBuildState } from "./manifest-source";
 import { CopyHashButton } from "./copy-hash-button";
 import { PrimaryDownload, type PrimaryDownloadFile } from "./primary-download";
 

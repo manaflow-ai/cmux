@@ -11,7 +11,7 @@ import {
   pickPreviewDownloads,
   type PreviewVisitor,
   type PreviewVisitorHints,
-} from "@/app/lib/preview-builds";
+} from "./manifest";
 
 export type PrimaryDownloadFile = {
   system: string;

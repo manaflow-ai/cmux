@@ -5380,7 +5380,6 @@
   "previewBuilds": {
     "title": "cmux preview builds",
     "intro": "Pre-release builds of the next cmux for macOS, Windows and Linux. They can have bugs and missing features.",
-    "loading": "Loading the latest build…",
     "unavailable": "No preview build is available right now.",
     "buildLine": "Version {version}, build {build}, published <time>{date} UTC</time>, commit <code>{commit}</code>",
     "downloadButton": "Download for {system} ({cpu}, {extension})",

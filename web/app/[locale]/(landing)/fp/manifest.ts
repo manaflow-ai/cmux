@@ -3,7 +3,7 @@
  * helpers the page and its tests share. The release pipeline publishes
  * `<base>/latest.json`; the page only shows what a strictly valid manifest
  * lists, so a malformed or hijacked manifest never sends a visitor elsewhere.
- * Fetching lives in `preview-builds-source.ts` (server only).
+ * Fetching lives in `manifest-source.ts` (server only).
  */
 
 export const PREVIEW_MANIFEST_SCHEMA = 1;

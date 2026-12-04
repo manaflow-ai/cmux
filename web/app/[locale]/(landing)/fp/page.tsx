@@ -1,9 +1,8 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
-import { loadPreviewBuild } from "@/app/lib/preview-builds-source";
+import { loadPreviewBuild } from "./manifest-source";
 import { PreviewBuild } from "./preview-build";
 
 /**
@@ -24,6 +23,10 @@ export async function generateMetadata({
   };
 }
 
+// No Suspense boundary on purpose: the manifest read is cached ("use cache"),
+// and awaiting it in the shell puts the tables in the first HTML, so the page
+// works without JavaScript. A streamed boundary would leave a script-less
+// visitor at its fallback.
 async function LatestBuild({ locale }: { locale: string }) {
   const state = await loadPreviewBuild();
   return <PreviewBuild locale={locale} state={state} />;
@@ -40,9 +43,7 @@ export default function PreviewBuildsPage() {
         <p className="text-[15px] text-muted mb-6 max-w-2xl" style={{ lineHeight: 1.5 }}>
           {t("intro")}
         </p>
-        <Suspense fallback={<p className="text-[15px] text-muted">{t("loading")}</p>}>
-          <LatestBuild locale={locale} />
-        </Suspense>
+        <LatestBuild locale={locale} />
       </main>
     </div>
   );
