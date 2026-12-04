@@ -851,6 +851,11 @@ path = "tests/test_normalize_pbxproj.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_notary_log_retry.py"
+lane = "manual"
+reason = "Drives notary_log_retry in scripts/ci/lib/notary-wait-recover.sh with a fake xcrun; run python3 tests/test_notary_log_retry.py yourself after changing it (under 1 s, no Mac)."
+
+[[test]]
 path = "tests/test_notary_submit_retry.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Drives notary_submit_retry in scripts/ci/lib/notary-wait-recover.sh with a fake xcrun; run python3 tests/test_notary_submit_retry.py yourself after changing it (under 1 s, no Mac)."
