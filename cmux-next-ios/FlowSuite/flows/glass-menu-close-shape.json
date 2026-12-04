@@ -1,6 +1,6 @@
 {
   "id": "glass-menu-close-shape",
-  "title": "Chief's header \"…\" menu grows out of its glass circle and closes back into it, never a square: the button hands UIKit a preview shaped like its glass, on a clear platter, for the open and the close",
+  "title": "Chief's header \"…\" menu grows out of its glass circle and closes back into it, never a square: the button and its glass are capsules (cornerConfiguration), which iOS 26 morphs the menu out of and back into",
   "source": [
     "pr:74581"
   ],
@@ -11,7 +11,6 @@
     "GlassMenuCloseShapeUITests"
   ],
   "paths": [
-    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/GlassMenuButton.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationHeaderView.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationTheme.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefPageMenu.swift",

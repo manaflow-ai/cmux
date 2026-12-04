@@ -4,9 +4,9 @@ import XCTest
 
 /// A glass circle that opens a menu closes back into its circle. Aziz, 2026-12-04, on his phone:
 /// "on chief, theres a brief moment where top right more button becomes a square as it morphs back
-/// from becoming a menu." Chief's header "…" is a plain button over a glass circle, and UIKit morphs
-/// a button's menu out of the button's preview and back into it: with no preview shape that is the
-/// button's bounds, a 44 pt square, drawn on a platter of its own until the morph ends.
+/// from becoming a menu." Chief's header "…" is a button over a glass circle, round only by
+/// `layer.cornerRadius`. iOS 26 morphs the menu's glass out of the button and back into it, shaped
+/// by `cornerConfiguration` (square by default), so it closed into a 44 pt square until the morph ended.
 ///
 /// Opens and closes Chief's "…" menu five times, light and dark, for the step's 60 fps `video`:
 /// each close is marked (`NAVT flow=glassmenu-NAME-ROUND event=stimulus|end t=<epoch>`, in a text

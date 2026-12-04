@@ -1,7 +1,6 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
-import CmuxMobileSupport
 import UIKit
 
 /// Messages header: glass back capsule (with unread count), a centered
@@ -35,8 +34,7 @@ final class ConversationHeaderView: UIView {
     /// heavy, small scale, in tertiary label color.
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.compact.forward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .heavy, scale: .small)))
     let trailingGlass = makeGlassView(cornerRadius: 22, interactive: true, clipsContent: false)
-    /// The page menu's button: the menu opens out of, and closes back into, its glass circle.
-    let trailingButton = GlassMenuButton(type: .system)
+    let trailingButton = UIButton(type: .system)
     private let avatarTapButton = UIButton(type: .custom)
     let statusLabel = UILabel()
     /// iOS 27 sizes the soft top pocket from the elements inside its
@@ -139,6 +137,15 @@ final class ConversationHeaderView: UIView {
         // The buttons sit on the navigation bar's layout margin (16 or 20 pt).
         preservesSuperviewLayoutMargins = true
         addSubview(trailingGlass)
+        if #available(iOS 26.0, *) {
+            // The page menu grows out of the button and its glass and closes back into them, and that
+            // morph shapes its glass by their corner configuration, not by `layer.cornerRadius` or a
+            // menu preview: without one the menu closed into a 44 pt square that held until the morph
+            // ended (Aziz, 2026-12-04, Chief's "…": "theres a brief moment where top right more button
+            // becomes a square as it morphs back from becoming a menu").
+            trailingGlass.cornerConfiguration = .capsule()
+            trailingButton.cornerConfiguration = .capsule()
+        }
         trailingGlass.contentView.addSubview(trailingButton)
         trailingButton.tintColor = .label
         trailingButton.addAction(UIAction { [weak self] _ in self?.onTrailing?() }, for: .touchUpInside)
