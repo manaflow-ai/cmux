@@ -1,0 +1,81 @@
+import XCTest
+
+/// Each composer builds its photo picker on the first Photos request, not on its first render
+/// (`lazyPhotosPicker`). The system picker must still open on that first tap, from every composer that
+/// offers it: the agent chat's + menu, the terminal's attach menu and the New Task sheet. One shot of
+/// the open picker per composer, in light and dark.
+final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
+    typealias C = UIStateCaptureCase
+
+    /// The system picker's own chrome. It runs out of process, but its elements are in the app's tree.
+    @MainActor
+    static func pickerShown(_ app: XCUIApplication) -> String? {
+        let chrome = NSPredicate(format: "label IN %@ OR identifier IN %@",
+                                 ["Collections", "Albums", "Recents", "All Photos", "Search"],
+                                 ["PXPickerSearchField", "PHPickerViewController"])
+        let found = app.descendants(matching: .any).matching(chrome).firstMatch
+        if found.waitForExistence(timeout: 10) { return nil }
+        print("PHOTOS-PICKER-TREE\n\(app.debugDescription)")
+        return "the photo picker did not open on the first tap"
+    }
+
+    @MainActor
+    func run(_ id: String, args: [String], env: [String: String] = [:], settle: Double = 6,
+             open: @escaping @MainActor (XCUIApplication) -> String?) {
+        for look in Look.allCases {
+            XCUIDevice.shared.appearance = look.device
+            XCUIDevice.shared.orientation = .portrait
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue] + args
+            for (key, value) in env { app.launchEnvironment[key] = value }
+            app.launch()
+            _ = app.wait(for: .runningForeground, timeout: 20)
+            Self.pause(settle)
+            pickTeamIfAsked(app)
+            let miss = C.steps([{ open(app) }, { Self.pickerShown(app) }])
+            Self.pause(0.8)
+            attachShot(group: "Photos picker, first tap", id: id, look: look, miss: miss)
+            XCTAssertNil(miss, "\(id) (\(look.rawValue))")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAgentChatPlusMenu() {
+        run("agent-chat", args: ["-cmux-mobile-demo", "disclosure-chat"]) { app in
+            C.steps([
+                { C.wait(app.navigationBars.buttons["More"].firstMatch, "chat", timeout: 30) },
+                { let bar = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
+                  if bar.waitForExistence(timeout: 10) { _ = C.tap(bar, "composer bar") }
+                  return C.tap(app.buttons["Add"].firstMatch, "+ menu") },
+                { C.tap(app.buttons["Photos"].firstMatch, "Photos") },
+            ])
+        }
+    }
+
+    @MainActor
+    func testTerminalAttachMenu() {
+        run("terminal", args: ["-cmux-mobile-demo", "ws-terminal-armed"], settle: 7) { app in
+            C.steps([
+                { C.tap(C.any(app, "terminal.composer.attach"), "attach") },
+                { C.tap(app.buttons["Photo Library"].firstMatch, "Photo Library") },
+            ])
+        }
+    }
+
+    @MainActor
+    func testNewTaskAttach() {
+        run("new-task", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-no-restore"]) { app in
+            C.steps([
+                { C.tap(C.any(app, "workspaces.newTask"), "New Task button") },
+                { C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
+                { let next = app.buttons["Continue"].firstMatch
+                  if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
+                  return nil },
+                { C.tap(C.any(app, "taskComposer.attach"), "attach") },
+                { C.tap(C.any(app, "taskComposer.addPhotos"), "Photos") },
+            ])
+        }
+    }
+}
