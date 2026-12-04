@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use cmux_projection::manifest::Kind;
+use cmux_projection::manifest::{Kind, Manifest};
 
 use super::super::super::local::{self, Rules};
-use super::super::{from_set, head};
+use super::super::{build, head};
 use super::*;
 
 fn write(root: &Path, relative: &str) {
@@ -105,20 +105,26 @@ fn a_harness_folder_never_stays_on_the_mac() {
 #[test]
 fn a_fitted_whole_listing_still_holds_the_head() {
     let (_dir, folder) = folder();
-    let (head, dirs) = head::list_head(&folder).unwrap();
-    let (mut set, _) = local::listed(&folder, Rules::Copy, None).unwrap();
-    let mut fitted_dirs = dirs.clone();
+    let head = head::list_head(&folder).unwrap();
+    let head_manifest = Manifest::decode(&head.snapshot.read_all().unwrap()).unwrap();
     let budget = whole(&folder) - 40 * (ENTRY_BYTES + 11);
-    assert!(fit(&folder, &mut set, &mut fitted_dirs, budget).unwrap().is_some());
-    let full = from_set(&folder, set, fitted_dirs, None).unwrap();
-    for index in 1..u32::try_from(head.manifest.len()).unwrap() {
-        let path = head.manifest.path_of(index);
-        let kind = head.manifest.entry(index).unwrap().kind;
-        let found = full.manifest.resolve(&path).and_then(|at| full.manifest.entry(at));
+    let full = build::build_with_budget(&folder, false, &head.dirs, None, false, budget).unwrap();
+    let full_manifest = Manifest::decode(&full.snapshot.read_all().unwrap()).unwrap();
+    for index in 1..u32::try_from(head_manifest.len()).unwrap() {
+        let path = head_manifest.path_of(index);
+        let kind = head_manifest.entry(index).unwrap().kind;
+        let found = full_manifest.resolve(&path).and_then(|at| full_manifest.entry(at));
         assert_eq!(found.map(|entry| entry.kind), Some(kind), "{path}");
     }
-    let big = full.manifest.resolve("big").unwrap();
-    assert_eq!(full.manifest.entry(big).unwrap().kind, Kind::Dir);
-    assert_eq!(full.manifest.children(big).1.len(), 0);
-    assert!(full.manifest.resolve(left_note::NAME).is_some());
+    let big = full_manifest.resolve("big").unwrap();
+    assert_eq!(full_manifest.entry(big).unwrap().kind, Kind::Dir);
+    assert_eq!(full_manifest.children(big).1.len(), 0);
+    assert!(full_manifest.resolve(left_note::NAME).is_some());
+    // Also verify streaming fit produces the exact same left-on-Mac note as in-memory `fit`.
+    let (mut set, _) = local::listed(&folder, Rules::Copy, None).unwrap();
+    let mut dirs = head.dirs.clone();
+    let in_mem = fit(&folder, &mut set, &mut dirs, budget).unwrap().unwrap();
+    let note_idx = full_manifest.resolve(left_note::NAME).unwrap();
+    let streamed_note = cmux_projection::link::Source::whole(&full.catalog, note_idx);
+    assert_eq!(streamed_note, cmux_projection::wire::Part::ok(note(&folder, &in_mem).into_bytes()));
 }
