@@ -89,6 +89,10 @@
       "parent": "browser.enabled",
       "equals": true
     },
+    "browser.learnedWebKitSites": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
     "browser.openLinksInCmuxBrowser": {
       "parent": "browser.enabled",
       "equals": true
@@ -1173,6 +1177,11 @@
               "key": "browser.defaultEngine",
               "title": "Browser engine",
               "summary": "Choose Chromium or WebKit for embedded browser tabs."
+            },
+            {
+              "key": "browser.learnedWebKitSites",
+              "title": "Sites moved to WebKit",
+              "summary": "They open in WebKit, where their protected media plays."
             },
             {
               "key": "browser.openLinksInCmuxBrowser",

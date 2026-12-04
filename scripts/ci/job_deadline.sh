@@ -13,10 +13,17 @@
 #                         $GITHUB_ENV for the job's later steps; a job that already has one keeps it
 # Runs on macOS's bash 3.2 (date -u -r there, date -u -d on Linux).
 
+# The gh-budget-wait ledger directory, this job's alone (gh_budget_wait.sh's ledger_dir; job_deadline.py ledger_dir):
+# a self-hosted runner can keep $RUNNER_TEMP across jobs, and an earlier job's deadline there cut a later job.
+job_deadline_ledger_dir() {
+  local ledger_job="${RUNNER_TRACKING_ID:-${GITHUB_RUN_ID:+$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-}}}"
+  echo "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait${ledger_job:+/job-$ledger_job}"
+}
+
 job_deadline_epoch() {
   local best="" at
   for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" \
-    "$(l="$(cat "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait/deadline" 2>/dev/null)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
+    "$(l="$(cat "$(job_deadline_ledger_dir)/deadline" 2>/dev/null)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$best" ] || [ "$at" -lt "$best" ]; then best="$at"; fi
   done
