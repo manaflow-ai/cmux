@@ -61,24 +61,28 @@ export class KeepFrom {
 /// Rows a chat this short is counted in for the turns it holds.
 const COUNTED_ROWS = 64;
 
-/// Whether older turns are left to load above `rows`, for where a chat shorter than the view rests:
-/// at the view's foot while turns come in above it, at the top when it is whole. History that holds
-/// only records before the first turn (`noOlderTurns`), or as many prompts as the chat has, is whole.
-export function olderTurnsLeft(view: {
+/// How many turns are left to load above `rows`, for where a chat shorter than the view rests: at the
+/// view's foot while turns come in above it, at the top when it is whole. Undefined: some, their count
+/// is not known. History that holds only records before the first turn (`noOlderTurns`), or as many
+/// prompts as the chat has, is whole.
+export function unloadedTurns(view: {
   rows: readonly AcpmuxRow[];
   canLoadOlder: boolean;
   noOlderTurns: boolean;
   earlier: PromptHeads | undefined;
   promptCount: number | undefined;
-}): boolean {
+}): number | undefined {
   const { rows, canLoadOlder, noOlderTurns, earlier, promptCount } = view;
-  if (!canLoadOlder || noOlderTurns) return false;
-  if (earlier && earlier.length > 0) return true;
-  if (promptCount === undefined || rows.length > COUNTED_ROWS) return true;
+  if (!canLoadOlder || noOlderTurns) return 0;
+  if (earlier && earlier.length > 0) return earlier.length;
+  if (promptCount === undefined || rows.length > COUNTED_ROWS) return undefined;
   let held = 0;
   for (const row of rows) if (row.kind === "user" && !row.steer && !row.pending) held += 1;
-  return promptCount - held > 0;
+  return Math.max(0, promptCount - held);
 }
+
+/// Whether older turns are left to load above `rows` (`unloadedTurns`).
+export const olderTurnsLeft = (view: Parameters<typeof unloadedTurns>[0]): boolean => unloadedTurns(view) !== 0;
 
 export type ListClientProps = {
   sessionId: string | undefined;

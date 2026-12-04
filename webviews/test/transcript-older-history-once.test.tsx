@@ -5,6 +5,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { openSettled } from "./support/openSettled";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -97,10 +98,12 @@ test("a streaming reply near the top asks for the older page once, and the next 
   let reply = row("live-answer", "assistant", { text: "First words", streaming: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
   let asked = 0;
-  // Never settles, like a page still in flight: only the transcript's own bookkeeping can dedupe.
+  // Out until its page lands, as the client's read is (direct.ts `loadOlder`): while a page is in flight
+  // only the transcript's own bookkeeping can dedupe.
+  let land = () => {};
   const onLoadOlder = () => {
     asked += 1;
-    return new Promise<void>(() => {});
+    return new Promise<void>((resolve) => (land = resolve));
   };
   const draw = async () =>
     act(async () =>
@@ -118,6 +121,8 @@ test("a streaming reply near the top asks for the older page once, and the next 
     );
   try {
     await draw();
+    // A chat's open asks once its newest rows have painted: a frame, then a task.
+    await openSettled(dom.window);
     expect(asked).toBe(1);
     for (let step = 1; step <= 6; step += 1) {
       reply = { ...reply, version: reply.version + 1, text: `${reply.text} more ${step}.` };
@@ -126,6 +131,7 @@ test("a streaming reply near the top asks for the older page once, and the next 
     expect(asked).toBe(1);
     // The page lands above the first row: the reader is still near the top, so the next page is asked for.
     history = [...turn(9), ...history];
+    land();
     await draw();
     expect(asked).toBe(2);
   } finally {

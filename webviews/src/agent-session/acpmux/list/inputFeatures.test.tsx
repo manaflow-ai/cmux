@@ -389,6 +389,35 @@ for (const list of LISTS) {
       expect(chat.following.at(-1)).toBe(true);
     });
 
+    test("down at the scroller's end, in a view that does not follow, it follows again with no scroll event", async () => {
+      // Leo, 2026-11-11 (ask-9d22a47adb): "I scroll down to the bottom. I have to, like, scroll down again
+      // because it didn't realize" (test/transcript-reader-end-follows.test.tsx has the shipped list's way there).
+      const chat = await mount(list);
+      const end = scrollerEnd(chat.scroller);
+      // A step up of a few px: the view is the reader's, and still at the scroller's end.
+      await chat.wheel(-3);
+      expect(chat.scroller.scrollTop).toBe(end - 3);
+      expect(chat.following.at(-1)).toBe(false);
+      // A wheel up there is no way back.
+      await chat.wheelOver(chat.scroller.querySelector(".acpmux-row")!, { deltaY: -1, deltaX: -30 });
+      await settle();
+      expect(chat.following.at(-1)).toBe(false);
+      // The wheel down scrolls nothing in a browser, and sends no scroll event: it alone follows again.
+      await chat.byTheEngine(async () => {
+        await chat.wheelOver(chat.scroller.querySelector(".acpmux-row")!, { deltaY: 40 });
+        await settle();
+      });
+      expect(chat.following.at(-1)).toBe(true);
+      // The shipped list leaves a view inside the end's dead band where it is; the engine writes the end.
+      expect(chat.scroller.scrollTop).toBeGreaterThanOrEqual(end - 3);
+      if (list === "anchored") expect(chat.scroller.scrollTop).toBe(end);
+      // A row that arrives is followed.
+      await chat.render({ rows: turnView([...turnsOf(TURNS), ...turn(TURNS)], new Set()) });
+      await settle();
+      expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
+      expect(chat.scroller.scrollTop).toBeGreaterThan(end);
+    });
+
     test("over the stack's own parts it scrolls nothing: the wheel is held", async () => {
       const chat = await mount(list);
       await chat.wheel(-300);

@@ -45,9 +45,10 @@ import { useLiveRows } from "../transcript/useLiveRows";
 import type { VirtualTranscriptProps } from "../VirtualTranscript";
 import { ListEngine, type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
+import { roomAround } from "./listPlacement";
 import { useListArrivals } from "./useListArrivals";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
-import { olderTurnsLeft, useListClient } from "./useListClient";
+import { unloadedTurns, useListClient } from "./useListClient";
 import { useListFrameBudget } from "./useListFrameBudget";
 import { useListFolds } from "./useListFolds";
 import { useListLayoutWatch } from "./useListLayoutWatch";
@@ -55,7 +56,9 @@ import { useListInput } from "./useListInput";
 import { useListTailRoom } from "./useListTailRoom";
 import { jumpGlide } from "./listGlide";
 import { useListJumpUp, useListSince } from "./useListJumpUp";
+import { useListKeptLayouts } from "./useListKeptLayouts";
 import { useListKeys } from "./useListKeys";
+import { useListOpenHold } from "./useListOpenHold";
 import { useListFind, useListReveal } from "./useListReveal";
 import { useListBox, useListDock, useRetryTarget, useClearTop } from "./useListView";
 import { useSentPrompts } from "./useSentPrompts";
@@ -177,12 +180,24 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     () => estimator.estimate(rows, rowWidth, { registry, sessionId, look: chatLook, attachments: attachmentView }),
     [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView],
   );
+  useListKeptLayouts(estimator, {
+    rows,
+    width: rowWidth,
+    estimate,
+    registry,
+    sessionId,
+    look: chatLook,
+    attachments: attachmentView,
+  });
   const revision = useSyncExternalStore(engine.subscribe, engine.getRevision, engine.getRevision);
-  // A chat shorter than the view rests at the view's foot only while turns are left to load above it.
-  const restsAtFoot = useMemo(
-    () => olderTurnsLeft({ rows, canLoadOlder, noOlderTurns, earlier, promptCount }),
+  // A chat shorter than the view rests at the view's foot only while turns are left to load above it,
+  // and not while its open waits out of sight for the page that says whether it is whole.
+  const unloaded = useMemo(
+    () => unloadedTurns({ rows, canLoadOlder, noOlderTurns, earlier, promptCount }),
     [rows, canLoadOlder, noOlderTurns, earlier, promptCount],
   );
+  const openHold = useListOpenHold(scroller, sessionId);
+  const restsAtFoot = openHold.restsAtFoot(unloaded);
   const frame = useMemo(
     () =>
       engine.plan({
@@ -228,6 +243,16 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       released,
     ],
   );
+  const around = roomAround(frame.placement.layout, frame.input);
+  openHold.settle({
+    sessionId,
+    rowCount: rows.length,
+    viewHeight: box.height,
+    rowsHeight: around.above + frame.placement.layout.totalHeight + around.below,
+    olderTurnsToLoad: unloaded !== 0,
+    knownUnloaded: unloaded,
+    working,
+  });
 
   // The engine takes the scroller, then each commit's frame. Row frames report to it before this
   // effect runs (their layout effects come first), so the frame's new rows are read in the same pass.
@@ -263,7 +288,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       nearEnd,
       // `near`: rows not reaching the view's top leave the band above in sight, so the page is for rows in sight,
       // not read-ahead (VirtualTranscript `onLoadOlder`, https://github.com/manaflow-ai/cmux/issues/73317).
-      nearTop: (rising, fill) => onLoadOlder?.(fill, rising, fill),
+      // No client to ask (a chat not connected): the engine hears none, and asks at once when one is back.
+      nearTop: onLoadOlder && ((rising, fill) => onLoadOlder(fill, rising, fill)),
       rested: (place) => onAnchor?.(place),
     });
   }, [engine, onLoadOlder, onAnchor, viewed, nearEnd]);
@@ -319,9 +345,13 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // What the pane hears: whether the view follows the latest row, and whether Jump to latest shows.
   const following = frame.pinned;
   const jumpVisible = jumpButton && frame.behind;
+  const followed = useRef(following);
   useLayoutEffect(() => {
     onFollowingChange?.(following);
-    // The host keeps where the reader stopped following at once, apart from the settled report.
+    // The host keeps where the reader stopped following at once, apart from the settled report: a start
+    // or a stop is told, not the place a chat opens at, which the host gave.
+    if (followed.current === following) return;
+    followed.current = following;
     onFollowingAnchor?.(following ? null : (engine.place() ?? null));
   }, [engine, onFollowingChange, onFollowingAnchor, following]);
   // The reader's place for the pane: where the view rests now, the rows in view, and Toggle Terminal
@@ -504,7 +534,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         canLoadNewer={canLoadNewer}
         canLoadOlder={canLoadOlder}
         footRoom={frame.origin}
-        openHeld={false}
+        openHeld={openHold.held}
         loading={loading}
         later={later}
         promptCount={promptCount}
