@@ -1411,3 +1411,94 @@ fn a_failed_send_is_edited_and_retried_now_and_goes_with_the_edit() {
     assert!(outbox.pending(t + ms(3_000)).is_empty());
     assert_eq!(outbox.look("b", t + ms(3_000)), PromptLook::Sent, "nothing failed is left to show");
 }
+
+// Leo, 2026-12-01: "the typing act itself should not rely on anything, because you can just type
+// and you can just send". With wait_offline, a send made offline is held however long the link
+// stays down, and goes in order, once, when it comes back.
+#[test]
+fn wait_offline_holds_a_send_for_an_hour_offline_then_sends_it_in_order() {
+    let t0 = Instant::now();
+    let mut outbox = PromptOutbox::new(DEFAULT_HOLD, 7);
+    outbox.set_wait_offline(true);
+    outbox.set_link(false, t0);
+    assert!(outbox.push("a", "first", vec![], false, t0, t0));
+    assert!(outbox.push("b", "second", vec![], false, t0 + ms(5), t0 + ms(5)));
+    let later = t0 + Duration::from_secs(3600);
+    assert!(outbox.expire(later).is_empty(), "nothing given back while offline");
+    assert_eq!(outbox.next_wake(later), None, "no hold wake while offline");
+    assert!(outbox.next_request(later).is_none());
+    outbox.set_link(true, later);
+    let first = outbox.next_request(later).expect("first goes on reconnect");
+    assert_eq!(first.id, "a");
+    assert!(!first.resend);
+    outbox.wrote("a");
+    assert!(outbox.answered("a").is_some());
+    assert_eq!(outbox.next_request(later).map(|r| r.id).as_deref(), Some("b"));
+}
+
+#[test]
+fn wait_offline_still_gives_back_a_stall_on_a_live_link_counted_from_reconnect() {
+    let t0 = Instant::now();
+    let mut outbox = PromptOutbox::new(DEFAULT_HOLD, 7);
+    outbox.set_wait_offline(true);
+    outbox.set_link(false, t0);
+    outbox.push("a", "hi", vec![], false, t0, t0);
+    let back = t0 + Duration::from_secs(600);
+    outbox.set_link(true, back);
+    // The write fails at once on a link that says ready; the hold runs from the return.
+    outbox.next_request(back).expect("goes");
+    outbox.write_failed("a", back);
+    assert!(outbox.expire(back + DEFAULT_HOLD - ms(1)).is_empty());
+    let given = outbox.expire(back + DEFAULT_HOLD + ms(1));
+    assert_eq!(given, vec![done("a", PromptOutcome::NotSent, "hi")]);
+}
+
+#[test]
+fn default_mode_still_gives_back_past_the_hold_offline() {
+    let t0 = Instant::now();
+    let mut outbox = PromptOutbox::new(DEFAULT_HOLD, 7);
+    outbox.set_link(false, t0);
+    outbox.push("a", "hi", vec![], false, t0, t0);
+    assert_eq!(outbox.expire(t0 + DEFAULT_HOLD).len(), 1);
+}
+
+#[test]
+fn durable_prompts_survive_a_relaunch_and_a_written_one_goes_again_as_a_resend() {
+    let t0 = Instant::now();
+    let mut outbox = PromptOutbox::new(DEFAULT_HOLD, 7);
+    outbox.set_wait_offline(true);
+    outbox.set_link(true, t0);
+    outbox.push("a", "first", vec![], false, t0, t0);
+    outbox.push("b", "second", vec![], false, t0 + ms(1), t0 + ms(1));
+    outbox.push("c", "photo", vec!["u1".into()], false, t0 + ms(2), t0 + ms(2));
+    outbox.next_request(t0).expect("a goes");
+    outbox.wrote("a");
+    let mut kept = outbox.durable();
+    assert_eq!(kept.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+    assert!(kept[0].resend, "a may be on the Mac");
+    assert!(!kept[1].resend);
+    assert!(kept[2].photos_lost, "c's photo was still uploading");
+    assert!(!kept[0].photos_lost && !kept[1].photos_lost);
+    let photo = kept.pop().expect("c");
+    let mut dup = kept[0].clone();
+    dup.text = "x".into();
+
+    // The app is killed; the next launch restores them, offline.
+    let t1 = t0 + Duration::from_secs(60);
+    let mut next = PromptOutbox::new(DEFAULT_HOLD, 8);
+    next.set_wait_offline(true);
+    next.set_link(false, t1);
+    for k in kept.into_iter().rev() {
+        assert!(next.restore(k, t1));
+    }
+    assert!(!next.restore(dup, t1), "an id already here is not queued twice");
+    assert!(!next.restore(photo, t1), "a prompt whose photo was lost is given back, not sent");
+    assert!(next.expire(t1 + Duration::from_secs(3600)).is_empty());
+    next.set_link(true, t1 + ms(10));
+    let a = next.next_request(t1 + ms(10)).expect("a first, by tap");
+    assert_eq!((a.id.as_str(), a.resend), ("a", true));
+    next.wrote("a");
+    next.answered("a");
+    let b = next.next_request(t1 + ms(10)).expect("then b");
+    assert_eq!((b.id.as_str(), b.resend), ("b", false));
+}
