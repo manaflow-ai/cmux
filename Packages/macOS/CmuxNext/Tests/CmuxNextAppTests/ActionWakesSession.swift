@@ -93,8 +93,9 @@ final class ActionWakesSession {
             PaneSnapshot(id: p2, tabs: [terminal(s(5)), terminal(s(6))]),
             PaneSnapshot(id: p3, tabs: [terminal(s(7))]),
         ]
-        let layout = LayoutNode.split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(p1),
-                                      b: .split(id: nil, resourceID: nil, direction: .down, ratio: 0.5, a: .leaf(p2), b: .leaf(p3)))
+        // Named splits, as the daemon sends them (a split with no id is a provisional one, whose divider sends nothing).
+        let layout = LayoutNode.split(id: CmuxNextDaemon.SplitID(rawValue: 1), resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(p1),
+                                      b: .split(id: CmuxNextDaemon.SplitID(rawValue: 2), resourceID: nil, direction: .down, ratio: 0.5, a: .leaf(p2), b: .leaf(p3)))
         return WorkspaceSnapshot(id: handle, key: WorkspaceKey(rawValue: actedKey), name: "acted",
                                  screens: [ScreenSnapshot(id: screen, layout: layout, panes: panes)])
     }
