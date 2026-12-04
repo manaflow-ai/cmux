@@ -120,6 +120,26 @@ import UIKit
         #expect(Self.showsRow("screen-w2500", in: list, window: window), "the revealed row is not on screen")
     }
 
+    /// Parity with the old list (fleet shots 72a17d97 vs 4ddb998a, extra-small text): a list whose
+    /// rows all fit opens at its top, with the Needs You title and the search drawer showing. On
+    /// PagedList it opened scrolled past the title, the first row under the bar.
+    @Test(arguments: [UIContentSizeCategory.extraSmall, .large, .accessibilityExtraExtraExtraLarge])
+    func theListOpensAtItsTop(category: UIContentSizeCategory) async throws {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.traitOverrides.preferredContentSizeCategory = category
+        window.rootViewController = UIHostingController(rootView: Page(store: store, creator: creator))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await idle(1.0)
+        let list = try #require(Self.find(in: window) { ($0 as? UICollectionView)?.accessibilityIdentifier == "workspaces.list" } as? UICollectionView)
+        list.layoutIfNeeded()
+        let top = -list.adjustedContentInset.top
+        #expect(abs(list.contentOffset.y - top) <= 1,
+                "opened at \(list.contentOffset.y), top is \(top) (content \(list.contentSize.height), bounds \(list.bounds.height))")
+    }
+
     /// The list is its screen's content scroll view (top and bottom), so the search drawer, the
     /// navigation bar's scroll edge and the tab bar's minimize on scroll follow it.
     @Test func theListIsItsScreensContentScrollView() throws {
