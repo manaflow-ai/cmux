@@ -195,10 +195,15 @@ class Routes(unittest.TestCase):
         fleet = FakeFleet({MERGE: (0, FLEET_PASS)})
         verdict = check(FakeGitHub(), fleet, files=["cmux-tui/crates/x/src/lib.rs"])
         self.assertEqual(verdict["verdict"], "pass")
-        # no Swift changed: the Release Swift build is the base's, so only the Debug job (it checks the crates)
-        self.assertEqual(len(fleet.calls), 1)
-        self.assertIn("--app", fleet.calls[0])
-        self.assertNotIn("--no-cmux-tui", fleet.calls[0])
+        # No Swift changed, so no CmuxNext package; but the Release app too: the Debug job builds the crates with
+        # debug assertions on, and a crate's release-only code (cfg(debug_assertions)) broke only the Nightly.
+        self.assertEqual(len(fleet.calls), 2)
+        debug, release = sorted(fleet.calls, key=lambda call: "--release" in call)
+        self.assertIn("--app", debug)
+        self.assertNotIn("--package", debug)
+        self.assertNotIn("--no-cmux-tui", debug)
+        self.assertEqual(release[release.index("--ref"):release.index("--ref") + 4], ["--ref", MERGE, "--app", "--release"])
+        self.assertEqual(verdict["compiled"], {"--app": "pass", "--app --release": "pass"})
 
 
 class OldMergeCommit(unittest.TestCase):
