@@ -25,7 +25,8 @@ final class HomePullToRefreshUITests: XCTestCase {
     private let modes = ["light", "dark"]
 
     /// Workspaces' pull to refresh on the Chiefs list: idle, a short pull that springs back,
-    /// a full pull that refreshes (the wheel in its slot under the search field), then done.
+    /// a full pull that refreshes (the wheel turns over the rows under the search field, and the
+    /// rows spring back to where they were: no slot opens above them), then done.
     @MainActor
     func testPullToRefresh() throws {
         for mode in modes {
@@ -44,19 +45,21 @@ final class HomePullToRefreshUITests: XCTestCase {
             let rest = first.frame.minY
             XCTAssertLessThan(rest - top, 80, "a short pull never refreshes: at most the search drawer opened")
             attach(app, "ptr-1b-after-short-pull-\(mode)")
-            // A full pull: past 186 pt the wheel spins in its slot while the refresh runs.
             // A full pull, top of the list to the bottom of the screen: UIKit's rubber band turns
             // it into the 186 pt that starts a refresh (420 pt of drag gives only about 180 pt).
             fullPull(app)
             // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
             let refreshingAt = first.frame.minY
             attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertGreaterThan(refreshingAt, rest + 40, "the rows sit under the refresh slot; \(readout(app))")
-            // Done (8 s): the slot closes and the rows settle back where they were.
+            XCTAssertTrue(readout(app).contains("began=1"), "the full pull did not refresh; \(readout(app))")
+            // The refresh runs (8 s) with the rows where they were: under the search field, or at
+            // the list's top with the search drawer tucked away again. A slot held them 60 pt down.
+            XCTAssertTrue(abs(refreshingAt - rest) < 2 || abs(refreshingAt - top) < 2,
+                          "the rows moved down for the refresh (\(refreshingAt), rest \(rest)); \(readout(app))")
             sleep(10)
-            // The slot closed: the rows rest under the search field, or at the list's top
-            // with the search drawer tucked away again.
-            XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2, "the slot closed (\(first.frame.minY)); \(readout(app))")
+            // Done: the rows are still under the search field, or at the list's top.
+            XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2,
+                          "the rows moved when the refresh ended (\(first.frame.minY)); \(readout(app))")
             attach(app, "ptr-3-done-\(mode)")
             app.terminate()
         }

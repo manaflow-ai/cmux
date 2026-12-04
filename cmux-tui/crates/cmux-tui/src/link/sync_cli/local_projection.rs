@@ -1,5 +1,4 @@
-//! The copy's listing for a two-stage projection. Both passes include explicit
-//! directory entries for the root. The first pass only descends into harness folders.
+//! Root and harness folder discovery for two-stage projections.
 
 use std::collections::HashSet;
 use std::io::{Seek as _, Write as _};
@@ -7,10 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, bail};
 
-use super::{
-    GitDirs, LocalSet, Rules, Skips, add_git_state, add_worktree, git_command, git_state_path,
-    holdable, note_ignored, place, plain_ignores, skips, walk_plain_in,
-};
+use super::{git_command, holdable, place, skips};
 
 /// Whether `path` is in a harness folder (`.claude`, ...), which a head lists whole.
 pub(in super::super) fn harness(path: &str) -> bool {
@@ -20,58 +16,9 @@ pub(in super::super) fn harness(path: &str) -> bool {
     )
 }
 
-pub(in super::super) fn listed_projection(
-    folder: &Path,
-    head_only: bool,
-) -> anyhow::Result<(LocalSet, Vec<String>)> {
-    let mut set = LocalSet::new(Skips::new(folder));
-    let dirs;
-    if let Some(git) = GitDirs::of(folder)? {
-        set.git = true;
-        let (paths, root_dirs) = worktree_root(folder)?;
-        dirs = root_dirs;
-        if head_only {
-            // Limit argv size even for a very wide root. An empty pathspec means
-            // everything to git, so an empty chunk must never reach add_worktree.
-            for paths in paths.chunks(256) {
-                let paths: Vec<_> = paths.iter().map(String::as_str).collect();
-                add_worktree(&mut set, folder, Rules::Copy, &paths)?;
-            }
-        } else {
-            add_worktree(&mut set, folder, Rules::Copy, &[])?;
-            note_ignored(&mut set, folder);
-        }
-        add_git_state(&mut set, &git, &git_state_path)?;
-    } else {
-        let seen = std::sync::Mutex::new(Vec::new());
-        walk_plain_in(
-            &mut set,
-            Rules::Copy,
-            &|path| {
-                let in_harness = harness(path);
-                if (in_harness || !path.contains('/')) && holdable(path) {
-                    seen.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(path.to_owned());
-                }
-                !head_only || in_harness
-            },
-            folder,
-            folder,
-            place::Dir::open(folder)?,
-            plain_ignores(folder, folder),
-        )?;
-        // Folders are listed on several threads: the names in one order whatever their timing.
-        let mut seen = seen.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-        seen.sort();
-        dirs = seen;
-    }
-    Ok((set, dirs))
-}
-
 /// Literal pathspecs for the head's working files and directory names for both passes.
 /// Git supplies the tracked/untracked distinction and ignore rules under each harness.
-fn worktree_root(folder: &Path) -> anyhow::Result<(Vec<String>, Vec<String>)> {
+pub(in super::super) fn worktree_root(folder: &Path) -> anyhow::Result<(Vec<String>, Vec<String>)> {
     let root = place::Dir::open(folder)?;
     let mut paths = Vec::new();
     let mut dirs = Vec::new();
