@@ -192,6 +192,8 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
             expect(await page.evaluate(() => document.documentElement.dataset.galleryReady)).toBe("1");
             if (cards) await page.locator(".acpmux-next-step").first().waitFor();
             expect(await page.locator(".acpmux-next-step").count()).toBe(cards);
+            // The transcript's NextStepCard is the only copy: the composer hat never draws a duplicate band.
+            expect(await page.locator(".acpmux-hat-questions__body").count()).toBe(0);
             if (variant === "answered") expect(await page.locator(".acpmux-next-step__answer").count()).toBe(0);
             // View Only reaches the card through the pane (subagents/restart.ts answerBlock): its
             // answers read as a list, nothing to press or type, and the reason in the last row.
@@ -231,6 +233,7 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
         throw new Error(`no next-step box; attach ${seen.attach.join(" | ")}; page: ${seen.text}`, { cause: error });
       });
       expect(await card.textContent()).toContain("Checked the folder: it is empty.");
+      expect(await page.locator(".acpmux-hat-questions__body").count()).toBe(0);
       expect(await card.locator(".acpmux-next-step__answer .acpmux-next-step__label").allTextContents()).toEqual([
         expect.stringContaining("Yes, add README"),
         "No thanks",

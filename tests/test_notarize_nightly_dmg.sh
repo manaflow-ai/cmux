@@ -36,6 +36,16 @@ cat > "$FAKE_BIN/codesign" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'codesign %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# CMUX_TEST_CODESIGN_FAILS=N: the first N signatures (--sign) fail with CMUX_TEST_CODESIGN_ERROR, the way codesign
+# reports Apple's timestamp service not answering; CMUX_TEST_CODESIGN_COUNT counts them.
+if [ -n "${CMUX_TEST_CODESIGN_FAILS:-}" ] && [[ " $* " == *" --sign "* ]]; then
+  n=$(( $(cat "$CMUX_TEST_CODESIGN_COUNT" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$CMUX_TEST_CODESIGN_COUNT"
+  if [ "$n" -le "$CMUX_TEST_CODESIGN_FAILS" ]; then
+    echo "${@: -1}: $CMUX_TEST_CODESIGN_ERROR" >&2
+    exit 1
+  fi
+fi
 if [ "${1:-}" = "-d" ]; then
   # codesign -d -a <arch> --verbose=4 <bundle>: one CDHash per slice.
   printf 'CDHash=%s\n' "$(printf '%s' "$3" | shasum | cut -c1-40)" >&2
@@ -306,6 +316,41 @@ if grep -Fq 'xcrun stapler staple' "$LOG"; then
   echo "FAIL: a timed-out DMG must not be stapled" >&2
   exit 1
 fi
+
+# Apple's timestamp service failing for a moment costs a second signature, not
+# the nightly: nightly-next run 46975378741 (2026-12-02 21:51Z) signed its app
+# on the second try, then failed on the DMG's own signature with "A timestamp
+# was expected but was not found." Any other codesign error still fails at
+# once, before anything is submitted.
+dmg_signature="codesign --force --timestamp --keychain build.keychain --sign Developer ID Application: Fixture $DMG"
+sign_failing_once() { # <codesign error>: run the helper with the DMG's first signature failing with it
+  : > "$LOG"
+  rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$TMP_DIR/codesign-count" "$IMMUTABLE" \
+    "$DMG.notarization.state" "$DMG.notarization.log"
+  CMUX_TEST_CODESIGN_FAILS=1 CMUX_TEST_CODESIGN_COUNT="$TMP_DIR/codesign-count" CMUX_TEST_CODESIGN_ERROR="$1" \
+    CMUX_CODESIGN_RETRY_DELAY=0 run_helper >/dev/null 2>"$TMP_DIR/sign-once.err"
+}
+if ! sign_failing_once "A timestamp was expected but was not found."; then
+  echo "FAIL: one failed timestamp on the DMG's signature failed the nightly" >&2
+  cat "$TMP_DIR/sign-once.err" >&2
+  exit 1
+fi
+if [ "$(grep -cxF "$dmg_signature" "$LOG" || true)" != 2 ] \
+  || [ "$(grep -c '^xcrun notarytool submit ' "$LOG" || true)" != 1 ]; then
+  echo "FAIL: after a failed timestamp the DMG must be signed once more and submitted once" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+if sign_failing_once "errSecInternalComponent"; then
+  echo "FAIL: a codesign error other than the timestamp service did not fail the DMG's signature" >&2
+  exit 1
+fi
+if [ "$(grep -cxF "$dmg_signature" "$LOG" || true)" != 1 ] || grep -q '^xcrun notarytool submit ' "$LOG"; then
+  echo "FAIL: a codesign error other than the timestamp service must fail at once, before any submission" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+echo "PASS: the DMG's signature survives one failed timestamp and fails at once on any other codesign error"
 
 # The shipped DMG carries the stapled app (CMUX_STAPLE_APP_IN_DMG=true, the
 # default). After Apple accepts the first DMG, the app is stapled from that

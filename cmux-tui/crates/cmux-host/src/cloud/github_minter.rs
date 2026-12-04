@@ -63,6 +63,8 @@ pub enum Ask {
     McpCall(Box<Result<super::mcp_call::McpCall, String>>),
     /// `cmux machine request` as this machine (`machine_request.rs`).
     MachineRequest(Box<Result<super::machine_request::MachineAsk, String>>),
+    /// `cmux machine resize` as this machine (`machine_resize.rs`).
+    MachineResize(Box<Result<super::machine_resize::ResizeAsk, String>>),
     /// `cmux machine keep-warm` as this machine (`keep_warm.rs`).
     MachineKeepWarm(Box<Result<super::keep_warm::KeepWarmAsk, String>>),
     /// `cmux machine info`'s Cloud record of this machine (`machine_self.rs`).
@@ -77,7 +79,7 @@ pub enum Ask {
 }
 
 /// The ask of a socket line about this machine itself (`machine_self`, `machine_preview`,
-/// `machine_keep_warm`, `machine_request`), checked, or `None` for any other line.
+/// `machine_keep_warm`, `machine_resize`, `machine_request`), checked, or `None` for any other line.
 pub fn machine_ask(msg: &Value) -> Option<Ask> {
     if let Some(ask) = msg.get(super::machine_self::REQUEST_KEY) {
         return Some(Ask::MachineSelf(super::machine_self::check_ask(ask)));
@@ -87,6 +89,9 @@ pub fn machine_ask(msg: &Value) -> Option<Ask> {
     }
     if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
         return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
+    }
+    if let Some(ask) = msg.get(super::machine_resize::REQUEST_KEY) {
+        return Some(Ask::MachineResize(Box::new(super::machine_resize::check_ask(ask))));
     }
     let ask = msg.get(super::machine_request::REQUEST_KEY)?;
     Some(Ask::MachineRequest(Box::new(super::machine_request::check_ask(ask))))
@@ -215,9 +220,11 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         Ask::Github(ask) => answer(client.as_deref_mut(), ask, now(), log),
                         Ask::Preview(ask) => match (client.as_deref_mut(), ask) {
                             (_, Err(why)) => github::refusal("request.invalid", &why),
-                            (None, _) => github::refusal(
+                            // Not bound yet: a later ask can pass. The preview CLI asks again
+                            // (`preview::ask_agent`) before it shows this.
+                            (None, _) => github::transient_refusal(
                                 "vm.unbound",
-                                "Reconnect this machine to cmux Cloud, then retry.",
+                                "This machine is not bound to cmux Cloud yet.",
                             ),
                             (Some(client), Ok(ask)) => client.preview(&ask, now()),
                         },
@@ -233,6 +240,9 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         }
                         Ask::MachineKeepWarm(ask) => {
                             answer_keep_warm(client.as_deref_mut(), *ask, now())
+                        }
+                        Ask::MachineResize(ask) => {
+                            answer_machine_resize(client.as_deref_mut(), *ask, now())
                         }
                         Ask::MachineSelf(ask) => {
                             answer_machine_self(client.as_deref_mut(), ask, now())
@@ -423,6 +433,30 @@ pub fn answer_keep_warm<H: Http>(
         return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
     };
     client.machine_keep_warm(&ask, now_wall_ms)
+}
+
+/// One resize of this machine, sent off the agent poll loop like the machine request. What the
+/// machine uses now is read first: a target that does not hold it is refused here, unsent.
+pub fn answer_machine_resize<H: Http>(
+    client: Option<&mut CloudClient<H>>,
+    ask: Result<super::machine_resize::ResizeAsk, String>,
+    now_wall_ms: u64,
+) -> Value {
+    let ask = match ask {
+        Ok(ask) => ask,
+        Err(why) => return github::refusal("request.invalid", &why),
+    };
+    #[cfg(unix)]
+    let usage = super::machine_resize::Usage::read(std::path::Path::new("/"));
+    #[cfg(not(unix))]
+    let usage = None;
+    if let Some(refused) = super::machine_resize::preflight(&ask, usage) {
+        return refused;
+    }
+    let Some(client) = client else {
+        return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
+    };
+    client.machine_resize(&ask, usage, now_wall_ms)
 }
 
 /// This machine's own Cloud record, read off the agent poll loop like the machine request.

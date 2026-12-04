@@ -4,6 +4,68 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
+/// One online Mac on setup's Connect your Mac, and where it stands on this
+/// iPhone: setup waits until one allows it, so the app is ready when setup ends.
+public struct MacApproval: Equatable, Identifiable, Sendable {
+    public enum State: Equatable, Sendable {
+        /// The link to the Mac is coming up.
+        case connecting
+        /// The Mac shows "Allow … to connect?" for this iPhone.
+        case asking
+        /// The Mac's person refused this iPhone.
+        case refused
+        /// The link can't reach the Mac (it redials on its own).
+        case unreachable
+        /// The account's session on this iPhone ended: nothing reaches a Mac until the person
+        /// signs in again (the page's Sign out).
+        case signedOut
+        /// Pairing failed for another reason; the text says why, for the person, and whether
+        /// Try Again can help (a changed Mac key can't be fixed by asking again).
+        case failed(String, canRetry: Bool)
+        /// The Mac allowed this iPhone: its workspaces and agents are ready.
+        case allowed
+
+        /// The state's name in accessibility identifiers (`connect-mac.mac.<key>`).
+        public var key: String {
+            switch self {
+            case .connecting: "connecting"
+            case .asking: "asking"
+            case .refused: "refused"
+            case .unreachable: "unreachable"
+            case .signedOut: "signed-out"
+            case .failed: "failed"
+            case .allowed: "allowed"
+            }
+        }
+    }
+
+    public let id: String
+    public let name: String
+    public let state: State
+
+    public init(id: String, name: String, state: State) {
+        self.id = id
+        self.name = name
+        self.state = state
+    }
+
+    /// Setup may go on: a Mac allowed this iPhone.
+    public static func anyAllowed(_ approvals: [MacApproval]) -> Bool {
+        approvals.contains { $0.state == .allowed }
+    }
+
+    /// The order the page lists them in: allowed first, then asking, connecting, then the
+    /// ones that need the person (refused, unreachable, failed).
+    public var rank: Int {
+        switch state {
+        case .allowed: 0
+        case .asking: 1
+        case .connecting: 2
+        case .refused, .unreachable, .signedOut, .failed: 3
+        }
+    }
+}
+
 /// How a Mac reaches this iPhone: there is no pairing code. A Mac signed in
 /// to the same account, with iPhone connections allowed, appears by itself
 /// in whichever team or personal space it uses (PROTOCOL.md
@@ -20,71 +82,159 @@ public struct ConnectMacSteps: View {
     let noMacsForAccount: Bool
     /// Opens Settings → Account (the shell only).
     let openAccount: (() -> Void)?
+    /// Setup only: each online Mac's answer about this iPhone, one status row per Mac in
+    /// place of "is online". Nil elsewhere (the Workspaces empty state).
+    let approvals: [MacApproval]?
+    /// Asks a Mac that refused this iPhone again, or redials one it can't reach (setup only).
+    let askAgain: ((String) -> Void)?
 
     public init(email: String?, onlineMac: String?, teamName: String? = nil,
-                noMacsForAccount: Bool = false, openAccount: (() -> Void)? = nil) {
+                noMacsForAccount: Bool = false, openAccount: (() -> Void)? = nil,
+                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil) {
         self.email = email
         self.onlineMac = onlineMac
         self.teamName = teamName
         self.noMacsForAccount = noMacsForAccount
         self.openAccount = openAccount
+        self.approvals = approvals
+        self.askAgain = askAgain
     }
 
-    @State private var showsHelp = false
-
-    /// One line of status. The two steps (what to do on the Mac) sit behind an info circle that opens a small popover
-    /// (Leo, 2026-11-23: "NEVER THIS F***ING TMI ... THERE ARE HOVERS AND QUESTION MARK CIRCLES AND INFO CIRCLES").
-    /// With no Mac on this account, the way to its settings stays out, styled as a link (iOS release bar read-back, 2026-11-22).
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                status
-                helpButton
+        VStack(alignment: .leading, spacing: 14) {
+            if onlineMac == nil, noMacsForAccount {
+                otherAccount
+            } else {
+                step(1, signInText)
             }
-            if onlineMac == nil, noMacsForAccount, let openAccount {
-                Button(action: openAccount) {
-                    HStack(spacing: 3) {
-                        Text("Account Settings")
-                        Image(systemName: "chevron.forward")
-                            .font(.caption2.weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .buttonStyle(.cmuxPressFill)
-                .font(theme.type.rowSubtitle.weight(.semibold))
-                .foregroundStyle(theme.colors.accent.color)
-                .accessibilityIdentifier("connect-mac.account")
+            // A Mac with connections disabled has not registered with the account either.
+            step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
+            if let approvals {
+                step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
+                approvalRows(approvals)
+                    .padding(.top, 6)
+            } else {
+                status
+                    .padding(.top, 6)
             }
         }
         .frame(maxWidth: 340, alignment: .leading)
     }
 
-    private var helpButton: some View {
-        Button {
-            showsHelp = true
-        } label: {
-            Image(systemName: "info.circle")
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("How to connect")
-        .accessibilityIdentifier("connect-mac.help")
-        .popover(isPresented: $showsHelp) {
-            VStack(alignment: .leading, spacing: 12) {
-                if onlineMac == nil, noMacsForAccount {
-                    Text("Your account has no Mac. A Mac signed in with another account will not show here.")
-                        .font(theme.type.body)
-                }
-                step(1, signInText)
-                // A Mac with connections disabled has not registered with the account either.
-                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
+    /// One row per online Mac, or the wait for one.
+    @ViewBuilder private func approvalRows(_ approvals: [MacApproval]) -> some View {
+        if approvals.isEmpty {
+            HStack(spacing: 10) {
+                CmuxSpinner().controlSize(.small)
+                Text("Waiting for your Mac…")
             }
-            .padding(16)
-            .frame(maxWidth: 320, alignment: .leading)
-            .presentationCompactAdaptation(.popover)
+            .font(theme.type.rowSubtitle)
+            .foregroundStyle(theme.colors.label2)
+            .frame(minHeight: 22)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("connect-mac.status")
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(approvals.sorted { ($0.rank, $0.name) < ($1.rank, $1.name) }) { approval in
+                    approvalRow(approval)
+                }
+            }
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: approvals)
+        }
+    }
+
+    private func approvalRow(_ approval: MacApproval) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Group {
+                switch approval.state {
+                case .connecting, .asking:
+                    CmuxSpinner().controlSize(.small)
+                case .refused:
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(theme.colors.danger.color)
+                case .unreachable, .signedOut, .failed:
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(theme.colors.warning.color)
+                case .allowed:
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.colors.success.color)
+                }
+            }
+            .frame(width: 18)
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+            // The row's text says the state; the icon would be a second, unlabeled stop.
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(approvalTitle(approval))
+                        .font(theme.type.rowSubtitle.weight(approval.state == .connecting ? .regular : .semibold))
+                        .foregroundStyle(approval.state == .connecting ? theme.colors.label2 : theme.colors.label)
+                    if let detail = approvalDetail(approval) {
+                        Text(detail)
+                            .font(theme.type.meta)
+                            .foregroundStyle(theme.colors.label2)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("connect-mac.mac.\(approval.state.key)")
+                if let action = approvalAction(approval), let askAgain {
+                    Button(action.title) { askAgain(approval.id) }
+                        .buttonStyle(.cmuxPressFill)
+                        .font(theme.type.meta.weight(.semibold))
+                        .foregroundStyle(theme.colors.label)
+                        .frame(minHeight: 32)
+                        .accessibilityIdentifier(action.id)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .contentTransition(.opacity)
+    }
+
+    private func approvalTitle(_ approval: MacApproval) -> LocalizedStringKey {
+        switch approval.state {
+        case .connecting: "Connecting to \(approval.name)…"
+        case .asking: "Allow this iPhone on \(approval.name)"
+        case .refused: "\(approval.name) didn't allow this iPhone"
+        case .unreachable: "Can't reach \(approval.name)"
+        case .signedOut: "Sign in again to reach \(approval.name)"
+        case .failed: "Couldn't connect to \(approval.name)"
+        case .allowed: "\(approval.name) is ready"
+        }
+    }
+
+    private func approvalDetail(_ approval: MacApproval) -> LocalizedStringKey? {
+        switch approval.state {
+        case .connecting, .allowed: nil
+        case .asking: "Look for cmux on your Mac"
+        case .refused: "Ask again, then click Allow on the Mac"
+        case .unreachable: "Make sure cmux is open on your Mac"
+        case .signedOut: "This iPhone's session ended: sign out, then sign in"
+        case .failed(let reason, _): "\(reason)"
+        }
+    }
+
+    /// The row's button: ask a refusing Mac again, or redial one the phone can't reach.
+    private func approvalAction(_ approval: MacApproval) -> (title: LocalizedStringKey, id: String)? {
+        switch approval.state {
+        case .refused: ("Ask Again", "connect-mac.ask-again")
+        // retry-prompt-ok: the link redials on its own; Try Again dials now, which re-asks the
+        // Mac's Allow prompt (a side effect on the Mac).
+        case .unreachable: ("Try Again", "connect-mac.try-again")
+        case .failed(_, let canRetry): canRetry ? ("Try Again", "connect-mac.try-again") : nil
+        case .connecting, .asking, .signedOut, .allowed: nil
+        }
+    }
+
+    /// Said plainly when no Mac is signed in to this account anywhere: the
+    /// usual cause is a Mac signed in with another account (another sign-in
+    /// method can make another account for the same person).
+    private var otherAccount: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            step(1, signInText)
+            if let openAccount {
+                Button("Account Settings", action: openAccount)
+                    .font(theme.type.rowSubtitle.weight(.semibold))
+                    .foregroundStyle(theme.colors.label)
+                    .accessibilityIdentifier("connect-mac.account")
+            }
         }
     }
 
@@ -96,12 +246,6 @@ public struct ConnectMacSteps: View {
     }
 
     private func step(_ number: Int, _ text: Text) -> some View {
-        step(number, text) { EmptyView() }
-    }
-
-    /// A numbered step; `accessory` (a link) goes under its words, in their column.
-    private func step<Accessory: View>(_ number: Int, _ text: Text,
-                                       @ViewBuilder accessory: () -> Accessory) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(number)")
                 .font(.footnote.weight(.semibold).monospacedDigit())
@@ -109,13 +253,10 @@ public struct ConnectMacSteps: View {
                 .frame(width: 22, height: 22)
                 .background(theme.colors.fill.color, in: .circle)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 6 }
-            VStack(alignment: .leading, spacing: 6) {
-                text
-                    .font(theme.type.body)
-                    .foregroundStyle(theme.colors.label)
-                    .fixedSize(horizontal: false, vertical: true)
-                accessory()
-            }
+            text
+                .font(theme.type.body)
+                .foregroundStyle(theme.colors.label)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

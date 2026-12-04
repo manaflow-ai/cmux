@@ -78,12 +78,23 @@ so it shows their real data (the Demo build's rule). A build step makes only the
 `--sign-in` signs it in with the `personal` profile (first install), `--backend ORIGIN` points it at another
 Cloud backend, `try.sh status` lists the last tries and their times.
 
-Built ahead: every head of a same-repository iPhone PR into `feat-cmux-next` runs the `cmux Dev try build (ahead)`
-check (`.github/workflows/cmux-next-ios-try-ahead.yml`), the same fleet step under the same key try.sh asks for, so
-`try.sh N` then only downloads, signs and installs. In cmux Dev, Settings > Developer > Try a Pull Request lists the
+A pull request does not build the cmux Dev device app. `try.sh N` asks the fleet for that commit when someone
+runs it, then downloads, signs and installs. In cmux Dev, Settings > Developer > Try a Pull Request lists the
 open iPhone PRs (`try.sh list`) with their build state and installs one through the Mac's hostd (`try-pr`,
 PROTOCOL.md). That Mac needs the script linked once: `ln -s <checkout>/cmux-next-ios/scripts/try.sh ~/.config/cmux/try.sh`
 (or `CMUX_MOBILE_TRY_SH`), with gh signed in and the cmux-ci client installed.
+
+## Developer switches: two variants in one build
+
+Where two lanes build the same thing differently, one DEBUG/Demo build carries both and a switch picks
+one at runtime. A switch is a String in `UserDefaults.standard` under `devswitch.<name>` (dotted, e.g.
+`tabs.history`); feature code reads it with `@AppStorage("devswitch.<name>")` and treats a missing or
+unknown value as its default. Adding one is one entry in `DevSwitches.all`
+(`CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches.swift`). Flip it from Settings > Developer > Switches,
+the link `cmux-dev://switch?name=NAME&value=VALUE` (`&reset=1`, or `?reset=1` for all), or the Mac:
+`scripts/switch.sh [--tag TAG] [--sim UDID | --device UDID] list | get NAME | set NAME VALUE | reset [NAME]`.
+It applies live, without navigating. Builds without the Developer page ignore the link and remove every
+stored switch at launch.
 
 ## Hand-off command
 

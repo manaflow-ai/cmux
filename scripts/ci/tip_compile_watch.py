@@ -32,7 +32,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 # The paths whose change can break the cmux-tui workspace's compile. A merge that touches none is never a suspect.
 RUST_INPUTS = ("cmux-tui", "Native", "ghostty-next", ":(glob)**/*.rs", ":(glob)**/Cargo.toml", ":(glob)**/Cargo.lock")
@@ -239,17 +239,36 @@ def gh(*args: str, stdin: Optional[str] = None) -> subprocess.CompletedProcess:
     return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
 
 
+def gh_json(url: str) -> Any:
+    """One `gh api` GET, parsed; a failed call raises RuntimeError with gh's stderr."""
+    done = gh("api", url)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip())
+    return json.loads(done.stdout)
+
+
+def comment_bodies(repo: str, number: str) -> list[str]:
+    """Every comment body on the pull request, one bounded page per `gh api` call (scripts/ci/gh_pages.py): the gh
+    quota wrapper refuses an unbounded paginating call. Imported here, not at the top: watch runs from a copy of this
+    file outside the tree, and only comment's job checks gh_pages.py out beside it."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import gh_pages  # noqa: E402
+
+    return [str(c.get("body") or "") for c in gh_pages.items(gh_json, f"repos/{repo}/issues/{number}/comments")]
+
+
 def comment(args: argparse.Namespace) -> int:
     result = json.loads(Path(args.result).read_text(encoding="utf-8"))
     if result.get("verdict") != RED or not result.get("culprit") or not result.get("pr"):
         print("tip compile: no culprit pull request to tell")
         return 0
     number, marker = str(result["pr"]), MARKER.format(sha=result["culprit"])
-    seen = gh("api", f"repos/{args.repo}/issues/{number}/comments?per_page=100", "--paginate", "--jq", ".[].body")
-    if seen.returncode:
-        print(f"::warning::tip compile: the comments of #{number} could not be read ({seen.stderr.strip()[:200]}); not told")
+    try:
+        seen = comment_bodies(args.repo, number)
+    except (RuntimeError, ValueError, TypeError, AttributeError) as error:  # gh_pages.PageCapError is a ValueError
+        print(f"::warning::tip compile: the comments of #{number} could not be read ({str(error)[:200]}); not told")
         return 0
-    if marker in seen.stdout:
+    if any(marker in body for body in seen):
         print(f"tip compile: #{number} was already told of {result['culprit'][:12]}")
         return 0
     body = json.dumps({"body": comment_body(result, args.run_url)})

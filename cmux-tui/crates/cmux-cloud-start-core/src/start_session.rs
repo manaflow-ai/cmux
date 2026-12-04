@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::machine_bootstrap::shell_quoted;
+// A plain word stays bare, as the app wrote this command before the rule moved here (9fcbcc30).
+use crate::moves::wait::shell_quoted;
 
 /// The longest `--agent`, in UTF-8 bytes.
 pub const AGENT_MAX: usize = 64;

@@ -139,6 +139,7 @@ agents.defaults.claude.effort
 agents.defaults.claude.model
 agents.defaults.codex.effort
 agents.defaults.codex.model
+agents.desktopSessions.enabled
 agents.env
 agents.envExclude
 agents.guidance.claude
@@ -372,6 +373,7 @@ browser.import.cookieBanner
 browser.import.cookieSync
 browser.import.enabled
 browser.keepNeighborTabsAwake
+browser.learnedWebKitSites
 browser.links.cmdClick
 browser.links.cmdShiftClick
 browser.links.middleClick

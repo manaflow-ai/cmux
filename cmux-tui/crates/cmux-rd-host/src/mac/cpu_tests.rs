@@ -5,7 +5,17 @@ fn process_cpu_native_self_and_child_identity() {
     let second = sample(std::process::id() as i32).expect("self usage");
     assert_eq!(first.start_abstime, second.start_abstime);
     assert!(second.cpu_ns >= first.cpu_ns);
-    assert!(interval(Ok(first), Ok(second)).cpu_pct.is_some());
+    assert!(second.sampled_ns >= first.sampled_ns);
+    // Nothing makes two back-to-back samples straddle a tick of the sample clock (macOS
+    // CLOCK_MONOTONIC counts whole microseconds; the rd-host macOS step read both in one at
+    // c3b2bed5), and a zero-length interval has no rate, so `interval` refuses it
+    // (process_cpu_tests.rs) and `run` always spans 1 ms or more. Pin both cases: the same
+    // tick is refused for its reason, and these two real samples of this process pass every
+    // identity check once time has passed.
+    let same_tick = Sample { sampled_ns: first.sampled_ns, ..second };
+    assert_eq!(interval(Ok(first), Ok(same_tick)).reason, Some("invalid_elapsed_time"));
+    let a_millisecond_later = Sample { sampled_ns: first.sampled_ns + 1_000_000, ..second };
+    assert!(interval(Ok(first), Ok(a_millisecond_later)).cpu_pct.is_some());
     let mut child =
         std::process::Command::new("/bin/sleep").arg("0.2").spawn().expect("owned child");
     let pid = child.id() as i32;

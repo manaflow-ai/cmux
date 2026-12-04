@@ -73,7 +73,7 @@ def main():
     if IMMEDIATE and sim.wait(contains="Connect your Mac", timeout=10):
         out["d6_taps"] = continue_probe(sim, immediate=True)
     elif sim.find(contains="Connect your Mac"):
-        status = sim.wait(ident="connect-mac.status", timeout=30)
+        status = sim.wait(ident="connect-mac.mac.allowed", timeout=90)  # the rig Mac allowed the phone
         out["connect_status"] = status.label if status else None
         out["d6_taps"] = continue_probe(sim)
     if ONLY_D6:
