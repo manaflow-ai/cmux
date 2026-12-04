@@ -37,21 +37,38 @@ final class ToolbarPlacementUITests: XCTestCase {
     @MainActor func testL_DockBottomDark() { dock(placement: "bottom", appearance: "dark") }
 
     /// Flipped live on an open grid, no relaunch: the switch's link moves New and Done between the rows.
+    /// No placement launch argument here (it would shadow the stored switch), and the link goes through
+    /// the system to the running app: `XCUIApplication.open` relaunches it, back on the Workspaces list.
     @MainActor func testM_LiveFlip() {
-        let app = open(placement: "top", appearance: "light", largest: false)
+        let app = open(placement: nil, appearance: "light", largest: false)
         defer { app.terminate() }
+        flip(app, to: "top")
         openGrid(app)
+        assertGridControls(app, top: true, "before the flip")
         shot(app, "flip-0-top")
-        app.open(URL(string: "cmux-dev://switch?name=shell.toolbarPlacement&value=bottom")!)
+        flip(app, to: "bottom")
+        // Still on the grid: a relaunch would land on the Workspaces list.
+        XCTAssertTrue(app.staticTexts["workspace.grid.title"].exists, "bottom: still on the grid (no relaunch)\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["tabs.overview.more"].waitForExistence(timeout: 10), "bottom: More is back\n\(app.debugDescription)")
         pause(1.0)
         shot(app, "flip-1-bottom")
         assertGridControls(app, top: false, "after the flip to bottom")
-        app.open(URL(string: "cmux-dev://switch?name=shell.toolbarPlacement&value=top")!)
-        XCTAssertTrue(app.buttons["tabs.overview.done"].waitForExistence(timeout: 10), "top: Done in the top row\n\(app.debugDescription)")
+        flip(app, to: "top")
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForNonExistence(timeout: 10), "top: More is gone\n\(app.debugDescription)")
         pause(1.0)
         shot(app, "flip-2-top")
         assertGridControls(app, top: true, "after the flip back to top")
+    }
+
+    /// Sets `shell.toolbarPlacement` with its `cmux-dev://switch` link in the running app (same process).
+    @MainActor
+    private func flip(_ app: XCUIApplication, to placement: String) {
+        XCUIDevice.shared.system.open(URL(string: "cmux-dev://switch?name=shell.toolbarPlacement&value=\(placement)")!)
+        // A system "Open in cmux?" confirmation, where the OS asks.
+        let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if open.waitForExistence(timeout: 2) { open.tap() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "back in the app after the link")
+        pause(0.8)
     }
 
     // MARK: The walk
@@ -170,15 +187,15 @@ final class ToolbarPlacementUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func open(placement: String, appearance: String, largest: Bool) -> XCUIApplication {
+    private func open(placement: String?, appearance: String, largest: Bool) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
-                                "-cmuxMobile.settings.horizontalTabs", "<true/>",
-                                "-devswitch.shell.toolbarPlacement", placement]
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        if let placement { app.launchArguments += ["-devswitch.shell.toolbarPlacement", placement] }
         if largest {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
