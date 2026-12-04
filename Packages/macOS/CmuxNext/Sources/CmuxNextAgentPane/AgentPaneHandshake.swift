@@ -164,10 +164,10 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public nonisolated struct Place: Codable, Sendable, Equatable {
         public var scrollAnchor: AgentPaneScrollAnchor?
 
-        /// The place the app's store keeps for chat `session` in tab `tab`; nil with no chat or no store.
+        /// The place `anchors` keeps for chat `session` in tab `tab`; nil with no chat or no store.
         @MainActor
-        public init?(session: String?, tab: String?) {
-            guard let session, let anchors = AgentPaneScrollAnchors.shared else { return nil }
+        public init?(session: String?, tab: String?, in anchors: AgentPaneScrollAnchors?) {
+            guard let session, let anchors else { return nil }
             scrollAnchor = anchors.anchor(for: session, tab: tab)
         }
     }
