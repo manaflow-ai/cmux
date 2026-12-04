@@ -49,6 +49,9 @@ import UIKit
         var changes = 0
         /// The worst sample: where and when it was, and whether its cell was new that frame.
         var worst = ""
+        /// The first sample off by more than half a point: what the layout and the cell's model said
+        /// then (the worst one can be a later frame of the same fault).
+        var first = ""
         /// Samples of a row drawn off screen where it should also be off screen (a cell UIKit keeps
         /// while it animates away): nothing the person sees, so not drift.
         var offScreen = 0
@@ -64,7 +67,7 @@ import UIKit
             String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld offScreen=%ld scrolled=%.2f asked=%.2f boundsAnimated=%ld",
                    frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes, offScreen,
                    Double(scrolled), Double(asked), boundsAnimated)
-                + (worst.isEmpty ? "" : " worst=[\(worst)]")
+                + (worst.isEmpty ? "" : " worst=[\(worst)]") + (first.isEmpty ? "" : " first=[\(first)]")
         }
     }
 
@@ -227,6 +230,18 @@ import UIKit
                                                host.list.isMoving(WorkspacesListModel.rowID(id)) ? 1 : 0, ids.count - rowsBefore,
                                                Double(host.view.contentOffset.y))
                     }
+                    if drift > 0.5, measure.first.isEmpty {
+                        // Laid out: the layout's place on screen; model: the cell's frame without
+                        // its animations, against the list's bounds.
+                        let path = host.list.shownItemIDs(inSection: "recent").firstIndex(of: WorkspacesListModel.rowID(id))
+                            .map { IndexPath(item: $0, section: 0) }
+                        let laid = path.flatMap { host.view.layoutAttributesForItem(at: $0)?.frame.minY }.map { $0 - host.view.contentOffset.y }
+                        let model = host.list.drawnCell(of: WorkspacesListModel.rowID(id)).map { $0.layer.frame.minY - host.view.layer.bounds.minY }
+                        measure.first = String(format: "tick=%ld frame=%ld id=%@ drawn=%.1f want=%.1f laid=%.1f model=%.1f rowsDelta=%ld anchored=%ld unsettled=%ld slid=%ld leaving=%ld",
+                                               tick, frame, id, Double(drawn), Double(first - scrolled), Double(laid ?? .nan), Double(model ?? .nan),
+                                               ids.count - rowsBefore, host.list.anchoredApplyCount, host.list.unsettledRestoreCount,
+                                               host.list.liveSlidRows, host.list.liveLeavingRows)
+                    }
                     measure.maxDrift = max(measure.maxDrift, drift)
                     measure.driftSum += drift
                     measure.samples += 1
@@ -344,6 +359,10 @@ import UIKit
             }
         }
         let rose = (start["w306"] ?? 0) - scrolled - (Self.top(host, "w306") ?? 0)
+        // The copy of the row that went goes when its fade ends (0.3 s; a loaded simulator's run loop
+        // can come back late, so up to 2 s).
+        let waitUntil = Date().addingTimeInterval(2)
+        while host.list.leavingCopiesShown > 0, Date() < waitUntil { pump() }
         print(String(format: "P1B-LIVE scene=onScreenToTop-%@ comp=screenSpace live=on slid=%ld aboveMaxDrift=%.2f belowRose=%.1f boundsAnimated=%ld leaving=%ld",
                      scene.rawValue, slid ? 1 : 0, Double(maxDrift), Double(rose), boundsAnimated, host.list.liveLeavingRows))
         #expect(host.list.shownItemIDs(inSection: "recent") == ids.map(WorkspacesListModel.rowID), "the list shows an older order")

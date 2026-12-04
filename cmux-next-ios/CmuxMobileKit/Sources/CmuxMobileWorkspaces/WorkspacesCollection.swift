@@ -396,8 +396,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var liveSlidRows = 0
     private(set) var liveFadedInRows = 0
     private(set) var liveLeavingRows = 0
-    /// Copies of leaving rows still in the list (each goes when its animation ends; tests).
-    private(set) var leavingCopiesShown = 0
+    /// Copies of leaving rows still in the list, and when each one's animation ends (each goes then).
+    private var leavingCopies: [(view: UIView, ends: CFTimeInterval)] = []
+    /// Copies of leaving rows still in the list (tests).
+    var leavingCopiesShown: Int { leavingCopies.count }
     /// Keys of the `screenSpace` animations: each one its own key, so one that starts while another
     /// runs adds to it (it retargets from where the row is drawn) instead of replacing it.
     private var liveAnimationSerial = 0
@@ -675,6 +677,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // rows on screen in place in the same pass.
         let firstList = dataSource.snapshot().numberOfSections == 0
         let animated = animated && !(live && firstList)
+        if live, animated, let collectionView {
+            // A live apply reads the row being read, and where each row on screen sits, from the
+            // layout: a pass still pending (the finger moved the list, a row on screen was sized)
+            // runs first, so the cells, the layout and the anchor agree. The next frame ran it anyway.
+            UIView.performWithoutAnimation { collectionView.layoutIfNeeded() }
+        }
         let anchor = animated && !live ? nil : readingAnchor()
         if plan.orderChanged || firstList {
             // The rows that changed place: the row kept in place is never one of them (a row that
@@ -785,21 +793,29 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// - A row on screen before and after slides from its old place on screen to its new one, on a
     ///   key of its own: a later change adds its slide to it, from where the row is drawn then.
     /// - A row that comes on screen past an edge (rows on screen went, or came above it) slides in
-    ///   with the rows beside it; a new row, or one that moved here from off screen, fades in.
+    ///   with the rows beside it; a new row, or one that moved here from off screen, fades in. One
+    ///   the finger brought on (the rows beside it kept their places) just shows.
     /// - A row that leaves the screen is drawn out by a copy of it: a removed row, or one that moved
     ///   off screen, fades where it was; one pushed past an edge slides there with the rows beside it.
+    /// Places are the layout's (`layoutAttributesForItem`), before and after, as the anchor's are: a
+    /// cell's own frame can lag the layout by a pass (a row sized in the apply's layout pass moves
+    /// its cell in the next one), and a slide from that frame drew the row being read up to 61 pt
+    /// off its place under a finger (the stress rig, 2026-12-04).
     private func applyInScreenSpace(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?,
                                     travelled: Set<String>) {
         guard let dataSource, let collectionView else { return }
+        sweepLeavingCopies()
         let old = dataSource.snapshot()
         let offsetBefore = collectionView.contentOffset.y
+        func laidTop(_ indexPath: IndexPath) -> CGFloat? { collectionView.layoutAttributesForItem(at: indexPath)?.frame.minY }
         // The rows on screen, top first, and where each is laid out on screen.
         var shown: [(id: String, cell: UICollectionViewCell)] = []
         var before: [String: CGFloat] = [:]
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { continue }
+            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
+                  let top = laidTop(indexPath) else { continue }
             shown.append((id, cell))
-            before[id] = cell.frame.minY - offsetBefore
+            before[id] = top - offsetBefore
         }
         // Copies of the rows on screen, when one of them may leave it: the rows on screen are no
         // longer one run in the same order, or nothing keeps them in place (the top of the list).
@@ -821,8 +837,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // The rows on screen now, top first, and how far each was from its new place on screen.
         var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { continue }
-            after.append((id, cell, before[id].map { $0 - (cell.frame.minY - offsetAfter) }))
+            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
+                  let top = laidTop(indexPath) else { continue }
+            after.append((id, cell, before[id].map { $0 - (top - offsetAfter) }))
         }
         for (index, row) in after.enumerated() {
             if let delta = row.delta {
@@ -833,13 +850,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 fadeIn(row.cell.layer)
                 continue
             }
-            // Past an edge: it moves with the nearest row that was on screen (above it, else below).
+            // Past an edge: it moves with the nearest row that was on screen (above it, else below);
+            // when that row kept its place, the finger brought this one on, and it just shows.
             let beside = after[..<index].last(where: { $0.delta != nil })?.delta ?? after[(index + 1)...].first(where: { $0.delta != nil })?.delta
-            if let beside, abs(beside) > 0.5 {
-                slide(row.cell.layer, from: beside)
-            } else {
-                fadeIn(row.cell.layer)
-            }
+            if let beside, abs(beside) > 0.5 { slide(row.cell.layer, from: beside) }
         }
         let still = Set(after.map(\.id))
         for (id, copy) in copies where !still.contains(id) {
@@ -854,15 +868,28 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 target.origin.y += min(max(frame.minY - copy.frame.minY, -limit), limit)
             }
             liveLeavingRows += 1
-            leavingCopiesShown += 1
+            leavingCopies.append((copy, CACurrentMediaTime() + Self.structureDuration))
             UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                 copy.frame = target
                 if gone { copy.alpha = 0 }
             } completion: { [weak self] _ in
-                copy.removeFromSuperview()
-                self?.leavingCopiesShown -= 1
+                self?.removeLeavingCopy(copy)
             }
         }
+    }
+
+    /// Takes a leaving row's copy out of the list once its animation ended.
+    private func removeLeavingCopy(_ copy: UIView) {
+        copy.removeFromSuperview()
+        leavingCopies.removeAll { $0.view === copy }
+    }
+
+    /// Takes out the copies whose animation should have ended by now, when its completion has not
+    /// come (the next apply or scroll): none outlives its animation by more than a frame of either.
+    private func sweepLeavingCopies(now: CFTimeInterval = CACurrentMediaTime()) {
+        guard !leavingCopies.isEmpty else { return }
+        for copy in leavingCopies where copy.ends <= now { copy.view.removeFromSuperview() }
+        leavingCopies.removeAll { $0.ends <= now }
     }
 
     /// Draws `layer` `delta` pt below its place on screen, and slides it there.
@@ -1140,6 +1167,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         lastScrolled = CACurrentMediaTime()
         pullToRefresh?.scrolled()
+        sweepLeavingCopies(now: lastScrolled)
     }
 
     /// The list is moving under the person: a finger on it, or coasting. An offset change the
