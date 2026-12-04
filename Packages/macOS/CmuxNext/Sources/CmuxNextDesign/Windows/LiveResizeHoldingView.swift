@@ -36,6 +36,10 @@ open class LiveResizeHoldingView: NSView {
         didSet { heldMask = nil }
     }
 
+    /// Nonisolated, as NSView's own: under the module's main-actor default the implicit one is isolated on the 27 SDK,
+    /// and `WorkspaceContentView`'s nonisolated deinit (cx-t7hu: no isolated hop) then fails to compile there.
+    nonisolated deinit {}
+
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {
             dropHold()
