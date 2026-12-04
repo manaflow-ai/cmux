@@ -123,12 +123,6 @@ final class ShellModel {
     /// The App Review demo account (server-flagged, any build): demo terminals
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
-    /// Send Message… on a workspace or a tab: the message to the Chief being written.
-    var messagingChief: ChiefMessageAbout?
-    /// Message Chief (an App Intent, the Mac's Message the Chief from Any App): its draft.
-    var messagingChiefText: ChiefTextDraft?
-    /// That message is on its way (the sheet's Send waits, disabled).
-    var sendingToChief = false
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team?
     var isFetchingInvite = false
@@ -225,8 +219,6 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
-        // `-cmux-mobile-refuse-next-tab`: the next tab request is refused like the live report's
-        // (the Mac's cwd policy), for the new-tab captures.
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode
@@ -261,9 +253,6 @@ final class ShellModel {
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
-        }
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-tab") {
-            mock.failNext = "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder"
         }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
@@ -892,54 +881,30 @@ final class ShellModel {
         openChiefCallSettings()
     }
 
-    /// Sends Send Message…'s message to the Chief of the workspace's Mac (Chief follows the
-    /// focused Mac, as a Chief notification moves it), then shows that conversation on Home.
-    func sendToChief(_ text: String, about subject: ChiefMessageAbout) {
-        sendToChief(text, macID: subject.macID)
+    /// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
+    /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
+    /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
+    /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
+    func messageChief(about subject: ChiefMessageAbout) {
+        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID {
+            live.select(macID: subject.macID)
+        }
+        openChiefComposer(with: subject.mention)
     }
 
-    /// Message Chief's Send: to the Chief of the Mac this phone shows (Chief follows it).
-    func sendToChief(_ text: String) {
-        guard live != nil else {
-            ChiefSources.shared.mac.sendKeepingDraft(text: text)
-            messagingChiefText = nil
-            return
-        }
-        // No Mac shown yet: the sheet stays with the text, and says why.
-        guard let mac = live?.focusedMacID else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Choose a Mac first. Nothing was sent.")
-            theme.haptics.error()
-            return
-        }
-        sendToChief(text, macID: mac)
+    /// Message Chief (an App Intent, the Mac's Message the Chief from Any App): the Chief of the
+    /// Mac this phone shows opens with `text` in its message box, ready to send. Nothing is
+    /// sent until the person sends it there.
+    func messageChief(text: String) {
+        openChiefComposer(with: text)
     }
 
-    private func sendToChief(_ text: String, macID: String) {
-        // One send at a time: Send waits while the phone switches to the subject's Mac.
-        guard !sendingToChief else { return }
-        guard let live else {
-            ChiefSources.shared.mac.sendKeepingDraft(text: text)
-            messagingChief = nil
-            messagingChiefText = nil
-            return
-        }
-        // task-owner: one send to the subject Mac's Chief, then Home shows it (or the toast says why not)
-        sendingToChief = true
-        Task { @MainActor [weak self] in
-            let sent = await live.sendToChief(text, on: macID)
-            guard let self else { return }
-            self.sendingToChief = false
-            guard sent else {
-                let mac = self.macName(macID) ?? "the Mac"
-                self.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't reach Chief on \(mac). Nothing was sent.")
-                theme.haptics.error()
-                return
-            }
-            self.messagingChief = nil
-            self.messagingChiefText = nil
-            self.tab = .home
-            self.homePath = NavigationPath(chiefConversation: nil)
-        }
+    /// Home's Chief conversation, its message box holding `text` (the screen takes it as it
+    /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
+    private func openChiefComposer(with text: String) {
+        ChiefSources.shared.mac.carryComposerText(text, focused: true)
+        tab = .home
+        homePath = NavigationPath(chiefConversation: nil)
     }
 
     func openChiefCallSettings() {

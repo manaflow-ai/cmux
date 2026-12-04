@@ -38,8 +38,11 @@ extension WorkspaceTabsSource {
         var address: String?
     }
 
-    /// Whether a pick opens a local tab at once (`newTabNowKey`, the paged strip on).
-    var opensNewTabsNow: Bool {
+    /// Whether a pick opens a local tab at once (`newTabNowKey`, the paged strip on; `newTabNowOn`).
+    var opensNewTabsNow: Bool { newTabNowOn() }
+
+    /// ``opensNewTabsNow`` as the app's settings have it.
+    nonisolated static func opensNewTabsNowInSettings() -> Bool {
         let defaults = UserDefaults.standard
         let strip = defaults.object(forKey: CmuxMobilePreferences.Key.horizontalTabs) as? Bool
             ?? CmuxMobilePreferences.defaultHorizontalTabs
@@ -225,10 +228,19 @@ extension WorkspaceTabsSource {
         Self.newTabProbeStarted = true
         let steps = spec.split(separator: ",").map(String.init)
         Task { @MainActor [weak self] in
+            var last = ""
             for _ in 0..<240 {
                 guard let self else { return }
-                if let macID = self.listedWorkspace?.macID, let creator = self.creator,
-                   !creator.backend.tabKinds(on: macID).isEmpty { break }
+                let macID = self.listedWorkspace?.macID
+                let kinds = macID.flatMap { id in self.creator.map { $0.backend.tabKinds(on: id) } } ?? []
+                // What the picks wait on, each change: a page whose Mac never served showed nothing (run f0d0797d).
+                let state = "Mac \(macID?.prefix(8) ?? "none"), can manage "
+                    + "\(macID.flatMap { id in self.creator.map { $0.backend.canManage(on: id) } } ?? false), kinds \(kinds.count)"
+                if state != last {
+                    tabsLog.notice("newtab-probe page: \(state, privacy: .public)")
+                    last = state
+                }
+                if !kinds.isEmpty { break }
                 try? await Task.sleep(for: .milliseconds(250))
             }
             try? await Task.sleep(for: .seconds(3))
