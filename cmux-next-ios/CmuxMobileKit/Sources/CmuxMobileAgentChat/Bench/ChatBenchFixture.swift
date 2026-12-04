@@ -29,7 +29,9 @@ public struct ChatBenchSettings: Sendable {
     public var ref: String?
 
     /// Turns in the whole transcript.
-    public var turns: Int { max(1, messages / ChatBenchFixture.messagesPerTurn) }
+    public var turns: Int { max(1, messages / Self.messagesPerTurn) }
+    /// A prompt, a read card, a command card and an answer.
+    public static let messagesPerTurn = 4
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         enabled = environment["CMUX_MOBILE_CHAT_BENCH"] == "1"
@@ -47,7 +49,6 @@ public struct ChatBenchSettings: Sendable {
 /// table answer; the rest answer in a few sentences of varied length.
 @MainActor
 enum ChatBenchFixture {
-    static let messagesPerTurn = 4
     /// The prompt the recorder sends for the streamed turn.
     static let streamPrompt = "Walk me through the dialer change, with the code"
 
@@ -121,20 +122,26 @@ enum ChatBenchFixture {
 
     /// An answer that is mostly one long fenced code block (80 lines).
     static func longCode(_ index: Int) -> String {
-        "Here is the whole dialer after the change (#\(index)):\n\n```swift\n"
-            + (0..<80).map { line in
-                switch line % 8 {
-                case 0: return "func attempt\(line)(mac: MacID, attempt: Int) async throws -> Link {"
-                case 1: return "    let delay = retryDelay(attempt: attempt) // capped at 30 s"
-                case 2: return "    try await Task.sleep(for: delay)"
-                case 3: return "    guard !Task.isCancelled else { throw CancellationError() }"
-                case 4: return "    let frame = try FrameCodec.header(kind: .hello, channel: \(line % 9), length: 9)"
-                case 5: return "    log.debug(\"dial \\(mac) attempt \\(attempt) after \\(delay)\")"
-                case 6: return "    return try await transport.connect(mac, first: frame)"
-                default: return "}"
-                }
-            }.joined(separator: "\n")
+        let block = dialerLines(80)
+        return "Here is the whole dialer after the change (#\(index)):\n\n```swift\n" + block
             + "\n```\n\nThe cap keeps a phone that lost its Mac from dialing more than twice a minute."
+    }
+
+    static func dialerLines(_ count: Int) -> String {
+        var lines: [String] = []
+        for line in 0..<count {
+            switch line % 8 {
+            case 0: lines.append("func attempt\(line)(mac: MacID, attempt: Int) async throws -> Link {")
+            case 1: lines.append("    let delay = retryDelay(attempt: attempt) // capped at 30 s")
+            case 2: lines.append("    try await Task.sleep(for: delay)")
+            case 3: lines.append("    guard !Task.isCancelled else { throw CancellationError() }")
+            case 4: lines.append("    let frame = try FrameCodec.header(kind: .hello, channel: \(line % 9), length: 9)")
+            case 5: lines.append("    log.debug(\"dial \\(mac) attempt \\(attempt) after \\(delay)\")")
+            case 6: lines.append("    return try await transport.connect(mac, first: frame)")
+            default: lines.append("}")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// A markdown-heavy message: headings, nested and numbered lists, a task list, a quote, a table,
@@ -207,17 +214,7 @@ enum ChatBenchFixture {
             .pause(.milliseconds(1500)),
             .toolCloses(ACPToolCallUpdate(toolCallId: run, status: .completed,
                                           content: [.content(.text(MockStressContent.testOutput(1)))])),
-            .text("All 24 pass. Here is the retry loop:\n\n```swift\n"
-                  + (0..<36).map { line in
-                      switch line % 6 {
-                      case 0: return "func dial\(line)(_ mac: MacID) async throws -> Link {"
-                      case 1: return "    for attempt in 0..<maxAttempts {"
-                      case 2: return "        if let link = try? await connect(mac) { return link }"
-                      case 3: return "        try await Task.sleep(for: retryDelay(attempt: attempt))"
-                      case 4: return "    }"
-                      default: return "}"
-                      }
-                  }.joined(separator: "\n") + "\n```\n\n", segment: 2),
+            .text("All 24 pass. Here is the retry loop:\n\n```swift\n" + retryLoopLines(36) + "\n```\n\n", segment: 2),
             .toolOpens(ACPToolCall(id: edit, title: "Edit LinkDialer.swift", kind: .edit, status: .inProgress,
                                    content: [.diff(path: "CmuxMobileTransport/LinkDialer.swift",
                                                    oldText: MockStressContent.code(lines: 14, seed: 5),
@@ -234,6 +231,21 @@ enum ChatBenchFixture {
             - A new network path resets the count
             """, segment: 3),
         ]
+    }
+
+    static func retryLoopLines(_ count: Int) -> String {
+        var lines: [String] = []
+        for line in 0..<count {
+            switch line % 6 {
+            case 0: lines.append("func dial\(line)(_ mac: MacID) async throws -> Link {")
+            case 1: lines.append("    for attempt in 0..<maxAttempts {")
+            case 2: lines.append("        if let link = try? await connect(mac) { return link }")
+            case 3: lines.append("        try await Task.sleep(for: retryDelay(attempt: attempt))")
+            case 4: lines.append("    }")
+            default: lines.append("}")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: Older pages

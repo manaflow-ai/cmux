@@ -8,7 +8,7 @@ import XCTest
 /// 2. stream: a turn streams about 40 tokens a second with tool cards opening and closing, followed
 ///    at the bottom; then the reader drags up and holds still while it keeps streaming (`streamReading`);
 /// 3. jump: Jump to Bottom, until the transcript rests at its end;
-/// 4. keyboard: the composer is tapped (`keyboardOpen`), four lines typed (`composerGrow`), editing
+/// 4. keyboard: the composer is tapped (`keyboardOpen`), text that wraps to four lines typed (`composerGrow`), editing
 ///    ends (`keyboardClose`);
 /// 5. fling: six fast flings toward older turns (older pages load as they come), six back;
 /// 6. loadOlder: flings toward the oldest turn until a page waits, then, with the reader still, the
@@ -81,7 +81,8 @@ final class ChatEngineBenchUITests: XCTestCase {
         tap(app, fieldPoint)
         pause(1.5)
         signal("composerGrow")
-        app.typeText("Line one\nLine two\nLine three\nLine four")
+        // Long enough to wrap to four lines (no return key: a hardware keyboard's return sends).
+        app.typeText("The dialer should retry with backoff, capped at thirty seconds, and a new network path resets the count so a phone back on Wi-Fi links at once")
         pause(1)
         signal("idle")
         shot(app, "\(engine)-4-composer")
@@ -270,6 +271,7 @@ final class ChatEngineBenchUITests: XCTestCase {
         add(attachment)
     }
 
+    @MainActor
     private func note(_ text: String) {
         let attachment = XCTAttachment(string: text)
         attachment.name = "chat-bench-note"

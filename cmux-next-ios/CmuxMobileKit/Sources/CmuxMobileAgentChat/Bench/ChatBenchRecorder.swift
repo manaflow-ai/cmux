@@ -317,7 +317,7 @@ public final class ChatBenchRecorder {
             return
         }
         if w.phase == "keyboardOpen" {
-            restFieldBottom = first.keyboardTop == nil ? first.fieldBottom : restFieldBottom
+            if first.keyboardTop == nil { restFieldBottom = first.fieldBottom }
             if let top = last.keyboardTop { pinnedGap = top - last.fieldBottom }
         }
         if let rest = restFieldBottom, let gap = pinnedGap {
@@ -394,8 +394,9 @@ public final class ChatBenchRecorder {
             stateLabel = label
         }
         let position = probe.map { String(format: "%.3f", Double($0.benchPosition)) } ?? "-"
-        let state = "phase=\(phase) held=\(ChatBenchFixture.pagesHeld) delivered=\(ChatBenchFixture.pagesDelivered) "
-            + "moving=\(moving ? 1 : 0) pos=\(position) rows=\(rows) probe=\(probe.map { String(describing: type(of: $0)) } ?? "none")"
+        let probeName = probe.map { String(describing: type(of: $0)) } ?? "none"
+        let state = ["phase=\(phase)", "held=\(ChatBenchFixture.pagesHeld)", "delivered=\(ChatBenchFixture.pagesDelivered)",
+                     "moving=\(moving ? 1 : 0)", "pos=\(position)", "rows=\(rows)", "probe=\(probeName)"].joined(separator: " ")
         if stateLabel?.accessibilityLabel != state { stateLabel?.accessibilityLabel = state }
     }
 
@@ -446,7 +447,7 @@ public final class ChatBenchRecorder {
     private static func machine() -> String {
         var system = utsname()
         uname(&system)
-        return withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return withUnsafeBytes(of: &system.machine) { bytes in String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
     // MARK: Types
@@ -504,7 +505,6 @@ public final class ChatBenchRecorder {
 }
 
 private func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
-private func round2(_ value: CGFloat) -> Double { round2(Double(value)) }
 
 /// One phase of a run (`chat-engine-bench/1`). Times in ms, distances in points, memory in MB.
 struct ChatBenchPhaseResult: Codable {
@@ -542,10 +542,13 @@ struct ChatBenchPhaseResult: Codable {
     var composerGrowthPt: Double?
 
     var line: String {
-        "\(phase) \(String(format: "%.1f", seconds))s frames=\(frames) hitch=\(hitchMsPerSecond)ms/s max=\(maxFrameMs)ms "
-            + "block=\(maxMainBlockMs)ms holes=\(holeFrames) mem=\(memoryEndMB)MB"
-            + (readerDriftMaxPt.map { " drift=\($0)pt" } ?? "") + (jumpLandMs.map { " land=\($0)ms" } ?? "")
-            + (timeToFirstRowsMs.map { " first=\($0)ms" } ?? "") + (timeToSettledMs.map { " settled=\($0)ms" } ?? "")
+        var parts = ["\(phase) \(String(format: "%.1f", seconds))s", "frames=\(frames)", "hitch=\(hitchMsPerSecond)ms/s",
+                     "max=\(maxFrameMs)ms", "block=\(maxMainBlockMs)ms", "holes=\(holeFrames)", "mem=\(memoryEndMB)MB"]
+        if let readerDriftMaxPt { parts.append("drift=\(readerDriftMaxPt)pt") }
+        if let jumpLandMs { parts.append("land=\(jumpLandMs)ms") }
+        if let timeToFirstRowsMs { parts.append("first=\(timeToFirstRowsMs)ms") }
+        if let timeToSettledMs { parts.append("settled=\(timeToSettledMs)ms") }
+        return parts.joined(separator: " ")
     }
 }
 
@@ -634,9 +637,9 @@ private enum ChatBenchSignals {
         listen(full)
     }
 
-    private nonisolated static func listen(_ full: String) {
+    private static func listen(_ full: String) {
         CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            CFNotificationCenterGetDarwinNotifyCenter(), UnsafeRawPointer(bitPattern: 0x6368_6174),
             { _, _, name, _, _ in
                 guard let raw = name?.rawValue else { return }
                 let key = raw as String
