@@ -80,7 +80,7 @@ extension AgentTabStore {
         let absolute = { (path: String?) in path.flatMap { $0.hasPrefix("/") ? $0 : nil } }
         // Non-Cloud hosts keep the folder fallback and refusal; a Cloud host gets no cwd and makes `~/chats/<id>` (its unread link fails as that).
         var fallback = absolute(chosen) ?? absolute(seed?.cwd) ?? (ownerLink == nil ? remoteFolderScoped?(scopedKey) ?? remoteFolder?(key) : nil)
-        var supportsNoCwd = ownerLink != nil && await knownNoCwd()
+        var supportsNoCwd = false; if ownerLink != nil { supportsNoCwd = await knownNoCwd() }
         if fallback == nil && !supportsNoCwd {
             let lister = AgentSessionAttachClient(surface: surface, reconnect: reconnect, endpoint: endpoint)
             do { if ownerLink != nil { supportsNoCwd = try await lister.supportsNoCwd() }; if !supportsNoCwd { fallback = try await lister.folders().work } } catch where ownerLink != nil {
@@ -138,7 +138,7 @@ extension AgentTabStore {
                                      ownerLink: ownerLink, reconnect: reconnect, endpoint: endpoint)
             }
             onRemoteChatStarted?(record.host, session, fallback, machineHarness)
-            if keepClient { await client.resetRequestTimeout(); let kept = Mutex<AgentSessionAttachClient?>(client); return .init(surface: surface, session: session, phases: phases, takeClient: { kept.withLock { defer { $0 = nil }; return $0 } }) }; return .init(surface: surface, session: session, phases: phases)
+            if keepClient { await client.resetRequestTimeout(); let kept = Mutex<AgentSessionAttachClient?>(client); return .init(surface: surface, session: session, phases: phases, takeClient: { kept.withLock { held in let taken = held; held = nil; return taken } }) }; return .init(surface: surface, session: session, phases: phases)
         case .failure(let error as AgentSessionAttachError):
             // A start whose answer was lost already bound the tab: show that chat.
             if error.code == "agent_session.bound", let session = self.record(for: scopedKey)?.record.session {
