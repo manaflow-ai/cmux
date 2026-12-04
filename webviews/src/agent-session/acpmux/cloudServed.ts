@@ -12,7 +12,30 @@ export type CloudServed = {
   unavailableEndpointHarnesses?: readonly string[];
   families: Readonly<Partial<Record<string, boolean>>>;
   reasons?: Readonly<Partial<Record<string, CloudConnectionReason>>>;
+  /// Per family, the connection of the person's a Cloud start on it runs on (CloudSetup `Account`): the row
+  /// Settings > Cloud models shows ("Work token", a Claude setup token), which the account card names on
+  /// Cloud. A family the team's key, the gateway or a machine's own login serves has none.
+  accounts?: Readonly<Partial<Record<string, CloudAccount>>>;
 };
+
+export type CloudAccount = { id: string; label: string; kind?: string };
+
+/// The connection a Cloud start on `harness` runs on, by its family (cloudPickerFamily).
+export function cloudAccountFor(served: CloudServed | undefined, harness: string): CloudAccount | undefined {
+  const family = cloudPickerFamily(served, harness);
+  return family ? served?.accounts?.[family] : undefined;
+}
+
+function readAccounts(value: unknown): Record<string, CloudAccount> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, CloudAccount> = {};
+  for (const [family, raw] of Object.entries(value)) {
+    const { id, label, kind } = (raw ?? {}) as { id?: unknown; label?: unknown; kind?: unknown };
+    if (typeof id !== "string" || !id || typeof label !== "string" || !label) continue;
+    out[family] = { id, label, ...(typeof kind === "string" && kind ? { kind } : {}) };
+  }
+  return out;
+}
 
 /// Match the launch id using the host's CloudSetup.family(of:) rules.
 export function cloudPickerFamily(served: CloudServed | undefined, harness: string): string | undefined {
@@ -92,15 +115,23 @@ export function cloudPickerReason(served: CloudServed | undefined, harness: stri
 /// No readiness answer (including a host that predates runnableFamilies) leaves the local picker.
 export function readCloudServed(reply: unknown): CloudServed | undefined {
   if (!reply || typeof reply !== "object") return undefined;
-  const { families, runnableFamilies, reasons, servedHarnesses, pendingHarnesses, unavailableEndpointHarnesses } =
-    reply as {
-      families?: unknown;
-      runnableFamilies?: unknown;
-      servedHarnesses?: unknown;
-      pendingHarnesses?: unknown;
-      unavailableEndpointHarnesses?: unknown;
-      reasons?: unknown;
-    };
+  const {
+    accounts,
+    families,
+    runnableFamilies,
+    reasons,
+    servedHarnesses,
+    pendingHarnesses,
+    unavailableEndpointHarnesses,
+  } = reply as {
+    accounts?: unknown;
+    families?: unknown;
+    runnableFamilies?: unknown;
+    servedHarnesses?: unknown;
+    pendingHarnesses?: unknown;
+    unavailableEndpointHarnesses?: unknown;
+    reasons?: unknown;
+  };
   if (!families || typeof families !== "object" || !Array.isArray(runnableFamilies)) return undefined;
   const runnable = runnableFamilies.filter((family): family is string => typeof family === "string");
   const decided = runnable.flatMap((family) => {
@@ -126,6 +157,7 @@ export function readCloudServed(reply: unknown): CloudServed | undefined {
             : [];
         })
       : [];
+  const named = readAccounts(accounts);
   return {
     runnableFamilies: runnable,
     ...(exact.length ? { servedHarnesses: exact } : {}),
@@ -133,6 +165,7 @@ export function readCloudServed(reply: unknown): CloudServed | undefined {
     ...(unavailable.length ? { unavailableEndpointHarnesses: unavailable } : {}),
     families: Object.fromEntries(decided),
     ...(locked.length ? { reasons: Object.fromEntries(locked) } : {}),
+    ...(Object.keys(named).length ? { accounts: named } : {}),
   };
 }
 

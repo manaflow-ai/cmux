@@ -29,31 +29,17 @@ public final class CloudSetup {
         public var launchHarness: String?
         public var subscriptionCredentials: Bool
         public var kind: String?
+        public var label: String? // The name Settings shows ("Work token"); nil when the daemon names none.
         package var credentialInstance: String?
 
         public init(id: String, families: [String], signedIn: Bool = true, enabled: Bool = true, servesCloud: Bool = true, canServeCloud: Bool? = nil,
-                    endpointProfile: Bool = false, endpointCredentials: Bool = false, launchHarness: String? = nil, subscriptionCredentials: Bool = false, kind: String? = nil, credentialInstance: String? = nil) {
+                    endpointProfile: Bool = false, endpointCredentials: Bool = false, launchHarness: String? = nil, subscriptionCredentials: Bool = false, kind: String? = nil, credentialInstance: String? = nil, label: String? = nil) {
             (self.id, self.families, self.signedIn, self.enabled, self.servesCloud) = (id, families, signedIn, enabled, servesCloud)
             self.canServeCloud = canServeCloud ?? servesCloud
             (self.endpointProfile, self.endpointCredentials) = (endpointProfile, endpointCredentials)
             self.launchHarness = launchHarness
             self.subscriptionCredentials = subscriptionCredentials
-            self.kind = kind
-            self.credentialInstance = credentialInstance
-        }
-
-        /// A `Connection` object of `_acpmux/connections`; nil for anything without an id.
-        public init?(json: [String: Any]) {
-            guard let id = json["id"] as? String, !id.isEmpty else { return nil }
-            let endpoint = json["kind"] as? String == "endpoint"
-            self.init(id: id, families: json["cloud_families"] as? [String] ?? json["families"] as? [String] ?? [],
-                      signedIn: json["signed_in"] as? Bool ?? true, enabled: json["enabled"] as? Bool ?? true,
-                      servesCloud: json["serves_cloud"] as? Bool ?? true,
-                      canServeCloud: json["can_serve_cloud"] as? Bool,
-                      endpointProfile: endpoint,
-                      endpointCredentials: json["endpoint_credentials"] as? Bool == true, launchHarness: json["launch_harness"] as? String,
-                      subscriptionCredentials: ["grok-plan", "copilot-plan", "kimi-plan"].contains(json["kind"] as? String ?? ""),
-                      kind: json["kind"] as? String, credentialInstance: json["credential_instance"] as? String)
+            (self.kind, self.credentialInstance, self.label) = (kind, credentialInstance, label)
         }
     }
 
@@ -70,6 +56,7 @@ public final class CloudSetup {
         public var pendingHarnesses: [String]
         public var unavailableEndpointHarnesses: [String]
         public var environmentMatches: Bool?
+        public var accounts: [String: Account] = [:] // per family, the connection a start runs on (CloudSetup+Accounts.swift)
 
         public init(families: [String: Bool] = [:], reasons: [String: ConnectionReason] = [:], servedHarnesses: [String] = [], pendingHarnesses: [String] = [], unavailableEndpointHarnesses: [String] = []) {
             (self.families, self.reasons) = (families, reasons)
@@ -614,6 +601,7 @@ public final class CloudSetup {
         let gatewayFamilies = gatewayCandidates.isEmpty ? nil : await gateway?()
         initial.servedHarnesses = served
         initial.pendingHarnesses = pending
+        initial.accounts = Self.accounts(snapshot)
         initial.unavailableEndpointHarnesses = Array(Set(unavailable)).sorted()
         return (Self.families + Self.nativeHarnesses.keys.sorted()).reduce(into: initial) { state, family in
             let connection = chosenConnection(family)

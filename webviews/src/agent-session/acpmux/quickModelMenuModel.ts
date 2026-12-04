@@ -44,6 +44,11 @@ export type QuickMenu = {
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
   /// (cmux#63167: a chat on SR2 showed "CLI login · Claude Code"). Absent when acpmux reports none.
   signIn?: string;
+  /// The menu is for a chat a Cloud machine starts (Cloud or Auto picked): per harness listed, the
+  /// connection a Cloud start on it runs on (cloudServed.ts `cloudAccountFor`, the Settings > Cloud
+  /// models row). The card names it, else the harness, and never this Mac's own sign-in ("CLI login"),
+  /// which serves no Cloud chat.
+  cloud?: { accounts: Readonly<Record<string, { name: string } | undefined>>; add?(harness: string): void };
   /// The chat's harness picks its own model (the Chief, `picksOwnModel`): the menu says so in place
   /// of its model list, and offers no More models, refresh or account.
   ownModel?: boolean;

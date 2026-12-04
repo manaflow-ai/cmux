@@ -18,7 +18,7 @@ import { useChatAccounts } from "./chatAccounts";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
 import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
-import { CloudServedContext } from "./cloudServed";
+import { CloudServedContext, cloudAccountFor, cloudPickerFamily } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
 import { modelChipFallback } from "./agents";
@@ -78,6 +78,7 @@ import {
   openCloudSettings,
   pickerOnCloud,
   useCloudFamilies,
+  cloudFamilyOf,
 } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
@@ -1505,11 +1506,33 @@ export function ComposerPickers({
             fastMode.onPick(on ? nextFastModeValue(fastMode, rememberedFastValue, fastMode.values) : fastMode.offValue),
         }
       : undefined;
+  // A chat a Cloud machine starts runs on the Cloud connection the host chose for its family (the Settings >
+  // Cloud models row), which the account card names; this Mac's sign-in (`authSource`) is not its.
+  const cloudStarts = onCloud && !summary?.sessionId;
+  const quickCloud: QuickMenuExtras["cloud"] = cloudStarts
+    ? {
+        accounts: Object.fromEntries(
+          pickerEntries.flatMap((entry) => {
+            const connection = cloudAccountFor(cloudServed, entry.id);
+            return connection ? [[entry.id, { name: connection.label }] as const] : [];
+          }),
+        ),
+        ...(cloudSetup?.openSettings
+          ? {
+              add: (id: string) => {
+                const family = cloudPickerFamily(cloudServed, id) ?? cloudFamilyOf(id);
+                if (family) cloudSetup.openSettings?.(family);
+              },
+            }
+          : {}),
+      }
+    : undefined;
   const quick: QuickMenuExtras = {
     ...(quickEffort ? { effort: quickEffort } : {}),
     ...(quickAccount ? { account: quickAccount } : {}),
+    ...(quickCloud ? { cloud: quickCloud } : {}),
     // The sign-in the chat's agent runs on, this Mac or Cloud (cmux#63167).
-    ...(summary?.authSource ? { signIn: summary.authSource } : {}),
+    ...(summary?.authSource && !cloudStarts ? { signIn: summary.authSource } : {}),
     ...(quickFast ? { fast: quickFast } : {}),
     // "always" is the menu's own default, so it adds nothing.
     ...(menuSearchField !== "always" ? { searchField: menuSearchField } : {}),
