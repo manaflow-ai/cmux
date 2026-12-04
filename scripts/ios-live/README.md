@@ -73,6 +73,12 @@ first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=
 named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on cmux10s-mac-mini was the two-display
 iPhone Duo (its iOS 27.2 iPhone19,4 runtime lists only that, 2026-12-04).
 
+A run that exits 0 passes only with its proof in SUMMARY.md: the step's header and its build line, test results from an
+xcresult with at least one test run (`test`), and the screens line (`shots`). Without it the run exits 1 and its
+SUMMARY.md says why (`- ios-live: exit 1, no proof of a run: 0 tests executed`). On cmux10s-mac-mini, 2026-12-04, a
+ref whose sim script sourced a file the commit lacked exited 0 in 1-3 s (bash 3.2 exits 0 on a failed `source` under
+an EXIT trap), and `ios-live test` reported a pass with no build and no test.
+
 ## Warm slots
 
 The supervisor (below) runs on every slot host from the first `lease take` there, and keeps the first

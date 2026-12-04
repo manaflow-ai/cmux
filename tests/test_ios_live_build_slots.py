@@ -37,6 +37,12 @@ key="$CMUX_CI_STEP_KEY"
   echo "CMUX_CI_JOB_ID=${CMUX_CI_JOB_ID:-}"; echo "PATH0=${PATH%%:*}"; echo "ARGS=$*"; } >"$FAKE_OUT/$key.env"
 action="$(cat "$FAKE_OUT/$key.action" 2>/dev/null || echo build-for-testing)"
 xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -quiet "$action"
+# SUMMARY.md as the real step writes it (FAKE_OUT/KEY.summary instead, when the test gives one).
+mkdir -p artifacts/ios-sim
+if [[ -f "$FAKE_OUT/$key.summary" ]]; then cp "$FAKE_OUT/$key.summary" artifacts/ios-sim/SUMMARY.md; exit 0; fi
+{ echo "# cmux-next-ios simulator step ($1)"; echo "- build: 1 s (FFI + xcodegen + Demo simulator app), bundle dev.cmux.mobile"
+  [[ "$1" != test ]] || echo "- UI tests X : exit 0, passed 1, failed 0, skipped 0, xcodebuild $action 1 s, 1 s in all"
+} >artifacts/ios-sim/SUMMARY.md
 '''
 # The "real" tool after the shims: logs start and end, holds until FAKE_OUT/release exists.
 FAKE_TOOL = r'''#!/usr/bin/env bash
@@ -198,6 +204,40 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertEqual(timing[0]["build_wait_s"], 0)
         self.assertEqual((c / "run.log").read_text().count("waiting for a build slot"), 1)
         self.assertFalse(list(c.glob("build-wait.ms.waiting.*")))
+
+    def test_exit_0_without_proof_is_a_failure(self) -> None:
+        # cmux10s-mac-mini, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): the ref's sim script sourced
+        # a file the commit lacked, bash 3.2 exited 0 in 1-3 s, and `ios-live test` passed with no build and no test.
+        (self.out / "release").touch()
+        cases = {
+            1: ("- exit status: 0\n", "the step never ran"),
+            2: ("# cmux-next-ios simulator step (test)\n- FFI: 3 s (built)\n", "no build line"),
+            3: ("# cmux-next-ios simulator step (test)\n- build: 9 s (x)\n"
+                "- UI tests A/B : exit 0, passed 0, failed 0, skipped 0, xcodebuild test 1 s\n", "0 tests executed"),
+            4: ("# cmux-next-ios simulator step (test)\n- build: 9 s (x)\n"
+                "- CmuxMobileKit tests (iOS simulator): exit 0, no result bundle, 3 s\n", "left no xcresult"),
+        }
+        runs = {}
+        for slot, (summary, _) in cases.items():
+            (self.out / f"ios-live-{slot}.summary").write_text(summary)
+            runs[slot] = self.start(slot, mode="test")
+        for slot, (_, why) in cases.items():
+            timing = self.done(runs[slot])
+            self.assertEqual(timing["rc"], 1, (slot, timing))
+            self.assertEqual((runs[slot] / "rc").read_text().strip(), "1")
+            status = self.host(slot, "test-status", runs[slot].name).stdout.split()
+            self.assertEqual(status[:2], ["done", "1"], status)
+            summary = self.host(slot, "test-summary", runs[slot].name).stdout
+            self.assertIn("- ios-live: exit 1, no proof of a run: ", summary)
+            self.assertIn(why, summary)
+        # A run with its build and a test that ran stays a pass (the default fake SUMMARY.md), kit and UI alike.
+        (self.out / "ios-live-1.summary").write_text(
+            "# cmux-next-ios simulator step (test)\n- build: 9 s (x)\n"
+            "- CmuxMobileKit tests (iOS simulator): exit 0, passed 3, failed 0, skipped 0, 3 s\n"
+            "- UI tests A/B : exit 0, passed 1, failed 0, skipped 0, xcodebuild test 1 s\n")
+        tdir = self.start(1, mode="test")
+        self.assertEqual(self.done(tdir)["rc"], 0, (tdir / "SUMMARY.md").read_text())
+        self.assertNotIn("no proof", (tdir / "SUMMARY.md").read_text())
 
     def test_shims_take_a_slot_only_for_a_build(self) -> None:
         (self.out / "release").touch()

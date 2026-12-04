@@ -541,6 +541,38 @@ build_shims() {
   done
 }
 
+# test_proof SUMMARY: why a run that exited 0 proves nothing (printed), or nothing. A step that ran prints its header and
+# its build line; a test run, test results from an xcresult with at least one test run; shots, its screens line.
+# cmux10s-mac-mini, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): a ref whose sim script sourced a
+# lib file the commit lacks exited 0 in 1-3 s under /bin/bash 3.2 (a failed `source` under set -e with an EXIT trap
+# exits 0), and `ios-live test` reported a pass with no build and no test.
+test_proof() { python3 -I -c '
+import re, sys
+try:
+    text = open(sys.argv[1]).read()
+except OSError:
+    print("the step wrote no SUMMARY.md"); sys.exit(0)
+head = re.search(r"^# cmux-next-ios simulator step \((\S+)\)$", text, re.M)
+if not head:
+    print("SUMMARY.md has no step header, so the step never ran (it says: %s)" % " ".join(text.split())[:120]); sys.exit(0)
+if not re.search(r"^- build: \d+ s ", text, re.M):
+    print("SUMMARY.md has no build line: nothing was built"); sys.exit(0)
+if head.group(1) == "test":
+    runs = re.findall(r"^- (CmuxMobileKit tests \(iOS simulator\)|UI tests .*?): exit -?\d+, (.*)$", text, re.M)
+    if not runs:
+        print("SUMMARY.md has no test results: no xcresult"); sys.exit(0)
+    ran = 0
+    for name, rest in runs:
+        counts = re.match(r"passed (\d+), failed (\d+)", rest)
+        if not counts:
+            print("%s left no xcresult (%s)" % (name.strip(), rest.split(",")[0])); sys.exit(0)
+        ran += int(counts.group(1)) + int(counts.group(2))
+    if ran == 0:
+        print("0 tests executed"); sys.exit(0)
+elif head.group(1) == "shots" and not re.search(r"^- screens: \d+ s$", text, re.M):
+    print("SUMMARY.md has no screens line: no screenshot was taken")
+' "$1"; }
+
 # The test device: iPhone 17 Pro, unless the run names one (device=NAME) or its scene picks one (appstore=). Named, so
 # cmux-next-ios-sim.sh takes the newest runtime that has it: its fallback, the newest runtime's first iPhone, was the
 # two-display iPhone Duo on cmux10s-mac-mini (2026-12-04: its newest runtime, iOS 27.2 iPhone19,4, lists only that).
@@ -1217,6 +1249,13 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
+    # Exit 0 is a pass only with its proof (test_proof); else exit 1, and SUMMARY.md (test-summary) says why.
+    if [[ "$rc" == 0 ]]; then
+      why="$(test_proof "$tdir/SUMMARY.md")" || why="the proof check failed"
+      if [[ -n "$why" ]]; then
+        rc=1; printf -- '- ios-live: exit 1, no proof of a run: %s\n' "$why" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
+      fi
+    fi
     # wait_s: the wait for the slot's test lock and for build slots; run_s: the rest.
     python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
 b=int(sys.argv[4]); end=int(sys.argv[2])
