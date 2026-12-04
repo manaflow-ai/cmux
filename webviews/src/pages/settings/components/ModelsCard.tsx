@@ -386,11 +386,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     }
     // Signing a disabled, signed-out ChatGPT plan in again from Cloud Models turns it on for Cloud too.
     const enablePlan = (provider: string, id: string | undefined) =>
-      cloud &&
-      provider === "chatgpt" &&
-      id === activeRow?.id &&
-      activeRow?.enabled === false &&
-      !activeRow.signedIn;
+      cloud && provider === "chatgpt" && id === activeRow?.id && activeRow?.enabled === false && !activeRow.signedIn;
     if (gesture.action === "connectChatGPT" || gesture.action === "connectClaudeToken") {
       const sent =
         gesture.action === "connectChatGPT" && enablePlan("chatgpt", gesture.id)
@@ -409,7 +405,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     }
     if (gesture.action !== "connectChatGPTDevice") return run(gesture, onVerificationFailure);
     startingDevice.current = true;
-    return run(enablePlan(gesture.provider ?? "chatgpt", gesture.id) ? { ...gesture, servesCloud: true } : gesture).finally(() => {
+    return run(
+      enablePlan(gesture.provider ?? "chatgpt", gesture.id) ? { ...gesture, servesCloud: true } : gesture,
+    ).finally(() => {
       startingDevice.current = false;
     });
   };

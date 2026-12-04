@@ -146,7 +146,9 @@ export function autoSignIn(raw: unknown): { url: string; port: number } | undefi
   if (!url) return undefined;
   const redirects = new URL(url).searchParams.getAll("redirect_uri");
   if (redirects.length !== 1) return undefined;
-  const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback|auth\/callback)$/.exec(redirects[0]!);
+  const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback|auth\/callback)$/.exec(
+    redirects[0]!,
+  );
   const port = match ? Number(match[1]) : NaN;
   return port >= 1 && port <= 65535 ? { url, port } : undefined;
 }

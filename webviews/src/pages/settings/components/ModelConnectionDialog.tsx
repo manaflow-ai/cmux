@@ -108,7 +108,8 @@ export function ModelConnectionDialog({
       : undefined;
   const browserPending = allowChatGPTBrowser && !!models?.chatgpt.attempt;
   // ChatGPT signs in in the browser unless its device code form is on (`chatgptSignIn.device`).
-  const chatgptBrowser = provider?.kind === "subscription" && provider.signIn === "chatgpt" && !usesDeviceForm("chatgpt");
+  const chatgptBrowser =
+    provider?.kind === "subscription" && provider.signIn === "chatgpt" && !usesDeviceForm("chatgpt");
   const accountFamily =
     !cloud &&
     !useSettingsClaudeLogin &&
@@ -364,7 +365,14 @@ export function ModelConnectionDialog({
           {/* Sign in with ChatGPT in the browser: one form for its start, its wait (with Cancel) and its
               end, so the dialog closes once the sign-in it started is done. */}
           {chatgptBrowser && !accountFamily && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={error} run={run} onClose={onClose} target={target} />
+            <ChatGPTBrowserForm
+              models={models}
+              busy={busy}
+              failure={error}
+              run={run}
+              onClose={onClose}
+              target={target}
+            />
           )}
           {/* With the device code form on: a browser sign-in already running shows its wait and Cancel. */}
           {!chatgptBrowser && browserPending && !devicePending && !accountSignIn.running && (
