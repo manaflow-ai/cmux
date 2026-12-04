@@ -451,7 +451,7 @@ pub fn servers_for(remote_origin: bool, env: &BTreeMap<String, String>) -> Vec<S
 fn intro(place: Place) -> &'static str {
     match place {
         Place::Local => {
-            "You're in cmux, on the person's own computer. Your edits land in their folder directly."
+            "You're in cmux, on the person's own computer. Your edits land in their folder directly. macOS counts what you run as cmux: a walk through other apps' data (~/Library/Containers, ~/Library/Group Containers) with find, du, grep -r, rg or ls -R asks the person to let cmux access it, so leave those two folders out."
         }
         Place::Cloud => {
             "You're on cmux Cloud: a Linux machine cmux runs for the person. The folder you work in is their Mac folder, projected here: your edits sync back to the Mac on their own, so nothing needs copying back and \"it stays on this VM\" is wrong."

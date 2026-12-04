@@ -19,6 +19,7 @@ owned_bins=(
   cmux-code-mode-runner cmux-code-mode-sandbox cmux-code-mode-unpack cmux-dev-shim-install
   cmux-code-mode-macos-profile
   cmux-open-url open xdg-open
+  find du cmux-app-data-guard.sh
 )
 for name in "${owned_bins[@]}"; do
   rm -f "$bin/$name"
@@ -69,6 +70,13 @@ install -m 755 "$src/scripts/cmux-next/cmux-code-mode-macos-profile" "$bin/cmux-
 for shim in cmux-open-url open xdg-open; do
   install -m 755 "$src/scripts/cmux-next/url-open/$shim" "$bin/$shim"
 done
+# `find` and `du` that keep an agent's walk out of other apps' containers, which macOS charges
+# to cmux and asks the person about (scripts/cmux-next/app-data-guard/cmux-app-data-guard.sh,
+# https://github.com/manaflow-ai/cmux/issues/74412). Same bin dir, same reason.
+for shim in find du; do
+  install -m 755 "$src/scripts/cmux-next/app-data-guard/$shim" "$bin/$shim"
+done
+install -m 644 "$src/scripts/cmux-next/app-data-guard/cmux-app-data-guard.sh" "$bin/cmux-app-data-guard.sh"
 
 # Rust and Zig standard library notices for every bundled binary that links
 # them (cmux-tui/build-support/notices/toolchains; check_bundle_notices.py
