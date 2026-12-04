@@ -104,13 +104,11 @@ public final class ReopenCoordinator {
     ) async throws -> T {
         let previous = reopenLanes[machineID]
         // task-owner: ReopenCoordinator.reopenLanes (cleared in defer when lane finishes)
-        let waiter = Task<Void, Never> { @MainActor in
-            await previous?.value
-        }
+        let waiter = Task<Void, Never> { await previous?.value }
         // Hold the lane until `operation` returns (reply received or error thrown).
-        let (doneStream, doneContinuation) = AsyncStream<Void>.makeStream()
+        let (doneStream, doneContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         // task-owner: ReopenCoordinator.reopenLanes (finished in defer when operation returns)
-        let current = Task<Void, Never> { @MainActor in
+        let current = Task<Void, Never> {
             await waiter.value
             for await _ in doneStream { break }
         }
@@ -236,9 +234,9 @@ public final class ReopenCoordinator {
     ) async -> Result {
         queuedReopenCount += 1
         let previous = queuedReopenTail
-        let (pickedStream, pickedContinuation) = AsyncStream<Void>.makeStream()
+        let (pickedStream, pickedContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         // task-owner: ReopenCoordinator.queuedReopenTail (finished once this press finishes picking)
-        let gate = Task<Void, Never> { @MainActor in
+        let gate = Task<Void, Never> {
             await previous?.value
             for await _ in pickedStream { break }
         }
@@ -269,7 +267,7 @@ public final class ReopenCoordinator {
     ) -> ActionWork {
         let token = beginClose(on: daemon, expectRecord: expectRecord)
         // task-owner: caller tracks returned ActionWork in ActionRegistry
-        return Task { @MainActor in
+        return Task {
             let ok = await daemon.run(label, run)
             await endClose(token, on: daemon, succeeded: ok)
             return ok ? nil : "\(label) failed (see the app log)"
@@ -311,11 +309,11 @@ public final class ReopenCoordinator {
             let pair = key(entry)
             guard tryClaim(machineID: pair.machineID, itemID: pair.itemID) else { return }
             // task-owner: caller tracks returned ActionWork in ActionRegistry
-            track(Task { @MainActor in await performClaimed(entry) })
+            track(Task { await performClaimed(entry) })
             return
         }
         // task-owner: caller tracks returned ActionWork in ActionRegistry
-        track(Task { @MainActor in
+        track(Task {
             await enqueueReopen(
                 pickAndClaim: {
                     guard let entry = pick() else { return nil }
@@ -354,7 +352,8 @@ public final class ReopenCoordinator {
                 continuation.resume()
             }
             // task-owner: ReopenCoordinator.waitForClosedArrival (cancelled on first arrival or timeout); event-driven
-            observerTask = Task { @MainActor in
+            // main-hop-allow: one per in-flight close; waits off-frame on SessionStateStore.closedRevision and resumes one continuation
+            observerTask = Task {
                 let stream = ObservationStream {
                     _ = daemon.store.session.closedRevision
                     return isReady() || daemon.store.connectionState != connectionState
@@ -366,7 +365,8 @@ public final class ReopenCoordinator {
                 finish()
             }
             // task-owner: ReopenCoordinator.waitForClosedArrival (bounded safety cap for unrecorded closes)
-            timeoutTask = Task { @MainActor in
+            // main-hop-allow: one-shot cap per in-flight close when no closed-history delta arrives; resumes one continuation
+            timeoutTask = Task {
                 // wakeup-allow: one-shot cap when a close writes no closed-history record
                 try? await Task.sleep(for: timeout)
                 finish()
