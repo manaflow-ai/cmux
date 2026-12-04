@@ -697,7 +697,8 @@ fn session_snapshot_with_journal_head(
                     Some([surface]) => Some(*surface),
                     _ => None,
                 };
-                Some(public_browser_snapshot(tab, durable, surface))
+                let agent = surface.and_then(|surface| mux.agent_of_browser_tab(surface.id));
+                Some(public_browser_snapshot(tab, durable, surface, agent))
             })
             .collect::<Vec<_>>();
 
@@ -1268,6 +1269,7 @@ fn public_browser_snapshot(
     tab: &RegistryTab,
     durable: &RegistryBrowser,
     surface: Option<&Arc<crate::Surface>>,
+    agent: Option<String>,
 ) -> Value {
     let live_status = surface.and_then(|surface| surface.browser_status());
     let status =
@@ -1291,7 +1293,7 @@ fn public_browser_snapshot(
         });
     let (cols, rows) =
         surface.map(|surface| surface.size()).unwrap_or((durable.cols, durable.rows));
-    json!({
+    let mut snapshot = json!({
         "id": durable.public_id,
         "tab_id": tab.public_id,
         "url": surface
@@ -1309,7 +1311,13 @@ fn public_browser_snapshot(
             "cols": cols.max(1),
             "rows": rows.max(1),
         },
-    })
+    });
+    // agent-browser-tabs-v1: the agent that opened the tab with `--agent`
+    // (`mux/agent_browser_tabs.rs`); absent on the person's tabs.
+    if let Some(agent) = agent {
+        snapshot["extra"] = json!({"agent": agent});
+    }
+    snapshot
 }
 
 #[cfg(test)]

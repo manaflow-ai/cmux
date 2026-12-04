@@ -299,10 +299,9 @@ pub fn start_idle_terminal_reaper(
             let (_, next) = owner.reap_idle_terminals_until_next(now);
             // The freeing timer shares this thread and its one deadline (`idle_freeing.rs`).
             let freeing = owner.free_idle_terminals_until_next(now);
-            let next = match (next, freeing) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // So do agents' idle browser tabs (`agent_browser_tabs.rs`).
+            let (_, agent_tabs) = owner.reap_agent_browser_tabs_until_next(now);
+            let next = [next, freeing, agent_tabs].into_iter().flatten().min();
             drop(owner);
             let message = match next {
                 None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),

@@ -291,6 +291,8 @@ fn parse_browser_profile_open(
     params.insert("profile".into(), Value::String(flags.required("profile")?));
     insert_engine(&mut params, flags)?;
     insert_optional_string(&mut params, flags, "title", "title");
+    // agent-browser-tabs-v1: the tab is this agent's (reused, reaped).
+    insert_optional_string(&mut params, flags, "agent", "agent");
     if let Some(background) = flags.take("background") {
         validate_one_of("--background", &background, &["true", "false"])?;
         if background == "true" {

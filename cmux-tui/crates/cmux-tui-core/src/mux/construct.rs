@@ -490,6 +490,7 @@ impl Mux {
             access_requests: Default::default(),
             activity: crate::server::activity::ActivityStream::new(lane_on),
             idle_close: Mutex::new(idle_close::IdleCloseTracker::default()),
+            agent_browser_tabs: Mutex::new(Default::default()),
             idle_close_waker: Mutex::new(None),
             pty_reclaim_forced: AtomicBool::new(false),
             idle_freeing: Default::default(),

@@ -211,6 +211,7 @@ use deadline_fanout::{
     CELL_PIXEL_FANOUT_MAX_WORKERS, DeadlineFanoutPool, DeadlineMapResult, DeadlinePending,
     bounded_deadline_map,
 };
+mod agent_browser_tabs;
 mod column_move;
 mod dock_columns;
 mod event_emit;
@@ -222,6 +223,7 @@ mod history_search;
 mod host_close;
 #[cfg(all(test, unix))]
 mod host_death_tests;
+pub(crate) use agent_browser_tabs::valid_agent_name;
 mod idle_close;
 mod idle_freeing;
 mod journal;
@@ -958,6 +960,8 @@ pub struct Mux {
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
+    /// Browser tabs agents opened with `--agent` (`agent_browser_tabs.rs`).
+    agent_browser_tabs: Mutex<agent_browser_tabs::AgentBrowserTabs>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
     /// A launch failed for lack of PTYs: the next reclaim pass runs at once (`pty_reclaim.rs`).

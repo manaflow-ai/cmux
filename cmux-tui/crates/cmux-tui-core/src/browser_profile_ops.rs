@@ -198,6 +198,23 @@ fn open(
             "the URL must be an http or https URL with a host, at most 8192 bytes",
         ));
     }
+    let agent = string(fields, "agent");
+    if let Some(agent) = &agent
+        && !crate::mux::valid_agent_name(agent)
+    {
+        return Err(ResourceError::validation_invalid(
+            Some("agent"),
+            "agent must be 1-128 bytes with no control character",
+        ));
+    }
+    // agent-browser-tabs-v1: the same agent opening the same page gets the
+    // tab it already has, not another one (mux/agent_browser_tabs.rs).
+    if let Some(agent) = &agent
+        && let Some(surface) = mux.reuse_agent_browser_tab(agent, &url)
+        && let Some(answer) = opened_answer(mux, surface, None, true)
+    {
+        return Ok(answer);
+    }
     let pane = target_pane(mux, request)?;
     let profile = string(fields, "profile").unwrap_or_default();
     let profile_id = mux
@@ -220,13 +237,14 @@ fn open(
     let record = FrontendBrowserRecord {
         engine: requested_or_default_engine(mux, string(fields, "engine").as_deref(), &url)?
             .to_string(),
-        url,
+        url: url.clone(),
         title: string(fields, "title"),
         favicon_url: None,
         profile_id: Some(profile_id.clone()),
         // The app that shows the tab claims the record; a caller never does.
         owner: None,
     };
+    let url_opened = url;
     let activate = fields.get("activate").and_then(Value::as_bool).unwrap_or(true);
     let outcome = mux
         .new_frontend_browser_tab_keyed_as(
@@ -239,23 +257,48 @@ fn open(
         )
         .map_err(|error| registry_error(error, OPEN, key))?;
     let surface = &outcome.surface;
-    let failed = |reason: &str| ResourceError::operation_failed(OPEN, reason, json!({}));
-    let identity = surface.resource_identity().ok_or_else(|| failed("the new tab has no id"))?;
+    if let Some(agent) = &agent {
+        mux.record_agent_browser_tab(surface.id, agent, &url_opened);
+    }
+    opened_answer(mux, surface.id, Some(profile_id), false).ok_or_else(|| {
+        ResourceError::operation_failed(OPEN, "the new tab has no id or pane", json!({}))
+    })
+}
+
+/// `browser.profile.open`'s answer for the tab on `surface`; `reused` when
+/// the agent's open found its own tab instead of making one.
+fn opened_answer(
+    mux: &Arc<Mux>,
+    surface: crate::SurfaceId,
+    profile_id: Option<String>,
+    reused: bool,
+) -> Option<Value> {
+    let runtime = mux.surface(surface)?;
+    let identity = runtime.resource_identity()?;
     let ContentPublicId::Browser(browser) = &identity.content_id else {
-        return Err(failed("the new tab is not a browser"));
+        return None;
     };
-    let pane_id = mux
-        .with_state(|state| {
-            let pane = state.pane_of(surface.id)?;
-            state.resource_indexes.pane_ids.get(&pane).cloned()
-        })
-        .ok_or_else(|| failed("the new tab is in no pane"))?;
-    Ok(json!({
+    let pane_id = mux.with_state(|state| {
+        let pane = state.pane_of(surface)?;
+        state.resource_indexes.pane_ids.get(&pane).cloned()
+    })?;
+    let profile_id = match profile_id {
+        Some(profile_id) => Value::String(profile_id),
+        None => mux
+            .frontend_browser_record(&runtime)
+            .and_then(|record| record.profile_id)
+            .map_or(Value::Null, Value::String),
+    };
+    let mut answer = json!({
         "tab_id": identity.tab_id.as_str(),
         "browser_id": browser.as_str(),
         "pane_id": pane_id.as_str(),
         "profile_id": profile_id,
-    }))
+    });
+    if reused {
+        answer["reused"] = Value::Bool(true);
+    }
+    Some(answer)
 }
 
 /// The key of the tab `open` makes for `key`: a digest, so any key the
