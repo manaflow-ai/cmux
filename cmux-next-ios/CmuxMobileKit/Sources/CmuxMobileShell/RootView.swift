@@ -312,6 +312,14 @@ public struct RootView: View {
             #else
             _ = command
             #endif
+        case .devChatSend(let text):
+            // The open chat types it and sends it through its own composer (AgentChatScreen `run`).
+            #if DEBUG
+            log.notice("dev chat send: \(text.count, privacy: .public) characters")
+            DemoDirector.shared.post(.chatSend(text))
+            #else
+            _ = text
+            #endif
         }
     }
 
