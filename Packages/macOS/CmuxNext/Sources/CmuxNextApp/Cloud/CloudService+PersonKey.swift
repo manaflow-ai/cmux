@@ -21,6 +21,10 @@ extension CloudService {
     func restartWithApprovals(_ session: CloudMachineSession) async -> AgentPaneRemoteApprovals.Failure? {
         await CloudApprovalsKeying.restart(machine: session.machineID, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(session))
     }
+    /// The running daemon's enroll (no restart), fenced on the main actor like `restartWithApprovals`; nil when the machine cannot enroll.
+    func enrollWithApprovals(_ session: CloudMachineSession) async -> Bool? {
+        await CloudApprovalsKeying.enroll(machine: session.machineID, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(session))
+    }
     func restartWithApprovals(machine: String) async -> AgentPaneRemoteApprovals.Failure? { await CloudApprovalsKeying.restart(machine: machine, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(nil)) } // a machine with no session yet (a warm spare)
     /// True while the signed-in account, its teardown epoch and `session` (when given) that started a keyed start are still current.
     private func approvalScopeFence(_ session: CloudMachineSession?) -> () -> Bool {
@@ -37,7 +41,7 @@ extension CloudService {
         if spareReadiness.isKeyed(session.machineID, scope: account, instance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)) { return true } // keyed ahead in this app run (a warm spare, CloudSpareReadiness): no status read, no restart
         return await RemoteApprovalPreparations.shared.prepare(machine: session.machineID, daemonSaidSafe: preparation == .daemonSaidSafe,
                                                         held: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID) != nil, joinBudget: RemoteApprovalPreparations.startWait,
-                                                        enroll: { [self] in guard !Task.isCancelled, await proceed() else { return false }; return await CloudApprovalsKeying.enroll(machine: session.machineID, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(session)) },
+                                                        enroll: { [self] in guard !Task.isCancelled, await proceed() else { return false }; return await enrollWithApprovals(session) },
                                                         enrollOnly: enrollOnly,
                                                         idle: { [machineAPI] in await RemoteApprovalPreparations.bounded(RemoteApprovalPreparations.startWait) { await RemoteAgentDaemonStatus.read(cloudMachine: session.machineID, api: machineAPI)?.idleForKeyedRestart } == true },
                                                         restart: { [self] in guard !Task.isCancelled, await proceed() else { return false }; return await restartWithApprovals(session) == nil })
