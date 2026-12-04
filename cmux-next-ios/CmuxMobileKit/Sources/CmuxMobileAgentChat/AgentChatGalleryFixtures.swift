@@ -802,7 +802,7 @@ enum AgentChatGalleryFixtures {
                   events: prompt("t1", "Fix the reconnect delay.") + [call(read("r1", MockScript.dialerPath))],
                   draft: "Also check the relay.", runningTurn: "t1"),
             .init(id: "jump-to-bottom", group: g, title: "Long transcript scrolled up: jump-to-bottom button", events: long),
-            .init(id: "jump-running", group: g, title: "Jump-to-bottom while the agent works (spinner badge)", status: .running,
+            .init(id: "jump-running", group: g, title: "Jump-to-bottom while the agent works (the arrow alone, no spinner)", status: .running,
                   events: long + prompt("l6", "One more pass.", at: 20) + [call(exec("lx", "cargo test", exit: nil, status: .inProgress))], runningTurn: "l6"),
         ]
     }
