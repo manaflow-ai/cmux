@@ -29,6 +29,7 @@ import { noteTranscriptMount } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
 import { finalFooterId, restRoom, transcriptRowWidth } from "../model";
+import { acpmuxPerf } from "../perf";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
@@ -51,6 +52,7 @@ import { useListFrameBudget } from "./useListFrameBudget";
 import { useListFolds } from "./useListFolds";
 import { useListLayoutWatch } from "./useListLayoutWatch";
 import { useListInput } from "./useListInput";
+import { useListTailRoom } from "./useListTailRoom";
 import { jumpGlide } from "./listGlide";
 import { useListJumpUp, useListSince } from "./useListJumpUp";
 import { useListKeys } from "./useListKeys";
@@ -133,6 +135,9 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     inViewNow,
   } = props;
   useCountedRender("transcript");
+  // Each render pass on its own, as the shipped list counts it: a pass React throws away is in this
+  // count and not in the commits' (`transcript`).
+  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   // The page's transcript mounted: the flicker log's remount count and the perf watch's launch span
   // (flickerLog.ts). The spare page's rehearsal is not the page's transcript.
   const rehearsed = useRef(props.rehearsal);
@@ -195,6 +200,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         loadsNewer: canLoadNewer,
         heldFrom: historyFrom,
         heldThrough: canLoadNewer ? historyThrough : undefined,
+        running: working,
         revision,
         openAt,
         look,
@@ -215,6 +221,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       canLoadNewer,
       historyFrom,
       historyThrough,
+      working,
       revision,
       openAt,
       look,
@@ -385,6 +392,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // The reader's page-level input (useListInput.ts): the wheel around the list, a margin drag's
   // selection, a notch's glide, End on the page, and the scroll the right-hand card holds still for.
   useListInput(engine, { scroller, thread }, { sessionId, dock, toLatest: rideToLatest });
+  // Room a running turn's rows gave back eases away once the view is still (useListTailRoom.ts).
+  useListTailRoom(engine, thread);
   // Motion goes minimal while the chat's frames miss their budget (useListFrameBudget.ts).
   useListFrameBudget(engine, scroller, rows);
   const floatsOverTop = corner !== undefined || (sinceKey !== undefined && onJumpToSince !== undefined);

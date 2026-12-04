@@ -38,6 +38,7 @@ import {
   topFor,
   windowFor,
 } from "./listPlacement";
+import { type TailRoom, TAIL_ROOM_QUIET_MS, tailRoomFor } from "./listTailRoom";
 
 /// How far under the view the end lies before Jump to latest shows, in px.
 const BEHIND_DISTANCE = 80;
@@ -103,6 +104,9 @@ export type ListInput = {
   /// not after the wait for a read that brought nothing.
   heldFrom?: number;
   heldThrough?: number;
+  /// A turn runs in the chat: what its rows give back by drawing shorter stays as room under the last
+  /// row while the view follows (listTailRoom.ts).
+  running?: boolean;
   /// The engine's revision the render read (`getRevision`): a new one plans again.
   revision: number;
   /// Where a chat shown for the first time opens, if that row is loaded: else at its end.
@@ -132,6 +136,8 @@ export type ListFrame = {
   room: ListRoom;
   /// The room under the rows for newer history not held (`ListInput.loadsNewer`), part of `room.below`.
   newer: NewerReserve;
+  /// The room under the rows that a running turn's rows gave back (listTailRoom.ts), part of `room.below`.
+  tail: TailRoom | undefined;
   origin: number;
   /// The placed rows as the shell reads them: `totalHeight` is the whole scroll content.
   layout: PlacedLayout;
@@ -301,6 +307,12 @@ export class ListEngine {
   private newerAsk: { asked?: string; busy: boolean; again?: unknown } = { busy: false };
   /// The room under the rows for newer history not held, as the last pass left it.
   private newer: NewerReserve | undefined;
+  /// The room a running turn's rows gave back, as the last pass left it (listTailRoom.ts). `tailStale`:
+  /// it was taken back since (Jump to latest, the still view's timer), so the next pass makes its frame anew.
+  private tail: TailRoom | undefined;
+  private tailStale = false;
+  private tailTimer: unknown;
+  private readonly roomWatchers = new Set<(dropped: number) => void>();
   /// The chat has drawn rows: its opening place (`ListInput.openAt`) is taken, or was not loaded.
   /// A first frame with no rows (the chat still reads) opens nothing.
   private opened = false;
@@ -415,6 +427,16 @@ export class ListEngine {
     };
   };
 
+  /// Calls `listener` when the room a running turn's rows gave back goes from under a still view
+  /// (listTailRoom.ts): the rows are placed `dropped` px lower in the view than they were drawn, so a
+  /// motion can play them there (useListTailRoom.ts). Returns its release.
+  readonly watchRoom = (listener: (dropped: number) => void) => {
+    this.roomWatchers.add(listener);
+    return () => {
+      this.roomWatchers.delete(listener);
+    };
+  };
+
   /// Keeps rows `ids` mounted wherever the view is, besides the window: the two ends of a text
   /// selection, which loses an end whose row unmounts (conversation/gutterSelect.ts). None: `[]`.
   keep(ids: readonly string[]) {
@@ -479,6 +501,8 @@ export class ListEngine {
     this.clock.cancelTimer(this.restTimer);
     this.restTimer = undefined;
     this.clock.cancelTimer(this.holdTimer);
+    this.clock.cancelTimer(this.tailTimer);
+    this.tailTimer = undefined;
     this.clock.cancelTimer(this.older.again);
     this.older = { busy: false };
     this.clock.cancelTimer(this.newerAsk.again);
@@ -622,6 +646,8 @@ export class ListEngine {
     this.pinned = true;
     this.anchor = undefined;
     this.delta = 0;
+    // The end the reader asks for is the rows' own: room a running turn's rows gave back goes at once.
+    this.dropTailRoom();
     this.holdFling();
     this.land(from, glide);
     return true;
@@ -999,6 +1025,10 @@ export class ListEngine {
     this.clock.cancelTimer(this.newerAsk.again);
     this.newerAsk = { busy: false };
     this.newer = undefined;
+    this.tail = undefined;
+    this.tailStale = false;
+    this.clock.cancelTimer(this.tailTimer);
+    this.tailTimer = undefined;
     this.footed = false;
     this.opened = false;
     this.sweepAt = SWEEP_MIN;
@@ -1103,7 +1133,11 @@ export class ListEngine {
   private frameFor(input: ListInput, placement: Placement, known: boolean): ListFrame {
     const bare = roomAround(placement.layout, input);
     const atFoot = (input.restsAtFoot ?? input.loadsOlder) || (known && this.footed);
-    const origin = footOrigin(placement.layout.totalHeight, bare, input.viewHeight, atFoot);
+    // What a running turn's rows gave back stays as room under them: a short chat keeps its seat too.
+    const tail = known && this.opened ? this.tailFor(input, placement) : undefined;
+    const held = tail?.hold ?? 0;
+    const seat = held > 0 ? { above: bare.above, below: bare.below + held } : bare;
+    const origin = footOrigin(placement.layout.totalHeight, seat, input.viewHeight, atFoot);
     const placed = placedWithOrigin(placement.layout, origin);
     // Rows the client let go of under the view leave their height as room: the content keeps its
     // height, so the scrollbar's thumb does not jump at each shed and each page read forward.
@@ -1113,7 +1147,8 @@ export class ListEngine {
       canLoadNewer: input.loadsNewer === true,
     });
     const around = roomAround(placed, input);
-    const room = newer.room > 0 ? { ...around, below: around.below + newer.room } : around;
+    const more = newer.room + held;
+    const room = more > 0 ? { ...around, below: around.below + more } : around;
     const total = contentHeight(placed.totalHeight, room);
     const layout = { ...placed, totalHeight: total };
     const max = Math.max(0, total - input.viewHeight);
@@ -1145,6 +1180,7 @@ export class ListEngine {
       placement,
       room,
       newer,
+      tail,
       origin,
       layout,
       window,
@@ -1162,6 +1198,78 @@ export class ListEngine {
       behind: this.behindAt(pinned, total - input.viewHeight - top, known ? this.behind : false),
       basis: this.passes,
     };
+  }
+
+  /// The room a running turn's rows gave back, for rows placed as `placement` (listTailRoom.ts): the
+  /// last pass's room, and what the rows gave or filled since the frame it left. Reads only.
+  private tailFor(input: ListInput, placement: Placement): TailRoom | undefined {
+    const before = this.current;
+    // The gap the layout keeps under the last row counts with the rows: it changes with what ends them.
+    const gap = (layout: PlacedLayout, view: ListInput) => (view.dockSpace > 0 ? layout.restBand : layout.tailGap) ?? 0;
+    return tailRoomFor(
+      this.tail,
+      before && {
+        rows: before.input.rows,
+        geometry: before.placement.layout.geometry,
+        end: before.placement.layout.totalHeight + gap(before.placement.layout, before.input),
+        viewTop: this.offset - before.room.above - before.origin,
+      },
+      {
+        rows: input.rows,
+        geometry: placement.layout.geometry,
+        end: placement.layout.totalHeight + gap(placement.layout, input),
+        follows: this.pinned,
+        // Rows let go draw nothing: what changes in them is seen by no reader.
+        running: input.running === true && input.released !== true,
+      },
+    );
+  }
+
+  /// Takes back the room a running turn's rows gave: the next pass places the end without it.
+  private dropTailRoom() {
+    this.clock.cancelTimer(this.tailTimer);
+    this.tailTimer = undefined;
+    if (!this.tail || this.tail.hold <= 0) return;
+    this.tail = { prompt: this.tail.prompt, hold: 0 };
+    this.tailStale = true;
+  }
+
+  /// The room held goes once the view is still for `TAIL_ROOM_QUIET_MS`: each pass that moved the rows
+  /// or the room starts the wait anew. `before`: the frame the pass started from.
+  private tailSoon(before: ListFrame | undefined, current: ListFrame) {
+    const held = current.tail?.hold ?? 0;
+    if (held <= 0.5 || !this.pinned) {
+      this.clock.cancelTimer(this.tailTimer);
+      this.tailTimer = undefined;
+      return;
+    }
+    const still =
+      before !== undefined &&
+      before.placement === current.placement &&
+      before.room.below === current.room.below &&
+      before.input.viewHeight === current.input.viewHeight;
+    if (still && this.tailTimer !== undefined) return;
+    this.clock.cancelTimer(this.tailTimer);
+    this.tailTimer = this.clock.timer(() => {
+      this.tailTimer = undefined;
+      this.giveTailRoomBack();
+    }, TAIL_ROOM_QUIET_MS);
+  }
+
+  /// The still view's timer: the room held goes, the rows come down to rest over the room that is
+  /// theirs, and the watchers hear how far (the motion that plays them there is not the engine's).
+  private giveTailRoomBack() {
+    const node = this.scroller;
+    const current = this.current;
+    if (!node || !current || !this.pinned || this.released || this.hidden) return;
+    // The reader's hand is on the view, or a glide is on its way: the wait starts anew.
+    if (this.glide || userScrollIntent(node).isHeld()) return this.tailSoon(undefined, current);
+    const before = current.origin - this.offset;
+    this.dropTailRoom();
+    if (!this.tailStale) return;
+    this.pass(undefined, false);
+    const dropped = (this.current?.origin ?? current.origin) - this.offset - before;
+    if (Math.abs(dropped) >= 0.5) for (const watcher of this.roomWatchers) watcher(dropped);
   }
 
   /// The rows to mount: the window, and each kept row outside it as a range of its own, in row order.
@@ -1339,7 +1447,8 @@ export class ListEngine {
     const base = next && next.basis === this.passes ? next : this.current;
     let current = base ?? drawn;
     const changed = read ? this.indicesOf(read.ids, drawn) : [];
-    if (base !== next || changed.length > 0) {
+    if (read && read.same.length > 0 && base) this.unplaced(read.same, drawn, base, changed);
+    if (base !== next || changed.length > 0 || this.tailStale) {
       const placement = placeList(
         input.rows,
         input.estimate,
@@ -1350,14 +1459,18 @@ export class ListEngine {
         base && base.input.look === input.look ? base.placement : undefined,
         changed,
       );
-      if (placement !== base?.placement || base.input !== input) {
+      if (placement !== base?.placement || base.input !== input || this.tailStale) {
         if (placement !== base?.placement) this.passes += 1;
         current = this.frameFor(input, placement, true);
       }
     }
+    const before = this.current;
     this.drawn = drawn;
     this.current = current;
     this.newer = current.newer;
+    this.tail = current.tail;
+    this.tailStale = false;
+    this.tailSoon(before, current);
     if (current.origin > 0 && input.rows.length > 0) this.footed = true;
     if (next && this.heights.size > this.sweepAt) this.sweep(input.rows);
     this.write(drawn, current, read?.gaps === true, byReader);
@@ -1392,10 +1505,12 @@ export class ListEngine {
   }
 
   /// The drawn heights of the rows waiting to be read. Undefined when none was read; `ids` are the rows
-  /// whose height changed, `gaps` whether one of them came from or went to nothing (its gaps go too).
-  private readHeights(input: ListInput): { ids: string[]; gaps: boolean } | undefined {
+  /// whose height changed, `gaps` whether one of them came from or went to nothing (its gaps go too),
+  /// `same` the rows read at the height already kept for them.
+  private readHeights(input: ListInput): { ids: string[]; same: string[]; gaps: boolean } | undefined {
     if (this.unread.size === 0) return undefined;
     const ids: string[] = [];
+    const same: string[] = [];
     let gaps = false;
     for (const id of this.unread) {
       const entry = this.mounted.get(id);
@@ -1415,11 +1530,14 @@ export class ListEngine {
           look: input.look,
         });
       } else {
-        const same = Math.abs(known.height - height) < 0.01 && known.width === input.width;
+        const kept = Math.abs(known.height - height) < 0.01 && known.width === input.width;
         known.width = input.width;
         known.look = input.look;
         if (row) known.open = rowOpenState(input.sessionId, row);
-        if (same) continue;
+        if (kept) {
+          same.push(id);
+          continue;
+        }
         if ((known.height === 0) !== (height === 0)) gaps = true;
         known.height = height;
       }
@@ -1427,7 +1545,23 @@ export class ListEngine {
       ids.push(id);
     }
     this.unread.clear();
-    return { ids, gaps };
+    return { ids, same, gaps };
+  }
+
+  /// Adds to `changed` the rows of `same` (read at the height kept for them) that `base` places at
+  /// another height. A row drawn while it was not mounted, whose kept height held no more then (its
+  /// version, its neighbours or its open state changed meanwhile), was placed by its estimate: mounted
+  /// again at the height it had, its read changes nothing, and it would stay at the estimate.
+  private unplaced(same: readonly string[], drawn: ListFrame, base: ListFrame, changed: number[]) {
+    const placedRows = base.placement.rows === drawn.input.rows;
+    const { geometry } = base.placement.layout;
+    for (const index of this.indicesOf(same, drawn)) {
+      const height = this.heights.get(drawn.input.rows[index]!.id)?.height;
+      if (height === undefined || changed.includes(index)) continue;
+      // Other rows than the ones `base` placed: its indices are not these rows', so the row is placed again.
+      if (placedRows && index < geometry.count && Math.abs(geometry.heightAt(index) - height) < 0.01) continue;
+      changed.push(index);
+    }
   }
 
   /// The held line moved in its row (what lies over it there changed height): the row is held as far
