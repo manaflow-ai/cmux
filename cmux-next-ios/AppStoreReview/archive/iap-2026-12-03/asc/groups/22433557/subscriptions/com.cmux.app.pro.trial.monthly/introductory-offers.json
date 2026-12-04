@@ -1,0 +1,2638 @@
+{
+  "data": [
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBRiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBRiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBSSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBSSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBVSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBVSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJBWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCQiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCQiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCRiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCRiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCSCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCSCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCSiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCSiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCUyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCUyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJCWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDRCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDRCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDSCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDSCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDSSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDSSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDViIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDViIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJDWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJERSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJERSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJESyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJESyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJETSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJETSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJETyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJETyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJEWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJEWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFQyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFQyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFUyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJFUyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGSSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGSSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGSiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGSiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJGUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHQiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHQiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHRCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHRCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHSCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHSCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJHWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJISyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJISyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJITiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJITiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJIUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJIUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJIVSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJIVSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJRCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJRCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJUSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJUSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJUyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJUyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJJVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJKTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJKTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJKTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJKTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJKUCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJKUCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLSCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLSCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJLWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMQiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMQiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMQyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMQyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMSyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMSyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMVSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMVSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMViIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMViIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJMWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNRCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNRCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNSyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNSyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNUyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNUyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNVSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNVSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNViIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNViIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNWCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNWCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJNWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJORSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJORSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJORyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJORyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOSSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOSSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOUCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOUCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJOWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJPTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJPTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQSCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQSCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQSyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQSyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJQWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJRQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJRQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSUyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSUyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSVSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSVSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJSVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTQiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTQiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTQyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTQyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTSSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTSSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTSyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTSyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTTCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTTCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTViIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTViIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJTWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUQyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUQyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJURCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJURCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUSCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUSCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUSiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUSiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUTyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUTyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUUiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUUiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUVCIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUVCIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJUWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVUyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVUyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVWSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVWSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVWiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJVWiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWQyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWQyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWRyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWRyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWTiIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWTiIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWVSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJWVSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJYSyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJYSyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJZRSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJZRSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJaQSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJaQSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJaTSIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJaTSIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    },
+    {
+      "type": "subscriptionIntroductoryOffers",
+      "id": "eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJaVyIsInQiOiIiLCJwIjoiMCJ9",
+      "attributes": {
+        "startDate": "2026-10-14",
+        "endDate": null,
+        "duration": "ONE_WEEK",
+        "offerMode": "FREE_TRIAL",
+        "numberOfPeriods": 1,
+        "targetSubscriptionPlanType": "UPFRONT"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionIntroductoryOffers/eyJzIjoiNjgyMjk0NzMwNCIsImQiOjE3OTE5NjEyMDAsImkiOiJaVyIsInQiOiIiLCJwIjoiMCJ9"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6822947304/introductoryOffers?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 175,
+      "limit": 200
+    }
+  }
+}

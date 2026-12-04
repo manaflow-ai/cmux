@@ -959,6 +959,8 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
     /// The refusal is the Mac's words for the person (a live chat refusal), shown as they are.
     public var failNextForPerson = false
+    /// The next tab create is refused with these words (a workspace create is not).
+    public var failNextTab: String?
     /// What Jump to Latest Unread and Jump to Last Prompt find (`TabAttentionBackend`).
     public var attention: (unread: TabAttentionPlace?, prompt: TabAttentionPlace?) = (nil, nil)
     /// Where Toggle Terminal and Chat's pairings and faces are kept (the shell's; none keeps nothing).
@@ -1094,6 +1096,10 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// Mock mode only: the tab exists in the mock store alone.
     public func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if let message = failNextTab {
+            failNextTab = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
         let id = "t-\(UUID().uuidString.prefix(8).lowercased())"
         return switch kind {
         case .agent(let start):
