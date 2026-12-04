@@ -7,7 +7,8 @@ import os
 /// person_holds proof checked against the key, bind only while the start's scope is current. The key goes only into
 /// the keyed start's body stream (never argv, env, a file, a log or a retry). Domain code, out of CmuxNextApp, which
 /// only builds the route and the scope fence.
-public enum CloudApprovalsKeying {
+public struct CloudApprovalsKeying {
+    public init() {}
     /// The keyed start and the person_holds check of one route.
     public struct Route {
         public let keyedStart: (_ machine: String, _ keyLineLength: Int, _ writeKey: (OutputStream) -> Bool) async throws -> String
