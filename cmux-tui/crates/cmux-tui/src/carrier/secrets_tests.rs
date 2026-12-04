@@ -273,3 +273,16 @@ fn resolve_gh_falls_back_to_homebrew_when_app_path_lacks_it() {
         OsString::from("gh")
     );
 }
+
+#[test]
+fn use_github_login_never_reaches_a_teammates_machine() {
+    use super::contract::Vmk;
+    assert_eq!(
+        shared_machine_refusal(true, Some(Vmk::Team)),
+        Some(json!({"ok": false, "error_code": "shared_machine", "retryable": false}))
+    );
+    assert_eq!(shared_machine_refusal(true, Some(Vmk::Owner)), None);
+    assert_eq!(shared_machine_refusal(true, None), None);
+    // Other ops (machine secrets, a token the app holds, the lifecycle's sync) are not this rule's.
+    assert_eq!(shared_machine_refusal(false, Some(Vmk::Team)), None);
+}
