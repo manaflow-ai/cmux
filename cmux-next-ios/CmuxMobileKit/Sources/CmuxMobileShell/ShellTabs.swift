@@ -43,14 +43,14 @@ struct ShellTabs: View {
             Tab("Home", systemImage: "house", value: RootTab.home) {
                 HomeScreen(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .home))
-                    .modifier(TabBarProbeHost())
+                    .modifier(TabBarProbeHost(shell: shell))
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 WorkspacesScreen(shell: shell)
                     .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
-                    .modifier(TabBarProbeHost())
+                    .modifier(TabBarProbeHost(shell: shell))
             }
             .badge(shell.store.attentionCount)
             if shell.feedEnabled {
@@ -59,7 +59,7 @@ struct ShellTabs: View {
                         .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
                                        started: { shell.startedTask($0) })
                         .modifier(TabBarVisibility(shell: shell, tab: .feed))
-                        .modifier(TabBarProbeHost())
+                        .modifier(TabBarProbeHost(shell: shell))
                 }
                 .badge(FeedStore.shared.needsYouCount)
             }
@@ -85,7 +85,7 @@ struct ShellTabs: View {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
-                .modifier(TabBarProbeHost())
+                .modifier(TabBarProbeHost(shell: shell))
             }
         }
         .tabBarMinimizeBehavior(.never)
@@ -101,9 +101,11 @@ struct ShellTabs: View {
 /// The UI tests' tab bar probe (``TabBarProbe``) in a tab's content, outside
 /// its stack; nothing outside DEBUG builds launched with its argument.
 private struct TabBarProbeHost: ViewModifier {
+    let shell: ShellModel
+
     func body(content: Content) -> some View {
         #if DEBUG
-        content.overlay(alignment: .topLeading) { TabBarProbe() }
+        content.overlay(alignment: .topLeading) { TabBarProbe().onAppear { TabBarProbe.shell = shell } }
         #else
         content
         #endif

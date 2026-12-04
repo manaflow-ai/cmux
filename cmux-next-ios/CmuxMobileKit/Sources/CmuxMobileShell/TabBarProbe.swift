@@ -13,9 +13,14 @@ import UIKit
 /// (`isTabBarHidden`, which leaves its frame and view chain as they were), and
 /// no view from the bar up to the window is hidden or transparent (SwiftUI's
 /// own hide). Then the raw signals: `tbh` (isTabBarHidden), `ax` (VoiceOver
-/// reaches it), `touch` (it takes touches), its frame in the window.
+/// reaches it), `touch` (it takes touches), its frame in the window, and the
+/// selected tab's stack two ways: `nav` (screens on its UINavigationController)
+/// and `path` (``ShellModel``'s path for it, which decides the bar). A screen
+/// shown at the root with `path=1` is a stack SwiftUI popped without the path.
 struct TabBarProbe: View {
     static let isEnabled = CommandLine.arguments.contains("-cmux-mobile-tabbar-probe")
+    /// The shell whose selected tab's path the probe reports (`path=`).
+    @MainActor static weak var shell: ShellModel?
 
     var body: some View {
         if Self.isEnabled { Installer().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
@@ -63,11 +68,27 @@ struct TabBarProbe: View {
             return nil
         }
 
-        /// "drawn tbh=0 ax=1 touch=1 frame=(x,y,w,h)" or "gone …".
+        /// The selected tab's screens: on its navigation controller, and in the shell's path.
+        private func stacks(_ tabs: UITabBarController) -> String {
+            var queue: [UIViewController] = tabs.selectedViewController.map { [$0] } ?? []
+            var nav = "-"
+            while !queue.isEmpty {
+                let controller = queue.removeFirst()
+                if let navigation = controller as? UINavigationController {
+                    nav = String(navigation.viewControllers.count)
+                    break
+                }
+                queue += controller.children
+            }
+            let path = TabBarProbe.shell.map { String($0.stackDepth(of: $0.tab)) } ?? "-"
+            return "nav=\(nav) path=\(path)"
+        }
+
+        /// "drawn tbh=0 ax=1 touch=1 frame=(x,y,w,h) nav=1 path=0" or "gone …".
         private var state: String {
             guard let tabs, let window else { return "no-tab-bar" }
             let bar = tabs.tabBar
-            guard bar.window != nil else { return "gone tbh=\(tabs.isTabBarHidden ? 1 : 0) ax=- touch=- frame=-" }
+            guard bar.window != nil else { return "gone tbh=\(tabs.isTabBarHidden ? 1 : 0) ax=- touch=- frame=- \(stacks(tabs))" }
             let frame = bar.convert(bar.bounds, to: window)
             var chainShown = frame.intersects(window.bounds) && frame.height > 1
             var view: UIView? = bar
@@ -78,7 +99,7 @@ struct TabBarProbe: View {
             let drawn = chainShown && !tabs.isTabBarHidden
             return "\(drawn ? "drawn" : "gone") tbh=\(tabs.isTabBarHidden ? 1 : 0) chain=\(chainShown ? 1 : 0) "
                 + "ax=\(bar.accessibilityElementsHidden ? 0 : 1) touch=\(bar.isUserInteractionEnabled ? 1 : 0) "
-                + "frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height)))"
+                + "frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))) \(stacks(tabs))"
         }
     }
 }

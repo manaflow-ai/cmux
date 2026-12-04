@@ -739,7 +739,7 @@ final class ShellModel {
     #endif
 
     /// How many screens are pushed on `tab`'s stack.
-    private func depth(of tab: RootTab) -> Int {
+    func stackDepth(of tab: RootTab) -> Int {
         switch tab {
         case .home: homePath.count
         case .workspaces: workspacesPath.count
@@ -761,12 +761,12 @@ final class ShellModel {
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
     func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || depth(of: tab) == 0
+        tab == .settings || stackDepth(of: tab) == 0
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab) == 0
+        sidebar.allowsInteractiveOpen = stackDepth(of: tab) == 0
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
