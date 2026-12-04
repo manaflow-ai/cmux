@@ -497,6 +497,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     private var capped = false
     private var showAllAction: () -> Void = {}
     private var copiedReset: Task<Void, Never>?
+    /// Where Copy writes (`.general`; a test hands in a named one: a hostless test has no general pasteboard).
+    var pasteboard: UIPasteboard = .general
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -620,7 +622,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
 
     /// Copies the code: the glyph morphs to a checkmark and back, with a light tap (`CodeCard`'s).
     private func copyCode() {
-        UIPasteboard.general.string = code
+        pasteboard.string = code
         copiedReset?.cancel()
         copy.accessibilityLabel = "Copied"
         copiedReset = CopyMorph.copied(copyGlyph, restoring: Self.copyImage) { [weak self] in

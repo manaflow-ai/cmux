@@ -42,15 +42,23 @@ import UIKit
     @Test func copyingMorphsToACheckmarkAndBack() async throws {
         let (window, card) = card()
         defer { window.isHidden = true }
+        let pasteboard = try #require(UIPasteboard(name: UIPasteboard.Name("cmux.test.codeCopy.\(UUID().uuidString)"), create: true))
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        card.pasteboard = pasteboard
         let copy = try copyButton(card)
         let rest = try #require(card.copyGlyphImage)
         copy.sendActions(for: .touchUpInside)
-        #expect(UIPasteboard.general.string == "monitor.pathUpdateHandler = { path in }")
+        #expect(pasteboard.string == "monitor.pathUpdateHandler = { path in }")
         #expect(copy.accessibilityLabel == "Copied")
         let checked = try #require(card.copyGlyphImage)
         #expect(checked !== rest, "the glyph turned into the checkmark")
         #expect(checked.symbolConfiguration == rest.symbolConfiguration, "the checkmark is the glyph's size")
-        try await Task.sleep(for: .seconds(2))
+        // The glyph comes back after the 1.5 s hold; a loaded simulator can run the main actor late, so wait
+        // for it (up to 10 s) rather than a fixed 2 s.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while card.copyGlyphImage === checked, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         #expect(card.copyGlyphImage !== checked, "the copy glyph came back")
         #expect(copy.accessibilityLabel == "Copy code")
     }
