@@ -284,8 +284,16 @@ PARTS = [
     # so once due it goes right after the build (part_order). Without it the part kept its PARTS place behind every
     # stale Mac part: at tips 12aa19c228 and b767035490 (2026-11-23..25) the build was stored and the tip was given up
     # for a newer one before memory-agents ran, so the row went without a reading from 2026-11-23 19:17Z on.
+    # goal_rows and harness (goal_harness_fixed, goal_product_fixed): tip cb15b277 (committed 2026-12-04 00:58Z) ran
+    # memory-agents at 03:38Z and 05:06Z with bench_memory.py from before cmux#73877 (merged 01:22Z: "opened 1 of 10
+    # chat workspaces", every acp new went to Chief's acpmux daemon), so NOW's idle-gpu-disk and memory-per-chat
+    # read no value while the tip kept the Mac for its 24 other Mac parts.
     {"name": "memory-agents", "args": [*MEASURE, "--config=bench", "--suite=memory-agents", "--agents=10"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-agents", "goal": "memory-per-chat",
+     "goal_rows": r"memory\.app_agents\.(ratio_vs_empty|breakdown\.idle_gpu_disk_settled_windows)@",
+     "harness": [f"scripts/cmux-next/{m}" for m in (
+         "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
+         "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
      "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
@@ -1833,11 +1841,21 @@ def last_tip_product_superseded(state):
     return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
 
 
+def goal_code(part):
+    """The files a goal part's reading depends on (pure): its product code (PARTS "product") and its bench (PARTS
+    "harness"). A fix to either, merged after the tip in flight and before the part ran, makes the tip's reading one
+    of the code from before the fix."""
+    return [*(part.get("product") or []), *(part.get("harness") or [])]
+
+
 def goal_product_fixed(state, cur, newest, changed=None):
-    """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
-    due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows stored at a commit
-    without the product change either), and whose product code a commit after it up to newest changed: the part would
-    otherwise time the code from before the fix the goal waits on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    """The goal parts (PARTS "goal" and "product" or "harness", goal_code) of the tip measurement in flight that have
+    not run there yet, are due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows
+    stored at a commit without the change either), and whose product code or bench a commit after it up to newest
+    changed: the part would otherwise time the code, or run the bench, from before the fix the goal waits on.
+    2026-12-04: cmux#73877 fixed memory-agents' bench (bench_memory.py) 24 min after tip cb15b277 was committed;
+    the part had not run there and failed at it twice with "opened 1 of 10 chat workspaces" (goal idle-gpu-disk:
+    no value for 44 h). goal_harness_fixed covers only a part that ran. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
     (last_tip_product_superseded).
 
     2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
@@ -1854,14 +1872,15 @@ def goal_product_fixed(state, cur, newest, changed=None):
     out = []
     for name in cur.get("parts_todo") or []:
         part = PART_BY_NAME.get(name, {})
-        if not (part.get("goal") and part.get("product")) or is_linux_part(name):
+        code = goal_code(part)
+        if not (part.get("goal") and code) or is_linux_part(name):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
         diff = changed or harness_changed
         due = (not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
-               or not e.get("sha") or diff(e["sha"], newest, part["product"]))
-        if due and diff(cur["sha"], newest, part["product"]):
+               or not e.get("sha") or diff(e["sha"], newest, code))
+        if due and diff(cur["sha"], newest, code):
             out.append(name)
     return out
 

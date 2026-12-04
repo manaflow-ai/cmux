@@ -7,7 +7,7 @@
    (`gh pr update-branch N --needs-newer-base cmux/ios-fast`; a pushed base-only merge is held), so the verified head
    holds the base: a merge-combination break (iOS regressions rows 4, 5, 7) fails here, not after landing.
    --no-merge-base skips it. A conflict stops with the files to resolve.
-2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json).
+2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json and flows/).
    None (no changed path is iOS-affecting): no simulator run; the proof is a pass whose one run is that selection,
    so a `cmux/ios-fast` that asked for a proof still turns green (cmux#58097).
 3. Run, in parallel, on the simulator fleet: two shards by default, placed by the controller. Explicit --workers
@@ -1620,7 +1620,7 @@ def main(argv: list[str] | None = None) -> int:
         if merged and tool_changed():
             reexec(head, sys.argv[1:] if argv is None else argv)
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)
-    manifest = json.loads(select_flows.MANIFEST.read_text())
+    manifest = select_flows.load_manifest()
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
     steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))
