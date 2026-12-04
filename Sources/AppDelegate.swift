@@ -18216,6 +18216,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
     }
 
+    /// The `+` on a sidebar group header and its "New Workspace in Group" menu
+    /// items.
+    @discardableResult
+    func performWorkspaceGroupNewWorkspaceAction(
+        tabManager: TabManager,
+        groupId: UUID,
+        placement: WorkspaceGroupNewPlacement
+    ) -> Bool {
+        tabManager.createWorkspaceInGroup(groupId: groupId, placement: placement) != nil
+    }
+
     /// Public entry for the sidebar group `+` right-click context menu: runs a
     /// resolved configured action and, on success for "new workspace" style
     /// builtIns, joins the newly-created workspace to the given group.
@@ -18223,13 +18234,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func runWorkspaceGroupConfiguredAction(
         _ action: CmuxResolvedConfigAction,
         tabManager: TabManager,
-        groupId: UUID
+        groupId: UUID,
+        placement explicitPlacement: WorkspaceGroupNewPlacement? = nil
     ) -> Bool {
         guard let context = mainWindowContexts.values.first(where: { $0.tabManager === tabManager }) else {
             return false
         }
         let anchorId = tabManager.workspaceGroups.first { $0.id == groupId }?.liveAnchorWorkspaceId
         let groupPlacement: WorkspaceGroupNewPlacement = {
+            if let explicitPlacement { return explicitPlacement }
             let cwd = anchorId.flatMap { id in
                 tabManager.tabs.first(where: { $0.id == id })?.currentDirectory
             }

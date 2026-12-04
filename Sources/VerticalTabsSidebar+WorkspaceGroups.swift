@@ -473,7 +473,8 @@ extension VerticalTabsSidebar {
                 if tabManager.isChiefHomeGroup(groupId) {
                     ChiefHomeNavigation.newConversation(in: tabManager)
                 } else {
-                    _ = tabManager.createWorkspaceInGroup(
+                    AppDelegate.shared?.performWorkspaceGroupNewWorkspaceAction(
+                        tabManager: tabManager,
                         groupId: groupId,
                         placement: resolvePlacement()
                     )
