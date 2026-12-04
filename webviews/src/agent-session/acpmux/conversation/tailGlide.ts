@@ -165,6 +165,8 @@ export type TailGlide = {
   /// outside it is never clipped (cmuxterm-hq docs/design/transcript-animation-rules.md: "An
   /// animation plays only for a change the reader caused or is looking at, and only where the reader
   /// can see it"). Read once, only on a pass that moves a row.
+  /// Returns whether it started, ended, held or retargeted any glide or clip: if not, what the pin drew
+  /// against them this pass still holds (VirtualTranscript `refreshPinned`).
   place(
     thread: HTMLElement | null,
     glide: boolean,
@@ -174,7 +176,14 @@ export type TailGlide = {
     carry?: PinCarry,
     placed?: PlacedRows,
     view?: () => DOMRect | undefined,
-  ): void;
+  ): boolean;
+  /// The pass's reads, taken before the pass's first write (the chase's translate, the pin's clips):
+  /// the fold's duration on `thread` and the live line's words in its row. Neither moves with a
+  /// translate or clip, so `place` with the same `placed` uses them instead of reading after those
+  /// writes, which cost each followed pass a forced style recalc and layout of its own
+  /// (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1: `foldMs` 9.8 ms/s of style, `placement` 7.7 ms/s
+  /// of layout). Reads nothing where `place` would not read (`track` off, no clearance).
+  read(thread: HTMLElement | null, placed: PlacedRows | undefined, track: boolean): void;
   /// Refresh the existing glide's clearance after DOM content changes without new placement.
   /// Reads only that glide's span; never starts motion on an idle transcript.
   refresh(thread: HTMLElement | null, view?: () => DOMRect | undefined): void;
@@ -220,6 +229,8 @@ export function createTailGlide(): TailGlide {
   let lastTracked = false;
   let activePass: { anchor: string; pinned?: string; view?: () => DOMRect | undefined } | undefined;
   let refreshing = false;
+  /// What `read` took for the next `place` with the same thread and rows.
+  let early: { thread: HTMLElement; placed: PlacedRows; fold: number; now?: Placement } | undefined;
   const playing = new Set<Animation>();
   let rested: (() => void) | undefined;
   /// The glide and the clip playing on each row.
@@ -358,6 +369,12 @@ export function createTailGlide(): TailGlide {
   };
   const api: TailGlide = {
     stop,
+    read(thread, placed, track) {
+      early = undefined;
+      if (!thread || !placed || (!track && !clearance.length)) return;
+      const fold = foldMs(thread);
+      early = { thread, placed, fold, now: fold > 0 ? placement(thread, placed) : undefined };
+    },
     refresh(thread, view) {
       if (!thread || !last || !activePass || !clearance.length || refreshing) return;
       if (![...playing].some((animation) => glides.has(animation) && live(animation))) return;
@@ -401,254 +418,268 @@ export function createTailGlide(): TailGlide {
         if (box.bottom <= view.top || box.top >= view.bottom) cancelOn(row);
       }
     },
-    place(thread, glide, anchor, track = true, pinned, carry, placed, readView) {
-      // A row the virtualizer unmounted mid-glide ends its glide and the clips it guarded, so the row
-      // above is never left clipped over nothing. O(playing).
-      for (const animation of playing) {
-        const row = glides.get(animation);
-        if (row && !row.isConnected) cancelOn(row);
-      }
-      // Taking the view holds the current glides; their clips still guard live content. Forgetting
-      // placement here left later DOM growth unable to refresh while glides stayed held.
-      if (!thread || (!track && !clearance.length) || foldMs(thread) <= 0) {
-        last = undefined;
-        lastTracked = false;
-        return;
-      }
-      const before = last;
-      const trackedBefore = lastTracked;
-      // Clearance refreshes keep the last real pass's tracking state, so resuming follow takes a
-      // fresh baseline instead of animating a delta accumulated while tracking was off.
-      if (!refreshing) lastTracked = track;
-      const now = placement(thread, placed ?? placedFromPage(thread));
-      last = now;
-      if (!before) return;
-      // A new chase anchor may have no previous placement, so no new delta can be derived,
-      // but an older glide still needs clearance against arriving rows.
-      const anchorPresent = (where: Placement) => {
-        const index = anchor === undefined ? -1 : where.placed.indexOf(anchor);
-        return index >= 0 && isMounted(where.placed, index);
-      };
-      const updateOnly =
-        refreshing || !track || !trackedBefore || !glide || !anchorPresent(now) || !anchorPresent(before);
-      if (updateOnly) {
-        if (!activePass || !clearance.length) return;
-        anchor = activePass.anchor;
-      }
-      if (anchor === undefined) return;
-      const heldBeforeRefresh =
-        updateOnly && [...playing].some((animation) => glides.has(animation) && animation.playState === "paused");
-      // Clearance belongs to live glides even after their chase anchor unmounts.
-      // An update-only pass applies no deltas and needs no anchor.
-      const toIndex = updateOnly ? (now.placed.mounted[0]?.first ?? -1) : now.placed.indexOf(anchor);
-      const fromIndex = updateOnly ? (before.placed.mounted[0]?.first ?? -1) : before.placed.indexOf(anchor);
-      if (toIndex < 0 || fromIndex < 0 || !isMounted(now.placed, toIndex) || !isMounted(before.placed, fromIndex))
-        return;
-      if (typeof thread.animate !== "function") return;
-      const look = tailGlideLook(thread);
-      if (look === "jump") return;
-      const anchorMoved = updateOnly ? 0 : topIn(now, toIndex) - topIn(before, fromIndex);
-      // Each row's index in the last placement: one past the previous row's (rows come and go at the
-      // tail), else looked up among the rows mounted then, in a map read at most once a pass.
-      let offset = fromIndex - toIndex;
-      let wereMounted: Map<string, number> | undefined;
-      const indexBefore = (id: string, index: number): number => {
-        if (before.placed.idAt(index + offset) === id) return index + offset;
-        if (!wereMounted) {
-          wereMounted = new Map();
-          for (const { first, last: end } of before.placed.mounted)
-            for (let at = first; at < end; at++) wereMounted.set(before.placed.idAt(at)!, at);
-        }
-        const at = wereMounted.get(id);
-        if (at === undefined) return -1;
-        offset = at - index;
-        return at;
-      };
-      // Rows from the anchor on (above the view's top never shows) that moved against the anchor, from
-      // placements alone: no row is read from the page unless it moves (a streamed token moves none, or
-      // only rows under the one that grew; Leo, 2026-11-04:
-      // "never ... acceptable ... linear time growth degradation"). A row the last pass did not mount
-      // was drawn nowhere, so it is not moved.
-      type Part = {
-        row: HTMLElement;
-        id: string;
-        top: number;
-        bottom: number;
-        moved: number;
-        start: number;
-      };
-      const moving: { id: string; moved: number; held: number }[] = [];
-      const hasGlide = [...playing].some((animation) => glides.has(animation) && live(animation));
-      const mayCarry = !updateOnly && carry !== undefined && now.placed.indexOf(carry.id) >= toIndex;
-      if (!refreshing)
-        for (const { first, last: end } of now.placed.mounted)
-          // Existing glides can cover an arrival above a later chase anchor. Check placement ids
-          // there too, without deriving moves or reading untouched row boxes.
-          for (let index = hasGlide ? first : Math.max(first, toIndex); index < end; index++) {
-            const id = now.placed.idAt(index)!;
-            // The New line never glides: placed again, it shows where it now is, never sliding from where
-            // it was (Leo, 2026-11-25: "falls from the top of the screen down").
-            if (id === pinned || id === SINCE_DIVIDER) continue;
-            const was = !updateOnly && index === toIndex ? -1 : indexBefore(id, index);
-            const shift =
-              updateOnly || index < toIndex || was < 0 || !isMounted(before.placed, was)
-                ? 0
-                : topIn(now, index) - topIn(before, was) - anchorMoved;
-            const moved = Math.abs(shift) < MIN_MOVE_PX ? 0 : shift;
-            // The line let go this pass starts where it was held: back by the thread's offset too.
-            const held = mayCarry && carry && !carry.used && carry.id === id ? carry.y : 0;
-            // A stationary arrival can sit across an older row's remaining glide, so include it in
-            // clearance even when retained rows kept their placement.
-            const arrived = (updateOnly || index !== toIndex) && (was < 0 || !isMounted(before.placed, was));
-            if (moved !== 0 || held || (hasGlide && arrived)) moving.push({ id, moved, held });
-          }
-      if (!moving.length) {
-        for (const part of clearance) {
-          const index = now.placed.indexOf(part.id);
-          if (
-            index < 0 ||
-            !isMounted(now.placed, index) ||
-            part.id === pinned ||
-            rowOf(thread, now.placed, part.id) !== part.row
-          )
-            continue;
-          const top = part.row.offsetTop;
-          if (top !== part.top || top + part.row.offsetHeight !== part.bottom)
-            moving.push({ id: part.id, moved: 0, held: 0 });
-        }
-        if (!moving.length) return;
-      }
-      // Read from the page now: rows that move, rows still gliding from an earlier pass (restarted
-      // from where drawn, on this pass's clock, so the tail moves as one), and rows below that lie
-      // across where those start.
-      const parts: Part[] = [];
-      const read = (row: HTMLElement, id: string, moved: number, start: number): Part => ({
-        row,
-        id,
-        top: row.offsetTop,
-        bottom: row.offsetTop + row.offsetHeight,
-        moved,
-        start,
-      });
-      for (const { id, moved, held } of moving) {
-        const row = rowOf(thread, now.placed, id);
-        if (row) parts.push(read(row, id, moved, -moved - held));
-      }
-      const inParts = new Set(parts.map((part) => part.row));
-      for (const row of onRow.keys()) {
-        const id = row.dataset.rowId;
-        if (inParts.has(row) || id === undefined || id === pinned) continue;
-        // A later chase anchor must not abandon an earlier row's visible glide: existing motion needs
-        // clearance wherever mounted; only new deltas start at the anchor.
-        const index = now.placed.indexOf(id);
-        if (index < 0 || !isMounted(now.placed, index) || rowOf(thread, now.placed, id) !== row) continue;
-        parts.push(read(row, id, 0, 0));
-        inParts.add(row);
-      }
-      if (!parts.length) return;
-      // A gliding row starts from where it is drawn: the glide's part of its translate, read with and
-      // without it (a CSS entrance on the row plays on under it), in two style reads for all.
-      const gliding = parts.filter((part) => onRow.has(part.row));
-      if (gliding.length) {
-        const drawn = gliding.map((part) => drawnY(part.row));
-        for (const part of gliding) cancelOn(part.row);
-        gliding.forEach((part, index) => (part.start += drawn[index]! - drawnY(part.row)));
-      }
-      // Out of the view, a row is drawn at its place at once: no glide plays where nobody sees it
-      // (Leo, 2026-11-22: "some bullshit ABOVE folds...? and plays an animation!?"). Uses the drawn box
-      // now and where its glide would start; a row whose span misses the view glides for no one. One
-      // view read and one box read per moving row.
-      const shown = readView?.();
-      const seen = (part: Part) => {
-        if (!shown) return true;
-        const box = part.row.getBoundingClientRect();
-        return !missesView(box.top + Math.min(0, part.start), box.bottom + Math.max(0, part.start), shown);
-      };
-      if (shown) for (const part of parts) if (part.start !== 0 && !seen(part)) part.start = 0;
-      const { ms, easing } = timing(
-        thread,
-        look,
-        parts.reduce((most, part) => Math.max(most, Math.abs(part.start)), 0),
-      );
-      if (!(ms > 0)) return;
-      if (mayCarry && carry && parts.some((part) => part.row.dataset.rowId === carry.id)) carry.used = true;
-      const timed = { duration: ms, easing };
-      /// This pass's glide per row: the clips over a row guard the glide it plays now.
-      const slides = new Map<HTMLElement, Animation>();
-      /// This pass's clips by row; the first frame ends those on rows out of the view.
-      const passClips: { row: HTMLElement; clip: Animation }[] = [];
-      for (const part of parts)
-        if (Math.abs(part.start) >= MIN_MOVE_PX) {
-          const slide = part.row.animate([{ translate: `0 ${part.start}px` }, { translate: "0 0" }], timed);
-          glideOn(part.row, slide);
-          slides.set(part.row, slide);
-        }
-      // A row that another row starts drawn over is clipped on the same clock: its drawn bottom never
-      // passes the drawn top of any row under it. Order by position, not DOM order (an empty footer can
-      // sit between reply and live line), against every row under it. On one curve, a clip of
-      // (start above - start below - gap) at the first frame covers every later frame.
-      // Stationary rows clip or are clipped only where a moving row starts across them: rows whose
-      // placed box meets that span, above the anchor too (the live line let go of its pin starts back
-      // by the thread's offset over the reply or a send's prompt: those are clipped, never moved).
-      // Found by walking out from the moving rows in placement, then read: O(rows the span reaches).
-      // A placed height can trail the drawn one by a frame, so the walk reaches SPAN_SLACK_PX further.
-      const reach = Math.min(...parts.map((part) => part.top + Math.min(0, part.start)));
-      const depth = Math.max(...parts.map((part) => part.bottom + Math.max(0, part.start)));
-      const indices = parts.map((part) => now.placed.indexOf(part.id)).filter((index) => index >= 0);
-      const still: Part[] = [];
-      const take = (index: number) => {
-        const id = now.placed.idAt(index);
-        if (id === undefined || id === pinned || !isMounted(now.placed, index)) return;
-        const row = rowOf(thread, now.placed, id);
-        if (row && !inParts.has(row)) {
-          still.push(read(row, id, 0, 0));
-          inParts.add(row);
-        }
-      };
-      if (indices.length) {
-        const low = Math.min(...indices);
-        const high = Math.max(...indices);
-        for (let index = low - 1; index >= 0; index--) {
-          take(index);
-          if (now.placed.topAt(index) + now.placed.heightAt(index) <= reach - SPAN_SLACK_PX) break;
-        }
-        for (let index = low + 1; index < high; index++) take(index);
-        for (let index = high + 1; index < now.placed.mounted.at(-1)!.last; index++) {
-          if (now.placed.topAt(index) >= depth + SPAN_SLACK_PX) break;
-          take(index);
-        }
-      }
-      const laid = [...still.filter((part) => part.bottom > reach), ...parts]
-        .filter((part) => part.bottom > part.top)
-        .sort((a, b) => a.top - b.top);
-      // Keep the first clear predecessor too: its next line can reach this glide before placement
-      // changes. It joins the clipping sweep only once its box reaches it.
-      clearance = slides.size ? [...still, ...parts] : [];
-      activePass = slides.size ? { anchor, pinned, view: readView } : undefined;
-      for (let index = 0; index < laid.length; index++) {
-        const upper = laid[index]!;
-        const over: { glide?: Animation; by: number }[] = [];
-        for (const lower of laid.slice(index + 1)) {
-          const by = upper.start - lower.start - (lower.top - upper.bottom);
-          if (by >= MIN_MOVE_PX) over.push({ glide: slides.get(lower.row), by });
-        }
-        // A row out of the view is never clipped: nothing it draws over shows.
-        if (over.length && seen({ ...upper, start: 0 }))
-          passClips.push({ row: upper.row, clip: clipOn(upper.row, over, timed) });
-      }
-      // The scroller can move before the first frame (follow chase, same-frame scroll): then a glide
-      // whose remaining path misses the view ends drawn at its place with its clips, and a clip on a
-      // row out of the view ends. Once: one view read and a box read per animated row.
-      if (readView && (slides.size || passClips.length))
-        thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
-          // Layout can grow a row after this pass read it but before the glide paints. Refresh only this
-          // active clearance span; unchanged boxes start no new pass or frame.
-          if ([...slides.values()].some(live) || passClips.some(({ clip }) => live(clip)))
-            api.refresh(thread, readView);
-          finishUnseen(readView, slides, passClips);
-        });
-      if (heldBeforeRefresh) api.hold();
+    place(thread, glide, anchor, track, pinned, carry, placed, view) {
+      const was = new Map([...playing].map((animation) => [animation, animation.playState] as const));
+      placeNow(thread, glide, anchor, track, pinned, carry, placed, view);
+      return playing.size !== was.size || [...playing].some((animation) => was.get(animation) !== animation.playState);
     },
   };
+  function placeNow(
+    thread: HTMLElement | null,
+    glide: boolean,
+    anchor: string | undefined,
+    track = true,
+    pinned?: string,
+    carry?: PinCarry,
+    placed?: PlacedRows,
+    readView?: () => DOMRect | undefined,
+  ): void {
+    const pre = !refreshing && early && early.thread === thread && early.placed === placed ? early : undefined;
+    if (!refreshing) early = undefined;
+    // A row the virtualizer unmounted mid-glide ends its glide and the clips it guarded, so the row
+    // above is never left clipped over nothing. O(playing).
+    for (const animation of playing) {
+      const row = glides.get(animation);
+      if (row && !row.isConnected) cancelOn(row);
+    }
+    // Taking the view holds the current glides; their clips still guard live content. Forgetting
+    // placement here left later DOM growth unable to refresh while glides stayed held.
+    if (!thread || (!track && !clearance.length) || (pre ? pre.fold : foldMs(thread)) <= 0) {
+      last = undefined;
+      lastTracked = false;
+      return;
+    }
+    const before = last;
+    const trackedBefore = lastTracked;
+    // Clearance refreshes keep the last real pass's tracking state, so resuming follow takes a
+    // fresh baseline instead of animating a delta accumulated while tracking was off.
+    if (!refreshing) lastTracked = track;
+    const now = pre?.now ?? placement(thread, placed ?? placedFromPage(thread));
+    last = now;
+    if (!before) return;
+    // A new chase anchor may have no previous placement, so no new delta can be derived,
+    // but an older glide still needs clearance against arriving rows.
+    const anchorPresent = (where: Placement) => {
+      const index = anchor === undefined ? -1 : where.placed.indexOf(anchor);
+      return index >= 0 && isMounted(where.placed, index);
+    };
+    const updateOnly =
+      refreshing || !track || !trackedBefore || !glide || !anchorPresent(now) || !anchorPresent(before);
+    if (updateOnly) {
+      if (!activePass || !clearance.length) return;
+      anchor = activePass.anchor;
+    }
+    if (anchor === undefined) return;
+    const heldBeforeRefresh =
+      updateOnly && [...playing].some((animation) => glides.has(animation) && animation.playState === "paused");
+    // Clearance belongs to live glides even after their chase anchor unmounts.
+    // An update-only pass applies no deltas and needs no anchor.
+    const toIndex = updateOnly ? (now.placed.mounted[0]?.first ?? -1) : now.placed.indexOf(anchor);
+    const fromIndex = updateOnly ? (before.placed.mounted[0]?.first ?? -1) : before.placed.indexOf(anchor);
+    if (toIndex < 0 || fromIndex < 0 || !isMounted(now.placed, toIndex) || !isMounted(before.placed, fromIndex)) return;
+    if (typeof thread.animate !== "function") return;
+    const look = tailGlideLook(thread);
+    if (look === "jump") return;
+    const anchorMoved = updateOnly ? 0 : topIn(now, toIndex) - topIn(before, fromIndex);
+    // Each row's index in the last placement: one past the previous row's (rows come and go at the
+    // tail), else looked up among the rows mounted then, in a map read at most once a pass.
+    let offset = fromIndex - toIndex;
+    let wereMounted: Map<string, number> | undefined;
+    const indexBefore = (id: string, index: number): number => {
+      if (before.placed.idAt(index + offset) === id) return index + offset;
+      if (!wereMounted) {
+        wereMounted = new Map();
+        for (const { first, last: end } of before.placed.mounted)
+          for (let at = first; at < end; at++) wereMounted.set(before.placed.idAt(at)!, at);
+      }
+      const at = wereMounted.get(id);
+      if (at === undefined) return -1;
+      offset = at - index;
+      return at;
+    };
+    // Rows from the anchor on (above the view's top never shows) that moved against the anchor, from
+    // placements alone: no row is read from the page unless it moves (a streamed token moves none, or
+    // only rows under the one that grew; Leo, 2026-11-04:
+    // "never ... acceptable ... linear time growth degradation"). A row the last pass did not mount
+    // was drawn nowhere, so it is not moved.
+    type Part = {
+      row: HTMLElement;
+      id: string;
+      top: number;
+      bottom: number;
+      moved: number;
+      start: number;
+    };
+    const moving: { id: string; moved: number; held: number }[] = [];
+    const hasGlide = [...playing].some((animation) => glides.has(animation) && live(animation));
+    const mayCarry = !updateOnly && carry !== undefined && now.placed.indexOf(carry.id) >= toIndex;
+    if (!refreshing)
+      for (const { first, last: end } of now.placed.mounted)
+        // Existing glides can cover an arrival above a later chase anchor. Check placement ids
+        // there too, without deriving moves or reading untouched row boxes.
+        for (let index = hasGlide ? first : Math.max(first, toIndex); index < end; index++) {
+          const id = now.placed.idAt(index)!;
+          // The New line never glides: placed again, it shows where it now is, never sliding from where
+          // it was (Leo, 2026-11-25: "falls from the top of the screen down").
+          if (id === pinned || id === SINCE_DIVIDER) continue;
+          const was = !updateOnly && index === toIndex ? -1 : indexBefore(id, index);
+          const shift =
+            updateOnly || index < toIndex || was < 0 || !isMounted(before.placed, was)
+              ? 0
+              : topIn(now, index) - topIn(before, was) - anchorMoved;
+          const moved = Math.abs(shift) < MIN_MOVE_PX ? 0 : shift;
+          // The line let go this pass starts where it was held: back by the thread's offset too.
+          const held = mayCarry && carry && !carry.used && carry.id === id ? carry.y : 0;
+          // A stationary arrival can sit across an older row's remaining glide, so include it in
+          // clearance even when retained rows kept their placement.
+          const arrived = (updateOnly || index !== toIndex) && (was < 0 || !isMounted(before.placed, was));
+          if (moved !== 0 || held || (hasGlide && arrived)) moving.push({ id, moved, held });
+        }
+    if (!moving.length) {
+      for (const part of clearance) {
+        const index = now.placed.indexOf(part.id);
+        if (
+          index < 0 ||
+          !isMounted(now.placed, index) ||
+          part.id === pinned ||
+          rowOf(thread, now.placed, part.id) !== part.row
+        )
+          continue;
+        const top = part.row.offsetTop;
+        if (top !== part.top || top + part.row.offsetHeight !== part.bottom)
+          moving.push({ id: part.id, moved: 0, held: 0 });
+      }
+      if (!moving.length) return;
+    }
+    // Read from the page now: rows that move, rows still gliding from an earlier pass (restarted
+    // from where drawn, on this pass's clock, so the tail moves as one), and rows below that lie
+    // across where those start.
+    const parts: Part[] = [];
+    const read = (row: HTMLElement, id: string, moved: number, start: number): Part => ({
+      row,
+      id,
+      top: row.offsetTop,
+      bottom: row.offsetTop + row.offsetHeight,
+      moved,
+      start,
+    });
+    for (const { id, moved, held } of moving) {
+      const row = rowOf(thread, now.placed, id);
+      if (row) parts.push(read(row, id, moved, -moved - held));
+    }
+    const inParts = new Set(parts.map((part) => part.row));
+    for (const row of onRow.keys()) {
+      const id = row.dataset.rowId;
+      if (inParts.has(row) || id === undefined || id === pinned) continue;
+      // A later chase anchor must not abandon an earlier row's visible glide: existing motion needs
+      // clearance wherever mounted; only new deltas start at the anchor.
+      const index = now.placed.indexOf(id);
+      if (index < 0 || !isMounted(now.placed, index) || rowOf(thread, now.placed, id) !== row) continue;
+      parts.push(read(row, id, 0, 0));
+      inParts.add(row);
+    }
+    if (!parts.length) return;
+    // A gliding row starts from where it is drawn: the glide's part of its translate, read with and
+    // without it (a CSS entrance on the row plays on under it), in two style reads for all.
+    const gliding = parts.filter((part) => onRow.has(part.row));
+    if (gliding.length) {
+      const drawn = gliding.map((part) => drawnY(part.row));
+      for (const part of gliding) cancelOn(part.row);
+      gliding.forEach((part, index) => (part.start += drawn[index]! - drawnY(part.row)));
+    }
+    // Out of the view, a row is drawn at its place at once: no glide plays where nobody sees it
+    // (Leo, 2026-11-22: "some bullshit ABOVE folds...? and plays an animation!?"). Uses the drawn box
+    // now and where its glide would start; a row whose span misses the view glides for no one. One
+    // view read and one box read per moving row.
+    const shown = readView?.();
+    const seen = (part: Part) => {
+      if (!shown) return true;
+      const box = part.row.getBoundingClientRect();
+      return !missesView(box.top + Math.min(0, part.start), box.bottom + Math.max(0, part.start), shown);
+    };
+    if (shown) for (const part of parts) if (part.start !== 0 && !seen(part)) part.start = 0;
+    const { ms, easing } = timing(
+      thread,
+      look,
+      parts.reduce((most, part) => Math.max(most, Math.abs(part.start)), 0),
+    );
+    if (!(ms > 0)) return;
+    if (mayCarry && carry && parts.some((part) => part.row.dataset.rowId === carry.id)) carry.used = true;
+    const timed = { duration: ms, easing };
+    /// This pass's glide per row: the clips over a row guard the glide it plays now.
+    const slides = new Map<HTMLElement, Animation>();
+    /// This pass's clips by row; the first frame ends those on rows out of the view.
+    const passClips: { row: HTMLElement; clip: Animation }[] = [];
+    for (const part of parts)
+      if (Math.abs(part.start) >= MIN_MOVE_PX) {
+        const slide = part.row.animate([{ translate: `0 ${part.start}px` }, { translate: "0 0" }], timed);
+        glideOn(part.row, slide);
+        slides.set(part.row, slide);
+      }
+    // A row that another row starts drawn over is clipped on the same clock: its drawn bottom never
+    // passes the drawn top of any row under it. Order by position, not DOM order (an empty footer can
+    // sit between reply and live line), against every row under it. On one curve, a clip of
+    // (start above - start below - gap) at the first frame covers every later frame.
+    // Stationary rows clip or are clipped only where a moving row starts across them: rows whose
+    // placed box meets that span, above the anchor too (the live line let go of its pin starts back
+    // by the thread's offset over the reply or a send's prompt: those are clipped, never moved).
+    // Found by walking out from the moving rows in placement, then read: O(rows the span reaches).
+    // A placed height can trail the drawn one by a frame, so the walk reaches SPAN_SLACK_PX further.
+    const reach = Math.min(...parts.map((part) => part.top + Math.min(0, part.start)));
+    const depth = Math.max(...parts.map((part) => part.bottom + Math.max(0, part.start)));
+    const indices = parts.map((part) => now.placed.indexOf(part.id)).filter((index) => index >= 0);
+    const still: Part[] = [];
+    const take = (index: number) => {
+      const id = now.placed.idAt(index);
+      if (id === undefined || id === pinned || !isMounted(now.placed, index)) return;
+      const row = rowOf(thread, now.placed, id);
+      if (row && !inParts.has(row)) {
+        still.push(read(row, id, 0, 0));
+        inParts.add(row);
+      }
+    };
+    if (indices.length) {
+      const low = Math.min(...indices);
+      const high = Math.max(...indices);
+      for (let index = low - 1; index >= 0; index--) {
+        take(index);
+        if (now.placed.topAt(index) + now.placed.heightAt(index) <= reach - SPAN_SLACK_PX) break;
+      }
+      for (let index = low + 1; index < high; index++) take(index);
+      for (let index = high + 1; index < now.placed.mounted.at(-1)!.last; index++) {
+        if (now.placed.topAt(index) >= depth + SPAN_SLACK_PX) break;
+        take(index);
+      }
+    }
+    const laid = [...still.filter((part) => part.bottom > reach), ...parts]
+      .filter((part) => part.bottom > part.top)
+      .sort((a, b) => a.top - b.top);
+    // Keep the first clear predecessor too: its next line can reach this glide before placement
+    // changes. It joins the clipping sweep only once its box reaches it.
+    clearance = slides.size ? [...still, ...parts] : [];
+    activePass = slides.size ? { anchor, pinned, view: readView } : undefined;
+    for (let index = 0; index < laid.length; index++) {
+      const upper = laid[index]!;
+      const over: { glide?: Animation; by: number }[] = [];
+      for (const lower of laid.slice(index + 1)) {
+        const by = upper.start - lower.start - (lower.top - upper.bottom);
+        if (by >= MIN_MOVE_PX) over.push({ glide: slides.get(lower.row), by });
+      }
+      // A row out of the view is never clipped: nothing it draws over shows.
+      if (over.length && seen({ ...upper, start: 0 }))
+        passClips.push({ row: upper.row, clip: clipOn(upper.row, over, timed) });
+    }
+    // The scroller can move before the first frame (follow chase, same-frame scroll): then a glide
+    // whose remaining path misses the view ends drawn at its place with its clips, and a clip on a
+    // row out of the view ends. Once: one view read and a box read per animated row.
+    if (readView && (slides.size || passClips.length))
+      thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
+        // Layout can grow a row after this pass read it but before the glide paints. Refresh only this
+        // active clearance span; unchanged boxes start no new pass or frame.
+        if ([...slides.values()].some(live) || passClips.some(({ clip }) => live(clip))) api.refresh(thread, readView);
+        finishUnseen(readView, slides, passClips);
+      });
+    if (heldBeforeRefresh) api.hold();
+  }
   return api;
 }
