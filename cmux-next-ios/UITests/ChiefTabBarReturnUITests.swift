@@ -101,7 +101,7 @@ final class ChiefTabBarReturnUITests: XCTestCase {
             openChief(app, "r\(round)-open")
             // A workspace link while the conversation is up (mock link ids, `AppStore.mockLinkIDs`:
             // workspace 2 is ws-web): Workspaces, its workspace pushed; Home keeps its stack.
-            app.open(URL(string: "cmux-dev://workspace/ws_" + String(format: "%032x", 2))!)
+            openInPlace(app, URL(string: "cmux-dev://workspace/ws_" + String(format: "%032x", 2))!)
             XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-web"].waitForExistence(timeout: 15), "r\(round): link out")
             expectBarGone(app, "r\(round)-link-out")
             leaveWorkspace(app)
@@ -170,6 +170,16 @@ final class ChiefTabBarReturnUITests: XCTestCase {
         } else {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
         }
+    }
+
+    /// Opens `url` the way another app would, into the running app (`XCUIApplication.open`
+    /// ends the app and launches it again with the URL, so Home's stack would be gone).
+    @MainActor
+    private func openInPlace(_ app: XCUIApplication, _ url: URL) {
+        XCUIDevice.shared.system.open(url)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"].firstMatch
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "back in the app after the link")
     }
 
     /// Off a workspace page: the edge swipe, else its Back.

@@ -60,13 +60,50 @@ final class ChiefTabBarDuringPushUITests: XCTestCase {
         }
     }
 
+    /// The same leaves with every animation ten times slower in this launch (UIKit's
+    /// `UIAnimationDragCoefficient`, the simulator's Slow Animations, as a launch argument):
+    /// the push runs for seconds, so the swipe and the Back surely land inside it, whatever
+    /// the host's speed.
+    @MainActor
+    func testSwipeAndBackInsideASlowPush() {
+        let app = launch(animationScale: 10)
+        let row = chiefRow(app)
+        row.tap()
+        let back = app.buttons["Back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 30), "no Back in the conversation header")
+        let backPoint = back.frame
+        back.tap()
+        expectRoot(app, "slow-first-open-back")
+        for delay in Self.slowDelays {
+            for leave in ["swipe", "back"] {
+                let row = chiefRow(app)
+                Quiescence.skip()
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                Thread.sleep(forTimeInterval: delay)
+                attach(app, "slow-\(leave)-after-\(delay)s-mid-push")
+                if leave == "swipe" {
+                    edgeSwipe(app)
+                } else {
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: backPoint.midX, dy: backPoint.midY)).tap()
+                }
+                Quiescence.restore()
+                settle(app, "slow-\(leave)-after-\(delay)s")
+            }
+        }
+    }
+
+    /// Seconds into the slow push (about five seconds long) when the swipe or Back comes.
+    private static let slowDelays: [TimeInterval] = [0.4, 1.2, 2.5]
+
     // MARK: Steps
 
     @MainActor
-    private func launch() -> XCUIApplication {
+    private func launch(animationScale: Double? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore", "-cmux-mobile-tabbar-probe"]
+        if let animationScale { app.launchArguments += ["-UIAnimationDragCoefficient", String(animationScale)] }
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "no tab bar at launch")
