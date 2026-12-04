@@ -332,33 +332,12 @@ struct ChatComposer: View {
                         set: { store.setMode(plan.mode(on: $0)) }
                     ))
                 }
-                if !store.modes.isEmpty {
-                    Menu {
-                        Picker("Permission mode", selection: Binding(
-                            get: { store.currentModeID ?? "" },
-                            set: { store.setMode($0) }
-                        )) {
-                            ForEach(store.modes) { Text($0.name).tag($0.id) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Permission Mode", systemImage: "lock.shield")
-                    }
-                }
+                // The mode itself is the model pill's Mode submenu, not a second copy here
+                // (redundant-UI chat-07; the Mac's + has only the Plan Mode toggle). Commands
+                // is one row: it types "/" and the composer's own suggestions list every
+                // command, filtered as the name is typed, not a system menu of all of them.
                 if !commands.isEmpty {
-                    Menu {
-                        ForEach(commands) { command in
-                            Button {
-                                text = "/\(command.name) "
-                                focus.wrappedValue = true
-                            } label: {
-                                Text("/\(command.name)")
-                                Text(command.description)
-                            }
-                        }
-                    } label: {
-                        Label("Commands", systemImage: "slash.circle")
-                    }
+                    Button("Commands", systemImage: "slash.circle") { startCommand() }
                 }
             }
         } label: {
@@ -370,6 +349,13 @@ struct ChatComposer: View {
                 .contentShape(.rect)
         }
         .accessibilityLabel("Add")
+    }
+
+    /// The + menu's Commands row: a "/" at the start of the draft opens the slash suggestions
+    /// (`slashMatches`), the field focused to type the name. A draft already there stays after it.
+    private func startCommand() {
+        if !text.hasPrefix("/") { text = "/" + text }
+        expand()
     }
 
     /// The agent offers a model, a mode or an effort to pick.
