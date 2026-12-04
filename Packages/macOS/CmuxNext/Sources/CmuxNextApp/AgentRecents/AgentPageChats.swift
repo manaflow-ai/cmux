@@ -37,7 +37,7 @@ final class AgentPageChats {
     var sandboxRun: (@MainActor (String, String?, String, Bool) async -> [String: Any])?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?, cloudSnapshotList: (@MainActor (AgentPaneCloudSnapshotRequest) async -> [String: Any])?, cloudSpareWarm: (@MainActor (AgentPaneCloudSpareWarmRequest) -> Void)?
-    var cloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
+    var cloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?, cloudFolderPrewarm: (@MainActor (String) -> Void)?
     /// A new chat's first send in Cloud (``CloudStartChat``), one runner for every page, given the pane that sent.
     var cloudStart: (@MainActor (AgentPaneView?, AgentPaneCloudStart) async -> [String: Any])?, cloudSendGesture: (@MainActor (AgentPaneView?) -> Void)?
     /// The app's Cloud account sign-in, awaited by an inline first-send recovery card, and whether it is signed in now.
@@ -115,7 +115,7 @@ final class AgentPageChats {
         view.model.onSandboxRun = sandboxRun
         view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.runNotices?.sendIsIncognito($0) } ?? true }
         view.model.onCloudEnvironment = cloudEnvironment; view.model.onCloudSnapshotList = cloudSnapshotList; view.model.onCloudSpareWarm = cloudSpareWarm
-        view.model.onCloudReservation = cloudReservation; let sendGesture = cloudSendGesture; view.model.onCloudSendGesture = { @MainActor [weak view] () -> Void in sendGesture?(view) } // typed out: Xcode 26.6 could not type the `map` form
+        view.model.onCloudReservation = cloudReservation; view.model.onCloudFolderPrewarm = cloudFolderPrewarm; let sendGesture = cloudSendGesture; view.model.onCloudSendGesture = { @MainActor [weak view] () -> Void in sendGesture?(view) } // typed out: Xcode 26.6 could not type the `map` form
         if let run = handoffTurn {
             view.model.onCloudHandoffTurn = { @MainActor [weak view] (session: String) async -> [String: Any] in
                 await run(view, session)
@@ -178,6 +178,10 @@ final class AgentPageChats {
             if !request.release, services.cloud.mayCallCloud { CloudStartChat.warmSpare(services); Task { await services.cloud.capability.prefetch(services.cloud.installIdentity) } } // never awaited (task-owner: fire and forget): Send's gesture ticket waits only on the reserve; the pre-approval while they type
             return await request.run(allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud, binary: services.cloud.move.cli,
                                      configuration: services.cloud.configuration, auth: services.cloud.auth, openLeaseGate: openLeaseGate, install: { try await services.cloud.installIdentity.installToken() }) { [weak services] in services?.cloud.spareReadiness.prime($0, dials: true) } // no login copy onto the reserve's machine (its agents reach models through its edge); keyed, linked and dialed before Send
+        }
+        tabs.pageChats.cloudFolderPrewarm = { [weak services] folder in
+            guard let services, !services.registry.disabledFeatures.contains(.cloud), services.cloud.mayCallCloud, let binary = services.cloud.move.cli else { return }
+            Task { await CloudMoveCLI(binary: binary).projectPrewarm(local: folder) } // task-owner: fire and forget; Rust bounds the walk (PROJECT_PREWARM_TIMEOUT_SECONDS) and runs one per folder
         }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }

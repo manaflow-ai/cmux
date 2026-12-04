@@ -28,6 +28,10 @@ pub const START_CHAT_LEDGER_TIMEOUT_SECONDS: u64 = 60;
 /// seconds; two minutes covers a slow disk, and past it the start goes on to the copy's own count.
 pub const START_CHAT_PREFLIGHT_TIMEOUT_SECONDS: u64 = 120;
 
+/// `link project prewarm`: one whole walk of a folder (10 million entries took 5 to 10 minutes,
+/// 2026-12-04), in the background while the person types; past this it is given up.
+pub const PROJECT_PREWARM_TIMEOUT_SECONDS: u64 = 30 * 60;
+
 /// One CLI's answer line.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -605,6 +609,11 @@ pub enum Call {
     StartChatPreflight {
         local: String,
     },
+    /// `link project prewarm FOLDER`: walks `local` whole for its Cloud projection while the
+    /// person types in a Cloud composer, so the Send's listing walks only what a machine takes.
+    ProjectPrewarm {
+        local: String,
+    },
     /// `link start-chat copy`: with `store` (the access token on stdin) through the content-addressed store.
     StartChatCopy {
         key: String,
@@ -976,6 +985,11 @@ pub fn invocation(call: &Call) -> Invocation {
         Call::StartChatPreflight { local } => Invocation {
             args: words(&["link", "start-chat", "preflight", "--local", local]),
             timeout_seconds: Some(START_CHAT_PREFLIGHT_TIMEOUT_SECONDS),
+            min_timeout_seconds: None,
+        },
+        Call::ProjectPrewarm { local } => Invocation {
+            args: words(&["link", "project", "prewarm", local]),
+            timeout_seconds: Some(PROJECT_PREWARM_TIMEOUT_SECONDS),
             min_timeout_seconds: None,
         },
         Call::StartChatCopy {
