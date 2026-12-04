@@ -175,6 +175,7 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(agent_transfer::AGENT_TRANSFER_SHARES_CAPABILITY);
         capabilities.extend_from_slice(agent_transfer::AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES);
         capabilities.push(agent_transfer::AGENT_TRANSFER_HISTORY_LATER_CAPABILITY);
+        capabilities.push(agent_transfer::AGENT_TRANSFER_PREFLIGHT_CAPABILITY);
     }
     #[cfg(unix)]
     if mux.on_cloud_host() {
