@@ -70,9 +70,14 @@ struct HomeScreen: View {
 
 struct WorkspacesScreen: View {
     let shell: ShellModel
+    /// The list's bar morphing into a workspace's across the push and back across the pop (I38).
+    @State private var navMorph = WorkspaceNavMorph()
 
     var body: some View {
         list
+            .environment(\.workspaceNavMorph, navMorph)
+            // Over the stack, where the push does not move it.
+            .overlay { WorkspaceNavMorphOverlay(morph: navMorph) }
     }
 
     private var list: some View {
