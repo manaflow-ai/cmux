@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxConversationCore
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxSpinner
 import OSLog
 import SwiftUI
@@ -190,11 +191,14 @@ public struct ChiefSettingsView: View {
                 ChiefQuickAction(symbol: "message.fill", title: String(localized: "Message"), enabled: true) { onMessage() }
                     .accessibilityIdentifier("chief.settings.message")
             }
-            ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
-                // This Chief's page: the call is to this Chief only.
-                ChiefCallLauncher.shared.call(session)
+            // No calls for v1 (UnfinishedFeature.chiefCalls).
+            if UnfinishedFeature.chiefCalls.isEnabled() {
+                ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
+                    // This Chief's page: the call is to this Chief only.
+                    ChiefCallLauncher.shared.call(session)
+                }
+                .accessibilityIdentifier("chief.settings.call")
             }
-            .accessibilityIdentifier("chief.settings.call")
             if !session.runsInCloud {
                 ChiefQuickAction(symbol: "stop.fill", title: String(localized: "Stop"),
                                  enabled: hasControl && session.isWorking && !stopping,

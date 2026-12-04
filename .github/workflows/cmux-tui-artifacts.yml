@@ -481,6 +481,7 @@ jobs:
       pull-requests: read
     outputs:
       darwin_builder: ${{ steps.darwin-builder.outputs.builder }}
+      nightly_build_runner: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-owned-build-x64-64vcpu' || '' }}
       # What each build call builds (lto, target_set, artifact_prefix, the
       # Windows legs), from scripts/cmux-next/cmux-tui-build-profiles.json, a
       # tree-key input: a change to what gets built moves the key, and a
@@ -1923,6 +1924,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2085,6 +2087,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2161,6 +2164,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       # Raw R2 artifacts are not npm releases and must never claim that an
       # older published package can reproduce their source contents.
       version: 0.0.0-r2.sha-${{ github.sha }}
@@ -2633,6 +2637,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
