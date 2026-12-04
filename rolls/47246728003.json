@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47246728003",
+  "recorded_at": "2026-12-04T02:19:15Z",
+  "reason": "image inputs changed in e54c7a308dc798f1f127b266a5bd39cd0aeee608..043465a19eef0f3641af28476c5d90830c13b22b; cmux-tui 777c14dd4f60, the commit the Cloud machine channel serves (pinned 1df17590ce24)",
+  "dry_run": false,
+  "cmux_tui": "777c14dd4f609db83c2d6482a77796e702347f58",
+  "fixes": [
+    {
+      "sha": "043465a19eef0f3641af28476c5d90830c13b22b",
+      "mergedAt": "2026-12-03T17:49:20-08:00",
+      "subject": "cmux-vm image: machine health looks up DNS every 15 min while it passes, not every minute (#73610)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T02:19:15Z",
+    "snapshot_id": "sh-dd5d67108bfc4ed0be2bbf2a0d9b73d0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47246728003): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "562e19089c2fc6ec799188f9f7aac0a9b5c36862",
+    "image": "cloud-native-auto-777c14dd-47246728003-1",
+    "revision": "ci-47246728003-1",
+    "at": "2026-12-04T02:19:15Z"
+  },
+  "rolled_back": false
+}
