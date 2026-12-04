@@ -116,7 +116,7 @@ class ParityTests(unittest.TestCase):
 
     def test_noise_under_the_tolerance_and_a_tiny_change_pass(self):
         base = {name("top"): screen(block(0, 30, W, 40, (100, 100, 100, 255)))}
-        # Every pixel of the block off by 10 (antialiasing), plus 4 real pixels (0.22% of 1800).
+        # Every pixel of the block off by 10 (antialiasing), plus 4 real pixels (0.25% of the 1620 pixels the 2 pt status-bar mask leaves).
         head = {name("top"): screen({**block(0, 30, W, 40, (110, 92, 100, 255)), **block(0, 50, 4, 51)})}
         code, verdict, _ = self.run_parity(base, head)
         self.assertEqual(code, 0, verdict)
@@ -138,6 +138,13 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(self.run_parity(base, head, "--max-ratio", "0")[0], 1)
         code, _, _ = self.run_parity(base, head, "--max-ratio", "0", "--mask", "3,9,1,5")
         self.assertEqual(code, 0)
+
+    def test_the_default_tolerance_sits_between_the_measured_noise_and_change(self):
+        # 2026-12-03, Workspaces: same tree twice, at most 0.43% (a run at 0.5% flaked within 0.07%); the
+        # smallest real change, shipped list against the PagedList port, 1.46%. Moving MAX_RATIO outside that
+        # band needs a new control run (cmux-next-ios/verify/ux-parity/README.md).
+        self.assertGreater(parity.MAX_RATIO, 0.0043 * 2)
+        self.assertLess(parity.MAX_RATIO, 0.0146)
 
     def test_overlapping_masks_merge_into_one_span(self):
         spans = parity.mask_spans(30, 90, 3.0, 2, [(0, 0, 5, 1), (3, 0, 2, 1), (8, 20, 1, 1)])

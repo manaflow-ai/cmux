@@ -41,7 +41,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ios_gate_screen_diff as gate  # noqa: E402
 
 TOLERANCE = 16  # ios_gate_screen_diff's measured antialiasing noise
-MAX_RATIO = 0.005  # 0.5% of the unmasked pixels
+# 1% of the unmasked pixels. Measured 2026-12-03 on Workspaces (cmux-next-ios/verify/ux-parity/README.md):
+# two runs of one tree differ by at most 0.43% (the working rows' spinner and shimmer), and the smallest real
+# change the gate caught, shipped list against the PagedList port, was 1.46%. 0.5% sat 0.07% above the noise.
+MAX_RATIO = 0.01
 # The status bar's height on a Dynamic Island iPhone (62 pt on iPhone 16/17 Pro); the clock, signal and battery.
 MASK_TOP_PT = 62.0
 # Portrait pixel width to the screen's point width (scale = px / pt).

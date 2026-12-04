@@ -170,7 +170,7 @@
 #           uninstalled before each run. scripts/ci/ios_ux_parity.py pairs the two runs' stills
 #           (uistate~~GROUP~~STATE~~LOOK) and writes ux-parity/ (REPORT.md: the pass/fail table,
 #           verdict.json, STATE-LOOK-before/after/diff.png). The step fails when a state differs in
-#           more than 0.5% of its pixels (channel tolerance 16, status bar masked) or either side
+#           more than 1% of its pixels (channel tolerance 16, status bar masked) or either side
 #           missed it. The base's attachments are in ui-base-attachments/.
 #   theme-relaunch [N]   (through the fleet controller: shots theme-relaunch=N, the same step)
 #           build, plus the cached Mac theme across relaunch (R&D card rc-3586df8c): mock data,
@@ -2267,7 +2267,7 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     # iPhone with the head's app (and its data) removed first.
     parity_status=0
     # The newest: a kept DerivedData can still hold an older SDK's .xctestrun.
-    parity_xctestrun="$(ls -t "$dd_root/dd-ui/Build/Products/"*iphonesimulator*.xctestrun 2>/dev/null | head -n 1)"
+    parity_xctestrun="$(ls -t "$dd_root/dd-ui/Build/Products/"*iphonesimulator*.xctestrun 2>/dev/null | head -n 1 || true)"
     if [[ $ui_status -ne 0 ]]; then
       note "- ux-parity: the head's UI run exited $ui_status; no base run"
       parity_status=1
