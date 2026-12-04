@@ -38,27 +38,59 @@ fn mode(s: &Session) -> Option<String> {
     s.read_meta(crate::web_modes::mode_of)
 }
 
-/// cmux#74355: an Antigravity chat in Full access whose `agy` came back before its account had
-/// loaded (Default, Accept edits and Plan only: no Auto, so no synthetic Full access) refused the
-/// replayed mode, and the chat stayed in Default on that start and every one after it. Now the
-/// chat holds Full access, and the next start that can take it puts it back, cmux's mark included.
+/// The calls each agent got, read from the log: `(method, params)`.
+fn sent(hub: &Hub, s: &Session, method: &str) -> Vec<Value> {
+    hub.events(&s.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.dir == "out" && e.kind == method)
+        .map(|e| e.msg["params"].clone())
+        .collect()
+}
+
+/// cmux#74355: an Antigravity chat in Full access whose `agy` came back without Auto (its account
+/// not loaded yet, or Auto not rolled out: "it needs the OS terminal sandbox") lost Full access:
+/// cmux's synthetic mode existed only on top of Auto, the replay was refused ("Unknown mode:
+/// full-access") and the chat stayed in Default from then on. Full access is cmux's own: it now
+/// runs on the least-asking mode the agent offers, and the chat stays in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_access_survives_an_agent_that_offers_no_auto() {
+    let hub = agy_hub();
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    hub.set_mode(&s, "full-access").await.unwrap();
+    assert_eq!(mode(&s).as_deref(), Some("full-access"));
+
+    hub.kill(&s, false).await.unwrap();
+    let no_auto = json!({"modes": modes(&["default", "accept-edits", "plan"])}).to_string();
+    set_env(&hub, &[("FAKE_LOAD_ANSWER", Some(&no_auto)), ("FAKE_REFUSE_MODES", Some("auto"))])
+        .await;
+    hub.child_for(&s).await.unwrap();
+    assert_eq!(mode(&s).as_deref(), Some("full-access"));
+    assert_eq!(s.read_meta(|m| m.mode_set_by_cmux.clone()).as_deref(), Some("full-access"));
+    assert_eq!(s.read_meta(|m| m.mode_held.clone()), None);
+    let last = sent(&hub, &s, "session/set_mode").last().cloned().unwrap();
+    assert_eq!(last["modeId"], "accept-edits", "Full access runs on Accept edits without Auto");
+    // The picker still offers it.
+    let ids: Vec<String> = s.read_meta(|m| super::super::start_mode::offered_ids(m));
+    assert!(ids.iter().any(|m| m == "full-access"), "{ids:?}");
+}
+
+/// Any harness: a mode the agent refused at its start is held, and the next start that can take
+/// it puts it back, cmux's mark included; meanwhile the chat says what the agent runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mode_the_agent_refused_at_its_start_comes_back_at_the_next() {
     let hub = agy_hub();
     let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
     let s = hub.new_session(req).await.unwrap();
     hub.set_mode(&s, "full-access").await.unwrap();
-    assert_eq!(mode(&s).as_deref(), Some("full-access"));
     assert_eq!(s.read_meta(|m| m.mode_set_by_cmux.clone()).as_deref(), Some("full-access"));
 
-    // The agent comes back without its account: its own start mode, no Auto.
+    // An agent that refuses every mode Full access could run on.
     hub.kill(&s, false).await.unwrap();
-    let unready = json!({"modes": modes(&["default", "accept-edits", "plan"])}).to_string();
-    set_env(
-        &hub,
-        &[("FAKE_LOAD_ANSWER", Some(&unready)), ("FAKE_REFUSE_MODES", Some("full-access"))],
-    )
-    .await;
+    let unready = json!({"modes": modes(&["default", "plan"])}).to_string();
+    set_env(&hub, &[("FAKE_LOAD_ANSWER", Some(&unready)), ("FAKE_REFUSE_MODES", Some("default"))])
+        .await;
     hub.child_for(&s).await.unwrap();
     // The chat says what the agent runs, and approves nothing on a mode it does not run...
     assert_eq!(mode(&s).as_deref(), Some("default"));
@@ -69,7 +101,6 @@ async fn a_mode_the_agent_refused_at_its_start_comes_back_at_the_next() {
         Some(crate::store::HeldMode { mode: "full-access".into(), set_by_cmux: true })
     );
 
-    // A start after that: its agent offers Auto again, and the chat is in Full access again.
     hub.kill(&s, false).await.unwrap();
     let ready = json!({"modes": modes(&["default", "accept-edits", "auto", "plan"])}).to_string();
     set_env(&hub, &[("FAKE_LOAD_ANSWER", Some(&ready)), ("FAKE_REFUSE_MODES", None)]).await;
@@ -77,6 +108,8 @@ async fn a_mode_the_agent_refused_at_its_start_comes_back_at_the_next() {
     assert_eq!(mode(&s).as_deref(), Some("full-access"));
     assert_eq!(s.read_meta(|m| m.mode_set_by_cmux.clone()).as_deref(), Some("full-access"));
     assert_eq!(s.read_meta(|m| m.mode_held.clone()), None);
+    let last = sent(&hub, &s, "session/set_mode").last().cloned().unwrap();
+    assert_eq!(last["modeId"], "auto", "Auto again once offered");
 }
 
 /// The person's pick while a mode is held wins: the hold ends.
@@ -87,12 +120,9 @@ async fn a_mode_set_on_the_chat_ends_its_hold() {
     let s = hub.new_session(req).await.unwrap();
     hub.set_mode(&s, "full-access").await.unwrap();
     hub.kill(&s, false).await.unwrap();
-    let unready = json!({"modes": modes(&["default", "accept-edits", "plan"])}).to_string();
-    set_env(
-        &hub,
-        &[("FAKE_LOAD_ANSWER", Some(&unready)), ("FAKE_REFUSE_MODES", Some("full-access"))],
-    )
-    .await;
+    let unready = json!({"modes": modes(&["default", "plan"])}).to_string();
+    set_env(&hub, &[("FAKE_LOAD_ANSWER", Some(&unready)), ("FAKE_REFUSE_MODES", Some("default"))])
+        .await;
     hub.child_for(&s).await.unwrap();
     assert!(s.read_meta(|m| m.mode_held.is_some()));
     hub.set_mode(&s, "plan").await.unwrap();

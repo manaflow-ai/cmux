@@ -1,5 +1,5 @@
-title: Chats keep their permission mode after a failed start
+title: Full access stays on in Antigravity chats
 category: fixed
 
-A chat in Full access stays in Full access when its agent comes back without it, such as an
-Antigravity chat whose account had not loaded yet. cmux tries the start again instead of failing.
+An Antigravity chat in Full access stays there when its agent restarts, even when Antigravity
+offers no Auto mode. Every chat keeps its permission mode after a failed start.
