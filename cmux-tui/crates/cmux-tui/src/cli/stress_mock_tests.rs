@@ -178,7 +178,7 @@ fn no_completion_for_the_stress_profile_can_run_a_real_codex() {
 
 #[test]
 fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
-    let home = std::env::temp_dir().join(format!("stress-mock-home-{}", std::process::id()));
+    let home = short_home("home");
     let t = Target::of_tag("ios-next", &home).expect("a DEV tag");
     let path = t.profile_file();
     std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
@@ -238,7 +238,7 @@ fn the_seed_replaces_every_name_acpmux_gives_codex() {
         );
     }
 
-    let home = std::env::temp_dir().join(format!("stress-mock-names-{}", std::process::id()));
+    let home = short_home("names");
     let t = Target::of_tag("ios-next", &home).expect("a DEV tag");
     let mock = Path::new("/opt/bin/cmux-mock-codex");
     t.write_profile(mock, 1.0, 120).expect("seed's profiles");
@@ -314,7 +314,7 @@ fn fake_acpmux(socket: &Path) -> tokio::task::JoinHandle<()> {
 /// for the relaunched app on the same socket and goes on.
 #[tokio::test]
 async fn run_connects_again_after_the_app_is_relaunched() {
-    let dir = std::env::temp_dir().join(format!("smrl{}", std::process::id()));
+    let dir = short_home("relaunch");
     std::fs::create_dir_all(&dir).expect("dir");
     let mut target = Target::of_tag("ios-next", &dir).expect("a DEV tag");
     target.acpmux_socket = dir.join("a.sock");
@@ -347,4 +347,10 @@ async fn run_connects_again_after_the_app_is_relaunched() {
     assert_eq!(link.reconnects.load(Ordering::SeqCst), 1);
     relaunched.await.expect("the relaunched app").abort();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A home for a [`Target`] under `/tmp`: under macOS's long temp folder the build's
+/// `acpmux.sock` path is past the socket limit and `Target::of_tag` refuses the tag.
+fn short_home(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("/tmp/sm-{name}-{}", std::process::id()))
 }

@@ -76,20 +76,20 @@ fn gaps_follow_the_rate() {
 
 #[test]
 fn the_other_workspaces_mix_busy_terminals_and_live_pages_over_the_groups() {
-    let extras = extras(32, 16, 8);
-    assert_eq!(extras.len(), 48);
+    let made = extras(32, 16, 8);
+    assert_eq!(made.len(), 48);
     let terminals: Vec<&Extra> =
-        extras.iter().filter(|e| matches!(e.shows, Shows::Terminal { .. })).collect();
+        made.iter().filter(|e| matches!(e.shows, Shows::Terminal { .. })).collect();
     assert_eq!(terminals.len(), 32);
-    for e in &extras {
+    for e in &made {
         match &e.shows {
             Shows::Terminal { argv } => assert!(!argv.is_empty(), "{e:?}"),
             Shows::Browser { url } => assert!(url.starts_with("https://"), "{e:?}"),
         }
     }
-    let names: HashSet<&str> = extras.iter().map(|e| e.name.as_str()).collect();
+    let names: HashSet<&str> = made.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names.len(), 48, "unique names");
-    let groups: HashSet<Option<&str>> = extras.iter().map(|e| e.group.as_deref()).collect();
+    let groups: HashSet<Option<&str>> = made.iter().map(|e| e.group.as_deref()).collect();
     assert!(groups.contains(&None), "some loose rows");
     assert_eq!(groups.len(), 9, "all 8 groups and loose rows: {groups:?}");
     assert!(extras(0, 0, 8).is_empty());
