@@ -81,7 +81,10 @@ extension PaneCommitMotion {
     /// mask falls back to a discrete render-server opacity step until `duration`.
     func cutChrome(_ others: [PaneHostView], by change: Change, _ token: MotionSpring, duration: TimeInterval) {
         let ids = Set(others.map(ObjectIdentifier.init))
-        for (id, host) in chromeCuts where !ids.contains(id) { Self.uncut(host.chrome.layer) }
+        for (id, host) in chromeCuts where !ids.contains(id) {
+            host.chrome.layer?.removeAnimation(forKey: Self.endOpacityKey)
+            Self.uncut(host.chrome.layer)
+        }
         chromeCuts = chromeCuts.filter { ids.contains($0.key) }
         let cutterID = ObjectIdentifier(change.host)
         for host in others {
@@ -93,8 +96,10 @@ extension PaneCommitMotion {
                 target = shape
             } else {
                 addEndOpacityStep(from: 0, to: ring.opacity, after: duration, on: ring)
+                chromeCuts[ObjectIdentifier(host)] = host
                 continue
             }
+            ring.removeAnimation(forKey: Self.endOpacityKey)
             let existing = Self.detachMaskChain(from: target)
             let mask = existing.first(where: { $0.cutterID == cutterID }) ?? PaneHoleMaskLayer()
             mask.cutterID = cutterID
@@ -108,9 +113,12 @@ extension PaneCommitMotion {
         }
     }
 
-    /// Clears overlay chrome cutouts when no unzoom is running.
+    /// Clears overlay chrome cutouts and fallback opacity steps when no unzoom is running.
     func uncutChrome() {
-        for host in chromeCuts.values { Self.uncut(host.chrome.layer) }
+        for host in chromeCuts.values {
+            host.chrome.layer?.removeAnimation(forKey: Self.endOpacityKey)
+            Self.uncut(host.chrome.layer)
+        }
         chromeCuts = [:]
     }
 

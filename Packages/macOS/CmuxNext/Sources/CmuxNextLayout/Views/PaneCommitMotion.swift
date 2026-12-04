@@ -57,17 +57,14 @@ final class PaneCommitMotion {
     }
 
     /// What the screen showed when a change came, kept until the pass that shows the change.
-    private struct Armed {
+    struct Armed {
         var act: Act?
         let panes: Set<PaneID>
         let zoomed: Bool
-        /// Each shown subview's layer frame (the pane hosts and the dividers).
         let frames: [ObjectIdentifier: CGRect]
-        /// Pre-change scroll metadata for each shown pane, captured before `reconcile` replaces `baseGeometry`.
         let scrollBases: [PaneID: ScrollBasis]
-        /// ``cancel()`` came while this change waited: `frames` are not where the panes show now, so no change that
-        /// comes before the pass moves from them.
         var still = false
+        var roundTrip = false
     }
 
     /// The frame clock ends the motion when this part of the spring's way is left: where the spring's animation ends
@@ -89,7 +86,7 @@ final class PaneCommitMotion {
     var grounds: [ObjectIdentifier: (layer: CALayer, extent: CGSize)] = [:]
     /// The contents that keep their own old picture until the motion's end (``PaneCommitMotionHolding``), by pane host,
     /// each with that host: the content's view can leave its pane before the end (a tab that closes), the host stays.
-    var holds: [ObjectIdentifier: (host: PaneHostView, holder: any PaneCommitMotionHolding)] = [:]
+    var holds: [ObjectIdentifier: (host: PaneHostView, holder: any PaneCommitMotionHolding)] = [:]; var armedHoldIDs: Set<ObjectIdentifier> = []
     /// The hosts of the panes that a close or zoom took out, under every other pane until the motion's end.
     var under: [UnderEntry] = []
     /// The last frame of an unzoom's pane, from the turn that gives the sizes to the pass that shows the unzoom.
@@ -134,16 +131,18 @@ final class PaneCommitMotion {
         // A daemon echo that only replaces synthetic provisional ColumnID/RowID values while preserving the exact
         // pane sets in every structural slot keeps any in-flight motion running untouched.
         if structural, screen.zoomed == zoomed, screen.layout.hasSamePaneSlots(as: layout) { return }
-        let alone = armed == nil
         var next = armed ?? Armed(act: nil, panes: Set(screen.layout.panes), zoomed: screen.zoomed,
                                   frames: Self.shown(screen.subviews), scrollBases: Self.scrollBases(on: screen))
         let panes = Set(layout.panes)
+        next.roundTrip = false
         if !structural || still || next.still {
             next.act = nil
+        } else if next.zoomed == zoomed, next.panes == panes {
+            next.act = nil; next.roundTrip = true
         } else if next.zoomed {
-            next.act = alone && !zoomed && next.panes.count == 1 && panes.isStrictSuperset(of: next.panes) ? .unzoom : nil
+            next.act = !zoomed && next.panes.count == 1 && panes.isStrictSuperset(of: next.panes) ? .unzoom : nil
         } else if zoomed {
-            next.act = alone && panes.count == 1 && next.panes.isStrictSuperset(of: panes) ? .zoom : nil
+            next.act = panes.count == 1 && next.panes.isStrictSuperset(of: panes) ? .zoom : nil
         } else {
             next.act = Act(from: next.panes, to: panes)
         }
@@ -167,6 +166,7 @@ final class PaneCommitMotion {
                   let new = screen.paneFrames[pane]?.targetRect, new.width < old.width - 0.5 || new.height < old.height - 0.5,
                   let holder = host.content.paneCommitMotionHolder, holder.paneCommitMotionHoldKind == .ownPicture else { continue }
             holds[ObjectIdentifier(host)] = (host: host, holder: holder)
+            armedHoldIDs.insert(ObjectIdentifier(host))
             holder.beginPaneCommitMotionHold()
         }
         if act == .unzoom, taken == nil, let host = armed.panes.first.flatMap({ screen.context.hosts[$0] }), holds[ObjectIdentifier(host)] == nil {
@@ -182,7 +182,8 @@ final class PaneCommitMotion {
 
     /// Whether departed panes stay shown under moving panes until ``finish()`` hides them (close and zoom).
     func keepsDeparted(on screen: ScreenContentView) -> Bool {
-        guard let act = armed?.act, act == .close || act == .zoom, moves(on: screen) else { return false }
+        let keep = armed?.act == .close || armed?.act == .zoom || (armed?.roundTrip == true && inFlight && !under.isEmpty)
+        guard keep, moves(on: screen) else { return false }
         passBegan = true
         departs = { [weak screen] in
             guard let screen, screen.context.hideRetiredShown(of: screen.screenID) else { return }
@@ -211,18 +212,21 @@ final class PaneCommitMotion {
     /// change that shows in one frame, ends a motion in flight: its panes are at their places in that frame.
     /// Returns the pane that a zoom or an unzoom moves from this pass on, for the dim; nil: no such move starts here.
     @discardableResult
-    func panesPlaced(on screen: ScreenContentView) -> (act: Act, change: Change)? {
-        guard let armed else { return nil }
+    func panesPlaced(on screen: ScreenContentView) -> Placement {
+        guard let armed else { return .none }
         self.armed = nil
+        let batchHolds = armedHoldIDs
+        armedHoldIDs = []
         overtime = 0
         passBegan = false
         let last = taken
         taken = nil
+        if isRoundTrip(armed, batchHolds: batchHolds, on: screen) { return .roundTrip }
         guard let act = armed.act, moves(on: screen) else {
             // Only an act gets a note: a change of no act is not a move that did not come, and a record has few places.
             if let act = armed.act { MotionTrace.note("layout.commit: \(act) in one frame (the panes move at a commit: false)") }
             finish()
-            return nil
+            return .none
         }
         var staying: [Change] = [], coming: [PaneHostView] = []
         for pane in screen.paneFrames.keys {
@@ -257,7 +261,7 @@ final class PaneCommitMotion {
             MotionTrace.note("layout.commit: \(act) in one frame (panes that change: \(changes.count), time: \(time), covered: \(covered), "
                 + "closes: \(closes), \(Self.ride(of: riders)))")
             finish()
-            return nil
+            return .none
         }
         let endTime = max(remaining, time)
         MotionTrace.note("layout.commit: \(act) moves \(changes.count) panes for \(time) s")
@@ -265,7 +269,7 @@ final class PaneCommitMotion {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dropLastFrame() // a second act in an unzoom's time: no old picture shows over a new layout
-        if act != .unzoom { uncutChrome() }
+        if act != .unzoom { uncutChrome(); lower() }
         keepUnder(leaving, on: screen, scrollBases: armed.scrollBases, duration: endTime)
         // Cut still-leaving `under` hosts (across all interrupting acts) plus unzoom returning panes against all
         // moving panes so translucent mode never bleeds through.
@@ -306,7 +310,7 @@ final class PaneCommitMotion {
             onMotionActiveChanged?(true)
         }
         screen.context.requestFrames()
-        return act == .zoom || act == .unzoom ? (act: act, change: changes[0]) : nil
+        return act == .zoom || act == .unzoom ? .started(act: act, change: changes[0]) : .none
     }
 
     /// Where a pane that comes into `rect` starts: with no room on the edge away from the pane that gave it its room,
@@ -345,7 +349,9 @@ final class PaneCommitMotion {
     func cancel() {
         if let act = armed?.act { MotionTrace.note("layout.commit: \(act) in one frame (cancelled before its frame)") }
         armed?.act = nil
+        armed?.roundTrip = false
         armed?.still = true
+        armedHoldIDs = []
         taken = nil
         finish()
     }
@@ -356,6 +362,7 @@ final class PaneCommitMotion {
         overtime = 0
         let held = Array(holds.values)
         holds = [:]
+        armedHoldIDs = []
         for hold in held { endHold(hold.holder, of: hold.host) }
         let rode = Array(riding.values)
         riding = [:]

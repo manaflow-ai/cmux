@@ -4,6 +4,30 @@ import CmuxNextDesign
 /// What an unzoom's move puts on its screen: the pane that had the screen closes to its place over the panes that
 /// come back, with its last frame under its moving clip and its live content hidden until the render-server swap.
 extension PaneCommitMotion {
+    /// Result of ``panesPlaced(on:)`` for ``PaneZoomDim``.
+    enum Placement {
+        case none
+        case started(act: Act, change: Change)
+        /// A burst before commit returned to the exact pane set, zoom state, and layer frames already shown.
+        case roundTrip
+    }
+
+    func isRoundTrip(_ armed: Armed, batchHolds: Set<ObjectIdentifier>, on screen: ScreenContentView) -> Bool {
+        guard armed.roundTrip, armed.zoomed == screen.zoomed, armed.panes == Set(screen.layout.panes) else { return false }
+        for pane in screen.paneFrames.keys {
+            guard let host = screen.context.hosts[pane], host.superview === screen, !host.isHidden,
+                  let layer = host.layer, armed.frames[ObjectIdentifier(host)] == layer.frame else { return false }
+        }
+        if inFlight {
+            for id in batchHolds {
+                if let hold = holds.removeValue(forKey: id) { endHold(hold.holder, of: hold.host) }
+            }
+        } else {
+            finish()
+        }
+        return true
+    }
+
     /// The identifier of the view that shows an unzoom's last frame.
     static let lastFrameName = "pane.commit.lastFrame"
 

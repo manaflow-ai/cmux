@@ -424,39 +424,31 @@ final class PaneOverlayView: NSView {
         attentionLook = observedAttentionLook()
         guard let mark, attentionSettings.drawsRing else {
             attentionRingShown = false
+            let shownOpacity = (Motion.presentationValue(attention, "opacity") as? NSNumber)?.floatValue ?? attention.opacity
             attention.removeAnimation(forKey: "attention")
             // The look turned off (none) mid-flash: the flash and its glow go with it.
-            if !attentionSettings.drawsRing {
-                attention.removeAnimation(forKey: "attention-dismiss")
-                attention.removeAnimation(forKey: "attention-dismiss-glow")
-            }
-            if previous != nil, readByEntry, animated,
-               let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
+            if !attentionSettings.drawsRing { attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow") }
+            if previous != nil, readByEntry, animated, let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
                 dismissingColor = previous?.color
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                attention.opacity = 0
-                attention.add(flash, forKey: "attention-dismiss")
-                addFlashGlow(for: flash)
-                CATransaction.commit()
-                return
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                attention.removeAnimation(forKey: "opacity"); attention.opacity = 0; attention.add(flash, forKey: "attention-dismiss"); addFlashGlow(for: flash)
+                CATransaction.commit(); return
             }
-            Motion.feedback.transaction(animated ? .focus : nil) { attention.opacity = 0 }
+            if animated, shownOpacity > 0 { Motion.feedback.set(attention, "opacity", to: Float(0), fade: .focus, from: shownOpacity) }
+            else { Motion.feedback.transaction(nil) { attention.removeAnimation(forKey: "opacity"); attention.opacity = 0 } }
             return
         }
-        attention.removeAnimation(forKey: "attention-dismiss")
-        attention.removeAnimation(forKey: "attention-dismiss-glow")
+        attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow")
         dismissingColor = nil
         // Attention is on or off, not a queue (https://github.com/manaflow-ai/cmux/issues/25662): a
         // further event on a ring that already shows leaves it as it is, so it never comes back.
         guard !attentionRingShown else { return }
         attentionRingShown = true
         // Off to on: run the style's animation from the start and rest at its final opacity.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         refreshAttentionShadowPath() // the glow's outline at the current size (none was kept while no mark showed)
+        attention.removeAnimation(forKey: "opacity"); attention.removeAnimation(forKey: "attention")
         attention.opacity = Motion.attentionRestingOpacity(attentionSettings, look: attentionLook)
-        attention.removeAnimation(forKey: "attention")
         if !mark.quiet, let animation = Motion.indicators.attentionAnimation(attentionSettings, look: attentionLook) {
             attention.add(animation, forKey: "attention")
         }
