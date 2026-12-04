@@ -36,18 +36,24 @@ enum NewTabLiveProbe {
                 let ws = store.workspaces.first { ws in
                     (focus == nil || ws.macID.lowercased() == focus) && ws.tabs.contains { $0.kind == .terminal }
                 }
-                let presence = ws.map { store.macPresence($0.macID) }
-                let macs = (store.activeTeam?.macs ?? []).map { "\($0.id.prefix(8)) \($0.name) online \($0.isOnline)" }
-                let state = "teams \(store.teams.count), active \(store.activeTeamID.prefix(14)), macs \(macs), "
-                    + "workspaces \(store.workspaces.count), the Mac's \(ws.map { String($0.id.prefix(8)) } ?? "none"), "
-                    + "presence \(presence.map { String(describing: $0) } ?? "-"), "
-                    + "link \(shell.live.map { "\($0.link.target?.macID.prefix(8) ?? "none") \($0.link.phase)" } ?? "none"); "
-                    + "manage: \(ws.flatMap { w in shell.live.map { $0.debugManageState(macID: w.macID) } } ?? "-")"
+                let phase: MacDataMachine.Phase? = ws.map { store.macDataPhase($0.macID) }
+                let macs: [String] = (store.activeTeam?.macs ?? []).map { "\($0.id.prefix(8)) \($0.name) online \($0.isOnline)" }
+                let wsText: String = ws.map { String($0.id.prefix(8)) } ?? "none"
+                let phaseText: String = phase.map { String(describing: $0) } ?? "-"
+                var linkText = "none"
+                var manage = "-"
+                if let live = shell.live {
+                    linkText = "\(live.link.target?.macID.prefix(8) ?? "none") \(live.link.phase)"
+                    if let ws { manage = live.debugManageState(macID: ws.macID) }
+                }
+                var state = "teams \(store.teams.count), active \(store.activeTeamID.prefix(14)), macs \(macs), "
+                state += "workspaces \(store.workspaces.count), the Mac's \(wsText), phase \(phaseText), "
+                state += "link \(linkText); manage: \(manage)"
                 if state != last {
                     probeLog.notice("newtab-probe shell: \(state, privacy: .public)")
                     last = state
                 }
-                if let ws, presence == .up, let tab = ws.tabs.first(where: { $0.kind == .terminal }) {
+                if let ws, phase == .live, let tab = ws.tabs.first(where: { $0.kind == .terminal }) {
                     probeLog.notice("newtab-probe opening \(ws.id, privacy: .public) on \(tab.id, privacy: .public)")
                     store.requestOpen(tabID: tab.id, in: ws.id)
                     shell.tab = .workspaces
