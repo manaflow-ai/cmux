@@ -40,9 +40,8 @@ extension WindowManager {
                 visible = adoptable
             }
         }
-        // Workspaces of the space that another open window owns show here too, as the same workspaces (a shared space):
-        // the window never makes a new one beside them. They are listed once the window is in the space (`spaceDidChange`).
-        if visible.isEmpty { visible = sharedWorkspaces(in: profile, for: state.id, registry: registry.value) }
+        // A view of the space (Open Space in New Window) shows the workspaces other windows own there, never a new one beside them.
+        if visible.isEmpty, registry.views.contains(state.id) { visible = sharedWorkspaces(in: profile, for: state.id, registry: registry.value) }
         guard !visible.isEmpty else {
             // Nothing to show there yet: the window enters the profile with
             // a new workspace (no empty window, REWRITE.md round 1). It is
@@ -65,6 +64,13 @@ extension WindowManager {
     /// other way (a palette or notification pick, a drag, Merge All Windows) joins this window's view as a pin, so
     /// the sidebar never swaps out unasked. No settings layer (a headless host) shows it.
     var spacesShown: Bool { services.settings.map { $0.snapshot.sidebarSections.showSpaces } ?? true }
+    /// The window's own spaces (`RoomMembership.spaces`, from its saved workspaces and space): its sidebar, title and space steps list only these.
+    func spaces(of state: WindowState) -> [ProfileID] {
+        let order = services.machines.local.store.profileIDs, machines = services.machines, hidden = incognitoSpaceMarks.hidden(except: incognitoSpaces[state.id])
+        guard order.count > 1, let membership = WindowProfiles.membership(machines) else { return order.isEmpty ? [] : [state.profileID] }
+        let owned = (registry.value.window(state.id)?.ownedIDs ?? []).lazy.compactMap { id in WindowProfiles.qualified(id, machines: machines).map { (id: id, workspace: $0) } }
+        return membership.spaces(of: owned, current: state.profileID, order: order) { self.services.workspace(id: $0)?.isAnyHome != true }.filter { !hidden.contains($0.rawValue) }
+    }
     /// Whether `state`'s window keeps its view when one of its workspaces of another space is picked (a pin into the
     /// shown space): the switcher is hidden and the person has not changed this window's space with a space action.
     func keepsView(_ state: WindowState) -> Bool { !spacesShown && !state.switchesSpaces }
@@ -91,11 +97,11 @@ extension WindowManager {
         return landed
     }
 
-    /// Next (+1) or previous (-1) profile of the local daemon, clamped at
+    /// Next (+1) or previous (-1) of the window's own spaces, clamped at
     /// the ends. Returns false when there is none that way.
     @discardableResult
     func stepProfile(by delta: Int, in state: WindowState) -> Bool {
-        let order = services.machines.local.store.profileIDs
+        let order = spaces(of: state)
         guard let index = order.firstIndex(of: state.profileID) ?? order.indices.first else { return false }
         let target = min(max(index + delta, 0), order.count - 1)
         guard target != index else { return false }
@@ -103,14 +109,11 @@ extension WindowManager {
         return true
     }
 
-    /// Workspaces of `profile` on every session that no open window
-    /// currently showing `profile` holds (hidden in other windows, in the
-    /// closed window, or not placed yet), in daemon order.
+    /// Workspaces of `profile` on every session that no other open window
+    /// holds (in a closed window, or not placed yet), in daemon order.
     func adoptableWorkspaces(in profile: ProfileID, for windowID: String) -> [String] {
         let value = registry.value
-        let shownElsewhere = Set(value.openWindows.filter { window in
-            window.id != windowID && states[window.id]?.profileID == profile
-        }.flatMap(\.workspaceIDs))
+        let shownElsewhere = Set(value.openWindows.filter { $0.id != windowID }.flatMap(\.workspaceIDs))
         let machines = services.machines
         return machines.daemons.flatMap { WindowProfiles.workspaces(of: $0, in: profile, machines: machines) }
             .map(\.id).filter { !shownElsewhere.contains($0) }

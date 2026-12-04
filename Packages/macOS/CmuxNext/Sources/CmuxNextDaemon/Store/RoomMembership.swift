@@ -66,6 +66,19 @@ public struct RoomMembership: Equatable, Sendable {
         room != .defaultProfile && rooms(of: workspace) == [room]
     }
 
+    /// The spaces a window has (Lawrence 2026-12-03: "each window should have its own space"): `current`, the one it
+    /// shows, and each room one of its own `workspaces` is in, in `order`. `counts` is asked only for a workspace in a
+    /// room not found yet (a Home is in every space's view, so it lists none); the walk ends once every room is found.
+    public func spaces(of workspaces: some Sequence<(id: String, workspace: Workspace)>, current: ProfileID, order: [ProfileID],
+                       counts: (String) -> Bool) -> [ProfileID] {
+        var found: Set<ProfileID> = [current]
+        for (id, workspace) in workspaces where found.count < order.count {
+            let rooms = rooms(of: workspace)
+            if !rooms.isSubset(of: found), counts(id) { found.formUnion(rooms) }
+        }
+        return order.filter(found.contains)
+    }
+
     /// Pins `workspace` to `room` (Move Workspace to Room), replacing any
     /// other pin.
     public mutating func pin(_ workspace: Workspace, to room: ProfileID) {
