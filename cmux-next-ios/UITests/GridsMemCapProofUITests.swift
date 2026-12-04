@@ -12,7 +12,8 @@ final class GridsMemCapProofUITests: UIStateCaptureCase {
     @MainActor func testA_TerminalFilesFew() { terminalFiles(paths: 0, id: "terminal-files-few") }
     @MainActor func testB_TerminalFilesMany() { terminalFiles(paths: 1200, id: "terminal-files-1200") }
     @MainActor func testC_ChatGridFew() { chatGrid(turns: 4, id: "chat-grid-few", scrollBack: false) }
-    @MainActor func testD_ChatGridManyScrollBack() { chatGrid(turns: 400, id: "chat-grid-1200", scrollBack: true) }
+    /// 100 turns (under the chat's 120-turn memory window, so none spill) naming 12 files each: about 1,300 artifacts.
+    @MainActor func testD_ChatGridManyScrollBack() { chatGrid(turns: 100, files: 12, id: "chat-grid-1200", scrollBack: true) }
 
     // MARK: - Flows
 
@@ -62,11 +63,12 @@ final class GridsMemCapProofUITests: UIStateCaptureCase {
     }
 
     @MainActor
-    private func chatGrid(turns: Int, id: String, scrollBack: Bool) {
+    private func chatGrid(turns: Int, files: Int = 3, id: String, scrollBack: Bool) {
         for look in Look.allCases {
             let app = launch(look: look, args: [], env: ["CMUX_MOBILE_LIST_SCREEN": "artifacts",
                                                          "CMUX_MOBILE_LIST_COUNT": String(turns),
-                                                         "CMUX_MOBILE_LIST_PASSES": "0"])
+                                                         "CMUX_MOBILE_LIST_PASSES": "0",
+                                                         "CMUX_MOBILE_LIST_ARTIFACT_FILES": String(files)])
             let layout = Self.any(app, "artifacts.layout")
             var miss = Self.wait(layout, "the artifacts browser", timeout: 90)
             // The rig opens the grid; a browser that still shows the list gets the toggle.

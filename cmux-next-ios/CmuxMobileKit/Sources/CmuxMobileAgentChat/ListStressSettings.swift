@@ -118,6 +118,9 @@ public struct ListStressSettings: Equatable, Sendable {
     public var edge: String?
     /// `CMUX_MOBILE_LIST_EDGE_AFTER=SECONDS` (default 4): when the edge case happens.
     public var edgeAfter: Double
+    /// PROOF HARNESS (grids-mem-cap): `CMUX_MOBILE_LIST_ARTIFACT_FILES=N`, the files each artifacts-rig turn names
+    /// (default 3: a screenshot, a page and a PDF).
+    public var artifactFiles: Int
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         screen = environment["CMUX_MOBILE_LIST_SCREEN"]
@@ -153,6 +156,7 @@ public struct ListStressSettings: Equatable, Sendable {
         filter = environment["CMUX_MOBILE_LIST_FILTER"]
         edge = environment["CMUX_MOBILE_LIST_EDGE"]
         edgeAfter = environment["CMUX_MOBILE_LIST_EDGE_AFTER"].flatMap(Double.init) ?? 4
+        artifactFiles = environment["CMUX_MOBILE_LIST_ARTIFACT_FILES"].flatMap(Int.init) ?? 3
     }
 
     /// The id prefix of the workspaces the rig seeds (`ws-s0`, `ws-s1`, ...).
@@ -223,7 +227,12 @@ enum MockStressContent {
     /// The artifacts rig's files: a screenshot, a page and a PDF per turn (the mock source
     /// serves each by its name).
     static func artifacts(_ index: Int) -> String {
-        "Wrote `build/run\(index)/terminal.png`, `build/run\(index)/report.html` and `build/run\(index)/summary.pdf`."
+        let files = ListStressSettings.shared.artifactFiles
+        guard files > 3 else {
+            return "Wrote `build/run\(index)/terminal.png`, `build/run\(index)/report.html` and `build/run\(index)/summary.pdf`."
+        }
+        let kinds = ["png", "html", "pdf", "swift", "md", "json"]
+        return "Wrote " + (0..<files).map { "`build/run\(index)/out\($0).\(kinds[$0 % kinds.count])`" }.joined(separator: ", ") + "."
     }
 
     static func answer(_ index: Int) -> String {
