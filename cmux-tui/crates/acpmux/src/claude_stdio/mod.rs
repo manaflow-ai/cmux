@@ -301,6 +301,9 @@ mod dir_rules;
 mod hook_bytes;
 #[cfg(all(test, acpmux_tests_rest))]
 mod hook_bytes_tests;
+mod hook_runs;
+#[cfg(all(test, acpmux_tests_rest))]
+mod hook_runs_tests;
 /// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
 pub(crate) use dir_rules::enabled as dir_rules_enabled;
 pub use hook_bytes::unlogged as hook_line_unlogged;

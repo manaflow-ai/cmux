@@ -2092,6 +2092,50 @@ class ListRunsLookbackTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+class RunJobsPagingTest(unittest.TestCase):
+    """A run's jobs are read JOBS_PAGE a page; a page GitHub keeps answering with a 5xx is read in halves (2026-12-03:
+    every tick failed on batch run 47012618671's 135 jobs at per_page=100, so no batch started for a day)."""
+
+    def jobs_api(self, count: int, calls: list, fails_from: int | None = None, error: str = "gh: Server Error (HTTP 502)"):
+        jobs = [{"id": i, "name": f"job {i}"} for i in range(count)]
+
+        def api(path, **_kw):
+            calls.append(path)
+            size = int(path.split("per_page=")[1].split("&")[0])
+            page = int(path.rpartition("&page=")[2])
+            if fails_from is not None and size >= fails_from:
+                raise RuntimeError(f"gh api GET {path}: {error}")
+            return {"jobs": jobs[(page - 1) * size: page * size]}
+        return api
+
+    def test_reads_every_job_a_page_at_a_time(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(f"per_page={pmb.JOBS_PAGE}&" in c for c in calls))
+
+    def test_a_page_that_keeps_failing_is_read_in_halves(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 47012618671, api=self.jobs_api(135, calls, fails_from=pmb.JOBS_PAGE))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE // 2}&", calls[-1])
+
+    def test_a_refusal_that_is_not_transient_is_raised(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+            pmb.run_jobs("o/r", 7, api=self.jobs_api(135, [], fails_from=1, error="gh: Not Found (HTTP 404)"))
+
+    def test_no_page_size_reads_it_gives_the_error(self) -> None:
+        calls: list = []
+        with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+            pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls, fails_from=1))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE_MIN}&", calls[-1])
+
+    def test_stops_at_the_cap(self) -> None:
+        calls: list = []
+        self.assertEqual(len(pmb.run_jobs("o/r", 7, api=self.jobs_api(2000, calls))), pmb.JOBS_MAX)
+
+
 class SameRedTest(unittest.TestCase):
     """A probe is red only when it reproduces the origin's red (its failing step), and a new red's matrix legs are one
     bisect (gallery-health run 45942875725: 22 legs red on gallery:build, probes failing on composer layout flakes)."""

@@ -5,8 +5,29 @@
 /// `priority::control`'s `blocked`), which Session Info and the composer draw: the choices show either way. A chat
 /// with no pick stays Local: AutoCloud is an option per chat, never every chat's default (Leo, 2026-11-27: "we're not
 /// putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION.").
+///
+/// AutoCloud is gated behind the Labs flag `labs.autoCloud` (off by default) until launch: off, Auto is not offered,
+/// `cloud.autoCloud` reads as off (``CloudNewWorkspaceSetting/autoCloud(in:)``), a kept Auto pick reads as where the
+/// chat runs (`CloudPlaceFlows.autoAllowed`), and `chatPlace.set` refuses `auto` (it is not in ``placeModes``).
 extension CmuxConfigSnapshot {
-    public var placeModes: [String] { Self.offeredPlaceModes }
+    public var placeModes: [String] {
+        // AutoCloud is gated behind labs.autoCloud until launch.
+        autoCloudLab ? Self.offeredPlaceModes : Self.offeredPlaceModes.filter { $0 != Self.autoPlaceMode }
+    }
 
-    public nonisolated static let offeredPlaceModes: [String] = ["local", "cloud", "auto"]
+    public nonisolated static let offeredPlaceModes: [String] = ["local", "cloud", autoPlaceMode]
+
+    /// The AutoCloud place mode's wire name.
+    public nonisolated static let autoPlaceMode = "auto"
+
+    /// `labs.autoCloud`, the AutoCloud feature flag (Settings > Labs, off by default).
+    public nonisolated static let autoCloudLabPath: [String] = ["labs", "autoCloud"]
+
+    /// Whether the AutoCloud feature flag (`labs.autoCloud`) is on in `root`; a missing or non-boolean value is off.
+    public nonisolated static func autoCloudLab(in root: JSONValue) -> Bool {
+        root.value(at: autoCloudLabPath)?.boolValue == true
+    }
+
+    /// Whether the AutoCloud feature flag (`labs.autoCloud`) is on.
+    public var autoCloudLab: Bool { Self.autoCloudLab(in: root) }
 }

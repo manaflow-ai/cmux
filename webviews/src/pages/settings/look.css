@@ -1245,13 +1245,16 @@
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  width: 26px;
+  inset-inline-start: var(--ui-switch-inset);
+  inset-inline-end: var(--look-px-16);
+  width: auto;
   height: var(--look-px-16);
+  translate: none;
   border-radius: var(--ds-radius-full, 999px);
   background: var(--look-bg-3);
   transition:
-    translate var(--cmux-motion-standard) var(--look-ease-switch),
-    width var(--cmux-motion-micro) var(--look-ease),
+    inset-inline-start var(--cmux-motion-standard) var(--look-ease-switch),
+    inset-inline-end var(--cmux-motion-standard) var(--look-ease-switch),
     background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
@@ -1259,9 +1262,12 @@
   box-shadow: var(--look-thumb-shadow);
 }
 
-:root[data-settings-look="refined"] .settings .ui-switch:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
-  width: 28px;
+:root[data-settings-look="refined"] .settings .ui-switch:not([data-checked]):active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates strictly inward from the pinned left edge */
+  inset-inline-end: var(--look-px-14);
+  transition:
+    inset-inline-end var(--cmux-motion-micro) var(--look-ease),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked] {
@@ -1270,13 +1276,18 @@
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
+  inset-inline-start: var(--look-px-16);
+  inset-inline-end: var(--ui-switch-inset);
+  translate: none;
   background: var(--look-bg-6);
-  translate: 14px 0;
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked]:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
-  translate: 12px 0;
+  /* pressed-state: allow Tahoe switch thumb elongates strictly inward to the left while right edge stays pinned */
+  inset-inline-start: var(--look-px-14);
+  transition:
+    inset-inline-start var(--cmux-motion-micro) var(--look-ease),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 /* Refined sliders closer to the Lab (4px track, 15px crisp elevated thumb) */
@@ -4305,4 +4316,215 @@
 :root[data-settings-look="refined"] .models-dialog .models-footer-buttons .ui-dialog-button .ui-key-hint {
   font-size: var(--text-caption);
   opacity: 0.56;
+}
+
+/* Search clear button, Linear-style grouped sidebar search, and calm accent landing highlight. */
+:root[data-settings-look="refined"] .settings {
+  --look-landing-wash: light-dark(
+    color-mix(in srgb, var(--ds-color-accent) 9%, transparent),
+    color-mix(in srgb, var(--ds-color-accent) 13%, transparent)
+  );
+  --look-landing-ring: light-dark(
+    color-mix(in srgb, var(--ds-color-accent) 42%, transparent),
+    color-mix(in srgb, var(--ds-color-accent) 48%, transparent)
+  );
+}
+
+/* Search field inline clear button. */
+:root[data-settings-look="refined"] .settings .search[data-has-query] .search-input {
+  padding-right: var(--look-px-28);
+}
+
+:root[data-settings-look="refined"] .settings .search-clear {
+  position: absolute;
+  right: var(--ds-space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-control-icon);
+  height: var(--ds-control-icon);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--polish-muted);
+  cursor: default;
+  transition:
+    color var(--cmux-motion-quick) var(--cmux-ease-out),
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    transform var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .search-clear > .icon {
+  position: static;
+  width: var(--ds-icon-12);
+  height: var(--ds-icon-12);
+  color: currentColor;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .search-clear:hover {
+    background: var(--polish-hover);
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .search-clear:active {
+  transform: scale(0.96);
+}
+
+/* Linear-style grouped sidebar search results: [Icon] Section with indented child settings. */
+:root[data-settings-look="refined"] .settings .sidebar-search-results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--look-nav-gap);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--look-nav-height);
+  padding: 0 var(--look-nav-inset);
+  border: 0;
+  border-radius: var(--look-nav-radius);
+  background: transparent;
+  color: var(--polish-muted);
+  font: inherit;
+  font-size: var(--look-nav-font-size);
+  line-height: 1.3;
+  text-align: left;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-row {
+  padding-left: calc(var(--look-nav-inset) + var(--settings-nav-icon) + var(--ds-space-2));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .sidebar-search-item:hover {
+    background: var(--polish-hover);
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit]) {
+  background: var(--polish-selected);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item:focus-visible {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: -2px;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-icon {
+  display: inline-flex;
+  flex: none;
+  color: currentColor;
+  opacity: 0.78;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon {
+  opacity: 1;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-icon > .icon {
+  width: var(--settings-nav-icon);
+  height: var(--settings-nav-icon);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--look-nav-inset);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-empty-title {
+  margin: 0;
+  color: var(--polish-muted);
+  font-size: var(--text-control);
+}
+
+/* Calm Linear-style accent highlight on landing (?focus= / click or Enter from search).
+   Zero dimming of sibling rows; concentric inner rounding stays on first/last child through the
+   entire fade-out so corners never snap square while the border and wash dissolve. */
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .row,
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .bg-shelf-wrap,
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .group > .rows,
+:root[data-settings-look="refined"] .settings .section[data-spotlight] [data-card] {
+  transition:
+    background-color var(--cmux-motion-large) var(--cmux-ease-out),
+    box-shadow var(--cmux-motion-large) var(--cmux-ease-out),
+    border-color var(--cmux-motion-large) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > :is(.row, .bg-shelf-wrap):first-child {
+  border-top-left-radius: calc(var(--look-card-radius) - var(--look-px-1));
+  border-top-right-radius: calc(var(--look-card-radius) - var(--look-px-1));
+}
+
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > :is(.row, .bg-shelf-wrap):last-child {
+  border-bottom-left-radius: calc(var(--look-card-radius) - var(--look-px-1));
+  border-bottom-right-radius: calc(var(--look-card-radius) - var(--look-px-1));
+}
+
+:root[data-settings-look="refined"] .settings [data-link-target] {
+  position: relative;
+  outline: none;
+  background-color: var(--look-landing-wash);
+  box-shadow: inset 0 0 0 var(--look-px-1) var(--look-landing-ring);
+}
+
+:root[data-settings-look="refined"] .settings .group[data-link-target] > .rows,
+:root[data-settings-look="refined"] .settings [data-card][data-link-target]:not(.bg-shelf-wrap) {
+  border-color: var(--look-landing-ring);
+  background-color: var(--look-landing-wash);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .search-clear,
+  :root[data-settings-look="refined"] .settings .sidebar-search-item,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .row,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .bg-shelf-wrap,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] .group > .rows,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] [data-card] {
+    transition: none;
+  }
+}
+
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .rows > .row,
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .rows > .bg-shelf-wrap,
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .group > .rows,
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] [data-card] {
+  transition: none;
 }

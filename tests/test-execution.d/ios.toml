@@ -138,6 +138,11 @@ path = "tests/test_ios_placeholder_bounds.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_registry_files.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_registry_files.py"
+
+[[test]]
 path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
@@ -232,6 +237,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_upload_lean_checkout.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_ux_parity.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Pins scripts/ci/ios_ux_parity.py, the UX parity gate's verdict (cmux-next-ios-sim.sh ux-parity; rule 8 of cmux-next-ios/docs/infinite-lists.md): pass, moved row, noise under tolerance, masked status bar and rects, missed and missing states, size change, xctestrun retarget; run python3 tests/test_ios_ux_parity.py yourself after changing it (seconds, no build, no Pillow)."
 
 [[test]]
 path = "tests/test_ios_workflow_dispatch_ref.py"
