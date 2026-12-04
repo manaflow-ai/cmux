@@ -2,9 +2,11 @@ import XCTest
 
 /// The Feed is hidden (`FeedGate`) unless a DEV build's `features.feed` switch is on; Release builds
 /// ignore the switch and always hide it. With it hidden the tab bar is Home, Workspaces, Settings,
-/// with no gap; a launch or a saved tab on the Feed opens Home; a tapped notification that would
-/// have shown the Feed opens Home. With the switch on everything is as before. Each case is
-/// captured in light and in dark (attachments `<case>-<off|on>-<light|dark>`).
+/// with no gap; a launch or a saved tab on the Feed opens Home. With the switch on everything is as
+/// before. Each case is captured in light and in dark (attachments `<case>-<off|on>-<light|dark>`).
+/// A tapped notification's route is covered by `FeedDevOnlyTests` (every target and route kind): a
+/// mock sign-in publishes no push account, so a routable push in this rig is withheld as another
+/// account's (`ServicePush.withheld`, as `OnboardingPushShotUITests` notes) and can't be tapped here.
 final class FeedHiddenUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -70,65 +72,6 @@ final class FeedHiddenUITests: XCTestCase {
         attach(app, "saved-feed-after-\(Self.name(false, appearance))")
         XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "the saved Feed tab opens Home")
         XCTAssertFalse(app.tabBars.buttons["Feed"].exists)
-    }
-
-    // MARK: A tapped notification that would show the Feed
-
-    @MainActor func testFeedNotificationTapHiddenLight() throws { try notificationTap(on: false, .light) }
-    @MainActor func testFeedNotificationTapHiddenDark() throws { try notificationTap(on: false, .dark) }
-    @MainActor func testFeedNotificationTapSwitchOnLight() throws { try notificationTap(on: true, .light) }
-    @MainActor func testFeedNotificationTapSwitchOnDark() throws { try notificationTap(on: true, .dark) }
-
-    /// A finished turn on a Mac this phone has no screen for (its chat and workspace are unknown):
-    /// the Feed with the switch on, Home with the Feed hidden.
-    @MainActor
-    private func notificationTap(on: Bool, _ appearance: XCUIDevice.Appearance) throws {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let app = launch(switchOn: on, appearance: appearance, arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-no-restore"],
-                         environment: ["CMUX_MOBILE_DEV_SERVICE_PUSH": Self.finishedPush()])
-        let allow = springboard.alerts.buttons["Allow"].firstMatch
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30))
-        XCTAssertTrue(app.tabBars.buttons["Settings"].isSelected)
-        sleep(2)
-        XCUIDevice.shared.press(.home)
-        sleep(2)
-        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.005))
-        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)))
-        sleep(2)
-        let match = NSPredicate(format: "label CONTAINS[c] %@", "Feed Gate Proof")
-        var cell = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch
-        if !cell.waitForExistence(timeout: 8) {
-            let stack = springboard.buttons.matching(identifier: "ListCell").matching(NSPredicate(format: "label != ''")).firstMatch
-            if stack.exists { stack.tap(); sleep(2) }
-            cell = springboard.buttons.matching(identifier: "ListCell").matching(match).firstMatch
-        }
-        attach(XCUIScreen.main.screenshot(), "notification-\(Self.name(on, appearance))")
-        XCTAssertTrue(cell.waitForExistence(timeout: 6), "the notification is in Notification Center\n\(springboard.debugDescription)")
-        cell.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "the tap opens the app")
-        sleep(3)
-        attach(app, "notification-tap-\(Self.name(on, appearance))")
-        if on {
-            XCTAssertTrue(app.tabBars.buttons["Feed"].isSelected, "with the switch on the tap shows the Feed")
-        } else {
-            XCTAssertFalse(app.tabBars.buttons["Feed"].exists)
-            XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "with the Feed hidden the tap opens Home")
-            XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Feed'")).firstMatch.exists,
-                           "nothing names the hidden Feed")
-        }
-    }
-
-    /// A finished turn from a Mac and session this phone does not list: nothing more exact than the Feed.
-    static func finishedPush(now: Date = Date()) -> String {
-        let payload: [String: Any] = [
-            "v": 2, "mac": "9f1e2d3c4b5a69788796a5b4c3d2e1f0", "macName": "Feed Gate Proof", "kind": "completed",
-            "eventId": "feed-gate-1", "agent": "Claude Code", "workspace": "Feed Gate Proof", "sessionId": "feed-gate-session",
-            "title": "Finished", "postedAt": Int(now.timeIntervalSince1970),
-        ]
-        let body: [String: Any] = ["aps": ["category": "CMUX_MOBILE_COMPLETED", "mutable-content": 1], "cmuxMobile": payload]
-        let data = try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        return String(decoding: data, as: UTF8.self)
     }
 
     // MARK: Helpers
