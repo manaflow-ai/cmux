@@ -789,12 +789,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason } => {
+        Command::Place { session, on, reason, wait } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
             let mut p = json!({"sessionId": id, "on": on});
             if let Some(r) = reason {
                 p["reason"] = json!(r);
+            }
+            if wait {
+                p["wait"] = json!(true);
             }
             let v = client.request(method::MUX_CHAT_MOVE, p).await?;
             if json_out {
@@ -805,6 +808,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     Some("moved") => println!("moved {id} to {to}"),
                     Some("moving") => println!("moving {id} to {to}"),
                     Some("already") => println!("{id} already runs {to}"),
+                    Some("asked") => {
+                        println!("{}", v["message"].as_str().unwrap_or("asked; approve in cmux"))
+                    }
+                    Some("declined") => println!(
+                        "not moved: the person chose Not now (ask {})",
+                        v["askId"].as_str().unwrap_or("?")
+                    ),
+                    Some("failed") => {
+                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
+                    }
                     _ => println!(
                         "not moved: {}\nthe person runs: {}",
                         v["why"].as_str().unwrap_or_default(),

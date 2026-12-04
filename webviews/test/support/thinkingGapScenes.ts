@@ -12,7 +12,15 @@ export type Step = { name: string; rows: AcpmuxRow[]; width?: number; scroll?: "
 
 /// One event of a running turn: what it adds to the turn's rows.
 export type GapEvent =
-  | { kind: "tool"; title?: string; tool?: string; status?: "pending" | "completed" | "failed"; fresh?: boolean }
+  | {
+      kind: "tool";
+      title?: string;
+      tool?: string;
+      status?: "pending" | "completed" | "failed";
+      fresh?: boolean;
+      /// The call's input as the harness sends it (a SendMessage's `{to, message}` reads "Sent to").
+      input?: Record<string, unknown>;
+    }
   | { kind: "finish" }
   | { kind: "toolSearch"; fresh?: boolean }
   | { kind: "wrapUp"; fresh?: boolean }
@@ -96,6 +104,7 @@ export function playTurn(events: readonly GapEvent[], start = Date.now() - 60_00
             kind: event.tool ?? "execute",
             status: event.status ?? "pending",
             command: event.tool === undefined || event.tool === "execute" ? `rg retry lane-${index}` : undefined,
+            ...(event.input && { inputSummary: JSON.stringify(event.input) }),
             ...(event.status !== "completed" && { endedAt: undefined }),
           }),
           event.fresh,
