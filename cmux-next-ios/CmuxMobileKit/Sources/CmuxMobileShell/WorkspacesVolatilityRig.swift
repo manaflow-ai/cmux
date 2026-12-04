@@ -289,8 +289,11 @@ final class WorkspacesVolatilityRig: NSObject {
 
     private func write(_ tick: WorkspacesVolatility.Tick) {
         let store = shell.store
-        noteWrite(tick.rows, at: CACurrentMediaTime())
+        let rigStart = CACurrentMediaTime()
+        noteWrite(tick.rows, at: rigStart)
         record { $0.writes += tick.changed.count + tick.removed.count }
+        let rigEnd = CACurrentMediaTime()
+        record { $0.rigMs += (rigEnd - rigStart) * 1000 }
         if let whole = tick.whole {
             store.replaceWorkspaces(macID: WorkspacesVolatility.macID, with: whole)
         } else if !tick.rows.isEmpty {
@@ -355,6 +358,9 @@ final class WorkspacesVolatilityRig: NSObject {
         var applies = 0
         var applyMs: [Double] = []
         var writes = 0
+        /// The rig's own main-thread time (its per-frame checks and its bookkeeping per write; not the
+        /// store write itself, which is the app's): what the harness adds to every frame.
+        var rigMs: Double = 0
         var memoryStart: Double = 0
         var memoryMax: Double = 0
         var memoryEnd: Double = 0
@@ -515,6 +521,8 @@ final class WorkspacesVolatilityRig: NSObject {
 
     @objc private func frame(_ link: CADisplayLink) {
         guard let list else { return }
+        let rigStart = CACurrentMediaTime()
+        defer { record { $0.rigMs += (CACurrentMediaTime() - rigStart) * 1000 } }
         if let last = lastTimestamp {
             let interval = link.timestamp - last
             let expected = link.targetTimestamp - link.timestamp
@@ -742,10 +750,19 @@ final class WorkspacesVolatilityRig: NSObject {
         return (top, max(top, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom))
     }
 
+    private var lastMotionFrame: CFTimeInterval?
+
     private func step(_ link: CADisplayLink) {
         lastStep = nil
-        guard let motion, let list else { return }
-        let dt = link.targetTimestamp - link.timestamp
+        guard let motion, let list else {
+            lastMotionFrame = nil
+            return
+        }
+        // Time, not frames: a slow frame moves the list as far as a finger's fling would have gone
+        // by then (UIScrollView's deceleration is in time too), so a list at 3 fps still flings in
+        // about the same seconds as one at 120.
+        let dt = min(0.5, lastMotionFrame.map { link.timestamp - $0 } ?? (link.targetTimestamp - link.timestamp))
+        lastMotionFrame = link.timestamp
         if motionStart == nil { motionStart = link.timestamp }
         var delta: Double
         var done = false
@@ -766,6 +783,7 @@ final class WorkspacesVolatilityRig: NSObject {
         list.contentOffset.y = target
         if done {
             self.motion = nil
+            lastMotionFrame = nil
             motionDone?.resume()
             motionDone = nil
         }
@@ -887,6 +905,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.applies += l.applies
             total.applyMs += l.applyMs
             total.writes += l.writes
+            total.rigMs += l.rigMs
             total.memoryMax = max(total.memoryMax, l.memoryMax)
             total.usageEnd.diskRead += l.usageEnd.diskRead &- l.usageStart.diskRead
             total.usageEnd.diskWrite += l.usageEnd.diskWrite &- l.usageStart.diskWrite
@@ -957,7 +976,7 @@ final class WorkspacesVolatilityRig: NSObject {
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "heldWhileMoving": l.held],
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
-            "writes": l.writes, "applies": l.applies, "appliesPerS": round1(Double(l.applies) / wall),
+            "writes": l.writes, "rigMsPerS": round2(l.rigMs / wall), "applies": l.applies, "appliesPerS": round1(Double(l.applies) / wall),
             "applyMs": ["n": apply.n, "p50": round2(apply.p50), "p99": round2(apply.p99), "max": round2(apply.max)],
             "memoryMB": ["start": round1(l.memoryStart), "max": round1(l.memoryMax), "end": round1(l.memoryEnd)],
             "diskReadKB": Int(Double(l.usageEnd.diskRead &- l.usageStart.diskRead) / 1024),

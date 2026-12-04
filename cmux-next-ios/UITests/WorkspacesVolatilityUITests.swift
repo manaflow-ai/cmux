@@ -64,10 +64,12 @@ class WorkspacesVolatilityUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 30), "\(name): the bench's status element\n\(app.debugDescription)")
         edgeShot(app, "VOLATILITY-\(name)-start")
 
-        // The rig's script runs on its own (about 30 s); this test waits without touching the app.
+        // The rig's script runs on its own (about 30 s of phases; a list that falls to a few frames a
+        // second takes longer to settle between them); this test waits without touching the app.
         let ready = XCTDarwinNotificationExpectation(notificationName: "dev.cmux.mobile.volatility.finger-ready")
         RigSignal.post("volatility-start")
-        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 150), .completed, "\(name): the rig never reached its finger phase")
+        let slack: TimeInterval = rows > 1000 ? 420 : 150
+        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: slack), .completed, "\(name): the rig never reached its finger phase")
 
         // A finger held on the list (a short drag, then 4 s still) while the Mac keeps changing.
         RigSignal.post("volatility-hold")
@@ -83,7 +85,7 @@ class WorkspacesVolatilityUITests: XCTestCase {
                     thenHoldForDuration: 0.3)
         let done = XCTDarwinNotificationExpectation(notificationName: "dev.cmux.mobile.volatility.done")
         RigSignal.post("volatility-finger-done")
-        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 60), .completed, "\(name): the rig wrote no result")
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: slack), .completed, "\(name): the rig wrote no result")
 
         let json = status.label
         edgeShot(app, "VOLATILITY-\(name)-end")

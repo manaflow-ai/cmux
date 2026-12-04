@@ -72,7 +72,7 @@ phase is measured; it waits on the rig's Darwin notifications `dev.cmux.mobile.v
 | warm | no | 2 s with the feed on |
 | parked | yes | the reader jumped to mid-list, still, 8 s |
 | scroll-down | yes | a steady 900 pt/s for 4 s |
-| fling-down, fling-up | yes | 5,000 pt/s coasting at UIScrollView's normal rate |
+| fling-down, fling-up | yes | 5,000 pt/s coasting at UIScrollView's normal rate, in time (a slow frame moves the list as far as a fling would have gone by then) |
 | parked-2 | yes | 3 s still |
 | fold | yes | the group just above the reader and the one just below fold (phone-only fold), 2.5 s, then open, 2.5 s |
 | hold | yes | the UI test's finger on the list, 4 s still |
@@ -98,6 +98,7 @@ bench did not run to its end: targets are measured, not gated, until the list me
 | Main ms per apply | p99 under one frame | Each apply pass's main-thread time. Applies per second reported. |
 | Memory | growth <= 15% over the run; max reported | `phys_footprint` once a second. |
 | Disk reads, disk writes, CPU | report | `proc_pid_rusage` per phase. |
+| Harness cost | report | The rig's own main-thread ms per second (its per-frame checks, its bookkeeping per write; not the store write, which is the app's), `rigMsPerS` per phase. |
 
 Not measured yet (end state section 13): sync-read time and prefetch hit rate, which need the store work
 those steps build.
@@ -108,7 +109,7 @@ Correctness, from any checkout (a slot or the fleet; frame timing from shared ho
 
 ```bash
 scripts/ios-live/ios-live test --ref SHA test only=CmuxMobileModelTests/WorkspacesVolatilityTests \
-  ui=WorkspacesVolatilityUITests/testSteady545 video
+  ui=WorkspacesVolatilityUITests/testSteady545 device=iPhone,17,Pro video
 ```
 
 All cases: `ui=WorkspacesVolatilityUITests`. Reduce Motion: add `reducemotion=1`. Timing: run the suite one
