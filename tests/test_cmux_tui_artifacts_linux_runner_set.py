@@ -62,6 +62,7 @@ DARWIN_CROSS = "darwin-cross-pool"
 DARWIN_CROSS_HOST = "cmux-gcp-lane-build-x64"
 # The remaining nightly publication jobs take this label on their first attempt.
 NIGHTLY = "cmux-gcp-nightly-x64"
+NIGHTLY_COMPILER = "cmux-owned-build-x64-64vcpu"
 # The JIT-only nightly label (#47905): one job per VM, holding the nightly's App keys; it serves nightly runs only,
 # so no job of this workflow takes it (#48109; cmux-next.yml's push control jobs left it too:
 # tests/test_cmux_next_push_roots_on_nightly_jit.py).
@@ -168,6 +169,15 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         for job in ("build", "build-linux"):
             with self.subTest(job=job):
                 self.assertEqual(jobs[job]["with"]["linux_runner"], "cmux-linux")
+
+    def test_nightly_compiler_label_is_not_a_control_or_publish_route(self) -> None:
+        jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.assertIn(NIGHTLY_COMPILER, jobs["tree-preflight"]["outputs"]["nightly_build_runner"])
+        for name in NIGHTLY_PINNED_JOBS:
+            with self.subTest(job=name):
+                runner = jobs[name]["runs-on"]
+                self.assertNotIn(NIGHTLY_COMPILER, runner)
+                self.assertNotIn("nightly_build_runner", runner)
 
     def test_package_jobs_keep_their_fork_routes(self) -> None:
         package = WORKFLOW.with_name("cmux-tui-build-package.yml")

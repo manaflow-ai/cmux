@@ -46,9 +46,9 @@ jobs:
   report:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # Every bounded step at its limit fits: Rust setup 30, the home's build 25, the gate step 90, the gate home 20, and
-    # the token mints (169 minutes), with room for the unbounded report steps.
-    timeout-minutes: 180
+    # Every bounded step at its limit fits: Rust setup 30, the home's build 40, the gate step 165, the gate home 20, and
+    # the seven token mints (262 minutes), with room for the unbounded report steps.
+    timeout-minutes: 270
     permissions:
       contents: read
     steps:
@@ -121,31 +121,37 @@ jobs:
       # The home below only reads the rows the gates wrote, so it gets its own build before the gates run. When the
       # gates spend their whole limit (run 45522943505: the core group alone ran past 85 minutes on a slow runner),
       # acpmux was never built under the gate profile, and the home spent its 17 minutes compiling and wrote nothing.
-      # Built here, the home runs in seconds and writes a report, naming every gate that did not get to run.
+      # Built here, the home runs in seconds and writes a report, naming every gate that did not get to run. The build
+      # takes 7 to 10 minutes on most runners but 23 on a slow one (run 47244232298, Dec 4), where the old 1,380 s cut
+      # stopped it; the home then spent its own 17 minutes compiling and wrote nothing. 2,280 s leaves that room.
       - name: Build the v2 gate home
         if: steps.done.outputs.done != 'true'
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 40
         working-directory: cmux-tui
         # `timeout` inside the step's limit, as for the gates below: a cargo the runner leaves behind holds the lock.
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          timeout --signal=TERM --kill-after=60s 1380s cargo bench --profile gate -p acpmux --bench v2 --no-run
+          timeout --signal=TERM --kill-after=60s 2280s cargo bench --profile gate -p acpmux --bench v2 --no-run
 
       - name: Run v2 gate measures
         if: steps.done.outputs.done != 'true'
         continue-on-error: true
         # The whole gate script took 1,805 s at a cold native build (cmux-ci run 43709036687:
         # cmux-tui-core-lib 954 s, row 7c) on an 8-CPU runner; this job runs on 4, where the step has since taken
-        # 54 to 60 minutes and one night finished at 57m27s. The limits leave those runs room to finish.
-        timeout-minutes: 90
+        # 54 to 60 minutes and one night finished at 57m27s. Since acpmux-lib builds one test shard at a time (#70626)
+        # it builds once per shard, and on Dec 3 the step ran out at 85 minutes before acpmux-lib's v2.pr08.* gates
+        # and the v2_connection group (v2.pr04.*) ran: the cli shard started 47 to 73 minutes in (runs 47114430003,
+        # 47089470851), with the later shards, v2_connection and tui-core-lib (31 to 35 minutes cold) still to build.
+        # The limits leave those runs room to finish.
+        timeout-minutes: 165
         working-directory: cmux-tui
         # `timeout` ends the script's whole process group inside the step's limit. When the CI runner cuts a step it
         # signals only the step's shell, and a cargo left behind holds cmux-tui/target's lock, so the home below waits
         # out its own limit on "Blocking waiting for file lock" and writes nothing (Nov 19).
         run: |
           set -o pipefail
-          timeout --signal=TERM --kill-after=60s 5100s ../scripts/cmux-next/run-v2-gates.sh
+          timeout --signal=TERM --kill-after=60s 9600s ../scripts/cmux-next/run-v2-gates.sh
 
       - name: Write the v2 god-small input
         id: v2-home
