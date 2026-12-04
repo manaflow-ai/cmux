@@ -54,6 +54,11 @@ struct ShellView: View {
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
     @State private var inviteEmail = ""
+    /// Screen Sharing's DEV switch (``UnfinishedFeature/screenSharing``): a flip builds or ends the
+    /// service at once. Release builds ignore the stored value.
+    @AppStorage(UnfinishedFeature.screenSharing.switchKey) private var screenSharingSwitch = ""
+    /// WebRTC in the transport picker (hidden for v1): turned off while chosen, the link goes back to WireGuard.
+    @AppStorage(UnfinishedFeature.webrtcTransport.switchKey) private var webrtcSwitch = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -120,12 +125,6 @@ struct ShellView: View {
         .sheet(item: $shell.cloudChats) { item in
             CloudChatsScreen(shell: shell, attention: item.attention)
         }
-        .sheet(item: $shell.messagingChief) { subject in
-            ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
-        }
-        .sheet(item: $shell.messagingChiefText) { draft in
-            ChiefMessageAboutSheet(subject: nil, initialText: draft.text, sending: shell.sendingToChief) { text in shell.sendToChief(text) }
-        }
         .sheet(item: $shell.editingTeam) { team in
             TeamAppearanceEditor(team: team) { shell.saveAppearance($0, for: team) }
         }
@@ -187,6 +186,9 @@ struct ShellView: View {
         .onChange(of: shell.lastOpenLocation) { _, location in
             shell.locationChanged(location)
         }
+        // The unfinished features' DEV switches apply live (UnfinishedFeature).
+        .onChange(of: screenSharingSwitch) { _, _ in shell.refreshScreenSharing() }
+        .onChange(of: webrtcSwitch) { _, _ in shell.settings.refreshOfferedTransport() }
         .modifier(WorkspaceDataObserver(shell: shell))
         .onChange(of: pushKinds, initial: true) { _, preferences in
             PushRegistration.shared.setPreferences(preferences)
@@ -199,8 +201,12 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
-        .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
-            shell.attach(live: live)
+        // `initial`: on a cold launch RootView can build this view again after its coordinator arrived,
+        // with the kept model still attached to none (KeptModel builds it once, at the first creation);
+        // a change-only `onChange` never fired for the new view, so the shell stayed offline: no Agent
+        // Chats, terminals "Still connecting" (pair 1 over a real link, 2026-12-03).
+        .onChange(of: live.map(ObjectIdentifier.init), initial: true) { _, _ in
+            shell.follow(live: live)
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.
             if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
         }
@@ -208,12 +214,17 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            NewTabLiveProbe.attach(shell)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
+            StressCodexLink.install()
+            // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
+            StressMockFleet.shared.seedFromEnvironment(into: shell.store)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
@@ -355,6 +366,14 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
+    /// Calls are hidden for v1 (UnfinishedFeature.chiefCalls). Voice mode is a call to an agent on
+    /// the same OpenAI key page, so it goes with them: no composer voice button while hidden.
+    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var callsSwitch = ""
+
+    private var voiceAccountID: String? {
+        guard UnfinishedFeature.chiefCalls.isEnabled(stored: callsSwitch), shell.auth.isSignedIn else { return nil }
+        return shell.auth.user?.id
+    }
 
     func body(content: Content) -> some View {
         content
@@ -385,14 +404,15 @@ private struct LiveCallHost: ViewModifier {
                 call.configure(store: shell.store, accountID: user?.id,
                                userName: user?.name.split(separator: " ").first.map(String.init))
                 ChiefCallLauncher.shared.handler = { [shell] chief in shell.callChief(chief) }
-                voice.install(accountID: user?.id)
+                voice.install(accountID: voiceAccountID)
                 voice.openKeySettings = { [shell] in shell.openChiefCallSettings() }
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
                 AgentChatLauncher.shared.handler = { [shell] prompt in shell.startAgentChat(prompt: prompt) }
-                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
-                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
+                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messageChief(about: subject) }
+                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
             }
+            .onChange(of: voiceAccountID) { _, id in voice.install(accountID: id) }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)

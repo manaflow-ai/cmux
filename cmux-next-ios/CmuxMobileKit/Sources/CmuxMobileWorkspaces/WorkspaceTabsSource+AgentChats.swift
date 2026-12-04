@@ -77,6 +77,8 @@ extension WorkspaceTabsSource {
     /// Launch Claude Teams / Launch Codex Teams: a new terminal beside the tab shown, in its
     /// folder (the Mac's focused tab's), that runs the team's line.
     public func launchAgentTeams(_ teams: AgentTeamsLaunch) async {
+        // Hidden (UnfinishedFeature, v1): no route opens it, a stale menu option included.
+        guard teams.feature.isEnabled(in: featureDefaults) else { return }
         guard let workspace, let chatsBackend, pendingTabTitle == nil else {
             if let pending = pendingTabTitle { show("Still opening \(pending). Try again once it's open.") }
             return
