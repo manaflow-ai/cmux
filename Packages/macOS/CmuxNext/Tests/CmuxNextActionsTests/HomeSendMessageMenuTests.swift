@@ -26,8 +26,8 @@ struct HomeSendMessageMenuTests {
                                         implied: [], arguments: arguments)
     }
 
-    @Test(arguments: [(ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "ws_1"),
-                      (.tab, .tab, "tab_1"), (.agentChat, .tab, "tab_agent")])
+    // Not the chat menu: Ask Chief About This… left it (chat_menu_no_ask_chief.rs).
+    @Test(arguments: [(ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "ws_1"), (.tab, .tab, "tab_1")])
     func anObjectsMenuOffersSendMessage(context: ActionMenuContext, kind: ActionTargetKind, id: String) throws {
         let target = ActionTargetRef(kind: kind, id: id)
         let run = try #require(allActions(menu(context, target)).first { $0.id == "home.messageAbout" }, "\(context) has no Send Message…")
