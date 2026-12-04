@@ -205,8 +205,8 @@ let open: Mounted | undefined;
 
 /// A live chat's pane on `list`: the stage with the transcript, and the bottom stack floating over it.
 async function mount(list: List, given: Partial<VirtualTranscriptProps> = {}) {
-  if (list === "anchored") dom.window.localStorage.setItem(FLAG, "1");
-  else dom.window.localStorage.removeItem(FLAG);
+  // Named both ways, so the case draws the list it says whichever one is the default.
+  dom.window.localStorage.setItem(FLAG, list === "anchored" ? "1" : "0");
   const main = doc.createElement("div");
   main.className = "acpmux-main";
   main.dataset.dock = "float";

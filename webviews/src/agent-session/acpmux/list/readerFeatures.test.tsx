@@ -111,8 +111,8 @@ let open: Mounted | undefined;
 
 /// A live chat's transcript on `list`, as the pane mounts it. `kept`: the idle stretch the chat kept.
 async function mount(list: List, props: Partial<VirtualTranscriptProps> & { rows: readonly AcpmuxRow[] }) {
-  if (list === "anchored") dom.window.localStorage.setItem(FLAG, "1");
-  else dom.window.localStorage.removeItem(FLAG);
+  // Named both ways, so the case draws the list it says whichever one is the default.
+  dom.window.localStorage.setItem(FLAG, list === "anchored" ? "1" : "0");
   const root = createRoot(doc.getElementById("root")!);
   let now: Partial<VirtualTranscriptProps> & { rows: readonly AcpmuxRow[] } = props;
   const expanded = new Set<string>();

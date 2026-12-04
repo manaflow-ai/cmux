@@ -125,7 +125,8 @@ const ENTER = ".acpmux-row--enter, .acpmux-row--message-enter";
 
 for (const list of ["shipped", "anchored"] as const) {
   function mount(name: string) {
-    dom.window.location.hash = list === "anchored" ? "#anchoredList=1" : "";
+    // Named both ways, so the case draws the list it says whichever one is the default.
+    dom.window.location.hash = list === "anchored" ? "#anchoredList=1" : "#anchoredList=0";
     const host = dom.window.document.createElement("div");
     dom.window.document.body.append(host);
     const root = createRoot(host);
