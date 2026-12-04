@@ -2,8 +2,10 @@ import CmuxNextBrowser
 import CmuxNextCompat
 @testable import CmuxNextFavicons
 @testable import CmuxNextSidebar
+import CmuxNextTabs
 import CoreGraphics
 import Foundation
+import Observation
 import Testing
 
 /// 2026-12-04, sidebar row flush by symbol: the favicon of a page row whose origin's icon was not in memory named its
@@ -83,6 +85,64 @@ import Testing
         await keeper.settled()
         #expect(reads.all.count == Self.rows, "an origin with no file was asked again: \(reads.all.count) reads")
         #expect(shown[WorkspaceID("w0")]?.icon == .favicon(SidebarFavicon(stored)))
+    }
+
+    /// Counts the wakes of one-shot trackings, on the main actor after the write that fired them.
+    @MainActor final class Wakes {
+        var count = 0
+        func watch(_ read: () -> Void) {
+            withObservationTracking { read() } onChange: { Task { @MainActor in self.count += 1 } }
+        }
+    }
+
+    static func turns() async {
+        for _ in 0..<8 { await Task.yield() }
+    }
+
+    /// The rule: a row that read a miss for an origin wakes when an icon for that origin comes into memory, whatever
+    /// put it there. A fresh icon of another tab of the origin, kept while the origin's disk read is in flight (the
+    /// fresh one wins) or after a disk read that found no file, woke no row that missed: a hibernated or restored tab
+    /// with no icon address of its own kept the globe.
+    @Test(.timeLimit(.minutes(1)))
+    func aRowThatMissedWakesForAnyIconOfItsOrigin() async throws {
+        let directory = URL(fileURLWithPath: "/nonexistent-favicon-store", isDirectory: true)
+        let stored = try #require(Self.image()), freshImage = try #require(Self.image())
+        let storedFile = OriginFaviconKeeper.file(in: directory, profile: .default, origin: Self.origin(0)).lastPathComponent
+        let keeper = OriginFaviconKeeper(directory: directory, readFile: { $0.lastPathComponent == storedFile ? stored : nil })
+        let fresh = TabImage(freshImage)
+
+        // Before: a fresh icon kept before any read is the answer, with no disk read to wait for.
+        keeper.keep(fresh, origin: Self.origin(2), profile: .default, persist: false)
+        #expect(keeper.kept(origin: Self.origin(2), profile: .default) === fresh)
+
+        // During: the origin has a stored file, and a fresh icon is kept while its read is in flight.
+        let during = Wakes()
+        during.watch { _ = keeper.kept(origin: Self.origin(0), profile: .default) }
+        keeper.keep(fresh, origin: Self.origin(0), profile: .default, persist: false)
+        await keeper.settled()
+        await Self.turns()
+        #expect(during.count == 1, "the row that missed woke \(during.count) times for the fresh icon (want 1)")
+        #expect(keeper.kept(origin: Self.origin(0), profile: .default) === fresh, "the stored icon won over the fresh one")
+
+        // After a read that found no file: the next fresh icon of the origin wakes the row.
+        let after = Wakes()
+        after.watch { _ = keeper.kept(origin: Self.origin(1), profile: .default) }
+        await keeper.settled()
+        await Self.turns()
+        #expect(after.count == 0, "a read with no file woke the row")
+        keeper.keep(fresh, origin: Self.origin(1), profile: .default, persist: false)
+        await Self.turns()
+        #expect(after.count == 1, "the row that missed woke \(after.count) times for the fresh icon (want 1)")
+        #expect(keeper.kept(origin: Self.origin(1), profile: .default) === fresh)
+
+        // The disk read that lands wakes the row too.
+        let lands = Wakes()
+        let other = OriginFaviconKeeper(directory: directory, readFile: { $0.lastPathComponent == storedFile ? stored : nil })
+        lands.watch { _ = other.kept(origin: Self.origin(0), profile: .default) }
+        await other.settled()
+        await Self.turns()
+        #expect(lands.count == 1, "the landed icon woke the row \(lands.count) times (want 1)")
+        #expect(other.kept(origin: Self.origin(0), profile: .default)?.cgImage === stored)
     }
 
     static func image() -> CGImage? {
