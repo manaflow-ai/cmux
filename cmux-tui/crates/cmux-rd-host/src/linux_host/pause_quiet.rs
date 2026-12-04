@@ -33,6 +33,14 @@ pub(crate) const RESUME_LOOK: Duration = Duration::from_secs(1);
 /// A clock gap this long across one [`RESUME_LOOK`] is a resume.
 pub(crate) const RESUME_SLACK: Duration = Duration::from_secs(5);
 
+/// How a hub socket ended without an error.
+pub(super) enum Link {
+    /// It closed, or this desktop's identity changed (`run` reads which).
+    Ended,
+    /// This process closed it for a VM pause.
+    Paused,
+}
+
 /// The mark's time, if there is one.
 pub(crate) fn mark_at(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -58,6 +66,18 @@ impl PauseWatch {
         self.seen = Some(mark);
         now.duration_since(mark).map_or(true, |age| age <= FRESH)
     }
+
+    /// Whether the hub socket closes now: a new mark at `path`, and no session being served (the
+    /// app and its viewer are live; a pause would not be asked for under it).
+    pub(crate) fn closes(&mut self, path: &Path, serving: bool) -> bool {
+        !serving && self.fresh(mark_at(path), SystemTime::now())
+    }
+}
+
+/// The socket is closed for a pause: waits for the resume (or the bound), then says so.
+pub(crate) fn sit_out() {
+    let held = wait_resume();
+    eprintln!("linux-host: hub link closed for a pause; dialing again after {}s", held.as_secs());
 }
 
 /// Whether the quiet goes on after one look that asked for `look` and took `took` on the

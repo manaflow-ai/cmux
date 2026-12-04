@@ -48,6 +48,7 @@ use crate::screen_host::consent;
 mod machine;
 mod pause_quiet;
 mod serving;
+use pause_quiet::{Link, PauseWatch};
 mod setup;
 pub(crate) use setup::agent_display_xauthority;
 pub(crate) mod stack_login;
@@ -1081,7 +1082,7 @@ fn run(args: &Args) -> Res<()> {
     let mut backoff = Duration::from_secs(1);
     // The platform's pausing mark (pause_quiet.rs): a pause closes the hub socket until the resume.
     let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
-    let mut pause = pause_quiet::PauseWatch::new(pausing);
+    let mut pause = PauseWatch::new(pausing);
     eprintln!(
         "linux-host: serving \"{}\" ({}){}",
         hub.device.name,
@@ -1114,13 +1115,8 @@ fn run(args: &Args) -> Res<()> {
         }
         match result {
             Ok(Link::Paused) => {
-                // Closed for a VM pause: nothing is open for the hub to answer on while the guest
-                // is frozen. Dial again as soon as the machine runs, with no backoff.
-                let held = pause_quiet::wait_resume();
-                eprintln!(
-                    "linux-host: hub link closed for a pause; dialing again after {}s",
-                    held.as_secs()
-                );
+                // Closed for a VM pause: dial again as soon as the machine runs (pause_quiet.rs).
+                pause_quiet::sit_out();
                 backoff = Duration::from_secs(1);
                 continue;
             }
@@ -1197,14 +1193,6 @@ fn stop_idle_display(display: u32, current: Current) {
     }
 }
 
-/// How a hub socket ended without an error.
-enum Link {
-    /// It closed, or this desktop's identity changed (`run` reads which).
-    Ended,
-    /// This process closed it for a VM pause (pause_quiet.rs).
-    Paused,
-}
-
 /// Holds one User DO socket until it closes; handles its pushes.
 #[allow(clippy::too_many_arguments)]
 fn hold_socket(
@@ -1215,7 +1203,7 @@ fn hold_socket(
     current: &Current,
     applies_input: bool,
     serving_as: &serving::Serving,
-    pause: &mut pause_quiet::PauseWatch,
+    pause: &mut PauseWatch,
 ) -> Res<Link> {
     let mut ws = hub.user_socket()?;
     let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
@@ -1241,11 +1229,8 @@ fn hold_socket(
             }
             last_consent = Instant::now();
         }
-        // The machine is about to pause: close the socket now, so its close is done before the
-        // guest freezes. A session being served keeps it (the app and its viewer are live).
-        if pause.fresh(pause_quiet::mark_at(pausing), std::time::SystemTime::now())
-            && current.lock().unwrap_or_else(|e| e.into_inner()).is_none()
-        {
+        // About to pause: close now, so the close is done before the guest freezes.
+        if pause.closes(pausing, current.lock().unwrap_or_else(|e| e.into_inner()).is_some()) {
             ws.close();
             return Ok(Link::Paused);
         }
