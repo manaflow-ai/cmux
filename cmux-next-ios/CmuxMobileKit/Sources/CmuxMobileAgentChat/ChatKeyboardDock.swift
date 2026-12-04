@@ -40,10 +40,10 @@ protocol ChatTranscriptScrolling: AnyObject {
 ///   the keyboard's own animation and with the finger during an interactive
 ///   dismissal.
 /// - The transcript's bottom content inset is the composer's top, recomputed
-///   in the same layout pass. A reader at the bottom stays there: the content
-///   offset changes with the inset, so the newest turn rides the composer and
-///   the top of the transcript is what gets covered. A reader scrolled up
-///   stays where they are.
+///   in the same layout pass, and the content offset changes with the inset
+///   wherever the reader is (`ChatBottomPin`): what sits right above the
+///   composer rides it, the newest turn or a turn mid-history, and the top of
+///   the transcript is what gets covered.
 /// - Short content (and the empty state) sits at the bottom / centers in the
 ///   space between the header and the composer.
 /// - `keyboardDismissMode = .interactive`: dragging the transcript down past
@@ -85,10 +85,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var contentHeight: CGFloat = 0
     /// The stack's measured height (the guide's height follows it).
     private var stackHeight: CGFloat = 96
-    /// The stack height the transcript's bottom inset was last set from. The inset's change
-    /// splits into the stack moving (the keyboard) and the stack growing (a composer line):
-    /// only the move carries a scrolled-up reader's view (`updateInsets`).
-    private var insetStackHeight: CGFloat?
     private var positionedInitially = false
     private var shownIdentity: ObjectIdentifier?
     private var keyboardPin: NSLayoutConstraint?
@@ -508,10 +504,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             return
         }
         let old = scrollView.contentInset
-        // The stack's bottom moved by this much (the keyboard); its own growth is not in it.
-        let stackGrowth = insetStackHeight.map { stackHeight - $0 } ?? 0
-        let bottomDelta = positionedInitially ? bottom - old.bottom - stackGrowth : 0
-        insetStackHeight = stackHeight
+        // The stack's top edge moved by this much: the keyboard moving it, or the stack growing
+        // or shrinking (a composer line, attachments, the suggestions list).
+        let bottomDelta = positionedInitially ? bottom - old.bottom : 0
         if old.top != top || old.bottom != bottom {
             // Resting on the newest turn counts as following it (an
             // interactive dismissal drags the content away mid-gesture, then
@@ -532,13 +527,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // stack frame by frame and the top of the transcript is covered.
             if scrollView.contentOffset != bottomOffset { scrollView.contentOffset = bottomOffset }
         } else if positionedInitially {
-            // A reader scrolled up keeps the bottom of what they see on the
-            // stack too (Telegram): the stack rising covers the top instead.
-            // The composer growing a line (or losing one) moves nothing: the
-            // taller stack covers more of the bottom, as in Messages
-            // (user report 2026-11-12: a newline shifted the transcript).
+            // A reader scrolled up keeps what sits right above the stack right above it
+            // (`ChatBottomPin`; I36, Aziz 2026-12-03: "no matter where the viewport is, the bottom
+            // of the live viewport must stay pinned to the composer bar and keyboard"): the stack
+            // rising, by the keyboard or by its own growth, covers the top instead. Each frame of
+            // the stack's growth reaches here (`stackHeightFrame`), so the content moves with it.
+            // This reverses cmux#42737's "a new composer line moves nothing": that kept the
+            // reader's rows still while the taller composer covered the ones above it.
             var offset = scrollView.contentOffset
-            offset.y = min(max(-top, offset.y + bottomDelta), bottomOffset.y)
+            offset.y = ChatBottomPin.offset(offset.y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
             if offset != scrollView.contentOffset { scrollView.contentOffset = offset }
         }
         lastOffsetY = scrollView.contentOffset.y
@@ -636,7 +633,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
         }
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-        insetStackHeight = stackHeight
         if scrollView.contentInset != insets {
             scrollView.contentInset = insets
             scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: headerBottom, left: 0, bottom: bottom, right: 0)
