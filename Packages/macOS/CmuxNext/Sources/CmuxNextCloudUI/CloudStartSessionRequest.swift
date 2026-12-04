@@ -17,6 +17,9 @@ package struct CloudStartSessionRequest: Equatable {
     /// The machines ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` found signed in to Claude: ``launchReadiness(setup:machine:)``
     /// takes a yes from it instead of asking the machine again (each ask is a round trip on its link). Not part of the run's identity.
     package var claudeSignedIn: Set<String> = []
+    /// What ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` chose (cmux#73990): the start's own read after the connect
+    /// answers from it (``cachedReadiness(machine:)``) instead of reading the same again.
+    package var readiness: Readiness?
 
     package init(machineID: String? = nil, name: String? = nil, agent: String, cwd: String? = nil,
                  fromFolder: String? = nil, model: String? = nil) {
@@ -50,7 +53,7 @@ package struct CloudStartSessionRequest: Equatable {
     @MainActor package func preflight(setup: CloudSetup, scheme: String, refreshNamed: @MainActor () async throws -> Void = Self.skipNamedRefresh,
                                      heldRefusal: (String) -> String? = { _ in nil }) async throws -> Self {
         if agent == "claude", machineID == nil, name != nil { try await refreshNamed() }
-        let (initialChoice, initialRefusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
+        let (initialChoice, initialRefusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: false, reuse: true)
         let signedIn: [String]
         let choice: CloudSetup.Choice
         let refusal: CloudSetup.Refusal?
@@ -58,7 +61,7 @@ package struct CloudStartSessionRequest: Equatable {
             signedIn = await setup.readyClaudeMachines(machine: machineID, name: machineID == nil ? name : nil)
             (choice, refusal) = signedIn.isEmpty
                 ? (initialChoice, initialRefusal)
-                : await setup.launchReadiness(harness: agent, model: model, readyClaude: true)
+                : await setup.launchReadiness(harness: agent, model: model, readyClaude: true, reuse: true)
         } else {
             signedIn = []
             (choice, refusal) = (initialChoice, initialRefusal)
@@ -68,6 +71,7 @@ package struct CloudStartSessionRequest: Equatable {
         let candidate = machineID ?? ready ?? named
         var request = self
         request.claudeSignedIn = Set(signedIn)
+        request.readiness = (choice, refusal)
         if machineID == nil, name == nil, choice == .claudeMachineLogin { request.machineID = ready }
         if let id = request.machineID ?? (name == nil && refusal != nil ? candidate : nil),
            let held = heldRefusal(id) { throw Refusal(message: held) }
@@ -125,6 +129,7 @@ package struct CloudStartSessionRequest: Equatable {
 
     /// ``launchReadiness(setup:machine:)`` read once: the answer of `ahead` (the same read, begun beside the connect) when there is one.
     @MainActor package func launchReadiness(setup: CloudSetup, machine: String, ahead: Task<Readiness, Never>?) async -> Readiness {
+        if let cached = cachedReadiness(machine: machine) { return cached }
         guard let ahead else { return await launchReadiness(setup: setup, machine: machine) }
         return await withTaskCancellationHandler(operation: { await ahead.value }, onCancel: { ahead.cancel() })
     }
@@ -144,12 +149,20 @@ package struct CloudStartSessionRequest: Equatable {
         return nil
     }
 
+    /// Preflight's answer when it holds for `machine`: it refused nothing, and it read no machine's Claude login or read
+    /// `machine`'s. Else nil: the start reads again (a new machine's login is read over its link, after the connect).
+    package func cachedReadiness(machine: String) -> Readiness? {
+        guard let readiness, readiness.refusal == nil, claudeSignedIn.isEmpty || claudeSignedIn.contains(machine) else { return nil }
+        return readiness
+    }
+
     @MainActor package func launchReadiness(setup: CloudSetup, machine: String) async -> Readiness {
-        let initial = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
+        if let cached = cachedReadiness(machine: machine) { return cached }
+        let initial = await setup.launchReadiness(harness: agent, model: model, readyClaude: false, reuse: true)
         guard agent == "claude", initial.refusal != nil else { return initial }
         var ready = claudeSignedIn.contains(machine)
         if !ready { ready = await setup.readyClaudeMachines(machine: machine).contains(machine) }
-        return ready ? await setup.launchReadiness(harness: agent, model: model, readyClaude: true) : initial
+        return ready ? await setup.launchReadiness(harness: agent, model: model, readyClaude: true, reuse: true) : initial
     }
 
     /// The run as asked: what ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` read on the way (``claudeSignedIn``) is no part of it.

@@ -224,15 +224,16 @@ struct CloudStartSession {
         let chatKey = "cloud-start-session-" + UUID().uuidString.lowercased()
         // The keyed restart leaves the tab's cmux-tui running. Prepare approvals beside the
         // connect on a claimed spare, then create the unbound tab beside the restart when supported.
-        let ahead = session.effectiveStatus == .running && daemon.liveIdentity != nil ? Task { await request.launchReadiness(setup: setup, machine: id) } : nil; defer { ahead?.cancel() } // task-owner: on a linked machine the launch's readiness runs beside the connect (else after it: it reads over the link)
+        let ahead = request.cachedReadiness(machine: id) == nil && session.effectiveStatus == .running && daemon.liveIdentity != nil ? Task { await request.launchReadiness(setup: setup, machine: id) } : nil; defer { ahead?.cancel() } // task-owner: on a linked machine the launch's readiness runs beside the connect (else after it: it reads over the link); none when preflight's answer holds (cmux#73990)
+        let reused = !made && daemon.connection != nil, beside = session.effectiveStatus == .running // cmux#73990: keyed beside the connect on any running machine, by the enroll alone (it restarts nothing) but on a reused linked one
         let (copy, early, choice, capability) = try await RemoteApprovalPreparations.owned(
-            early: !made && daemon.connection != nil,
+            early: reused || beside, again: !reused,
             connect: {
                 try await connected(session, request, account: account, byPerson: byPerson)
                 steps.done("connect")
                 try still(name)
             },
-            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
+            prepare: { [services] early in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, enrollOnly: early && !reused, proceed: { account == services.cloud.account }); await carry; return ready } // an early answer stands on a linked machine; else a refused early enroll is tried again after the connect; GitHub login carries beside approvals
         ) { () async throws -> ((chat: String, trusted: Bool)?, OpenedChat?, CloudSetup.Choice, String?) in
             let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id, ahead: ahead)
             if choice == .localOnly { throw ActionFailure(message: AgentPaneCloudStart.localOnlyMessage) }
