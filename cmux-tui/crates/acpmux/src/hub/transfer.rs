@@ -251,8 +251,9 @@ impl Hub {
         meta.fork_parent_verified = Some(false);
         // A store comes from this machine's chat index, never from a bundle.
         meta.chat_store = None;
-        // Nor the VM boundary: only a caller's peer link asks for it (`vm_boundary.rs`).
-        meta.vm_boundary = false;
+        // Nor the VM boundary from a bundle: only this receive's own guard sets it
+        // (`vm_boundary.rs`), which `guard_session` wrote into the `session.json` read here.
+        meta.vm_boundary = kept_vm_boundary(meta.vm_boundary, guarded.map(|g| g.guard));
         // Nor a wait on its harness at every start (`SessionMeta::wait_start`): only a local
         // creator that is no agent's, lane's or remote connection gets that (`server/requests.rs`
         // `asks_to_wait_on_its_harness`); a bundle's own flag would hand it to any importer.
@@ -1126,3 +1127,16 @@ mod import_publish_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_tests.rs"]
 mod tests;
+
+/// Whether an imported chat stays at the VM boundary: only when its receive's own guard asked for
+/// it (`Guard::vm_boundary`, a `peer` guard that is not the person's hub move), which
+/// `guard_session` then set in the bundle's `session.json` where this machine takes the boundary.
+/// A bundle's own flag, or one an unguarded import brings, never counts. Clearing it on every
+/// import undid #73972: the moved chat landed in bwrap, which refuses the projected folder
+/// (`fuse.cmux`), and its first turn on Cloud failed (move probe, 2026-12-04 09:23Z).
+pub(super) fn kept_vm_boundary(
+    written: bool,
+    guard: Option<&super::transfer_guard::Guard>,
+) -> bool {
+    written && guard.is_some_and(|g| g.vm_boundary && !g.owner)
+}
