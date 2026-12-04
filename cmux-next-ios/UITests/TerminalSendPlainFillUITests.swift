@@ -62,11 +62,18 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         var frames: [String] = []
         var sawSending = false
         for index in 1...10 {
-            let label = send.label
+            // One read of the element per frame: label and frame from the same snapshot.
+            guard send.waitForExistence(timeout: 2) else {
+                frames.append("\(index) (no send button)")
+                XCTFail("\(look) frame \(index): the send button left the dock")
+                continue
+            }
+            let label = send.label, frame = send.frame
             if label == "Sending" { sawSending = true }
-            frames.append("\(index) \(label) \(send.frame)")
-            XCTAssertEqual(send.frame.size.width, idle.size.width, accuracy: 0.5, "\(look) frame \(index): the circle keeps its width")
-            XCTAssertEqual(send.frame.size.height, idle.size.height, accuracy: 0.5, "\(look) frame \(index): the circle keeps its height")
+            frames.append("\(index) \(label) \(frame)")
+            XCTAssertEqual(frame.size.width, idle.size.width, accuracy: 0.5, "\(look) frame \(index): the circle keeps its width")
+            XCTAssertEqual(frame.size.height, idle.size.height, accuracy: 0.5, "\(look) frame \(index): the circle keeps its height")
+            XCTAssertEqual(frame.midX, idle.midX, accuracy: 0.5, "\(look) frame \(index): the circle stays in place")
             try record(app, send, look: look, state: "sending-\(index)-\(label == "Sending" ? "busy" : "done")",
                        strict: label == "Sending")
             if label != "Sending", index > 2 { break }
@@ -96,7 +103,6 @@ final class TerminalSendPlainFillUITests: XCTestCase {
 
         let field = app.textViews["terminal.composer.field"]
         let send = app.buttons["terminal.composer.send"]
-        let keyboardKey = app.buttons["terminal.key.keyboard"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): the composer field\n\(app.debugDescription)")
         XCTAssertTrue(send.waitForExistence(timeout: 10), "\(look): the send button")
         Thread.sleep(forTimeInterval: 1.5)
@@ -109,8 +115,11 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         try record(app, send, look: look, state: "kbd-up-typed", strict: true)
 
         // The key row's keyboard key puts the keyboard down; the draft stays.
-        if keyboardKey.exists, keyboardKey.isHittable { keyboardKey.tap() }
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "\(look): the keyboard goes down")
+        for _ in 0..<3 where app.keyboards.firstMatch.exists {
+            app.descendants(matching: .any)["terminal.key.keyboard"].firstMatch.tap()
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        }
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "\(look): the keyboard goes down\n\(app.debugDescription)")
         Thread.sleep(forTimeInterval: 1)
         try record(app, send, look: look, state: "kbd-down-typed", strict: true)
 
