@@ -13,6 +13,7 @@ extension DevSwitches {
         .tabsLiveNeighbors,
         .tabsNewTabMenu,
         .tabsNewTabNow,
+        .tabsQuickSlide,
         .billingEnabled,
     ]
 }
