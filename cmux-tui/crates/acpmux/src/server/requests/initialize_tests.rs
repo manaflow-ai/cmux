@@ -46,6 +46,15 @@ async fn a_daemon_with_no_v2_surface_says_so_and_a_client_need_not_ask() {
 }
 
 #[tokio::test]
+async fn the_apps_pane_is_told_the_surfaces() {
+    // The agent pane's connection (`Origin::LocalApp`) is the client the field is for.
+    let none = initialize_meta(&hub_with(&[]), super::super::Origin::LocalApp).await;
+    assert_eq!(none["v2Surfaces"], json!([]));
+    let chat = initialize_meta(&hub_with(&["chat"]), super::super::Origin::LocalApp).await;
+    assert_eq!(chat["v2Surfaces"], json!(["books", "chat"]));
+}
+
+#[tokio::test]
 async fn a_daemon_with_chat_rows_on_names_the_surfaces_it_serves() {
     // `chat` brings `books` (`config.rs` `V2Surfaces::enabled`); a name it does not know is left out.
     let hub = hub_with(&["chat", "list", "later"]);
@@ -54,9 +63,11 @@ async fn a_daemon_with_chat_rows_on_names_the_surfaces_it_serves() {
 }
 
 #[tokio::test]
-async fn a_web_client_is_not_told_the_surfaces() {
-    let meta = initialize_meta(&hub_with(&["chat"]), super::super::Origin::Web).await;
-    assert!(meta.get("v2Surfaces").is_none(), "{meta}");
-    // The rest of the reply is as before.
-    assert!(meta["capabilities"].is_array(), "{meta}");
+async fn a_web_client_or_a_peer_is_not_told_the_surfaces() {
+    for origin in [super::super::Origin::Web, super::super::Origin::Peer] {
+        let meta = initialize_meta(&hub_with(&["chat"]), origin).await;
+        assert!(meta.get("v2Surfaces").is_none(), "{meta}");
+        // The rest of the reply is as before.
+        assert!(meta["capabilities"].is_array(), "{meta}");
+    }
 }
