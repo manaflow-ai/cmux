@@ -34,6 +34,16 @@ extension TabStripView {
         sync(fromModel: true)
     }
 
+    /// The pane showed its selection in this turn: the strip syncs with that content (``syncFromModel(withContent:)``),
+    /// unless the content waits for its first frame under the pane's paint hold (`contentWaits`). Then the strip keeps
+    /// its cells until the hold's end syncs them with the content, in that transaction.
+    public func syncFromModel(contentWaits: Bool) {
+        if contentWaits {
+            holdUntilContentShows()
+        }
+        syncFromModel(withContent: !contentWaits)
+    }
+
     /// The pane's new selection shows its content at a later display frame (a cold tab, made within the one-new-surface
     /// budget): the strip keeps the cells and the highlight it shows until the pane's show syncs it with that content
     /// (``syncFromModel(withContent:)``). Without it the new tab's cell committed in the key's turn and its content

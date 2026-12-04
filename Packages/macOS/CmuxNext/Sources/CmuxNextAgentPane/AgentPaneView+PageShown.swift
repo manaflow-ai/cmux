@@ -78,8 +78,26 @@ extension AgentPaneView {
     }
 }
 
-/// What a pane's paint hold asks of an agent page (``PaneFirstPaintGated``).
-extension AgentPaneView {
+/// A window that runs work after its current layout pass (now when none runs): for a view that must ask an ancestor for
+/// another layout from inside its own `layout()`.
+@MainActor
+public protocol LayoutPassDeferring: NSWindow {
+    func afterLayoutPass(_ block: @escaping () -> Void)
+}
+
+/// What a pane's paint hold asks of an agent page. One that painted and is shown again waits for its frame at the size
+/// it shows at (``AgentPageRedraw``, a moved Chromium page: ``movedPageWaits``).
+extension AgentPaneView: PaneFirstPaintGated {
+    public var awaitsFirstPaint: Bool { !model.hasPainted || redraw.awaits(self) || movedPageWaits }
+
+    public func whenFirstPainted(_ body: @escaping () -> Void) {
+        guard model.hasPainted else { return model.whenPainted(body) }
+        // It may answer from this view's own layout(): the hold ends once the window's pass is done.
+        whenDrawnAtItsSize { [weak self] in
+            if let window = self?.window as? any LayoutPassDeferring { window.afterLayoutPass(body) } else { body() }
+        }
+    }
+
     /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
     public var neverPainted: Bool { !model.hasPainted }
     /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when

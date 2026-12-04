@@ -85,8 +85,11 @@ public final class PanePaintHold {
     private var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
     private var unseen: (() -> Void)?
-    /// Whether the incoming view's paint does not end the hold now (``begin``'s `defersEnd`); the paint came meanwhile.
-    private var defersEnd: (() -> Bool)?
+    /// The container's id of the tab whose view this hold keeps unseen (``begin``'s `tab`), and what the container
+    /// selects now: the incoming view's paint ends the hold only while the two agree (``ownsSelection``).
+    private var tab: String?
+    private var selected: (() -> String?)?
+    /// The incoming view painted while another tab was selected; the next show of a selection ends the hold.
     private var paintedWhileDeferred = false
 
     /// The incoming view that drew out of sight is back in place.
@@ -132,11 +135,12 @@ public final class PanePaintHold {
     /// `release` takes `outgoing` away when the hold ends.
     /// `ended` runs when it ends, with or without an outgoing view left to release.
     /// `container`: `outgoing` keeps its place in it until the swap (``placeKept()``), whatever frame `host` takes.
-    /// `defersEnd`: true when the incoming view paints means its paint does not end the hold: another tab is selected now
-    /// (a second cold Cmd-T) and shows at the next frame, which hands this hold off or ends it (``endIfPaintDeferred()``);
-    /// the limit ends it all the same.
+    /// `tab`: the container's id of `incoming`'s tab, and `selected` the id the container selects now. While another tab
+    /// is selected (a second cold Cmd-T), the incoming view's paint does not end the hold: the next show of the selection
+    /// hands it off or ends it (``showsAgain(_:as:)``); the limit ends it all the same. Nil `tab`: the paint always ends it.
     public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil,
-                      release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil, defersEnd: (() -> Bool)? = nil) {
+                      tab: String? = nil, selected: (() -> String?)? = nil,
+                      release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil) {
         guard let gated = incoming as? PaneFirstPaintGated else { return }
         keepPlace(of: outgoing, in: host, container: container)
         token &+= 1
@@ -146,7 +150,9 @@ public final class PanePaintHold {
         holding = true
         self.release = release
         self.ended = ended
-        (self.defersEnd, paintedWhileDeferred) = (defersEnd, false)
+        self.tab = tab
+        self.selected = selected
+        paintedWhileDeferred = false
         if incoming.superview === host {
             host.addSubview(incoming, positioned: .above, relativeTo: outgoing)
         }
@@ -202,17 +208,33 @@ public final class PanePaintHold {
         return pages.map { $0.standInUntilPainted() }.allSatisfy { $0 }
     }
 
-    /// The incoming view of hold `token` painted: the hold ends, unless a newer selection waits for its show (`defersEnd`).
+    /// Whether the container still selects the tab whose view this hold keeps unseen (always, for a hold with no tab).
+    /// The container's strip shows that tab's cell when the hold ends only while this is true.
+    public var ownsSelection: Bool {
+        guard let tab else { return true }
+        return selected?() == tab
+    }
+
+    /// The incoming view of hold `token` painted: the hold ends, unless a newer selection waits for its show.
     private func painted(_ token: UInt64) {
         guard holding, self.token == token else { return }
-        guard defersEnd?() != true else { paintedWhileDeferred = true; return }
+        guard ownsSelection else {
+            paintedWhileDeferred = true
+            return
+        }
         end(token)
     }
 
-    /// The pane shows its selection again with no new hold (the selection came back to the page this hold waited for, which
-    /// painted meanwhile): a hold whose end its paint deferred ends now, in the caller's transaction with the strip's sync.
-    public func endIfPaintDeferred() {
-        if paintedWhileDeferred { end() }
+    /// The container shows `view`, which it showed already, as its selection `tab` with no new hold: the selection came
+    /// back to the page this hold waits for, or that page's tab has a new id (a renamed tab: the hold follows it). A hold
+    /// whose end its paint deferred ends now, in the caller's transaction with the strip's sync.
+    public func showsAgain(_ view: NSView?, as tab: String?) {
+        if let view, let tab, waits(for: view) {
+            self.tab = tab
+        }
+        if paintedWhileDeferred {
+            end()
+        }
     }
 
     /// The view this hold keeps on screen, while it holds.
@@ -238,7 +260,7 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
-        (defersEnd, paintedWhileDeferred) = (nil, false)
+        paintedWhileDeferred = false
         showUnseen()
         if let incoming {
             remove(incoming)
@@ -266,7 +288,7 @@ public final class PanePaintHold {
         guard holding, token == nil || self.token == token else { return }
         holding = false
         deadline.cancel()
-        (defersEnd, paintedWhileDeferred) = (nil, false)
+        paintedWhileDeferred = false
         let release = release
         let ended = ended
         self.release = nil

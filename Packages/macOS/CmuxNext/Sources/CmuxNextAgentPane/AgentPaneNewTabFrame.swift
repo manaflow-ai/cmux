@@ -85,10 +85,14 @@ public final class AgentPaneNewTabFrame {
     }
     private var pages: [ObjectIdentifier: Page] = [:]
 
-    /// A page model was made: it draws the model picked now (its New Tab payload's last picks).
-    public func pageMade(_ model: AgentPaneModel) {
+    /// A page model was made: it draws the model picked now (its New Tab payload's last picks). `painted` runs once, when
+    /// a New Tab page's first frame came (the app's bench mark of that moment, one per page).
+    public func pageMade(_ model: AgentPaneModel, painted: (() -> Void)? = nil) {
         pages = pages.filter { $0.value.model != nil }
         pages[ObjectIdentifier(model)] = Page(model: model, chats: nil, picked: content.model)
+        if model.newTab != nil, let painted {
+            model.whenPainted(painted)
+        }
     }
 
     /// `model`'s page draws today's chat list and model.

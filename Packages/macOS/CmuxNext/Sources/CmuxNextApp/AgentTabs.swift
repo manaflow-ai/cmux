@@ -767,7 +767,7 @@ final class AgentTabStore {
 
     /// A pane view on this store's page and host, with the shared pushes.
     private func makeView(_ model: AgentPaneModel) -> AgentPaneView? {
-        AgentPaneNewTabFrame.shared.pageMade(model); if model.newTab != nil { model.whenPainted { BenchSpans.mark("newTab.painted") } } // once per page
+        AgentPaneNewTabFrame.shared.pageMade(model, painted: { BenchSpans.mark("newTab.painted") })
         model.linkScheme = linkScheme
         (model.readAloud, model.cloudMachines, model.remoteControl, model.transport.peerApprover) = (readAloud, cloudMachines, remoteControl, peerApprover)
         guard let source, let view = AgentPaneView(model: model, source: source, renderRate: renderRate, pageHost: AgentPaneTunables.pageHost.value || AgentPaneTunables.chromium.value, shared: paneShared) else { return nil }
