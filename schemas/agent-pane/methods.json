@@ -96,6 +96,7 @@
     "_acpmux/cold_archive": {"params": ["sessionId", "archived"]},
     "_acpmux/prompt_coach": {"params": ["sessionId", "coachId"]},
     "_acpmux/customize_run": {"params": ["run", "_meta"]},
+    "_acpmux/app_try_run": {"params": ["run", "_meta"]},
     "_acpmux/auto_session/set": {"params": ["sessionId", "auto", "keepInCloud"]},
     "_acpmux/auto_session/leftover": {"params": ["sessionId", "action"]},
     "_acpmux/auto_session/transcript": {"params": ["sessionId", "after", "version"]},

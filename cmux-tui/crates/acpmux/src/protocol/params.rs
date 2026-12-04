@@ -218,6 +218,8 @@ keyed! {
     TurnFramesParams: ["sessionId", "turnId", "index", "sinceSeq", "look"];
     /// `_acpmux/customize_run`.
     CustomizeRunParams: ["run"];
+    /// `_acpmux/app_try_run`.
+    AppTryRunParams: ["run"];
     /// `_acpmux/bookmark_get`.
     BookmarkGetParams: ["sessionId"];
     /// `_acpmux/bookmark_set`.

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.slashTry" : {
+      "comment" : "Agent pane: the slash menu's description of /try, which runs `cmux try` on this Mac: a PR, branch or commit in a copy beside the person's cmux (tryCommand.ts)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جرّب طلب دمج أو فرعًا أو إيداعًا في نسخة بجانب cmux، دون طرفية"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isprobajte PR, granu ili commit u kopiji pored vašeg cmuxa, bez terminala"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv en PR, gren eller commit i en kopi ved siden af din cmux, uden terminal"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einen PR, Branch oder Commit in einer Kopie neben deinem cmux ausprobieren, ohne Terminal"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try a PR, branch or commit in a copy beside your cmux, no terminal needed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prueba un PR, una rama o un commit en una copia junto a tu cmux, sin terminal"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essayer une PR, une branche ou un commit dans une copie à côté de votre cmux, sans terminal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova una PR, un branch o un commit in una copia accanto al tuo cmux, senza terminale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PR、ブランチ、コミットを cmux の横のコピーで試します。ターミナルは不要です"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សាកល្បង PR សាខា ឬ commit ក្នុងច្បាប់ចម្លងក្បែរ cmux របស់អ្នក ដោយមិនចាំបាច់ប្រើ terminal"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PR, 브랜치, 커밋을 cmux 옆의 사본에서 사용해 보기, 터미널 필요 없음"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv en PR, gren eller commit i en kopi ved siden av cmux, uten terminal"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wypróbuj PR, gałąź lub commit w kopii obok swojego cmux, bez terminala"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimente um PR, branch ou commit em uma cópia ao lado do seu cmux, sem terminal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попробовать PR, ветку или коммит в копии рядом с вашим cmux, без терминала"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลอง PR, branch หรือ commit ในสำเนาข้าง cmux ของคุณ โดยไม่ต้องใช้เทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir PR'ı, dalı ya da commit'i cmux'unun yanındaki bir kopyada dene, terminal gerekmez"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спробувати PR, гілку чи коміт у копії поруч із вашим cmux, без термінала"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng thử PR, nhánh hoặc commit trong một bản sao cạnh cmux của bạn, không cần terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 旁的副本中试用 PR、分支或提交，无需终端"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 cmux 旁的副本中試用 PR、分支或提交，無需終端機"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

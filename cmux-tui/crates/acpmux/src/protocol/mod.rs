@@ -425,6 +425,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::TurnShotsParams>(method::MUX_TURN_SHOTS, Request),
         keyed::<params::TurnFramesParams>(method::MUX_TURN_FRAMES, Request),
         keyed::<params::CustomizeRunParams>(method::MUX_CUSTOMIZE_RUN, Request),
+        keyed::<params::AppTryRunParams>(method::MUX_APP_TRY_RUN, Request),
         request::<MailSendParams, MailSendResult>(method::MUX_MAIL_SEND),
         request::<MailReadParams, MailPageResult>(method::MUX_MAIL_READ),
         request::<MailWaitParams, MailPageResult>(method::MUX_MAIL_WAIT),

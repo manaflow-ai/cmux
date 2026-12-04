@@ -33,6 +33,8 @@ import type { SessionInfoSectionId } from "../session-info/sessionInfoState";
 import { authText, slashLogin, type SessionAuth } from "../sessionAuth";
 import type { SignIn } from "../signIn";
 import { knownRefusalText } from "../transportErrors";
+import { postNativePaneToast } from "../paneToasts";
+import { runTryCommand } from "../tryCommand";
 
 /// What AcpmuxPane's `handleCmuxCommand` reads from the pane (App.tsx builds it on every call).
 export type CmuxCommandDeps = {
@@ -196,6 +198,15 @@ export function handleCmuxCommand(
   // `/customize …` goes to the chat's agent as the ask it stands for (customizeCommand.ts): the
   // composer and New Tab rewrite it where the prompt leaves.
   if (command.action === "customize") return CMUX_PASS_THROUGH;
+  // `/try …` is `cmux try` on this Mac (tryCommand.ts): it starts at once and the composer is free; its
+  // progress and result come back as toasts and, in a chat, a line that keeps the whole result.
+  if (command.action === "try")
+    return runTryCommand(args, {
+      client: directClient.current,
+      toast: (message, tone) => void postNativePaneToast({ message, tone, group: "try" }),
+      note: fresh ? undefined : (text) => directClient.current?.notice(text),
+      t: (key, values) => t(key, values),
+    });
   // GUI-native commands are available even when a harness does not advertise an ACP command.
   // Arguments keep the harness form useful (`/model opus`, `/plan explain`). New Tab has no chat
   // to act on yet, so there they go to the harness as typed.

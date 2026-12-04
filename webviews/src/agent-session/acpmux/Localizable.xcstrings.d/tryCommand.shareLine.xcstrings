@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "tryCommand.shareLine" : {
+      "comment" : "Agent pane: /try share's answer. {line} is the one command a teammate pastes (it stays as is).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أرسل هذا؛ يلصقه الآخر في طرفية: {line}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pošaljite ovo; druga osoba ga zalijepi u terminal: {line}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send dette; modtageren indsætter det i en terminal: {line}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sende das; die andere Person fügt es in ein Terminal ein: {line}"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send this; they paste it in a terminal: {line}"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía esto; la otra persona lo pega en una terminal: {line}"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyez ceci ; l’autre personne le colle dans un terminal : {line}"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia questo; l’altra persona lo incolla in un terminale: {line}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これを送ってください。相手はターミナルに貼り付けます: {line}"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្ញើបន្ទាត់នេះ; អ្នកទទួលបិទភ្ជាប់វាក្នុង terminal: {line}"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 줄을 보내세요. 상대방은 터미널에 붙여넣습니다: {line}"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send dette; mottakeren limer det inn i en terminal: {line}"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyślij to; druga osoba wkleja to w terminalu: {line}"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envie isto; a outra pessoa cola em um terminal: {line}"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправьте это; другой человек вставит в терминал: {line}"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่งบรรทัดนี้ อีกฝ่ายวางในเทอร์มินัล: {line}"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bunu gönderin; karşı taraf bir terminale yapıştırır: {line}"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Надішліть це; інша людина вставить у термінал: {line}"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gửi dòng này; người kia dán vào terminal: {line}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送这一行；对方粘贴到终端即可：{line}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳送這一行；對方貼到終端機即可：{line}"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
