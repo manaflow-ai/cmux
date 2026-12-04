@@ -59,6 +59,12 @@ fi
 export DEVELOPER_DIR
 # --- end xcode default ---
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+# A stalled registry read is retried, not fatal: cargo's defaults (3 tries, a 30 s low-speed window)
+# lost the iOS reliability matrix's nightly when cmux13's link to index.crates.io crawled under
+# 10 B/s for two minutes (run 47297936974, `cargo fetch --locked`: "failed to download from
+# https://index.crates.io/to/ki/tokio"). The same values the workflows' cargo steps set; a caller's own wins.
+export CARGO_NET_RETRY="${CARGO_NET_RETRY:-10}"
+export CARGO_HTTP_TIMEOUT="${CARGO_HTTP_TIMEOUT:-120}"
 # Thin LTO would leave LLVM bitcode that Apple's ld may not read.
 export CARGO_PROFILE_RELEASE_LTO=off
 jobs="${JOBS:-6}"
