@@ -452,8 +452,8 @@ struct QuickSlideLayer: View {
                   reduceMotion: reduceMotion, colors: theme.colors, landing: context.landing, screenRadius: context.screenRadius)
     }
 
-    /// The lift: the preview card grows from its rect at the lift into the page on one spring with no
-    /// bounce (`QuickSlideLanding`), the dock fading as it goes; the tab opens under it (at the end,
+    /// The lift: the preview card grows from its rect at the lift into the page on one curve with no
+    /// bounce (`QuickSlideLanding.curve`), the dock fading as it goes; the tab opens under it (at the end,
     /// or at the lift with `early`) and the card fades into the live page. Reduce Motion: the tab
     /// opens at once under the card, which fades out where it is. A hold during the landing
     /// interrupts it (`QuickSlideState.interruptLanding`): no later step of it runs.
@@ -487,7 +487,7 @@ struct QuickSlideLayer: View {
             return
         }
         if context.landing == .early { withTransaction(instant) { context.onJump(target) } }
-        withAnimation(QuickSlideLayer.landingSpring) {
+        withAnimation(QuickSlideLayer.landingCurve) {
             state.landProgress = 1
         } completion: {
             guard state.isLanding(generation) else { return }
@@ -501,8 +501,12 @@ struct QuickSlideLayer: View {
         }
     }
 
-    /// The landing's one spring: no bounce, so no edge passes the page's; 380 ms.
-    static let landingSpring: Animation = .smooth(duration: 0.38)
+    /// The landing's one motion: the no-bounce spring's shape on a curve that ends on the page in
+    /// 400 ms (`QuickSlideLanding.curve`), so no edge passes the page's and its last frame is the
+    /// page, not a snap after the spring's undrawn tail.
+    static let landingCurve: Animation = .timingCurve(QuickSlideLanding.curve.x1, QuickSlideLanding.curve.y1,
+                                                      QuickSlideLanding.curve.x2, QuickSlideLanding.curve.y2,
+                                                      duration: QuickSlideLanding.duration)
 
     /// The landing stops where it is (another tab opened, or the layer went): no later step of it
     /// runs, and the dock fades out without opening its tab.

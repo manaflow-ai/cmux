@@ -313,7 +313,7 @@ enum QuickSlidePreviewBudget {
 /// The dock's landing (Aziz, 2026-12-03: "when I finally select a tab by horizontally sliding, the
 /// transition to that tab is inaccurate, the tab rect ends up in the wrong place and wrong scale"):
 /// the preview card's rect as it was on screen at the lift is the start, the page's frame (the
-/// screen) is the end, and one progress on one spring carries every edge straight from one to the
+/// screen) is the end, and one progress on one curve carries every edge straight from one to the
 /// other. The card's picture is the page laid out at its full size and scaled to the card's width,
 /// so at every step it is the page at that rect's scale, and at the end it is the page.
 enum QuickSlideLanding {
@@ -340,6 +340,32 @@ enum QuickSlideLanding {
 
     static func radius(from: CGFloat, to: CGFloat, progress p: CGFloat) -> CGFloat {
         from + (to - from) * p
+    }
+
+    /// The landing's timing: a cubic Bézier (`QuickSlideLayer.landingCurve`) fitted to a spring
+    /// with no bounce (`.smooth`, response 0.38 s) to within 1.3% of the way, which ends on the
+    /// page at `duration`. The spring called itself done at about 98.4% of the way, and its
+    /// completion opened the tab, whose first layout held the main thread for 130-670 ms: the
+    /// next frame, after that, put the card on the page in one step (16e run 0f4413f3: every
+    /// landing's biggest step was that last one; with `early`, which opens the tab at the lift,
+    /// none was). The curve is done only on the page; its last 40 ms move it under half a point.
+    static let curve = (x1: CGFloat(0.2), y1: CGFloat(0.1), x2: CGFloat(0.2), y2: CGFloat(1))
+    static let duration: Double = 0.4
+
+    /// The curve's progress at `t` of its duration (0...1): what the card's rect is drawn at.
+    static func timing(_ t: CGFloat) -> CGFloat {
+        let x = min(max(t, 0), 1)
+        let c = curve
+        func bezier(_ a: CGFloat, _ b: CGFloat, _ u: CGFloat) -> CGFloat {
+            3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u
+        }
+        // The curve's x is increasing in u: bisect for the u whose x is `x`.
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0..<40 {
+            let u = (lo + hi) / 2
+            if bezier(c.x1, c.x2, u) < x { lo = u } else { hi = u }
+        }
+        return bezier(c.y1, c.y2, (lo + hi) / 2)
     }
 
     /// The docked card's size on a screen `screen` big: the page's proportions at 46% of the screen's
