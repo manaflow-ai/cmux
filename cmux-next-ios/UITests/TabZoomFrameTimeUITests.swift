@@ -107,10 +107,11 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         XCTAssertTrue(rowFailures.isEmpty, "the composer row rides every zoom:\n" + rowFailures.joined(separator: "\n"))
     }
 
-    /// The composer focused and the keyboard up: the keyboard covers the
-    /// toolbar, so the tabs button can't start a zoom while it is up and the
-    /// keyboard never leaves mid-zoom from that button. Dropping the keyboard
-    /// brings the button back, and the zoom then runs as in the test above.
+    /// The composer focused and the keyboard up. The page bar sits under the
+    /// status bar (#52370, `TabsKitTheme.Metrics.barEdge == .top`), so the
+    /// keyboard never covers the tabs button: it stays one tap away above the
+    /// keyboard, and that tap reaches the grid with the keyboard down (the
+    /// keyboard leaves before the zoom starts, so no zoom runs with it up).
     @MainActor
     func testTabsButtonWithKeyboardUp() throws {
         let app = XCUIApplication()
@@ -123,13 +124,25 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 15) && tabs.isHittable, "the tabs button before the keyboard")
         field.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "keyboard up")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "keyboard up")
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         let shown = XCTAttachment(screenshot: app.screenshot())
         shown.name = "keyboard-up"
         shown.lifetime = .keepAlways
         add(shown)
-        XCTAssertFalse(tabs.exists && tabs.isHittable, "the keyboard covers the tabs button\n\(app.debugDescription)")
+        XCTAssertTrue(tabs.exists && tabs.isHittable && tabs.frame.maxY < keyboard.frame.minY,
+                      "the tabs button is above the keyboard (\(tabs.frame) vs \(keyboard.frame))\n\(app.debugDescription)")
+        tabs.tap()
+        let screen = app.windows.firstMatch.frame
+        let done = app.buttons.matching(NSPredicate(format: "label == 'Done'")).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the grid after one tap on Tabs with the keyboard up\n\(app.debugDescription)")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        let grid = XCTAttachment(screenshot: app.screenshot())
+        grid.name = "grid-from-keyboard-up"
+        grid.lifetime = .keepAlways
+        add(grid)
+        XCTAssertFalse(keyboard.exists && keyboard.frame.minY < screen.maxY, "the keyboard is down on the grid (\(keyboard.frame))")
     }
 
     /// The app's `Documents/tabs-zoom-frames.jsonl`, found in the booted simulator's data containers.

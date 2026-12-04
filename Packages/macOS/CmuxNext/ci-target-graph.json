@@ -4,6 +4,7 @@
     "CMUXAuthCore": "Packages/Shared/CMUXAuthCore",
     "CmuxAgentBrands": "Packages/Shared/CmuxAgentBrands",
     "CmuxAgentCursor": "Packages/Shared/CmuxAgentCursor",
+    "CmuxAgentCursorKit": "Packages/Shared/CmuxAgentCursorKit",
     "CmuxAgentQuestion": "Packages/Shared/CmuxAgentQuestion",
     "CmuxAppAttest": "Packages/Shared/CmuxAppAttest",
     "CmuxAuthRuntime": "Packages/Shared/CmuxAuthRuntime",
@@ -121,7 +122,8 @@
         "CmuxNextDesign"
       ],
       "packages": [
-        "CmuxAgentCursor"
+        "CmuxAgentCursor",
+        "CmuxAgentCursorKit"
       ]
     },
     "CmuxNextAgentCursorVisibility": {
@@ -1297,6 +1299,7 @@
         "CmuxNextCompat",
         "CmuxNextDesignTokens",
         "CmuxNextIcons",
+        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -2584,6 +2587,7 @@
         "CmuxNextWakeups"
       ],
       "packages": [
+        "CmuxAgentCursorKit",
         "CmuxGhosttyKit"
       ]
     },

@@ -75,8 +75,7 @@ fn floating_pane_record_with_a_wrong_value_is_dropped_and_the_load_goes_on() {
         assert_eq!(live_list(&mux), good, "{fault}");
         mux.float_pane_as(&Actor::Daemon, live_pane(&mux, &right), FloatMode::Off, None, None)
             .unwrap();
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         let records = WorkspaceRegistry::open(&root, &session)
             .unwrap()
             .query_text_for_test(&format!(
@@ -255,8 +254,7 @@ fn floating_pane_record_with_a_mark_that_no_build_writes_loads_and_is_written_ag
 
         let mux = open_restart_mux(&root, &session);
         assert_eq!(live_marked(&mux), expected, "{fault}: the live list");
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -290,8 +288,7 @@ fn two_marks_in_one_stored_screen_load_as_one_mark() {
 
     let mux = open_restart_mux(&root, &session);
     assert_eq!(live_marked(&mux), expected, "the live list");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -311,8 +308,7 @@ fn floating_pane_records_keep_one_tiled_pane_at_load() {
     for pane in [&one, &two] {
         assert!(mux.close_pane(live_pane(&mux, pane)).unwrap());
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     stage(
         &root,
         &session,
@@ -332,8 +328,7 @@ fn floating_pane_records_keep_one_tiled_pane_at_load() {
 
     let mux = open_restart_mux(&root, &session);
     assert_eq!(panes_of(live_list(&mux)), [right]);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -364,8 +359,7 @@ fn floating_pane_record_of_a_pane_that_never_floats_is_dropped_at_load() {
         std::slice::from_ref(&right),
         "a member of a stack, live"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 
     // The first column has 2 rows; the low pane is the pane of its second row. The heights agree with the
@@ -384,8 +378,7 @@ fn floating_pane_record_of_a_pane_that_never_floats_is_dropped_at_load() {
     );
     let mux = open_restart_mux(&root, &session);
     assert_eq!(panes_of(live_list(&mux)), [right], "a column with rows, live");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -416,8 +409,7 @@ fn floating_pane_record_of_the_zoomed_pane_ends_the_zoom_at_load() {
     mux.with_state(|state| {
         assert_eq!(state.workspaces[0].screens[0].zoomed_pane, None, "no zoom in the live screen");
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -457,8 +449,7 @@ fn floating_panes_of_two_screens_load_each_on_its_own_screen() {
     let (list, selected_rows) = live_screen(&mux, &selected);
     assert_eq!(list, on_selected);
     assert!(selected_rows.iter().all(|rows| *rows == 0), "no rows: {selected_rows:?}");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let (first_record, stored) = {
         let registry = WorkspaceRegistry::open(&root, &session).unwrap();
@@ -497,8 +488,7 @@ fn floating_panes_of_two_screens_load_each_on_its_own_screen() {
         (on_selected, selected_rows),
         "a restart keeps the list and the rows of the first screen"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -568,8 +558,7 @@ fn floating_pane_records_of_two_screens_keep_one_tiled_pane_on_each_screen() {
     assert!(list.starts_with(&back), "after a restart, the order from the back: {list:?}");
     let list = panes(&live_screen(&mux, &selected).0);
     assert!(list.is_empty(), "after a restart, the first screen: {list:?}");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
