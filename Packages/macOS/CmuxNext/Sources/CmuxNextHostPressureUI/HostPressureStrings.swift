@@ -3,7 +3,8 @@ import Foundation
 
 /// The host pressure indicator's and popover's text (`HostPressure.xcstrings`). acpmux's
 /// reasons (`over`) are shown in its own words.
-public enum HostPressureStrings {
+public struct HostPressureStrings {
+    public init() {}
     public static var warningTitle: String {
         String(localized: "hostPressure.title.warning", defaultValue: "This Mac is busy", table: "HostPressure", bundle: .module.inAppLanguage)
     }
