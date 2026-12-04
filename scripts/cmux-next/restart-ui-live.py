@@ -223,11 +223,14 @@ class Run:
         return made
 
     def terminal_rows(self, term: str) -> list[str]:
-        screen = l5.unwrap(self.inst.cmux("terminal", term, "history", "read", "--limit", "1000"))
-        rows = ["".join(r.get("text", "") for r in row.get("runs", [])) for row in (screen or {}).get("rows", [])] \
-            if isinstance(screen, dict) else []
+        """The screen, then the scrollback: a line that scrolls off the screen between the two reads is in the second,
+        so the union misses none (the other order lost the lines that scrolled in between)."""
         now = l5.unwrap(self.inst.cmux("terminal", term, "screen", "read"))
-        return rows + ((now or {}).get("text") or "").split("\n") if isinstance(now, dict) else rows
+        screen = ((now or {}).get("text") or "").split("\n") if isinstance(now, dict) else []
+        history = l5.unwrap(self.inst.cmux("terminal", term, "history", "read", "--limit", "1000"))
+        rows = ["".join(r.get("text", "") for r in row.get("runs", [])) for row in (history or {}).get("rows", [])] \
+            if isinstance(history, dict) else []
+        return rows + screen
 
     def ticks(self) -> list[int]:
         return [int(n) for row in self.terminal_rows(self.made["terminal"]) for n in re.findall(r"^ru-tick-(\d+)\s*$", row)]
@@ -246,10 +249,16 @@ class Run:
         return [i for i in items or [] if isinstance(i, dict)]
 
     def turn_state(self) -> str:
-        """`agents chat state`: running while a turn streams, else idle (the answer's words, read loosely)."""
+        """`agents chat state`: "running" while a turn streams, "idle" once it ended, "unknown" when the app did not
+        answer (a relaunched app that has not loaded the chat yet)."""
         state = l5.unwrap(self.inst.cmux("agents", "chat", "state", self.made["chat"]))
-        text = json.dumps(state).lower()
-        return "running" if re.search(r'"(running|working|busy|streaming|in_progress|prompting)"', text) else "idle"
+        if not isinstance(state, dict) or "running" not in state:
+            return "unknown"
+        return "running" if state.get("running") else "idle"
+
+    def turn_ended(self) -> bool:
+        """The chat holds the turn's end (`turn_end`), not only an idle state."""
+        return any(i.get("role") == "turn_end" for i in self.chat_items())
 
     # ---- one restart ------------------------------------------------------------------------------------
 
@@ -267,7 +276,6 @@ class Run:
             self.made["chat"] = str(made["chat"])
         else:
             failures.append(f"the turn did not start: {json.dumps(made)[:300]}")
-        messages_before = 1  # the prompt; the answer is the one more
         # A new chat may come to the front: the terminal's workspace goes in front again, as seeded.
         self.inst.cmux("workspace", self.made["workspace_a"], "focus")
         wait(lambda: any(w.get("workspace") == "ru-a" for w in l5.front(self.inst.topology())), 10, 0.1)
@@ -378,8 +386,7 @@ class Run:
         # The turn started before the restart runs to its end in the same acpmux session, every word kept.
         limit = TICKS * TICK_MS / 1000 + 30
         # The chat's own state, not `agents wait` (it can answer at once for a chat the relaunched app has not loaded yet).
-        done = wait(lambda: self.turn_state() == "idle" and l5.chat_messages(self.inst, self.made["chat"]) >= messages_before + 1,
-                    limit, 0.25)
+        done = wait(lambda: self.turn_ended() and self.turn_state() == "idle", limit, 0.25)
         items = self.chat_items()
         reply = next((i for i in reversed(items) if i.get("role") == "assistant"), {})
         text = json.dumps(reply)
