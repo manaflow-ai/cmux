@@ -14,6 +14,7 @@ export type FailureKind =
   | "needs-credits"
   | "team-cap"
   | "needs-mac"
+  | "login-ended"
   | "no-credit"
   | "model-not-found"
   | "no-supergrok-access"
@@ -59,6 +60,11 @@ const NEEDS_CREDITS =
 /// A Cloud chat on the owner's Mac-only credential, on a machine that resumed without it: acpmux refuses the start with these words (`hub/credentials.rs` `NEEDS_MAC_TEXT`, errorKind `credentials.needs_mac`) instead of the harness's "Not logged in".
 const NEEDS_MAC = /needs the Mac to sign in: open cmux/i;
 const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usage) cap/i;
+/// acpmux runs in a macOS login that ended (a log out or a WindowServer crash): its agents cannot read
+/// the keychain or the user's preferences, so Claude says "Not logged in" and Codex "Failed to
+/// synchronize managed preferences". acpmux types it `daemon.login_session_ended`; these are its words
+/// for an older path. A sign-in, a Retry or another model fails the same way: only a new acpmux helps.
+const LOGIN_ENDED = /runs in a macOS login that ended/i;
 /// The chat's own API-key account has no credit: Anthropic's "credit balance is too low", OpenAI's `insufficient_quota` and `billing_hard_limit_reached`, a gateway's "insufficient credits". Waiting does not help, and OpenAI sends a 429, so this goes before the rate check (saysRateLimited).
 const NO_CREDIT =
   /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required/i;
@@ -139,6 +145,8 @@ const SPAWN_FAILED =
   /failed to (?:spawn|start|launch)|could not (?:spawn|start|launch)|\bspawn\b.*\bENOENT\b|command not found/i;
 /// acpmux's typed `errorCode` reasons, mapped by their words to the kind the text would give, when the text says less.
 const TYPED: readonly [RegExp, FailureKind][] = [
+  // First and exact, so no looser entry below takes it.
+  [/^daemon\.login_session_ended$/, "login-ended"],
   [/^model_not_found$/, "model-not-found"],
   [/^subscription\.no_supergrok_access$/, "no-supergrok-access"],
   // acpmux's account kinds (recovery.rs `usage.limit`, `account.disabled`; cmux#55066).
@@ -267,6 +275,8 @@ export function failureKind(message: string | undefined, route?: FailureRoute, c
   if (TEAM_CAP.test(message ?? "") || TEAM_CAP.test(code ?? "")) return "team-cap";
   // Before every sign-in kind: no sign-in helps; the owner's Mac sends it.
   if (NEEDS_MAC.test(message ?? "")) return "needs-mac";
+  // Before every sign-in kind: the agent's own words under it say "Not logged in".
+  if (LOGIN_ENDED.test(message ?? "")) return "login-ended";
   if (cloudClaudeTokenRejected(message, route, code)) return "auth";
   const typed = code ? TYPED.find(([words]) => words.test(code))?.[1] : undefined;
   // The router types its own limits `insufficient_quota` too: its code in the text makes it a limit.
@@ -373,6 +383,8 @@ export function failureRecovery(kind: FailureKind): "retry" | "switch-model" | "
     case "trust-pending":
     case "trust-untrusted":
     case "no-team-account":
+    // Every agent on this acpmux fails the same way until cmux reopens: no button helps.
+    case "login-ended":
       return undefined;
     default:
       return "retry";
@@ -414,6 +426,8 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
       return t("turn.failure.teamCap", { harness });
     case "needs-mac":
       return t("turn.failure.needsMac", { harness });
+    case "login-ended":
+      return t("turn.failure.loginEnded", { harness });
     case "no-credit":
       return t("turn.failure.noCredit", { harness });
     case "model-not-found":
