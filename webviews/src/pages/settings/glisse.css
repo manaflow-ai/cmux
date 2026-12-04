@@ -97,6 +97,12 @@
   font-size: var(--text-body, 13px);
 }
 
+/* One line per choice, as the segmented control it replaced: Computer Use's "Always Allow" wrapped
+   to two in its equal slots. The labels, their lensed copy and their tint copy all stay on one. */
+:root[data-settings-look="refined"] .settings .glisse-segmented :is(.lg-tab, .lg-tab-copy, .lg-tab-text) {
+  white-space: nowrap;
+}
+
 .glisse-sr {
   position: absolute;
   width: 1px;

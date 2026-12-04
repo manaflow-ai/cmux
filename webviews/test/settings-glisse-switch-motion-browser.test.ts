@@ -64,10 +64,10 @@ await requireBrowserLane("settings-glisse-switch-motion-browser.test.ts", async 
     await vite?.close();
   });
 
-  async function open(browser: Browser, colorScheme: "light" | "dark") {
+  async function open(browser: Browser, colorScheme: "light" | "dark", variant = "general") {
     const page = await browser.newPage({ viewport: { width: 1000, height: 760 }, reducedMotion: "no-preference" });
     await page.goto(
-      `http://127.0.0.1:${port}${galleryFrame("pages.settings", { variant: "general", width: 1000, height: 760, colorScheme })}`,
+      `http://127.0.0.1:${port}${galleryFrame("pages.settings", { variant, width: 1000, height: 760, colorScheme })}`,
     );
     await page.waitForFunction(() => Boolean(document.documentElement.dataset.galleryReady));
     return page;
@@ -199,6 +199,28 @@ await requireBrowserLane("settings-glisse-switch-motion-browser.test.ts", async 
         expect(after.translate === "none" || parseFloat(after.translate) === 0, JSON.stringify(after)).toBe(
           after.checked !== "true",
         );
+      } finally {
+        await page.close();
+      }
+    });
+
+  // A segmented control's choices each keep one line (first captures: Computer Use's "Always Allow"
+  // wrapped to two in its equal slot).
+  for (const [engine] of runs)
+    test(`${engine}: every Settings segment label is one line`, async () => {
+      const page = await open(browsers.get(engine)!, "light", "computer-use-granted");
+      try {
+        await page.locator(".glisse-segmented [role=radio]").first().waitFor();
+        const lines = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>(".glisse-segmented [role=radio]")].map((segment) => {
+            const range = document.createRange();
+            range.selectNodeContents(segment);
+            const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+            return { label: segment.textContent?.trim(), lines: tops.size };
+          }),
+        );
+        expect(lines.length).toBeGreaterThan(0);
+        expect(lines.filter((each) => each.lines > 1), JSON.stringify(lines)).toEqual([]);
       } finally {
         await page.close();
       }
