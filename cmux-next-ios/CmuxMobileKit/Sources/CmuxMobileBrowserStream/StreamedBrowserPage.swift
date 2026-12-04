@@ -107,6 +107,14 @@ public struct StreamedBrowserPage: View {
         }
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
+        // Above the page, under the toolbar: the page's own top color, set with each frame it
+        // belongs to (`BrowserVideoDecoder.topEdge`), not a drawn band.
+        .background(alignment: .top) {
+            StreamTopEdge(edge: model.decoder.topEdge)
+                .frame(height: insets.top)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .background(Color.black)
         .onAppear {
             model.setVisible(true)
@@ -308,6 +316,44 @@ public struct StreamedBrowserCard: View {
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+    }
+}
+
+/// Hosts the decoder's top edge layer: the area between the page and the top of the screen.
+struct StreamTopEdge: UIViewRepresentable {
+    let edge: CALayer
+
+    func makeUIView(context: Context) -> EdgeView {
+        let view = EdgeView()
+        view.isUserInteractionEnabled = false
+        view.edge = edge
+        return view
+    }
+
+    func updateUIView(_ view: EdgeView, context: Context) {
+        if view.edge !== edge { view.edge = edge }
+    }
+
+    final class EdgeView: UIView {
+        var edge: CALayer? {
+            didSet {
+                oldValue?.removeFromSuperlayer()
+                if let edge {
+                    // One page view at a time shows it (a page rebuilt takes it over).
+                    edge.removeFromSuperlayer()
+                    layer.addSublayer(edge)
+                    setNeedsLayout()
+                }
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            edge?.frame = bounds
+            CATransaction.commit()
         }
     }
 }
