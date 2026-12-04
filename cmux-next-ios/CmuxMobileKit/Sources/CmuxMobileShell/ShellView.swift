@@ -92,6 +92,10 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed path report for Settings → Transport → Connection and the DEV link overlay.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                LinkOverlayHost.applyLaunchDemo(demo, to: store)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -116,6 +120,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))
@@ -214,7 +219,10 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            MainStallWatchdog.startPingLogIfRequested()
             NewTabLiveProbe.attach(shell)
+            // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
+            MockStripMac.start(shell.store)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG

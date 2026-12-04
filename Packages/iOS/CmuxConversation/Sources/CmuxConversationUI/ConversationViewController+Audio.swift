@@ -88,6 +88,7 @@ extension ConversationViewController: AudioMessageCellDelegate {
     }
 }
 
+#if DEBUG
 /// Records an audio message in the composer the way Messages does on iOS 26
 /// (`ComposerAudioLayout` has the measured frames):
 /// - a tap on the record glyph only says "Tap and hold to record and send
@@ -548,6 +549,28 @@ final class ConversationAudioComposer {
         "Sounds good to me.",
     ]
 }
+#else
+/// Release has no audio messages (I56, Aziz 2026-12-03: voice is removed from the iPhone app's v1):
+/// nothing here records or opens the microphone, so the binary links no recording API and its
+/// Info.plist asks for no microphone. The field draws no record button.
+@MainActor
+final class ConversationAudioComposer {
+    init(controller: any ConversationAudioHost) {
+        self.controller = controller
+    }
+
+    private weak var controller: (any ConversationAudioHost)?
+    var isActive: Bool { false }
+
+    func installRecordButton() {
+        controller?.composer.micButton.isHidden = true
+    }
+
+    func noteConversationChanged() {}
+
+    func cancel() {}
+}
+#endif
 
 /// Messages' recording reds, read from iOS 26 in dark mode (light mode
 /// uses systemRed's own light values at the same strengths).

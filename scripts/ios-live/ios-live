@@ -603,7 +603,17 @@ case "$cmd" in
     while :; do
       sleep "${IOS_LIVE_TEST_POLL:-20}"
       st="$(host_sh test-status "$id" | grep . | tail -n 1)" || st="unreachable"
-      case "$st" in done*) break ;; esac
+      case "$st" in
+        done*) break ;;
+        # The run ended with no exit code from its step and none will come (host.sh test-status): it died before the
+        # step (a checkout that failed), or could not write its result (aws-m4pro-1, 2026-12-04: a full disk, and this
+        # loop polled for 30-60 min), or was killed. Exit 3, as for a host under its Data floor: no verdict on the
+        # change, and `cmux ios verify` sends the shard to the fleet.
+        died*)
+          host_sh test-summary "$id" || true
+          echo "ios-live: the test run on $host/${slot:-$person} died without a result (${st#died }); run $id, no verdict" >&2
+          exit 3 ;;
+      esac
       if [[ -z "$said_wait" && "$st" == *"waiting for a build slot"* ]]; then
         said_wait=1; echo "ios-live: test $id waits for a build slot on $host (IOS_LIVE_BUILD_SLOTS builds at once there)"
       fi
