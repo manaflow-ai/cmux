@@ -503,6 +503,13 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
         return abs(drawn.width - view.bounds.width) < 0.5 && abs(drawn.height - view.bounds.height) < 0.5
     }
 
+    /// The chat the reader sees: its view covers the window's centre (not a tab beside it).
+    private var isCentredInWindow: Bool {
+        guard let window = view.window else { return false }
+        let frame = view.convert(view.bounds, to: window)
+        return frame.contains(CGPoint(x: window.bounds.midX, y: window.bounds.midY))
+    }
+
     private func externalMetricsChanged() {
         guard placement == .external, isViewLoaded else { return }
         if let maxY = surface.stackMaxY, !surface.composerFocused, isDrawnAtOwnSize {
@@ -516,7 +523,11 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
             if let height = surface.stackHeight, height > 0, view.bounds.height > 0 {
                 let resting = ChatRestingStack(height: height, bottomGap: view.bounds.height - rest)
                 if surface.restingStack != resting { surface.restingStack = resting }
-                AgentChatSurface.lastRestingStack = resting
+                // The shared resting stack (in defaults) is the tab on screen's. The tab pager keeps its
+                // neighbours' chats laid out beside it, and a neighbour whose stack differs (a running
+                // turn's Stop button) wrote its own: each write posts a defaults change, SwiftUI updates
+                // every chat, and the two tabs wrote in turn without end.
+                if isCentredInWindow { AgentChatSurface.lastRestingStack = resting }
             }
         } else if externalRest == nil {
             let stack = surface.placementStack
