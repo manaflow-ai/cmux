@@ -11,8 +11,12 @@ private let restoreLog = Logger(subsystem: "dev.cmux.mobile", category: "workspa
 /// One item of the Workspaces list, as plain values: a row's whole input, so
 /// the list reconfigures exactly the items whose value changed.
 enum WorkspacesListItem: Equatable {
-    /// "Needs You", "Pinned", "Workspaces" / "Recent": a title that scrolls with the rows.
+    /// "Needs You", "Pinned", "Recent": a title that scrolls with the rows.
     case title(String)
+    /// A blank break above the Mac-ordered run, under Needs You or Pinned: the Mac's one list has
+    /// no heading (its first row sits right under the pinned rows), and a "Workspaces" title there
+    /// repeated the page's own title (redundant-UI audit workspaces-05, I49).
+    case gap
     /// Every Mac is asleep (All Macs, no search).
     case asleep
     /// A Mac workspace group's header.
@@ -464,6 +468,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         switch item {
         case .row: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 20)
         case .title: EdgeInsets(top: 14, leading: 0, bottom: 2, trailing: 20)
+        case .gap: EdgeInsets()
         case .group: EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 20)
         case .folder: EdgeInsets(top: 10, leading: 0, bottom: 2, trailing: 20)
         case .fold: EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 20)

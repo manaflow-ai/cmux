@@ -273,7 +273,7 @@ extension WorkspacesList {
             },
         ]
         removeItems += groupCloses(group, macID: macID)
-        removeItems.append(action("Delete Group", "trash", destructive: true) { confirmDeleteGroup(GroupTarget(group: group, macID: macID)) })
+        removeItems.append(action("Delete Group", "trash", destructive: true) { deleteGroup(GroupTarget(group: group, macID: macID)) })
         let remove = UIMenu(options: .displayInline, children: removeItems)
         return UIMenu(children: [edit, remove])
     }
