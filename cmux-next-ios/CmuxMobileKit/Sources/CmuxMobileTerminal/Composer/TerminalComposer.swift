@@ -95,8 +95,8 @@ struct TerminalComposer: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .animation(.smooth(duration: 0.3).unlessReduceMotion, value: model.attachments.count)
         .onChange(of: model.composerText) { _, _ in model.composerEdited() }
-        .photosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
-                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .lazyPhotosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
+                          matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
