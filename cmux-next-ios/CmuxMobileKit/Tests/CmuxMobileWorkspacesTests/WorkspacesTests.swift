@@ -319,25 +319,21 @@ import SwiftUI
         #expect(!source.paletteActions().contains { $0.id.hasPrefix("new.teams:") })
     }
 
-    /// User report 2026-10-14: no browser tabs from the phone, with no word why (an older
-    /// Mac that does not stream them). The entry stays, and a tap says why.
-    @Test func aKindTheMacCantOpenStaysWithItsReason() async throws {
+    /// Redundant-UI audit workspaces-35 (I62): New Tab listed kinds the Mac can't open as ordinary
+    /// rows, the same title and icon as a working one, and a tap only toasted why ("Update cmux on
+    /// your Mac to open browser tabs from your phone.", "Agents on this Mac aren't connected.").
+    /// New Tab lists only what the phone can open: an older Mac that does not stream browsers has
+    /// no New Browser Tab row, and nothing in the menu answers a tap with a toast.
+    @Test func newTabListsOnlyWhatTheMacOpens() async throws {
         let older = MockWorkspaceCreationBackend(latency: .zero)
         older.kinds = [.agentChat, .terminal]
-        older.unavailable = [(.browser, "Update cmux on your Mac to open browser tabs from your phone.")]
         let (_, source) = make(backend: older)
-        let browser = try #require(source.newTabOptions.first { $0.title == "New Browser Tab" })
-        #expect(browser.id.hasPrefix("unavailable:"))
-        let count = source.tabs.count
-        _ = await source.createTab(browser)
-        #expect(source.pendingTabTitle == nil)
-        #expect(source.tabs.count == count)
-        #expect(source.toastText?.hasPrefix("Update cmux on ") == true)
-        #expect(source.toastText?.contains("your Mac") == false)
-        // Agents not connected yet: the entry stays, the chooser does not.
-        older.kinds = [.terminal]
-        older.unavailable = [(.agentChat, "Agents on this Mac aren't connected. Try again in a moment.")]
-        #expect(source.newTabOptions.map(\.title) == ["New Terminal", "New Agent Chat"])
+        #expect(!source.newTabOptions.contains { $0.title == "New Browser Tab" })
+        #expect(source.newTabOptions.map(\.title).prefix(3) == ["New Agent Chat", "New Agent Chat With…", "New Terminal"])
+
+        // A Mac that streams browsers lists the row again.
+        older.kinds = [.agentChat, .terminal, .browser]
+        #expect(source.newTabOptions.contains { $0.title == "New Browser Tab" })
     }
 
     /// Parity with the Mac's Rename Tab…, Duplicate Tab and tab drag (verify/parity-mac.md).
