@@ -73,15 +73,40 @@ import Testing
         #expect(math.shape(at: 1).glass == 1)
     }
 
-    /// The progress is where the page is: off screen to the right is the list, in place the
-    /// workspace, and the back swipe's finger position between them.
-    @Test func progressFollowsThePage() {
-        #expect(WorkspaceNavMorphMath.progress(pageMinX: 402, width: 402) == 0)
-        #expect(WorkspaceNavMorphMath.progress(pageMinX: 0, width: 402) == 1)
-        #expect(WorkspaceNavMorphMath.progress(pageMinX: 201, width: 402) == 0.5)
-        #expect(WorkspaceNavMorphMath.progress(pageMinX: -10, width: 402) == 1)
-        #expect(WorkspaceNavMorphMath.progress(pageMinX: 500, width: 402) == 0)
-        #expect(WorkspaceNavMorphMath.progress(pageMinX: 10, width: 0) == 1)
+    /// The list's bar hands its glass to the morph on the same frames: as one fades out the
+    /// other fades in, so two bars never stack (the 71cd57df recording: the list's bar stayed up
+    /// over the incoming page until the push ended).
+    @Test func listBarHandsOverWithoutStacking() {
+        let math = WorkspaceNavMorphMath(from: group, to: tabs, reduceMotion: false)
+        #expect(WorkspaceNavMorphMath.listBarOpacity(at: 0, reduceMotion: false) == 1)
+        #expect(WorkspaceNavMorphMath.listBarOpacity(at: 0.5, reduceMotion: false) == 0)
+        #expect(WorkspaceNavMorphMath.listBarOpacity(at: 1, reduceMotion: false) == 0)
+        for step in 0...60 {
+            let p = CGFloat(step) / 60
+            let total = WorkspaceNavMorphMath.listBarOpacity(at: p, reduceMotion: false) + math.shape(at: p).glass
+            #expect(abs(total - 1) < 0.0001, "list bar + morph glass at \(p): \(total)")
+        }
+    }
+
+    /// Reduce Motion: the list's bar is gone before the workspace's circles start to fade in.
+    @Test func reduceMotionFadesOutThenIn() {
+        let math = WorkspaceNavMorphMath(from: group, to: tabs, reduceMotion: true)
+        for step in 0...40 {
+            let p = CGFloat(step) / 40
+            let list = WorkspaceNavMorphMath.listBarOpacity(at: p, reduceMotion: true)
+            #expect(list == 0 || math.shape(at: p).glass == 0, "both drawn at \(p)")
+        }
+    }
+
+    /// The progress is where the probe that rides the transition is: at its start the list, at
+    /// its end the workspace, and the back swipe's finger position between them.
+    @Test func progressFollowsTheProbe() {
+        #expect(WorkspaceNavMorphMath.progress(probeX: 0, span: 1000) == 0)
+        #expect(WorkspaceNavMorphMath.progress(probeX: 1000, span: 1000) == 1)
+        #expect(WorkspaceNavMorphMath.progress(probeX: 250, span: 1000) == 0.25)
+        #expect(WorkspaceNavMorphMath.progress(probeX: -10, span: 1000) == 0)
+        #expect(WorkspaceNavMorphMath.progress(probeX: 1200, span: 1000) == 1)
+        #expect(WorkspaceNavMorphMath.progress(probeX: 10, span: 0) == 1)
     }
 }
 #endif

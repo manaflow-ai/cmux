@@ -13,11 +13,15 @@ public struct TabsKitBarSides: Equatable, Sendable {
     public var tabs: CGRect?
     /// The appearance the bar draws its circles in (a top bar over a dark page band is dark).
     public var dark: Bool
+    /// The kit draws them itself now (`tabsKitHidesBarSides` is off): a host that drew them
+    /// across a transition stops once this reads true, so the circles are never gone between.
+    public var shown: Bool
 
-    public init(back: CGRect?, tabs: CGRect?, dark: Bool) {
+    public init(back: CGRect?, tabs: CGRect?, dark: Bool, shown: Bool = true) {
         self.back = back
         self.tabs = tabs
         self.dark = dark
+        self.shown = shown
     }
 
     /// Back's glyph, as the kit draws it.

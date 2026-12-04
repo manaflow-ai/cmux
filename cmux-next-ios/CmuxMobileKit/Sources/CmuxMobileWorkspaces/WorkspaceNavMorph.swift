@@ -7,12 +7,12 @@ import CoreGraphics
 ///
 /// The page slides as every push does. The bar does not: the workspace's Back and Tabs circles
 /// (TabsKit's, drawn by the workspace page) would ride in with the page from the right edge
-/// while the list's buttons left with the list. Across the transition they are drawn instead
-/// over the stack, where nothing moves: Back grows out of the list's Teams button and Tabs out
-/// of its trailing group (Filter and New Workspace), each glass shape moving and resizing into
-/// the circle as the page comes in, the glyph clearing from a blur, as Reminders' trailing group
-/// shrinks into one circle while its back circle fades in. The pop runs it backwards, and the
-/// back swipe follows the finger: `progress` is read from where the page is on screen.
+/// while the list's bar stayed up over it until the push ended. Across the transition they are
+/// drawn instead over the stack, where nothing moves: Back grows out of the list's Teams button
+/// and Tabs out of its trailing group (Filter and New Workspace), each glass shape moving and
+/// resizing into the circle while the list's bar fades out under it, the glyph clearing from a
+/// blur, as Reminders' trailing group shrinks into one circle while its back circle fades in.
+/// The pop runs it backwards, and the back swipe follows the finger.
 ///
 /// Pure values here (the shapes for a progress); `WorkspaceNavMorphUI.swift` draws and drives them.
 public struct WorkspaceNavMorphMath: Equatable, Sendable {
@@ -38,18 +38,22 @@ public struct WorkspaceNavMorphMath: Equatable, Sendable {
         public var blur: CGFloat
     }
 
+    /// The part of the transition over which the list's bar hands its glass to the morph: the
+    /// bar fades out as the morph's glass fades in, on the same frames, so the two never stack.
+    static let handOver: CGFloat = 0.3
+
     /// The shape at `progress`: 0 the list's bar, 1 the workspace's. Reduce Motion keeps the
-    /// circle where it rests and only fades it.
+    /// circle where it rests and only fades it in, after the list's bar has faded out.
     public func shape(at progress: CGFloat) -> Shape {
         let p = min(max(progress, 0), 1)
         if reduceMotion {
-            let fade = Double(Self.smoothstep(0.2, 0.8, p))
+            let fade = Double(Self.smoothstep(0.4, 0.9, p))
             return Shape(frame: to, glass: fade, glyph: fade, blur: 0)
         }
-        // The glass is there from the first frame where the list button was (it takes over
-        // from the button fading out under it) and fully there by the middle; the glyph clears
-        // through the second half, as Reminders' circle glyphs do.
-        let glass = Double(Self.smoothstep(0.0, 0.5, p))
+        // The glass takes over from the list button under it (fading out on the same frames,
+        // `listBarOpacity`); the glyph clears through the second half, as Reminders' circle
+        // glyphs do.
+        let glass = Double(Self.smoothstep(0, Self.handOver, p))
         let glyph = Self.smoothstep(0.35, 0.9, p)
         let frame: CGRect
         if let from {
@@ -63,6 +67,14 @@ public struct WorkspaceNavMorphMath: Equatable, Sendable {
         return Shape(frame: frame, glass: glass, glyph: Double(glyph), blur: (1 - glyph) * 6)
     }
 
+    /// The list's own bar (title, Teams, Filter and New Workspace) at `progress`: fully there on
+    /// the list, gone by the time the morph's glass is solid. Reduce Motion: gone before the
+    /// workspace's circles fade in.
+    public static func listBarOpacity(at progress: CGFloat, reduceMotion: Bool) -> CGFloat {
+        let p = min(max(progress, 0), 1)
+        return reduceMotion ? 1 - smoothstep(0, 0.4, p) : 1 - smoothstep(0, handOver, p)
+    }
+
     static func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
         CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
                width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
@@ -73,10 +85,10 @@ public struct WorkspaceNavMorphMath: Equatable, Sendable {
         return t * t * (3 - 2 * t)
     }
 
-    /// How far a page is into the stack: 0 off screen to the right (the list shows), 1 in place.
-    /// `minX` is the page's leading edge on screen, `width` the stack's.
-    public static func progress(pageMinX minX: CGFloat, width: CGFloat) -> CGFloat {
-        guard width > 0 else { return 1 }
-        return min(max(1 - minX / width, 0), 1)
+    /// The progress a probe animated alongside the transition reads, from 0 (the list) to 1
+    /// (the workspace): `x` is where it is now, `span` how far it travels.
+    public static func progress(probeX x: CGFloat, span: CGFloat) -> CGFloat {
+        guard span > 0 else { return 1 }
+        return min(max(x / span, 0), 1)
     }
 }

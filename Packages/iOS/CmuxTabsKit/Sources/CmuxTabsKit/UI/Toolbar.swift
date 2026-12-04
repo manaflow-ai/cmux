@@ -293,7 +293,8 @@ struct TabsToolbar: View {
         return TabsKitBarSides(
             back: resting && exitCircle ? CGRect(x: layout.back.minX, y: layout.back.minY, width: control, height: layout.back.height) : nil,
             tabs: resting ? layout.right : nil,
-            dark: (bandScheme ?? colorScheme) == .dark)
+            dark: (bandScheme ?? colorScheme) == .dark,
+            shown: !hidesSides)
     }
 
     // MARK: Strip band

@@ -14,9 +14,13 @@ private let morphLog = Logger(subsystem: "dev.cmux.mobile", category: "nav-morph
 @MainActor
 @Observable
 public final class WorkspaceNavMorph {
-    /// A push or a pop between the list and a workspace is on screen.
+    /// The overlay draws: a push or a pop between the list and a workspace is on screen, or one
+    /// just ended on the workspace and its own circles are not drawn yet (`handingOff`).
     public private(set) var running = false
-    /// 0: the list's bar; 1: the workspace's. Follows the page, frame by frame.
+    /// The transition ended on the workspace: TabsKit draws its circles again, and the overlay
+    /// stays on top until they are (`TabsKitBarSides.shown`), so they are never gone between.
+    public private(set) var handingOff = false
+    /// 0: the list's bar; 1: the workspace's. Follows the transition, frame by frame.
     public internal(set) var progress: CGFloat = 0
     /// Where the open workspace's Back and Tabs rest (TabsKit's), and their appearance.
     var sides: TabsKitBarSides?
@@ -26,14 +30,29 @@ public final class WorkspaceNavMorph {
 
     public init() {}
 
+    /// TabsKit leaves Back and Tabs to the overlay.
+    var hidesKitSides: Bool { running && !handingOff && sides != nil }
+
     func begin(progress: CGFloat) {
         self.progress = progress
+        handingOff = false
         running = true
     }
 
-    func end(progress: CGFloat) {
-        self.progress = progress
+    func handOff() {
+        progress = 1
+        handingOff = true
+    }
+
+    func end() {
         running = false
+        handingOff = false
+    }
+
+    /// The workspace's circles as TabsKit reports them: the hand-off ends once it draws them.
+    func update(sides: TabsKitBarSides?) {
+        self.sides = sides
+        if handingOff, sides?.shown != false { end() }
     }
 }
 
@@ -100,8 +119,8 @@ struct WorkspaceNavMorphHost: ViewModifier {
     func body(content: Content) -> some View {
         if let morph {
             content
-                .environment(\.tabsKitHidesBarSides, morph.running && morph.sides != nil)
-                .onTabsKitBarSidesChange { morph.sides = $0 }
+                .environment(\.tabsKitHidesBarSides, morph.hidesKitSides)
+                .onTabsKitBarSidesChange { morph.update(sides: $0) }
                 .background(WorkspaceNavMorphDriver(morph: morph))
         } else {
             content
@@ -127,8 +146,20 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         weak var morph: WorkspaceNavMorph?
         private var link: CADisplayLink?
-        private weak var page: UIView?
-        private weak var stack: UIView?
+        /// A 1 pt view in the transition's container, moved from 0 to `span` (a pop: back)
+        /// alongside the transition: it runs on the transition's own timing, follows the
+        /// finger in an interactive pop and rolls back with a cancelled one, so its position on
+        /// screen is the transition's progress.
+        private var probe: UIView?
+        private static let span: CGFloat = 1000
+        /// The stack's bar while the list's title and buttons fade under the morph.
+        private weak var bar: UINavigationBar?
+        private var barFaded = false
+        private var reduceMotion = false
+        private var settledAt: CFTimeInterval = 0
+        /// Frames the progress was read on, and the frames it could not be (no animation yet).
+        private var reads = 0
+        private var misses = 0
 
         override func loadView() {
             view = UIView()
@@ -149,81 +180,115 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         // Whatever happened, the workspace's own bar is back once it is settled or gone.
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            finish(progress: 1)
+            settle(onWorkspace: true)
         }
 
         override func viewDidDisappear(_ animated: Bool) {
             super.viewDidDisappear(animated)
-            finish(progress: 0)
+            settle(onWorkspace: false)
+            if morph?.running != true { restoreBar() }
         }
 
         /// A push from the list's root or a pop back to it, animated: follow it.
         private func follow(push: Bool) {
             guard let morph, let navigation = navigationController, let coordinator = navigation.transitionCoordinator,
                   coordinator.isAnimated, let root = navigation.viewControllers.first,
-                  coordinator.viewController(forKey: push ? .from : .to) === root,
-                  let workspace = coordinator.viewController(forKey: push ? .to : .from),
-                  let page = coordinator.view(forKey: push ? .to : .from) ?? workspace.view else { return }
+                  coordinator.viewController(forKey: push ? .from : .to) === root else { return }
             if push { Self.readListBar(root.navigationItem, bar: navigation.navigationBar, into: morph) }
-            self.page = page
-            stack = navigation.view
-            morph.begin(progress: push ? 0 : 1)
-            morphLog.info("\(push ? "push" : "pop", privacy: .public) begins, interactive \(coordinator.isInteractive), list bar \(String(describing: morph.listLeading), privacy: .public) \(String(describing: morph.listTrailing), privacy: .public), sides \(String(describing: morph.sides), privacy: .public)")
-            link?.invalidate()
-            let link = CADisplayLink(target: self, selector: #selector(tick))
-            link.add(to: .main, forMode: .common)
-            self.link = link
-            coordinator.animate(alongsideTransition: nil) { [weak self, weak morph] context in
+            reduceMotion = UIAccessibility.isReduceMotionEnabled
+            let start: CGFloat = push ? 0 : 1
+            morph.begin(progress: start)
+            reads = 0
+            misses = 0
+            bar = navigation.navigationBar
+            fadeBar(progress: start)
+            probe?.removeFromSuperview()
+            let probe = UIView(frame: CGRect(x: start * Self.span, y: 0, width: 1, height: 1))
+            probe.isUserInteractionEnabled = false
+            probe.isAccessibilityElement = false
+            probe.alpha = 0
+            coordinator.containerView.addSubview(probe)
+            self.probe = probe
+            morphLog.notice("\(push ? "push" : "pop", privacy: .public) begins, interactive \(coordinator.isInteractive), duration \(coordinator.transitionDuration), list bar \(String(describing: morph.listLeading), privacy: .public) \(String(describing: morph.listTrailing), privacy: .public), sides \(String(describing: morph.sides), privacy: .public)")
+            startLink()
+            let animates = coordinator.animate(alongsideTransition: { _ in
+                probe.frame.origin.x = (1 - start) * Self.span
+            }, completion: { [weak self] context in
                 let cancelled = context.isCancelled
                 MainActor.assumeIsolated {
-                    let shown = push != cancelled
-                    morphLog.info("\(push ? "push" : "pop", privacy: .public) ends, cancelled \(cancelled)")
-                    self?.finish(progress: shown ? 1 : 0)
-                    // The workspace is gone: the next one publishes its own sides.
-                    if !shown { morph?.sides = nil }
+                    probe.removeFromSuperview()
+                    morphLog.notice("\(push ? "push" : "pop", privacy: .public) ends, cancelled \(cancelled)")
+                    self?.settle(onWorkspace: push != cancelled)
                 }
-            }
+            })
+            if !animates { settle(onWorkspace: push) }
         }
 
         @objc private func tick() {
-            guard let morph, morph.running, let page, let stack else { return finish(progress: morph?.progress ?? 1) }
-            // Before the transition's animation is committed the page's frame is already its
-            // end: wait for it to move.
-            guard Self.isAnimating(page, below: stack) else { return }
-            let minX = Self.presentedMinX(of: page, in: stack)
-            morph.progress = WorkspaceNavMorphMath.progress(pageMinX: minX, width: stack.bounds.width)
+            guard let morph else { return stopLink() }
+            if morph.running, !morph.handingOff {
+                // Until the transition's animation is committed the probe's layer already
+                // reads its end: wait for it to move.
+                guard let layer = probe?.layer, !(layer.animationKeys() ?? []).isEmpty,
+                      let shown = layer.presentation() else { misses += 1; return }
+                reads += 1
+                let progress = WorkspaceNavMorphMath.progress(probeX: shown.frame.minX, span: Self.span)
+                morph.progress = progress
+                fadeBar(progress: progress)
+                return
+            }
+            let since = CACurrentMediaTime() - settledAt
+            // TabsKit never reported its circles back (another layout): stop drawing them anyway.
+            if morph.handingOff, since > 0.4 { morph.end() }
+            // On the workspace the stack hides the bar, after the push: it gets its alpha back
+            // once it is hidden, never while it still shows over the page.
+            if barFaded, let bar, bar.isHidden || bar.window == nil || since > 1.5 { restoreBar() }
+            if !morph.running, !barFaded { stopLink() }
         }
 
-        private func finish(progress: CGFloat) {
+        private func settle(onWorkspace: Bool) {
+            guard let morph, morph.running, !morph.handingOff else { return }
+            probe?.removeFromSuperview()
+            probe = nil
+            settledAt = CACurrentMediaTime()
+            morphLog.notice("settles on the \(onWorkspace ? "workspace" : "list", privacy: .public): progress read on \(self.reads) frames, \(self.misses) without an animation")
+            if onWorkspace {
+                // The list's bar stays faded until the stack hides it (`tick`).
+                fadeBar(progress: 1)
+                morph.handOff()
+                startLink()
+            } else {
+                morph.progress = 0
+                fadeBar(progress: 0)
+                morph.end()
+                // The workspace is gone: the next one publishes its own sides.
+                morph.sides = nil
+            }
+        }
+
+        private func fadeBar(progress: CGFloat) {
+            guard let bar else { return }
+            let alpha = WorkspaceNavMorphMath.listBarOpacity(at: progress, reduceMotion: reduceMotion)
+            if abs(bar.alpha - alpha) > 0.001 { bar.alpha = alpha }
+            barFaded = alpha < 1
+        }
+
+        private func restoreBar() {
+            guard barFaded else { return }
+            bar?.alpha = 1
+            barFaded = false
+        }
+
+        private func startLink() {
+            guard link == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        private func stopLink() {
             link?.invalidate()
             link = nil
-            guard let morph, morph.running else { return }
-            morph.end(progress: progress)
-        }
-
-        /// The page's leading edge in `stack`, read from what is on screen (presentation layers):
-        /// a push or pop moves the page or a container around it.
-        static func presentedMinX(of view: UIView, in stack: UIView) -> CGFloat {
-            var x: CGFloat = 0
-            var current: UIView? = view
-            while let v = current, v !== stack {
-                let layer = v.layer.presentation() ?? v.layer
-                x += layer.frame.minX
-                if let parent = v.superview {
-                    x -= (parent.layer.presentation() ?? parent.layer).bounds.minX
-                }
-                current = v.superview
-            }
-            return x
-        }
-
-        static func isAnimating(_ view: UIView, below stack: UIView) -> Bool {
-            var current: UIView? = view
-            while let v = current, v !== stack {
-                if !(v.layer.animationKeys() ?? []).isEmpty { return true }
-                current = v.superview
-            }
-            return false
         }
 
         /// The list's Teams button and its trailing group (Filter or View Options, and New
@@ -265,9 +330,9 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             let screen = window.bounds
             morph.listLeading = leading.flatMap { screen.contains($0) ? $0 : nil }
             morph.listTrailing = trailing.flatMap { screen.contains($0) ? $0 : nil }
-            morphLog.info("list bar items: leading \(leadingItems.count) \(String(describing: leading), privacy: .public), trailing \(trailingItems.count) \(String(describing: trailing), privacy: .public)")
+            morphLog.notice("list bar items: leading \(leadingItems.count) \(String(describing: leading), privacy: .public), trailing \(trailingItems.count) \(String(describing: trailing), privacy: .public)")
             #if DEBUG
-            if leading == nil || trailing == nil { morphLog.info("list bar: \(Self.dump(bar), privacy: .public)") }
+            if leading == nil || trailing == nil { morphLog.notice("list bar: \(Self.dump(bar), privacy: .public)") }
             #endif
         }
 
