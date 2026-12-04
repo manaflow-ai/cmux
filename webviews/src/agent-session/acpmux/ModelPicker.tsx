@@ -41,15 +41,7 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import {
-  effortWords,
-  fitsQuery,
-  matchingModels,
-  modelEffort,
-  parseQuery,
-  settledWords,
-  type ParsedQuery,
-} from "./modelQuery";
+import { effortWords, fitsQuery, modelEffort, parseQuery, settledWords } from "./modelQuery";
 import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
@@ -220,17 +212,6 @@ function shownSections(
 function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoice[] {
   const { latest, older } = sectionsFor(entry, lang);
   return [...latest, ...older];
-}
-
-/// Models matching a typed query among `entries`, each with its harness, in rail order; used by
-/// the full picker's and the compact menu's search.
-function searchModels(
-  entries: readonly HarnessChoice[],
-  query: ParsedQuery,
-  lang?: string,
-): { model: ModelChoice; entry: HarnessChoice }[] {
-  const choices = entries.flatMap((entry) => choicesFor(entry, lang).map((model) => ({ model, entry })));
-  return matchingModels(choices, query, ({ model, entry }, parsed) => fitsQuery(model, entry.name, parsed));
 }
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
@@ -1299,75 +1280,132 @@ export function ModelPicker(props: ModelPickerProps) {
     onLand(model.id);
     close();
   };
+  // The compact menu's searchable harnesses: the chat's own harness once started, else every one
+  // the rail offers.
+  const quickSearchable = useMemo(
+    () =>
+      harnesses.filter(
+        (entry) =>
+          entry.pickable &&
+          !blockedProfile(entry) &&
+          entry.folder?.state !== "needs-enable" &&
+          // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
+          // should not display their models if they are not installed"). Its tab offers Install.
+          !missingHere(entry) &&
+          offered(entry) &&
+          // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
+          (!staleHere(entry) || entry.ids.includes(harness ?? "")),
+      ),
+    [harnesses, missingHere, offered, staleHere, harness],
+  );
+  // The compact menu's search keys, made once per catalog (and pane language) while the menu is
+  // needed, as the full picker's (`searchIndex`): a key filters with them, typing on filters the
+  // last matches, a deleted letter reads the result again (modelSearch.ts). Lawrence 2026-12-03:
+  // each key made every model's keys again and filtered the whole catalog ("our search is super
+  // slow here").
+  const quickIndex = useMemo(
+    () =>
+      modelsNeeded
+        ? new ModelSearchIndex(
+            quickSearchable,
+            (entry) => choicesFor(entry, lang),
+            (entry) => entry.name,
+          )
+        : undefined,
+    [modelsNeeded, quickSearchable, lang],
+  );
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
   /// harness when the menu has a rail, and carry the typed effort and fast mode ("gpt high fast") into the pick.
-  const quickSearch = (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {
-    // The chat's own harness once started, else every one the rail offers.
-    const searchable = harnesses.filter(
-      (entry) =>
-        entry.pickable &&
-        !blockedProfile(entry) &&
-        entry.folder?.state !== "needs-enable" &&
-        // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
-        // should not display their models if they are not installed"). Its tab offers Install.
-        !missingHere(entry) &&
-        offered(entry) &&
-        // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
-        (!staleHere(entry) || entry.ids.includes(harness ?? "")),
-    );
-    // Harnesses set up here first, then those a pick signs in first.
-    const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
-    const found = searchModels(searchable, typed, lang);
-    // The words the matches were found by: all of them, unless none fit and an effort still being
-    // typed waited (matchingModels).
-    const words =
-      typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
-        ? settledWords(typed)
-        : typed.words;
-    // A model several providers serve is one match, at its best-ranked provider's row.
-    const groupOf = new Map<ModelChoice, ModelChoice>();
-    for (const entry of new Set(found.map((match) => match.entry))) {
-      const matches = found.filter((match) => match.entry === entry).map((match) => match.model);
-      for (const group of groupChoices(matches, entry.ids.includes(harness ?? "") ? props.model : undefined))
-        for (const member of group.offers ?? [group])
-          groupOf.set(
-            matches.find((match) => match.id === member.id)!,
-            group,
-          );
-    }
-    const seen = new Set<ModelChoice>();
-    const rows = found.flatMap(({ model: match, entry }) => {
-      const model = groupOf.get(match) ?? match;
-      if (seen.has(model)) return [];
-      seen.add(model);
-      const effort = modelEffort(model, typed.effort);
-      // The menu heads each harness's matches with its name; one a pick signs in first says so.
-      const setup = signInNoteFor(entry);
-      const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
-      const row = quickRow(entry.id, model);
-      return [
-        {
-          ...row,
-          ...(!harnessFixed ? { harness: entry.name } : {}),
-          ...(hint ? { hint } : {}),
-          ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
-          ...(setup ? { setupNote: setup } : {}),
-          ...(effort ? { effort } : {}),
-          ...(typed.fast ? { fast: true } : {}),
-          match: matchStrength(model.name, words),
-        },
+  // A query's rows are kept by its matches (the index gives the same array for the same query): a
+  // deleted letter lists the same row objects again. The kept rows go with the search, which is made
+  // again when what a row reads changes.
+  const quickSearch = useMemo(() => {
+    const kept = new WeakMap<readonly unknown[], Map<string, QuickModel[]>>();
+    return (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {
+      // A command typed before the menu first opened has no index yet: it makes one for itself.
+      const index =
+        quickIndex ??
+        new ModelSearchIndex(
+          quickSearchable,
+          (entry) => choicesFor(entry, lang),
+          (entry) => entry.name,
+        );
+      // In catalog order: the rows are grouped by provider, then ordered once, below.
+      const found = index.matches(typed);
+      // The words the matches were found by: all of them, unless none fit and an effort still being
+      // typed waited (ModelSearchIndex.find).
+      const words =
+        typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
+          ? settledWords(typed)
+          : typed.words;
+      const key = `${typed.effort ?? ""}\u0000${typed.fast ? 1 : 0}\u0000${words.join("\u0000")}`;
+      const known = kept.get(found)?.get(key);
+      if (known) return known;
+      // Harnesses set up here first, then those a pick signs in first.
+      const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
+      // A model several providers serve is one match, at its best-ranked provider's row. One pass:
+      // each harness's matches, then their groups.
+      const byEntry = new Map<HarnessChoice, ModelChoice[]>();
+      for (const { model, entry } of found) {
+        const matches = byEntry.get(entry);
+        if (matches) matches.push(model);
+        else byEntry.set(entry, [model]);
+      }
+      const groupOf = new Map<ModelChoice, ModelChoice>();
+      for (const [entry, matches] of byEntry) {
+        const byId = new Map(matches.map((match) => [match.id, match]));
+        for (const group of groupChoices(matches, entry.ids.includes(harness ?? "") ? props.model : undefined))
+          for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
+      }
+      const seen = new Set<ModelChoice>();
+      const rows = found.flatMap(({ model: match, entry }) => {
+        const model = groupOf.get(match) ?? match;
+        if (seen.has(model)) return [];
+        seen.add(model);
+        const effort = modelEffort(model, typed.effort);
+        // The menu heads each harness's matches with its name; one a pick signs in first says so.
+        const setup = signInNoteFor(entry);
+        const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
+        const row = quickRow(entry.id, model);
+        return [
+          {
+            ...row,
+            ...(!harnessFixed ? { harness: entry.name } : {}),
+            ...(hint ? { hint } : {}),
+            ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
+            ...(setup ? { setupNote: setup } : {}),
+            ...(effort ? { effort } : {}),
+            ...(typed.fast ? { fast: true } : {}),
+            match: matchStrength(model.name, words),
+          },
+        ];
+      });
+      // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
+      const ranked = [
+        ...newestFirstBySection(
+          rows,
+          (row) => row.family,
+          choiceName,
+          (row) => row.match,
+        ),
       ];
-    });
-    // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
-    return [
-      ...newestFirstBySection(
-        rows,
-        (row) => row.family,
-        choiceName,
-        (row) => row.match,
-      ),
-    ];
-  };
+      const forFound = kept.get(found) ?? new Map<string, QuickModel[]>();
+      forFound.set(key, ranked);
+      kept.set(found, forFound);
+      return ranked;
+    };
+  }, [
+    quickIndex,
+    quickSearchable,
+    vocabulary,
+    lang,
+    harness,
+    props.model,
+    harnessFixed,
+    fastText,
+    signInNoteFor,
+    needsSetup,
+  ]);
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
   const pickerStyle = useModelPickerStyle();

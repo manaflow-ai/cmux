@@ -49,15 +49,27 @@ export function providerName(id: string): string {
 
 const BRACKET_TAG = /\s*\[([^\]]+)\]\s*$/;
 
+type ProviderParts = { provider?: string; key: string; name: string; tag?: string };
+
+/// Parts by id and name: a search groups each harness's matches on every key, and a router's thousands
+/// of rows are the same rows each time. Bounded; past it, the next read starts over.
+const PARTS_KEPT = 50_000;
+const partsKept = new Map<string, Readonly<ProviderParts>>();
+
 /// Who serves a row and what model it is: `provider` (absent for a bare id), `key` (the model's id
 /// without any provider path, which rows of one model share) and the name without a provider prefix
 /// ("OpenRouter/DeepSeek V4 Pro" is "DeepSeek V4 Pro") or bracketed tag.
-export function providerOf(model: VariantModel): {
-  provider?: string;
-  key: string;
-  name: string;
-  tag?: string;
-} {
+export function providerOf(model: VariantModel): Readonly<ProviderParts> {
+  const id = `${model.id}\u0000${model.name}`;
+  let parts = partsKept.get(id);
+  if (parts) return parts;
+  parts = readProvider(model);
+  if (partsKept.size >= PARTS_KEPT) partsKept.clear();
+  partsKept.set(id, parts);
+  return parts;
+}
+
+function readProvider(model: VariantModel): ProviderParts {
   const parts = model.id.split("/");
   const id = parts.length > 1 ? parts[0]! : undefined;
   const slash = model.name.lastIndexOf("/");

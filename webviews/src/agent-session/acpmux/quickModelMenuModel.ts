@@ -77,10 +77,12 @@ export type QuickMenu = {
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
   /// Search (Lawrence 2026-10-22: "spacing + needs search"): the models a typed query finds, with
-  /// the full picker's matching (ModelPicker's `searchModels`), and the pick of one, which lands
-  /// the effort and fast mode the query named. Without it typing opens the full picker.
+  /// the full picker's matching (ModelPicker's `quickSearch`), and the pick of one, which lands
+  /// the effort and fast mode the query named. Without it typing opens the full picker. `find` gives
+  /// the same array for the same query while the catalog holds, so the menu reads a query's matches once.
+  /// Each harness's matches come in the picker's order (modelRank.ts newestFirst, stronger matches first).
   search?: {
-    find(query: string): QuickModel[];
+    find: (query: string) => QuickModel[];
     /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
     /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
     pick(model: QuickModel): boolean | void;
@@ -446,14 +448,17 @@ export function searchGroups(
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {
       const note = rows.find((row) => row.setupNote)?.setupNote;
-      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
-      const ordered = [
-        ...newestFirst(
-          rows,
-          (row) => row.name,
-          (row) => row.match ?? 0,
-        ),
-      ];
+      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts). One route's
+      // matches came ordered (QuickMenu `search.find`), so a group of one route keeps their order.
+      const ordered = rows.some((row) => row.family !== rows[0]!.family)
+        ? [
+            ...newestFirst(
+              rows,
+              (row) => row.name,
+              (row) => row.match ?? 0,
+            ),
+          ]
+        : rows;
       return { id, name, ...(note ? { note } : {}), rows: ordered };
     })
     .map((group, index) => ({ group, index, rank: rank(group) }))
@@ -468,7 +473,7 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   for (const group of groups) {
     const seen = new Map<string, QuickModel>();
     for (const row of group.rows) {
-      const key = [row.name, row.harness ?? row.family, row.hint ?? row.provider ?? ""].join("\u0000");
+      const key = `${row.name}\u0000${row.harness ?? row.family}\u0000${row.hint ?? row.provider ?? ""}`;
       const first = seen.get(key);
       if (first) twins.add(first).add(row);
       else seen.set(key, row);

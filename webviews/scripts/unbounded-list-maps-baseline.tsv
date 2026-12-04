@@ -44,7 +44,6 @@ src/agent-session/acpmux/permissions/Panel.tsx	1
 src/agent-session/acpmux/permissions/ProposedEdits.tsx	1
 src/agent-session/acpmux/place/EvacuateControl.tsx	1
 src/agent-session/acpmux/question/QuestionCard.tsx	2
-src/agent-session/acpmux/QuickModelColumns.tsx	1
 src/agent-session/acpmux/QuickModelMenu.tsx	2
 src/agent-session/acpmux/repoTour/TourCard.tsx	1
 src/agent-session/acpmux/run-board/RunBoard.tsx	3

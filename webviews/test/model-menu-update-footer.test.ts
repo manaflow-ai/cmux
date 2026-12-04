@@ -199,7 +199,9 @@ await requireBrowserLane("model-menu-update-footer.test.ts", async () => {
           return {
             inFooter: row.closest(".acpmux-cols-update, .acpmux-quick-update") !== null,
             lastModel:
-              !popup.matches(".acpmux-cols") || row === popup.querySelector("[role=listbox] [role=option]:last-child"),
+              // The list's last option (the list draws the rows near its view, between spacers).
+              !popup.matches(".acpmux-cols") ||
+              row === [...popup.querySelectorAll("[role=listbox] [role=option]")].at(-1),
             top: rect.top,
             bottom: rect.bottom,
             view: { top: view.top, bottom: view.bottom },
