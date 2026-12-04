@@ -1,0 +1,223 @@
+//! `cmux machine list` also lists the cmux Cloud machines the app knows.
+//!
+//! The daemon's machine catalog holds this machine and the routes the app
+//! published (ids `machine_<hex>`); a Cloud machine is named by its Cloud id
+//! (`vm-…`), which only the app's Cloud store has. So after the daemon
+//! answers, the CLI asks the app's control socket for `cloud.machines` (a
+//! main-actor read of the store, no network) and appends one row per Cloud
+//! machine, marked `kind: "cloud"`. The daemon's rows stay as they were.
+//! A connected Cloud machine's daemon is also in `--catalog` under its
+//! `machine_<hex>` id; the app's row names that id (`machine_id`), so the
+//! machine is listed once, as the daemon's row.
+//!
+//! It fails open: with an app that is not running, does not own this
+//! session, or refuses (Cloud turned off), the daemon's list prints alone and
+//! a note on stderr says the Cloud machines are not in it. With no cmux app
+//! at all (a Linux or headless host), there are none to list and no note.
+
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use super::{GlobalArgs, OutputMode};
+
+/// How long the best-effort `cloud.machines` read may take, from connect to
+/// reply: a short main-actor read, so a slow app costs `machine list` at
+/// most this.
+const CLOUD_READ_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The app's Cloud machines for `machine list`; `None` when no cmux app is
+/// around to ask (nothing to add, and no note).
+pub(super) fn read(global: &GlobalArgs) -> Option<Result<Vec<Value>, String>> {
+    if global.app_socket.is_none() && !app_found() {
+        return None;
+    }
+    Some(super::app::socket_path(global).and_then(read_by_deadline))
+}
+
+/// What the app's Cloud machine list says about one machine a command names. A list
+/// that is not loaded, carries the app's `last_error`, or was not read at all says
+/// nothing about a machine missing from it: that is `Unknown`, never "no such
+/// machine" ("stop having unreliable machines"). A list never confirms a machine
+/// gone; only the Cloud API's own record does (`confirmed_by: "cloud_api"`,
+/// `cloud_start_chat::refusal`).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Lookup<T> {
+    /// The list has it.
+    Present(T),
+    /// A loaded, error-free list lacks it: the name matches no machine of this account.
+    NotListed,
+    /// The list cannot tell (why, for the person): retry once the app has read it.
+    Unknown(String),
+}
+
+/// Why `listed` (a `cloud.machines` / `cloud list-machines --json` answer) cannot
+/// say a machine is missing; `None` when it is loaded, has its rows, and no error.
+pub(super) fn unread_why(listed: &Value) -> Option<String> {
+    if listed.get("loaded") == Some(&Value::Bool(false)) {
+        return Some("the cmux app has not loaded its Cloud machines yet".into());
+    }
+    if let Some(error) =
+        listed.get("last_error").and_then(Value::as_str).map(str::trim).filter(|e| !e.is_empty())
+    {
+        return Some(format!("the cmux app's last Cloud machine read failed ({error})"));
+    }
+    listed
+        .get("machines")
+        .and_then(Value::as_array)
+        .is_none()
+        .then(|| "the cmux app's Cloud machine list has no rows to read".into())
+}
+
+/// The [`Lookup`] of a machine `found` (or not) in `listed`, an answer or why it
+/// could not be read.
+pub(super) fn lookup<T>(found: Option<T>, listed: Result<&Value, String>) -> Lookup<T> {
+    match (found, listed) {
+        (Some(found), _) => Lookup::Present(found),
+        (None, Err(why)) => Lookup::Unknown(why),
+        (None, Ok(listed)) => unread_why(listed).map_or(Lookup::NotListed, Lookup::Unknown),
+    }
+}
+
+/// The daemon's `machine.list` result with `cloud` (a [`read`]) added, and a
+/// note on stderr when it could not be read.
+pub(super) fn apply(
+    global: &GlobalArgs,
+    result: Value,
+    cloud: Result<Vec<Value>, String>,
+) -> Value {
+    let (merged, note) = merge_rows(result, cloud);
+    if let Some(reason) = note
+        && global.output != OutputMode::Quiet
+    {
+        let messages = &crate::localization::catalog().app_control;
+        eprintln!("{}", messages.cloud_machines_unlisted.replace("{reason}", &reason));
+    }
+    merged
+}
+
+/// Whether this process belongs to a cmux app (an app terminal's
+/// environment, or the app bundle around the executable).
+pub(super) fn app_found() -> bool {
+    let exe = std::env::current_exe().ok();
+    crate::app_identity::AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref())
+        .is_some()
+}
+
+/// The app's `cloud.machines` rows from `socket`, read on a helper thread
+/// so the whole read (connect included, and a reply that trickles in) ends
+/// by [`CLOUD_READ_TIMEOUT`]. A read still running then is left behind, and
+/// the command's exit ends it.
+pub(super) fn read_by_deadline(socket: PathBuf) -> Result<Vec<Value>, String> {
+    reply_by_deadline(socket).map(|reply| rows_of(&reply))
+}
+
+/// The app's whole `cloud.machines` answer (`loaded`, `last_error` and its rows), read by
+/// [`CLOUD_READ_TIMEOUT`] as [`read_by_deadline`] reads it: what a [`lookup`] needs.
+pub(super) fn reply_by_deadline(socket: PathBuf) -> Result<Value, String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("cmux-cloud-machines".into())
+        .spawn(move || {
+            let cloud =
+                super::app::connect(&socket).and_then(|mut stream| cloud_reply(&mut stream));
+            let _ = sender.send(cloud);
+        })
+        .map_err(|error| error.to_string())?;
+    receiver.recv_timeout(CLOUD_READ_TIMEOUT).unwrap_or_else(|_| {
+        let messages = &crate::localization::catalog().app_control;
+        Err(messages.timeout.replace("{seconds}", &CLOUD_READ_TIMEOUT.as_secs().to_string()))
+    })
+}
+
+/// The app's `cloud.machines` rows, or why there are none to add. A reply
+/// with no `machines` list is a failed read, not an empty one.
+pub(super) fn cloud_machines(stream: &mut UnixStream) -> Result<Vec<Value>, String> {
+    cloud_reply(stream).map(|reply| rows_of(&reply))
+}
+
+fn rows_of(reply: &Value) -> Vec<Value> {
+    reply.get("machines").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// The app's whole `cloud.machines` answer; one with no `machines` list is a failed read.
+pub(super) fn cloud_reply(stream: &mut UnixStream) -> Result<Value, String> {
+    match super::app::request(stream, "cloud.machines", json!({}), CLOUD_READ_TIMEOUT)? {
+        Ok(reply) if reply.get("machines").and_then(Value::as_array).is_some() => Ok(reply),
+        Ok(_) => {
+            Err(crate::localization::catalog().app_control.cloud_machines_malformed.to_owned())
+        }
+        Err(error) => Err(error
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| error.get("code").and_then(Value::as_str))
+            .unwrap_or("the app refused cloud.machines")
+            .to_owned()),
+    }
+}
+
+/// `result` (the daemon's rows: an array, or `{"items": [...]}`) with one
+/// row per Cloud machine appended, unless the daemon already lists it (its
+/// Cloud `id`, or the `machine_id` its connected daemon has in `--catalog`);
+/// the note's reason when the Cloud machines could not be read.
+pub(super) fn merge_rows(
+    mut result: Value,
+    cloud: Result<Vec<Value>, String>,
+) -> (Value, Option<String>) {
+    let machines = match cloud {
+        Ok(machines) => machines,
+        Err(reason) => return (result, Some(reason)),
+    };
+    let rows = match &mut result {
+        Value::Array(rows) => rows,
+        Value::Object(object) => match object.get_mut("items") {
+            Some(Value::Array(rows)) => rows,
+            _ => return (result, None),
+        },
+        _ => return (result, None),
+    };
+    for machine in &machines {
+        let Some(row) = cloud_row(machine) else { continue };
+        let already = |key: &str| {
+            row.get(key).is_some_and(|id| rows.iter().any(|listed| listed.get("id") == Some(id)))
+        };
+        if already("id") || already("machine_id") {
+            continue;
+        }
+        rows.push(row);
+    }
+    (result, None)
+}
+
+/// One Cloud machine as a `machine list` row: the daemon rows' fields
+/// (`id`, `name`, `origin`, `status`, `connectable`, `deleted`,
+/// `recoverable`) plus `kind: "cloud"`, the `target` that names it to the
+/// Cloud verbs (`--target machine:<id>`), its daemon link (`daemon`) and,
+/// once its daemon has said, that daemon's machine id (`machine_id`).
+fn cloud_row(machine: &Value) -> Option<Value> {
+    let id = machine.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())?;
+    let text = |key: &str| machine.get(key).and_then(Value::as_str);
+    let status = text("status").unwrap_or("unknown");
+    let daemon = text("daemon").unwrap_or("disconnected");
+    let mut row = Map::new();
+    row.insert("id".into(), json!(id));
+    row.insert("name".into(), json!(text("title").filter(|title| !title.is_empty()).unwrap_or(id)));
+    row.insert("origin".into(), json!("cloud"));
+    row.insert("kind".into(), json!("cloud"));
+    row.insert("status".into(), json!(status));
+    row.insert("connectable".into(), json!(daemon == "connected"));
+    row.insert("deleted".into(), json!(status == "destroyed"));
+    row.insert("recoverable".into(), json!(false));
+    row.insert("target".into(), json!(format!("vm:{id}")));
+    row.insert("daemon".into(), json!(daemon));
+    if let Some(machine_id) = text("machine_id").filter(|machine_id| !machine_id.is_empty()) {
+        row.insert("machine_id".into(), json!(machine_id));
+    }
+    Some(Value::Object(row))
+}
+
+#[cfg(test)]
+mod tests;
