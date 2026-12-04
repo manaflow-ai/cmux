@@ -270,7 +270,7 @@ struct CloudMoveTests {
         try await Self.withMove("lateRefusal") { move in
             let error = await CloudCLIActionRun(services: move.services, deadline: .seconds(2))([
                 "action": "cloud move", "cli": true, "origin": "cli", "wait": true,
-                "target": .string("tab:" + move.tabID), "args": ["path": .string(move.project.path)],
+                "target": .string("tab:" + move.tabID), "args": ["path": .string(move.project.path), "machine": .string(Move.machineID)],
             ])
             let refusal = try #require(error)
             #expect(refusal.message.contains("transfer refused by test destination"), "\(refusal)")
@@ -584,10 +584,10 @@ struct CloudMoveTests {
 
     // MARK: The harness
 
-    /// One move's world: this Mac's daemon with a live chat tab, a Cloud machine on a second
-    /// daemon, and the stand-in CLI.
+    /// One move's world: this Mac's daemon with a live chat tab, a Cloud machine on a second daemon, and the stand-in CLI.
     @MainActor
     final class Move {
+        nonisolated static let machineID = "vm-move"  // Every move names it: one naming none makes a new machine (0f6b52ae).
         private(set) var services: AppServices
         private(set) var machine: CloudMachineSession
         /// Builds the relaunched app: a second app on the same daemons and defaults.
@@ -657,14 +657,14 @@ struct CloudMoveTests {
             let services = services, tabID = tabID, path = project.path
             Task { @MainActor in
                 _ = await Self.send(services, ["action": .string("cloud move"), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                                               "target": .string("tab:" + tabID), "args": .object(["path": .string(path)])])
+                                               "target": .string("tab:" + tabID), "args": .object(["path": .string(path), "machine": .string(Self.machineID)])])
             }
         }
 
         /// `cmux cloud move` on the chat tab; its error when it stopped.
         func run() async -> ControlError? {
             await send(["action": .string("cloud move"), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "target": .string("tab:" + tabID), "args": .object(["path": .string(project.path)])])
+                        "target": .string("tab:" + tabID), "args": .object(["path": .string(project.path), "machine": .string(Self.machineID)])])
         }
 
         /// `cmux <action>` on the chat tab, as the CLI sends it; its error when it stopped.
@@ -679,10 +679,10 @@ struct CloudMoveTests {
         /// `action` as the chat's own agent runs it from its shell: the CLI names the agent's session
         /// as the caller (`CMUX_AGENT_SESSION`) and no target. Its error when it was refused.
         func runAsAgent(_ action: String = "cloud move") async -> ControlError? {
-            // The chat's folder, as this Mac's acpmux reports it for the chat's session.
+            // The chat's folder, as this Mac's acpmux reports it for the chat's session. Only `cloud move` takes a machine.
             services.agentTabs.localSessionHost = SessionFolderHost(folder: project.path)
             return await send(["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "caller": .object(["agent_session": .string("chat-live")])])
+                        "caller": .object(["agent_session": .string("chat-live")]), "args": .object(action == "cloud move" ? ["machine": .string(Self.machineID)] : [:])])
         }
 
         /// The chat's page's tool cards as the page gets them (its `toolCards` event), once there are
@@ -716,11 +716,11 @@ struct CloudMoveTests {
             await CloudCLIActionRun(services: services)(params)
         }
 
-        /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's
-        /// file requests, polled on their own: ``CloudBringBackTests``).
+        /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's file requests, polled
+        /// on their own: ``CloudBringBackTests``) or the folder's preflight (a read before a machine is picked, ba7e643b).
         func calls() -> [[String]] {
-            let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }.filter { $0.prefix(2) != ["link", "access"] }
+            return ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
+                .filter { $0.prefix(2) != ["link", "access"] && $0.prefix(3) != ["link", "start-chat", "preflight"] }
         }
 
         /// Both trees once the machine shows a chat and this Mac's tab is gone (or a minute passed).

@@ -22,6 +22,7 @@ mod agent_status;
 #[cfg(unix)]
 mod agent_transfer_state;
 pub mod agent_view;
+pub mod agy_model;
 mod apps;
 pub mod packed_catalogs;
 pub mod route_table;

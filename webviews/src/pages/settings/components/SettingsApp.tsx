@@ -1,5 +1,6 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { Activity, useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { CLOUD_MODELS_FOCUS, parseLocation, sectionHref } from "../router";
@@ -106,14 +107,12 @@ export function SettingsApp() {
   // The results show while the field holds a search: the deferred text names them, and the field's
   // own text ends them at once (a revealed row's category shows in the same frame as its route).
   const searching = shownQuery.trim() !== "" && query.trim() !== "";
-  // The results stay mounted once a search has drawn them, and the category page while a search
-  // shows: a search's first key and the key that empties the field swap them, instead of drawing
-  // every result slot or the whole category again. The one not shown is a hidden Activity: no box,
-  // and none of its effects run (no document listeners, observers or open popovers), so a hidden
-  // page answers no key; and inert, so focus, Up/Down (keyboard.ts) and assistive tech skip its
-  // rows. Hidden, the results keep their last search and filter nothing.
-  const [heldQuery, setHeldQuery] = useState<string | null>(searching ? shownQuery : null);
-  if (searching && heldQuery !== shownQuery) setHeldQuery(shownQuery);
+  // The category page stays mounted while a search shows: the key that empties the field shows it
+  // again instead of drawing the whole category. Hidden, it is a hidden Activity: no box, and none
+  // of its effects run (no document listeners, observers or open popovers), so it answers no key;
+  // and inert, so focus, Up/Down (keyboard.ts) and assistive tech skip its rows. The results draw
+  // only while a search shows: kept hidden after one, they cost the next first letter more than
+  // drawing them anew (real app, 2026-12-03: its p50 19 ms kept, 12 ms anew).
 
   // A section link or a revealed row ends the search: the field empties with the URL.
   const clearField = useCallback(() => {
@@ -182,6 +181,11 @@ export function SettingsApp() {
   if (!pageShown && section !== openedOn) setOpenedOn(section);
   const [switched, setSwitched] = useState(false);
   if (pageShown && !switched && section !== openedOn) setSwitched(true);
+  // The category a search hid: shown again, it draws still. Its hidden Activity took its box, and a
+  // box that comes back starts its CSS animations again, so the page faded in after every search
+  // (layout.css). Another category picked later is a new page, and enters as one.
+  const [searchedOver, setSearchedOver] = useState<string | null>(null);
+  if (searching && searchedOver !== section) setSearchedOver(section);
   // Reset scroll to the top when switching categories (unless landing on a focused row/card),
   // and also when clicking the active category again.
   const content = useRef<HTMLElement>(null);
@@ -197,6 +201,9 @@ export function SettingsApp() {
     keepSearch();
     clearField();
   };
+  // The category list takes one select for the page's life (its latest is read on a click), so a
+  // keystroke, which draws this page again, draws none of its ~30 router links.
+  const selectSection = useStableCallback(select);
   const submit = () => {
     const exact = exactSettingsDestination(query, state.host?.dev_build === true);
     if (exact) return go(exact.section, exact.card);
@@ -230,6 +237,9 @@ export function SettingsApp() {
       className="settings"
       ref={keyboardRef}
       data-section-switched={switched ? "" : undefined}
+      // From the key that starts a search until the results of the key that ends it are gone: the
+      // sidebar link of the page shown loses and takes back its mark with no transition (look.css).
+      data-searching={query !== "" || shownQuery !== "" ? "" : undefined}
       data-page-shown={pageShown ? "" : undefined}
       data-glass-controls={glassControlsOn(state) ? "" : undefined}
     >
@@ -241,7 +251,7 @@ export function SettingsApp() {
             thing"): the window already says Settings, and Personalization's card holds the doctor's
             findings. */}
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
-          <SectionList current={searching ? null : section} onSelect={select} />
+          <SectionList current={searching ? null : section} onSelect={selectSection} />
         </ScrollArea>
       </aside>
       <main className="content" ref={content}>
@@ -253,18 +263,18 @@ export function SettingsApp() {
               <DoctorNoticeSlot place="banner" />
             </Suspense>
           )}
-          <div className="search-swap" data-category-page="" data-shown={searching ? undefined : ""} inert={searching}>
+          <div
+            className="search-swap"
+            data-category-page=""
+            data-shown={searching ? undefined : ""}
+            data-searched-over={searchedOver === section ? "" : undefined}
+            inert={searching}
+          >
             <Activity mode={searching ? "hidden" : "visible"}>
               <Outlet />
             </Activity>
           </div>
-          {heldQuery !== null && (
-            <div className="search-swap" data-shown={searching ? "" : undefined} inert={!searching}>
-              <Activity mode={searching ? "visible" : "hidden"}>
-                <SearchResults query={heldQuery} paused={!searching} />
-              </Activity>
-            </div>
-          )}
+          {searching && <SearchResults query={shownQuery} />}
         </div>
       </main>
     </div>

@@ -12029,6 +12029,22 @@ without reaching acpmux; any other surface is `agent_transfer.unknown_tab`.
 Unlike `agent-session-attach` it does not mark the chat seen or touch its
 log, so a pump can tell the tab still shows the chat its recorded move took.
 
+### agent-transfer-info and agent-transfer-preflight
+
+`agent-transfer-preflight-v1`. A move asks its target whether it would take
+the chat before anything moves (`cmux link agent preflight`, which the app's
+Move to Cloud runs before any machine update, folder copy or freeze).
+`{id, cmd:"agent-transfer-info", surface | tab}` (source) answers
+`{session, tab, info}`: the tab's chat's `_acpmux/info` fields a target
+judges (`harness`, `family`, `ownershipEpoch`, `manifestEnv`). Read-only.
+`{id, cmd:"agent-transfer-preflight", manifest, cwd?, vm_kind?}` (target)
+applies the receive's machine kind gate and guard (without `cwd`:
+`$HOME/work` on a Cloud host, no guard elsewhere), sends
+`_acpmux/transfer_preflight {manifest, guard?}` and answers `{takes: true,
+env_lacking?}`, or the refusal the receive would give
+(`agent_transfer.refused` with acpmux's code and words). An acpmux older
+than the question answers `{unasked: true}`. Nothing is written.
+
 ### agent-transfer-read
 
 `{id, cmd:"agent-transfer-read", transfer_id, path, offset, limit?}` pages a

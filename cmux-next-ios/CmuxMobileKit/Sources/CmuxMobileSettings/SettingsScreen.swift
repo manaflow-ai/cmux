@@ -68,7 +68,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             List {
                 accountSection.id("top")
                 // Plan: the current plan and the App Store plans screen; nothing
-                // when the root injected no billing model (mock, DEBUG, staging).
+                // when the root injected no billing model (billing off in v1,
+                // BillingGate; mock, DEBUG, staging).
                 MobileSettingsPlanSection()
                 if let team = store.activeTeam {
                     Section {
@@ -133,6 +134,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
                     }
                     .accessibilityIdentifier("settings.compactWorkspaceList")
+                    // Conductor's horizontal tabs: the top bar pages through the active tab's pane.
+                    Toggle(isOn: $settings.horizontalTabs) {
+                        SettingsLabel("Horizontal tabs", symbol: "rectangle.split.3x1")
+                    }
+                    .accessibilityIdentifier("settings.horizontalTabs")
                     NavigationLink(value: SettingsRoute.longPressMenus) {
                         SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
                     }
@@ -310,6 +316,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.automations()
         case .longPressMenus:
             LongPressMenusPage()
+        case .devSwitches:
+            #if DEBUG
+            DevSwitchesPage()
+            #else
+            EmptyView()
+            #endif
         }
     }
 }
@@ -334,6 +346,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case automations
     /// Long-Press Menus: the menu items the person hid.
     case longPressMenus
+    /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
+    case devSwitches
 
     /// The route named by its case name (DEBUG launch arguments). The old
     /// name "pairedMacs" opens Devices.
@@ -344,7 +358,7 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus]
+                                    .longPressMenus, .devSwitches]
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
         self = route
     }
@@ -629,6 +643,11 @@ private struct DeveloperSection: View {
                 SettingsLabel("Demo at next launch", symbol: "play.rectangle")
             }
             .pickerStyle(.menu)
+            // Variants of one feature in a combined build (Tab History among them), flipped live.
+            NavigationLink(value: SettingsRoute.devSwitches) {
+                SettingsLabel(verbatim: "Switches", symbol: "switch.2")
+            }
+            .accessibilityIdentifier("settings.developer.switches")
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()
