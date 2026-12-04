@@ -226,10 +226,13 @@ final class FeedReturnProbe {
                 await pause(0.05)
             }
             await pause(0.4)
+            // Progress: a row further down, an older plain event, or any event not shown before (the
+            // `.finished` top is live events, which `deepest` does not count; the head's window slides).
+            let before = (seen.count, deepestSeen, oldest)
             seen.formUnion(store.visibleItems.map(\.id))
             deepestSeen = max(deepestSeen, lastRow())
-            let d = deepest()
-            if d > oldest { oldest = d; still = 0 } else { still += 1 }
+            oldest = max(oldest, deepest())
+            if (seen.count, deepestSeen, oldest) != before { still = 0 } else { still += 1 }
         }
         let shownCount = seen.count
         note("MEMCAP-FILTER finished end oldestEvent=stress-\(oldest) eventsShown=\(shownCount) lastRow=\(deepestSeen) lastOnScreen=\(lastOnScreen()) last=\(store.visibleItems.last?.id ?? "none") visible=\(store.visibleItems.count) steps=\(steps) \(spillLabel())")
