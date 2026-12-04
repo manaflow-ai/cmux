@@ -5,10 +5,9 @@ import CmuxNextPages
 import Testing
 
 /// "make it possible to open chrome devtools in chat ui itself" (Lawrence, 2026-11-07): the agent
-/// chat's right-click menu reaches the page's developer tools (Inspect Element) beside the UI
-/// pointer picker. "Why is there an Inspect Element AND a Inspect UI [Element]?" (Leo, 2026-11-09):
-/// the menu shows one inspect row, Point at Element… (the picker), and holding Option turns it into
-/// Inspect Element. Either shows alone while the other is off.
+/// chat's right-click menu reaches the page's developer tools (Inspect Element) while they are on.
+/// "get rid of right click point at element" (Lawrence, 2026-12-03): the UI pointer picker has no
+/// row in this menu (the command palette starts it), so Inspect Element is a plain row of its own.
 @Suite(.serialized)
 @MainActor
 struct AgentPaneDevToolsMenuTests {
@@ -26,67 +25,62 @@ struct AgentPaneDevToolsMenuTests {
         return menu
     }
 
-    static func rebuilt(devTools: Bool, picker: Bool) -> NSMenu {
+    static func rebuilt(devTools: Bool, appRow: Bool = false) -> NSMenu {
         let menu = webKitMenu()
         AgentPaneContextMenu.rebuild(menu, target: nil, devTools: devTools, scope: ThemeScope.app.fullStrength,
-                                     actions: .init(copy: { _ in }, fork: { _ in }, inspectElement: picker ? {} : nil))
+                                     actions: .init(copy: { _ in }, fork: { _ in }, inspectWithDevTools: appRow ? {} : nil))
         return menu
     }
 
-    /// The rows that inspect: the picker's, the app's developer tools' and WebKit's own.
+    /// The rows that inspect: the app's developer tools' and WebKit's own.
     static func inspectRows(_ menu: NSMenu) -> [NSMenuItem] {
-        menu.items.filter {
-            $0.title == AgentPaneMenuStrings.pointAtElement || $0.identifier == PageDeveloperTools.itemIdentifier
-                || $0.identifier?.rawValue == webKitInspect
+        menu.items.filter { $0.identifier == PageDeveloperTools.itemIdentifier || $0.identifier?.rawValue == webKitInspect }
+    }
+
+    @Test func noConfigurationShowsPointAtElement() {
+        for devTools in [true, false] {
+            for appRow in [true, false] {
+                let titles = Self.rebuilt(devTools: devTools, appRow: appRow).items.map(\.title)
+                #expect(!titles.contains { $0.hasPrefix("Point at Element") }, "devTools \(devTools) appRow \(appRow): \(titles)")
+            }
         }
     }
 
-    @Test func withBothOnOneRowShowsAndOptionOpensDeveloperTools() throws {
-        let menu = Self.rebuilt(devTools: true, picker: true)
-        let rows = Self.inspectRows(menu)
-        let visible = rows.filter { !$0.isAlternate }
-        #expect(visible.map(\.title) == ["Point at Element…"], "\(menu.items.map(\.title))")
-        let alternate = try #require(rows.first { $0.isAlternate })
-        #expect(alternate.title == "Inspect Element")
-        #expect(alternate.keyEquivalentModifierMask == .option)
-        #expect(alternate.keyEquivalent == visible.first?.keyEquivalent)
-        // AppKit pairs an alternate with the row right before it.
-        let index = menu.index(of: alternate)
-        #expect(index > 0 && menu.item(at: index - 1)?.title == "Point at Element…")
-    }
-
-    @Test func withDeveloperToolsOffOnlyThePickerRowShows() {
-        let menu = Self.rebuilt(devTools: false, picker: true)
-        let titles = menu.items.map(\.title)
-        #expect(!titles.contains("Inspect Element"), "\(titles)")
-        #expect(titles.contains("Point at Element…"), "\(titles)")
-        #expect(!menu.items.contains { $0.isAlternate })
-    }
-
-    @Test func withThePickerOffDeveloperToolsShowAsTheirOwnRow() {
-        let menu = Self.rebuilt(devTools: true, picker: false)
-        let rows = Self.inspectRows(menu)
-        #expect(rows.map(\.title) == ["Inspect Element"], "\(menu.items.map(\.title))")
-        #expect(rows.allSatisfy { !$0.isAlternate })
-    }
-
-    /// The class guard: in no configuration (developer tools on or off, picker on or off, the app's
-    /// row or WebKit's own) does the menu show two inspect rows at once.
-    @Test func noMenuShowsTwoInspectRows() {
-        for devTools in [true, false] {
-            for picker in [true, false] {
-                for appRow in [true, false] {
+    /// "get rid of point at element" (Lawrence, 2026-12-03, on a message's "…" menu): no menu the pane builds (empty
+    /// space, a reply's or a prompt's "…" or right-click menu, selected text) shows it, and no separator is left at
+    /// either end or doubled where it was.
+    @Test func noMessageOrSelectionMenuShowsPointAtElement() {
+        let reply = AgentPaneMessageTarget(text: "Done.", markdown: "Done.", replyTime: "4:51 PM", forkSeq: 3, sideChat: true)
+        let prompt = AgentPaneMessageTarget(text: "fix it", retryRowId: "r1")
+        for target in [nil, reply, prompt] as [AgentPaneMessageTarget?] {
+            for selection in [nil, "some text"] as [String?] {
+                for devTools in [true, false] {
                     let menu = Self.webKitMenu()
-                    AgentPaneContextMenu.rebuild(menu, target: nil, devTools: devTools, scope: ThemeScope.app.fullStrength,
-                                                 actions: .init(copy: { _ in }, fork: { _ in }, inspectElement: picker ? {} : nil,
-                                                                inspectWithDevTools: appRow ? {} : nil))
-                    let rows = Self.inspectRows(menu)
-                    let visible = rows.filter { !$0.isAlternate }
-                    #expect(visible.count == ((devTools || picker) ? 1 : 0),
-                            "devTools \(devTools) picker \(picker) appRow \(appRow): \(menu.items.map(\.title))")
-                    #expect(rows.filter(\.isAlternate).allSatisfy { $0.keyEquivalentModifierMask == .option })
+                    AgentPaneContextMenu.rebuild(menu, target: target, selection: selection, devTools: devTools,
+                                                 scope: ThemeScope.app.fullStrength,
+                                                 actions: .init(copy: { _ in }, fork: { _ in }, inspectWithDevTools: {}))
+                    let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+                    #expect(!titles.contains { $0.hasPrefix("Point at Element") }, "\(titles)")
+                    #expect(titles.first != "-" && titles.last != "-", "\(titles)")
+                    #expect(!zip(titles, titles.dropFirst()).contains { $0 == "-" && $1 == "-" }, "\(titles)")
                 }
             }
+        }
+    }
+
+    @Test func withDeveloperToolsOnInspectElementIsItsOwnRow() {
+        for appRow in [true, false] {
+            let menu = Self.rebuilt(devTools: true, appRow: appRow)
+            let rows = Self.inspectRows(menu)
+            #expect(rows.map(\.title) == ["Inspect Element"], "\(menu.items.map(\.title))")
+            #expect(!menu.items.contains { $0.isAlternate }, "\(menu.items.map(\.title))")
+        }
+    }
+
+    @Test func withDeveloperToolsOffNoInspectRowShows() {
+        for appRow in [true, false] {
+            let menu = Self.rebuilt(devTools: false, appRow: appRow)
+            #expect(Self.inspectRows(menu).isEmpty, "\(menu.items.map(\.title))")
         }
     }
 
@@ -96,14 +90,13 @@ struct AgentPaneDevToolsMenuTests {
         let menu = Self.webKitMenu()
         var ran = 0
         AgentPaneContextMenu.rebuild(menu, target: nil, devTools: true, scope: ThemeScope.app.fullStrength,
-                                     actions: .init(copy: { _ in }, fork: { _ in }, inspectElement: {}, inspectWithDevTools: { ran += 1 }))
+                                     actions: .init(copy: { _ in }, fork: { _ in }, inspectWithDevTools: { ran += 1 }))
         #expect(!menu.items.contains { $0.identifier?.rawValue == Self.webKitInspect })
         let rows = menu.items.filter { $0.identifier == PageDeveloperTools.itemIdentifier }
         let row = try #require(rows.first)
         #expect(rows.count == 1)
         #expect(row.title == PageDeveloperTools.title)
-        #expect(row.isAlternate && row.keyEquivalentModifierMask == .option)
-        #expect(menu.items.contains { $0.title == AgentPaneMenuStrings.pointAtElement })
+        #expect(!row.isAlternate && row.keyEquivalentModifierMask.isEmpty)
         _ = (row.target as? NSObject)?.perform(row.action)
         #expect(ran == 1)
     }
