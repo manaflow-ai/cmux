@@ -94,6 +94,22 @@ class OptionsOnce(unittest.TestCase):
         self.assertEqual(twice, [], f"declared more than once: {twice}")
 
 
+class SharedSessionKept(unittest.TestCase):
+    """An ios-live slot's pair-e2e signs in with the host's one agent session: its teardown must not sign it out
+    (Stack revokes the refresh token, and every slot's phone and the host's pairs lose it)."""
+
+    def test_host_marks_its_session_shared_and_teardown_keeps_it(self):
+        import re
+        host = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        self.assertRegex(host, r'signin_env=\("CMUX_CI_SIGNIN_FILE=\$signin_file" "CMUX_CI_SIGNIN_SHARED=1"\)')
+        text = PAIR_E2E.read_text()
+        teardown = text[text.index("if app and app.poll() is None and (a.hold"):]
+        keep, sign_out = teardown.index("CMUX_CI_SIGNIN_SHARED"), teardown.index("debug.cloud.end_session")
+        self.assertLess(keep, sign_out)  # the keep branch comes first; end_session only runs without it
+        self.assertTrue(re.search(r'if app and app\.poll\(\) is None:\s*\n\s*#[^\n]*\n\s*#[^\n]*\n\s*rpc\("debug\.cloud\.end_session"',
+                                  teardown), "end_session runs only when the app is still up after the keep branch")
+
+
 class TerminalBenchReport(unittest.TestCase):
     """The terminal bench leg pairs the phone's keys with their echoes hop by hop (TerminalLatencyTrace events)."""
 

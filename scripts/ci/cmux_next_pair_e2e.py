@@ -932,8 +932,12 @@ def main():
                           shot=phone_shot, note=note)
             cloud_ok = True
     finally:
-        if app and app.poll() is None and a.hold:
-            app.terminate()  # a held pair keeps its session: the next hold signs in with it again
+        if app and app.poll() is None and (a.hold or os.environ.get("CMUX_CI_SIGNIN_SHARED") == "1"):
+            # A held pair keeps its session: the next hold signs in with it again. So does a run on an
+            # ios-live slot (CMUX_CI_SIGNIN_SHARED, host.sh): its session is the host's one agent session,
+            # which every slot's phone and the host's pairs use, and signing out revokes it for all of them
+            # (2026-12-04: a terminal bench run's teardown left cmux11s with REFRESH_TOKEN_NOT_FOUND).
+            app.terminate()
             try:
                 app.wait(15)
             except subprocess.TimeoutExpired:
