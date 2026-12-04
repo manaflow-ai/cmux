@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 
+import { mediaQuery, sizeObserver } from "./env";
 import { useLayout } from "./layout";
 import {
   createLens,
@@ -346,7 +347,7 @@ export function onThemeChange(repaint: () => void): () => void {
     };
     const observer = new MutationObserver(run);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"], subtree: true });
-    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    const scheme = mediaQuery("(prefers-color-scheme: dark)");
     scheme.addEventListener?.("change", run);
     unwatch = () => {
       observer.disconnect();
@@ -415,7 +416,7 @@ function refitting(element: HTMLElement, fit: () => void, properties: string[], 
     }, STILL);
     cancel = () => clearTimeout(still);
   };
-  const observer = new ResizeObserver(() => {
+  const observer = sizeObserver(() => {
     sized?.();
     // Drawn glass already waiting keeps its turn: put off at each new size, a
     // card's wouldn't be drawn until it had opened, where idle time is only a wait.
@@ -709,7 +710,7 @@ export function onBackdropChange(found: () => void): () => void {
       });
     });
     watcher.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: [MARK, REFRACTION] });
-    sizes = new ResizeObserver(() => {
+    sizes = sizeObserver(() => {
       let changed = false;
       for (const [content, was] of sized) {
         const now = sizeOf(content);
@@ -970,7 +971,7 @@ export function useRefraction(ref: RefObject<HTMLElement | null>, selection = fa
     const laid = element.getBoundingClientRect();
     let placed = false;
     let looking = 0;
-    const grown = new ResizeObserver(() => {
+    const grown = sizeObserver(() => {
       const box = element.getBoundingClientRect();
       const moved = !placed && !source && (box.left !== laid.left || box.top !== laid.top || box.width !== laid.width || box.height !== laid.height);
       // The first size it's told of may be the one it was laid out with, its place not yet given.
@@ -1356,7 +1357,7 @@ export function rehearsing(
   // isn't shown yet, rehearses once it is.
   if (control && typeof ResizeObserver !== "undefined") {
     let was = !unseen(control);
-    const laid = new ResizeObserver(() => {
+    const laid = sizeObserver(() => {
       const now = !unseen(control);
       if (now && !was) retry();
       was = now;

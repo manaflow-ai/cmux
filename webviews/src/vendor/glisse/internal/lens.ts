@@ -1,6 +1,7 @@
 // Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
 // MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
 
+import { mediaQuery } from "./env";
 import { springing, within } from "./spring";
 import { container, svg } from "./svg";
 
@@ -1131,7 +1132,7 @@ export function whenShown(callback: () => void): () => void {
 
 /** Whether nothing should be drawn ahead: on a page that isn't shown, where frames don't come, or for someone who's asked for less to move or less transparency. */
 export const quiet = (): boolean =>
-  document.hidden || matchMedia("(prefers-reduced-transparency: reduce), (prefers-contrast: more), (prefers-reduced-motion: reduce)").matches;
+  document.hidden || mediaQuery("(prefers-reduced-transparency: reduce), (prefers-contrast: more), (prefers-reduced-motion: reduce)").matches;
 
 /** Whether `control` isn't laid out, so has no first lift to draw ahead: off the page, undisplayed, or where nothing is drawn at all, as under a test's DOM. */
 export const unseen = (control: Element): boolean => !control.getClientRects().length;

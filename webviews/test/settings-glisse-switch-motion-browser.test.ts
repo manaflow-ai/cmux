@@ -157,6 +157,9 @@ await requireBrowserLane("settings-glisse-switch-motion-browser.test.ts", async 
           const root = document.querySelector(s)!;
           const thumb = root.querySelector<HTMLElement>(".lg-switch-thumb")!;
           const fill = root.querySelector<HTMLElement>(".lg-switch-fill")!;
+          // Hold it once the glide has begun (its start time set, which Chromium does on the next
+          // frame it commits): the hold then lands mid-glide, as a write after the click does.
+          await Promise.all(root.getAnimations({ subtree: true }).map((animation) => animation.ready));
           const start = performance.now();
           while (performance.now() - start < 400) {
             // Busy: the settings write's main-thread work.

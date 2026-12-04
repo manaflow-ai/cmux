@@ -1,6 +1,8 @@
 // Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
 // MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
 
+import { mediaQuery } from "./env";
+
 export interface Spring {
   paint(): void;
   /** Heads for `target`: at once if `instant`, and thrown at `velocity`, in its units a second, where a drag let go of it. */
@@ -87,7 +89,7 @@ export function prefersReducedMotion(): boolean {
   const root = document.documentElement;
   const motion = root.getAttribute("data-cmux-motion");
   return (
-    matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    mediaQuery("(prefers-reduced-motion: reduce)").matches ||
     root.hasAttribute("data-reduce-motion") ||
     motion === "off" ||
     motion === "reduced"

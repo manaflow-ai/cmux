@@ -28,6 +28,11 @@ Keep edits small and list each here, so a later sync from upstream stays easy.
    key press clears a click-guard that a swipe or a cancelled press left set, so Space still toggles.
 5. `slider.tsx`: the lift also ends on `mouseup` and `change`; WebKit may end a range drag without a
    `pointerup`, which left the thumb lifted.
+6. `internal/env.ts` (new): `mediaQuery()` and `sizeObserver()` stand in for `matchMedia` and
+   `new ResizeObserver` in `internal/spring.ts`, `lens.ts`, `refraction.ts`, `optics.ts`, `drawn.ts`
+   and `segments.tsx`. In a browser they are the browser's own; in a DOM that has neither (jsdom, where
+   the Settings tests render the page) a query never matches and a size never changes, so a control
+   mounts at rest instead of throwing and taking its page down.
 
 ## Where cmux uses it
 

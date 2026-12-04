@@ -1,6 +1,7 @@
 // Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
 // MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
 
+import { mediaQuery, sizeObserver } from "./env";
 import { boxUnits, lensField, shapeOf, tuning, type Lens, type LensOptions, type Shape } from "./lens";
 import { finishOf } from "./optics";
 
@@ -599,7 +600,7 @@ function scene(source: HTMLElement): Scene {
     if (records.some((record) => !(record.target instanceof Element) || !record.target.closest(".lg-drawn"))) mark();
   });
   observer.observe(source, { subtree: true, childList: true, characterData: true, attributes: true });
-  const resizes = new ResizeObserver(mark);
+  const resizes = sizeObserver(mark);
   resizes.observe(source);
   window.addEventListener("resize", mark);
   source.addEventListener("load", mark, true);
@@ -607,7 +608,7 @@ function scene(source: HTMLElement): Scene {
   // The page's theme, which recolours the content without changing it.
   const theme = new MutationObserver(mark);
   theme.observe(document.documentElement, { attributes: true });
-  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  const scheme = mediaQuery("(prefers-color-scheme: dark)");
   scheme.addEventListener?.("change", mark);
   made.stop = () => {
     theme.disconnect();

@@ -1,6 +1,7 @@
 // Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
 // MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
 
+import { mediaQuery } from "./env";
 import { depthOf, flat, mask, outline, shapeOf, tuning, whenIdle, type Lens, type LensOptions, type Shape } from "./lens";
 
 // Glass over a picture, a video or a canvas draws all of itself. What's
@@ -625,7 +626,7 @@ export function createOpticLens(glass: HTMLElement, media: Media | null, options
   // A lens that's lifted later, as a thumb is, has its stage and its picture made ready meanwhile, so its first
   // lift doesn't wait on either. Not for someone who's asked for less transparency, who is shown neither.
   const ready = whenIdle(() => {
-    if (gone || matchMedia("(prefers-reduced-transparency: reduce), (prefers-contrast: more)").matches) return;
+    if (gone || mediaQuery("(prefers-reduced-transparency: reduce), (prefers-contrast: more)").matches) return;
     const on = stage();
     if (on && from && !from.texture && media instanceof HTMLImageElement) refresh(on, from, frames);
   });

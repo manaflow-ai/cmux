@@ -23,6 +23,7 @@ import {
 
 import { useControllable } from "./controllable";
 import { cx } from "./cx";
+import { sizeObserver } from "./env";
 import { held } from "./hold";
 import { useLayout } from "./layout";
 import { createBackdropLens, createLens, quiet, understudy, unseen, type LensOptions } from "./lens";
@@ -356,7 +357,7 @@ function attach(
   const onVisibilityChange = () => {
     if (document.hidden) reset();
   };
-  const observer = new ResizeObserver(() => {
+  const observer = sizeObserver(() => {
     measure();
     if (!gesture) settle(true);
   });
