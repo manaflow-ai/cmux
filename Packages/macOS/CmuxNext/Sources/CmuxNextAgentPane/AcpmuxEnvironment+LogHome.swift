@@ -17,9 +17,14 @@ nonisolated extension AcpmuxEnvironment {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         userHome: URL = FileManager.default.homeDirectoryForCurrentUser,
         uid: UInt32 = getuid(),
-        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+        isExecutable: ((String) -> Bool)? = nil
     ) -> URL? {
-        resolve(build: build, bundledBinDirectory: bundledBinDirectory, environment: environment, userHome: userHome,
+        // nil: resolve's own executable check.
+        guard let isExecutable else {
+            return resolve(build: build, bundledBinDirectory: bundledBinDirectory, environment: environment, userHome: userHome,
+                           uid: uid, executableOverride: nil, teamIdentifier: nil, isTrustedExecutable: { _, _ in true })?.home
+        }
+        return resolve(build: build, bundledBinDirectory: bundledBinDirectory, environment: environment, userHome: userHome,
                 uid: uid, isExecutable: isExecutable, executableOverride: nil,
                 teamIdentifier: nil, isTrustedExecutable: { _, _ in true })?.home
     }

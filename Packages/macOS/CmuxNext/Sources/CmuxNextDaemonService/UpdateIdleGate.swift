@@ -20,6 +20,8 @@ public final class UpdateIdleGate {
     private let rules = WindowRules()
     /// How long this launch has had an update waiting, so the rule can accept a natural break after two hours.
     private var stagedWait = UpdateStagedWaitClock()
+    /// The screen lock, read off the main thread (``ScreenLockWatch``).
+    private let screenLock = ScreenLockWatch()
 
     /// - Parameter newChatDrafts: new chats' typed text the app keeps before they have a session; nil unknown.
     public init(activity: UpdateAgentActivity, daemon: DaemonService, newChatDrafts: @escaping @MainActor () -> Int?) {
@@ -51,7 +53,7 @@ public final class UpdateIdleGate {
         let stagedSeconds = stagedWait.asked(at: asked)
         let inputIdle = lastInput.map { Date().timeIntervalSince($0) } ?? DaemonService.secondsSinceInput()
         var facts = WindowRules.UpdateIdleFacts(enabled: true, idleMinutes: idleMinutes, inputIdleSeconds: inputIdle,
-                                                screenLocked: lastInput == nil ? Self.screenLocked() : nil,
+                                                screenLocked: lastInput == nil ? screenLock.locked : nil,
                                                 declinedInstalls: declined, secondsSinceDecline: sinceDecline,
                                                 stagedSeconds: stagedSeconds)
         // Away first: while the person is at the Mac nothing else is read.
@@ -66,14 +68,6 @@ public final class UpdateIdleGate {
             facts.unsentDrafts = drafts
         }
         return rules.updateIdleDecision(facts)
-    }
-
-    /// Whether this login session's screen is locked (`CGSSessionScreenIsLocked`, what host_presence.py reads
-    /// through `ioreg`), as ``ScreenLockWatch`` keeps it from the system's lock announcements; nil until its first
-    /// read lands, which is never evidence of away. Asked once a second while an update waits, so it never asks
-    /// the window server here: that round trip stalled the main thread 340-670 ms (Sentry, 2026-12-03).
-    nonisolated static func screenLocked(_ watch: ScreenLockWatch = .shared) -> Bool? {
-        watch.locked
     }
 
     /// This Mac's unsent drafts (acpmux's composers and the New Chat page's), nil when unknown (the rule then
