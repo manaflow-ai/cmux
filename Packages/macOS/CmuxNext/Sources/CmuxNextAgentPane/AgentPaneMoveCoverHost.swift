@@ -24,7 +24,8 @@ extension AgentPaneView {
     public func coverMove(in host: any AgentPaneMoveCoverHost, size: CGSize, limit: Duration, mark: @escaping (String) -> Void) {
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), ready = pageDrawsOverCovers && model.hasPainted
         let own = redraw.takeRememberedFrame(size: size, appearance: appearance)
-        let image = size == .zero || host.launchImageView != nil || ready ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance, look: newTabLook(scale: host.window?.backingScaleFactor, in: size))
+        // The pane's own scale and theme (the page draws with the pane's scope once there), and this page's row.
+        let image = size == .zero || host.launchImageView != nil || ready ? nil : own ?? AgentPaneNewTabFrame.shared.picture(for: self, in: host, size: size)?.image
         mark(ready ? "newTab.cover.ready" : image == nil ? "newTab.cover.none \(size) \(String(describing: appearance))" : own != nil ? "newTab.cover.own" : "newTab.cover")
         if let image {
             host.showPagePicture(image, row: AgentPaneNewTabFrame.row(over: image, in: size), limit: limit) // as the page gave it, under the row

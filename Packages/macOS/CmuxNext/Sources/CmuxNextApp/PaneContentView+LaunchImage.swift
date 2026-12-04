@@ -16,6 +16,7 @@ extension PaneContentView {
     func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) { showPagePicture(image, row: 0, limit: limit) }
     func showPagePicture(_ image: NSImage, row: CGFloat, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
+        BenchSpans.mark(row > 0 ? "pane.picture.newTab" : "pane.picture.saved") // (b) in a frame strip: the picture at the show
         let view = PassThroughView(frame: contentHost.bounds.divided(atDistance: row, from: contentHost.isFlipped ? .minYEdge : .maxYEdge).remainder) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]

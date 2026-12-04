@@ -83,9 +83,9 @@ struct AgentTabContent {
         let newTab = view.map { $0.model.newTab != nil } ?? pane.services.agentTabs.isNewTabPage(key)
         // A New Tab page with no saved image of its own draws the last New Tab frame (cx-ec99), one
         // in Chromium too: that page lies outside the window until it painted (``AgentPaneView/holdChromiumPageUntilPainted()``).
-        let size = paneView.contentHost.bounds.size, newTabFrame = { view.flatMap { $0.model.newTab == nil ? nil : AgentPaneNewTabFrame.shared.image(size: size, appearance: paneView.launchImageAppearance, look: $0.newTabLook(scale: paneView.window?.backingScaleFactor, in: size)) } } // its own scale, theme and row
-        let saved = { images.takeCovering(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: size, appearance: paneView.launchImageAppearance, in: paneView) }
-        if paneView.launchImageView == nil, let image = saved() { paneView.showLaunchImage(image) } else if paneView.launchImageView == nil, let image = newTabFrame() { paneView.showPagePicture(image, row: AgentPaneNewTabFrame.row(over: image, in: size)) } else if paneView.launchImageView == nil {
+        let newTabFrame = { view.flatMap { $0.model.newTab == nil ? nil : AgentPaneNewTabFrame.shared.picture(for: $0, in: paneView.contentHost) } } // the pane's scale and theme, the page's row
+        let saved = { images.takeCovering(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
+        if paneView.launchImageView == nil, let image = saved() { paneView.showLaunchImage(image) } else if paneView.launchImageView == nil, let picture = newTabFrame() { paneView.showPagePicture(picture.image, row: picture.row) } else if paneView.launchImageView == nil {
             // Built while the saved pages still decode: the page once they have, if this pane still shows the chat unpainted.
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }

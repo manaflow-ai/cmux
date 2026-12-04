@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
@@ -55,6 +56,29 @@ public final class AgentPaneNewTabFrame {
     public func image(size: CGSize, appearance: NSAppearance.Name?, look: Look? = nil) -> NSImage? {
         guard size != .zero else { return nil }
         return frames.last { $0.generation == generation && $0.appearance == appearance && size == $0.size && (look == nil || look == $0.look) }?.image
+    }
+
+    /// The picture for New Tab page `view` shown in `host` (a pane's content area) of `size` (`host`'s now when nil), and
+    /// the points of the row over it; nil when none has the look of a page there (``look(in:size:row:)``).
+    public func picture(for view: AgentPaneView, in host: NSView, size: CGSize? = nil) -> (image: NSImage, row: CGFloat)? {
+        let size = size ?? host.bounds.size
+        let look = look(in: host, size: size, row: view.newTabRow(in: size))
+        guard let image = image(size: size, appearance: host.launchImageAppearance, look: look) else { return nil }
+        return (image, Self.row(over: image, in: size))
+    }
+
+    /// The look of a New Tab page in `host` (a pane's content area, or the parking of a spare) of `size` under a row of
+    /// `row` points: `host`'s screen scale and the theme of `host`'s scope, which the page draws with there. Before
+    /// 2026-12-04 a lookup read the theme of the page itself, and a cold Cmd-T's page is not in its pane yet: it read the
+    /// app's scope, not the workspace's, and a themed workspace showed a picture in the default theme.
+    public func look(in host: NSView, size: CGSize, row: CGFloat) -> Look {
+        Look(scale: host.window?.backingScaleFactor ?? 2, theme: theme(in: host), row: row)
+    }
+
+    /// The digest of the theme that a New Tab page drawn in `view`'s scope gets (``AgentPageEvent/theme(_:surface:)``'s
+    /// `key`, as the page's drawn copies use it): the key of a picture taken there, and of a lookup for a page shown there.
+    public func theme(in view: NSView) -> String? {
+        view.performWithTheme { AgentPageEvent.theme(view.themeTokens, surface: .newTabPage)?.value["key"]?.stringValue }
     }
 
     /// Whether `page`, a picture of a New Tab page's own area, is of a pane of `size`: as wide, not taller (the row the pane
@@ -122,13 +146,14 @@ public final class AgentPaneNewTabFrame {
                       view.superview is PageOffscreenParking, view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model)
-                guard size != .zero, before.0, self.image(size: size, appearance: appearance, look: view.newTabLook(scale: host.window?.backingScaleFactor, in: size)) == nil else { return }
+                let look = self.look(in: view, size: size, row: view.newTabRow(in: size))
+                guard size != .zero, before.0, self.image(size: size, appearance: appearance, look: look) == nil else { return }
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
                       view.superview is PageOffscreenParking, let snapshot = await redraw.snapshot(), view.snapshotKeepsClearAreas,
                       !view.pageDrawsOverCovers, takenAt == self.generation, self.shows(view.model) == before else { return } // the engine read before the await
-                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: view.newTabTheme)
+                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: self.theme(in: view))
             }
         }
     }
@@ -192,12 +217,9 @@ extension AgentPageRedraw {
 }
 
 extension AgentPaneView {
-    /// The digest of the theme the page draws with now (``AgentPageEvent/theme(_:surface:)``'s `key`, as its drawn copies
-    /// use it): the same before the page has loaded, so a cold page finds the picture of its own theme.
-    var newTabTheme: String? { performWithTheme { AgentPageEvent.theme(themeTokens, surface: surfaceKind)?.value["key"]?.stringValue } }
-    /// The look a New Tab picture of this page has in a pane of `size` on a screen of `scale` (its window's when nil).
-    public func newTabLook(scale: CGFloat?, in size: CGSize) -> AgentPaneNewTabFrame.Look {
-        let row = size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size)).height
-        return AgentPaneNewTabFrame.Look(scale: scale ?? window?.backingScaleFactor ?? 2, theme: newTabTheme, row: max(0, row))
+    /// The points of the omnibar row over this New Tab page's own area in a pane of `size` (the pane draws the row; a
+    /// picture of the page lies under it).
+    public func newTabRow(in size: CGSize) -> CGFloat {
+        max(0, size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size)).height)
     }
 }
