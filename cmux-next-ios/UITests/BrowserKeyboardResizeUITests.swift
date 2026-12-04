@@ -23,7 +23,7 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     }
 
     override func tearDown() {
-        XCUIDevice.shared.appearance = .unspecified
+        XCUIDevice.shared.appearance = .light
     }
 
     @MainActor
@@ -36,11 +36,19 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         try keyboardChangesOnlyTheStreamedHeight(.dark)
     }
 
+    /// The horizontal tabs with the bottom thumb row (`shell.toolbarPlacement` bottom, the
+    /// release default): the same one row at the bottom, no second ‹ › anywhere.
+    @MainActor
+    func testKeyboardWithTheBottomThumbRow() throws {
+        try keyboardChangesOnlyTheStreamedHeight(.dark, placement: "bottom")
+    }
+
     /// Settings › Horizontal tabs off: the top bar is the address bar, the ‹ › are TabsKit's
-    /// Thumb Dock, and the page's own Keyboard button sits on the dock's line.
+    /// Thumb Dock (at the bottom with the thumb row), and the page's own Keyboard button sits on
+    /// the dock's line.
     @MainActor
     func testKeyboardWithoutHorizontalTabs() throws {
-        try keyboardChangesOnlyTheStreamedHeight(.light, horizontalTabs: false)
+        try keyboardChangesOnlyTheStreamedHeight(.light, horizontalTabs: false, placement: "bottom")
     }
 
     /// The row's page menu (the old capsule's leading glyph) opens the page's menu, grown up out
@@ -90,10 +98,11 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     }
 
     @MainActor
-    private func keyboardChangesOnlyTheStreamedHeight(_ appearance: XCUIDevice.Appearance, horizontalTabs: Bool = true) throws {
+    private func keyboardChangesOnlyTheStreamedHeight(_ appearance: XCUIDevice.Appearance, horizontalTabs: Bool = true,
+                                                      placement: String = "top") throws {
         XCUIDevice.shared.appearance = appearance
-        let mode = Self.name(appearance) + (horizontalTabs ? "" : "-address-bar")
-        let app = launch(style: nil, horizontalTabs: horizontalTabs)
+        let mode = Self.name(appearance) + (horizontalTabs ? "" : "-address-bar") + (placement == "top" ? "" : "-\(placement)")
+        let app = launch(style: nil, horizontalTabs: horizontalTabs, placement: placement)
         let page = try waitForPicture(app)
         pause(0.8)
         let screen = XCUIScreen.main.screenshot()
@@ -168,6 +177,8 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         XCTAssertEqual(field.minX - dock.maxX, 8, accuracy: 0.5, "the gap after ‹ › is not 8 pt")
         XCTAssertEqual(keyboard.minX - field.maxX, 8, accuracy: 0.5, "the address runs under Keyboard")
         XCTAssertEqual(width - keyboard.maxX, 34, accuracy: 0.5, "Keyboard is not at the old bar's side inset")
+        // One ‹ › on screen: the row's (the kit's dock had shown a second one under Back).
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Page Back'")).count, 1, "a second ‹ › is on screen")
         // The old capsule's ends: the page menu leading (48 pt slot), reload trailing (44 pt slot).
         let menu = app.buttons["browser.pageMenu"]
         let reload = app.buttons["browser.reload"]
@@ -231,10 +242,13 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(style: String?, horizontalTabs: Bool = true) -> XCUIApplication {
+    /// `placement`: the developer switch `shell.toolbarPlacement` (DEV builds start at `top`, where
+    /// Aziz's cmux INTERNAL build showed the kit's ‹ › under Back).
+    private func launch(style: String?, horizontalTabs: Bool = true, placement: String = "top") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-events", "resize",
-                                "-cmuxMobile.settings.horizontalTabs", horizontalTabs ? "YES" : "NO"]
+                                "-cmuxMobile.settings.horizontalTabs", horizontalTabs ? "YES" : "NO",
+                                "-devswitch.shell.toolbarPlacement", placement]
         if let style { app.launchArguments += ["-devswitch.browser.keybar", style] }
         app.launch()
         return app
@@ -243,7 +257,8 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     /// Waits for the synthetic page's picture; returns the page's frame (the stream view).
     @MainActor
     private func waitForPicture(_ app: XCUIApplication) throws -> CGRect {
-        let page = app.descendants(matching: .any)["browser.page"]
+        // The stream view: SwiftUI's `browser.stream` identifier is the one the accessibility tree shows.
+        let page = app.descendants(matching: .any)["browser.stream"]
         XCTAssertTrue(page.waitForExistence(timeout: 20), "browser page\n\(app.debugDescription)")
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline {

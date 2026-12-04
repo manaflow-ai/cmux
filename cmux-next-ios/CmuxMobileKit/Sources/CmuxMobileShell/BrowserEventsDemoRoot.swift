@@ -23,9 +23,13 @@ public struct BrowserEventsDemoRoot: View {
     /// Settings › Horizontal tabs, as a workspace reads it (on by default; a UI test turns it off
     /// with `-cmuxMobile.settings.horizontalTabs NO`).
     @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+    /// The developer switch `shell.toolbarPlacement`, as WorkspaceScreen reads it (DEV builds: one
+    /// toolbar at the top, where the kit's dock sat under Back before the row took the ‹ ›).
+    @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacement = CmuxMobilePreferences.defaultToolbarPlacement
 
     private var theme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
+        theme.metrics.controlsEdge = WorkspaceToolbarPlacement.named(toolbarPlacement).controlsEdge
         theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
         return theme
     }

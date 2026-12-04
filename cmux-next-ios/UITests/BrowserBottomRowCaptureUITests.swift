@@ -8,7 +8,7 @@ import XCTest
 /// layout and the width.
 final class BrowserBottomRowCaptureUITests: XCTestCase {
     override func tearDown() {
-        XCUIDevice.shared.appearance = .unspecified
+        XCUIDevice.shared.appearance = .light
     }
 
     @MainActor
@@ -28,7 +28,7 @@ final class BrowserBottomRowCaptureUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-events", "keyboard", "-cmuxMobile.settings.horizontalTabs", "YES"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["browser.page"].waitForExistence(timeout: 20),
+        XCTAssertTrue(app.descendants(matching: .any)["browser.stream"].waitForExistence(timeout: 20),
                       "browser page\n\(app.debugDescription)")
         // Down, the field focuses (up), blurs (down), focuses again: a cycle and a half.
         let start = Date()
