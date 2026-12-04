@@ -80,9 +80,9 @@ CHECK_INPUTS = {
                           "scripts/remote-tmux-polling-baseline.txt"),
     "feature-flags": ("web/*", "Sources/*", "Packages/*", "ios/*", "CLI/*",
                       "scripts/retired-feature-flags.txt"),
-    "profanity-tests": ("scripts/check-profanity.py", "scripts/profanity/*", "scripts/git-hooks/pre-push"),
-    # The whole tree is read, but only a change to the check selects it locally: the pre-push hook and
-    # CI's diff step judge every added line, and CI runs the whole-tree scan here on every pull request.
+    "profanity-tests": ("scripts/check-profanity.py", "scripts/profanity/*"),
+    # The whole tree is read, but only a change to the check selects it locally: CI's diff step judges every
+    # added line, and CI runs the whole-tree scan here on every pull request.
     "profanity": ("scripts/profanity/*",),
 }
 

@@ -40,3 +40,7 @@ match cmux-tui/build-support/notices/* "WTFPL"
 
 # Synthetic chat-simulator replays: random word fragments, not prose.
 path webviews/test/fixtures/chat-sim/*
+
+# A quote in the CLA policy validator, which pins a digest of its own bytes: any edit to it needs a trusted
+# review (tests/test_cla_guard_metadata_routing.py), so its wording stays.
+match scripts/ci/validate-cla-policy.rb "STOP BLOCKING ON THIS

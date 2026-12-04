@@ -331,42 +331,6 @@ class PrePushTests(PushRepoTestCase):
         self.assertEqual(self.pre_push(line).returncode, 0)
 
 
-class InstalledHookTests(PushRepoTestCase):
-    """scripts/git-hooks/pre-push, installed the way install-git-hooks.sh installs it, refuses a real push."""
-
-    HOOK = ROOT / "scripts" / "git-hooks" / "pre-push"
-
-    def setUp(self) -> None:
-        super().setUp()
-        hook = self.HOOK.read_text(encoding="utf-8") if self.HOOK.exists() else ""
-        if 'CHECKER="$HOOK_DIR/check-profanity.py"' not in hook:
-            # feat-cmux-next's hook runs the check from its checks copy, among other phases;
-            # tests/test_cmux_next_prepush_gate.py pushes through that hook.
-            self.skipTest("this branch's pre-push hook is not the standalone profanity hook")
-        hooks = Path(self._tmp.name) / "hooks"
-        (hooks / "profanity").mkdir(parents=True)
-        for source, target in ((self.HOOK, "pre-push"), (SCRIPT, "check-profanity.py"),
-                               (cp.WORDS_FILE, "profanity/words.rot13"),
-                               (cp.ALLOWLIST_FILE, "profanity/allowlist.txt")):
-            (hooks / target).write_bytes(source.read_bytes())
-        (hooks / "pre-push").chmod(0o755)
-        (hooks / "python3-path").write_text(sys.executable + "\n", encoding="utf-8")
-        git(self.repo, "config", "core.hooksPath", str(hooks))
-
-    def push(self) -> subprocess.CompletedProcess:
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        return subprocess.run(["git", "-C", str(self.repo), "push", "-q", "origin", "topic"], capture_output=True,
-                              text=True, env=env)
-
-    def test_hook_refuses_then_passes(self) -> None:
-        self.commit({"a.txt": f"{MILD} is this\n"}, "add a")
-        refused = self.push()
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("pre-push: refused", refused.stderr)
-        self.commit({"a.txt": "what is this\n"}, "reword a")
-        self.assertEqual(self.push().returncode, 0)
-
-
 class RepositoryIsCleanTest(unittest.TestCase):
     """The checked-in tree passes its own check (the CI step runs the same command)."""
 

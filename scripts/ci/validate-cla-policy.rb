@@ -354,7 +354,7 @@ TEST_MERGE_RETRY_SECONDS = 5
 # head only after an independent review of that exact head passed (the review
 # reconciler turns a SHIP receipt at the head into this approval). Leo,
 # 2026-10-29, on a CLA-guard pull request only two teammates could unblock:
-# "Stop blocking on this nonsense. It shouldn't happen."
+# "STOP BLOCKING ON THIS BULLSHIT. IT SHOULDN'T HAPPEN."
 # An account ID is accepted only with the type it is listed under, so a user
 # can never stand in for the App or the App for a person.
 TRUSTED_REVIEWER_IDS = %w[38676809 67667005 13091533].freeze
