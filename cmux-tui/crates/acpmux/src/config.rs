@@ -1962,23 +1962,8 @@ pub struct MachineWakeConfig {
     pub token: Option<String>,
 }
 
-/// `writeJournal` in config.json: off by default; new, and not yet a default anyone asked for.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WriteJournalConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    /// RFD 0144 piece 2: also answer the app's and phone's file tree, file and search reads of a
-    /// paused machine from its replica and journal, with no wake. Needs `enabled`; off by default.
-    #[serde(default)]
-    pub serve_paused_reads: bool,
-}
-
-impl WriteJournalConfig {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
+mod write_journal;
+pub use write_journal::WriteJournalConfig;
 
 /// `peerWake`: the wake command's argv; `Peer::wake` appends the peer's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

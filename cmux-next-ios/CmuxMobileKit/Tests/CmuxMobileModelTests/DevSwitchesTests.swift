@@ -21,7 +21,7 @@ import Testing
         #expect(command("cmux-dev://switch?name=tabs.history&reset=1") == .reset(name: "tabs.history"))
         #expect(command("cmux-dev://switch?reset=1") == .resetAll)
         // A lane's switch before its catalog entry lands still parses.
-        #expect(command("cmux-dev://switch?name=tabs.quickSlide&value=b") == .set(name: "tabs.quickSlide", value: "b"))
+        #expect(command("cmux-dev://switch?name=lane.example&value=b") == .set(name: "lane.example", value: "b"))
     }
 
     @Test func linkGrammarRefusesEverythingElse() {
@@ -98,8 +98,8 @@ import Testing
             #expect(history.current(in: defaults) == "dock")
 
             // A name the catalog does not list takes any valid value and shows as uncataloged.
-            DevSwitches.apply(.set(name: "tabs.quickSlide", value: "b"), to: defaults)
-            #expect(DevSwitches.uncataloged(in: defaults).map(\.name) == ["tabs.quickSlide"])
+            DevSwitches.apply(.set(name: "lane.example", value: "b"), to: defaults)
+            #expect(DevSwitches.uncataloged(in: defaults).map(\.name) == ["lane.example"])
             #expect(DevSwitches.uncataloged(in: defaults).map(\.value) == ["b"])
 
             #expect(DevSwitches.apply(.reset(name: "tabs.history"), to: defaults) == .reset(name: "tabs.history"))

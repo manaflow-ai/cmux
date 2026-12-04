@@ -1,0 +1,278 @@
+import XCTest
+
+/// `shell.toolbarPlacement` (Settings › Developer › Switches): one toolbar at the top, or the bottom
+/// thumb row. Aziz, 2026-12-03: "move the toolbar to the top since a lot of tasks like the
+/// horizontal tabs rely on it". Every surface the placement moves, in both placements, light and
+/// dark, at the default and the largest text size, each a screenshot (the artifact's attachments;
+/// run with `video` for the whole walk, and `device=` for another phone size):
+///
+///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
+///       --arg test --arg ui=ToolbarPlacementUITests --arg video --artifact artifacts/ios-sim/evidence.zip
+///
+/// What it checks as it goes: with the toolbar at the top, the grid's New and Done are in its top
+/// row and nothing is at the bottom edge; at the bottom, the grid's bar is there as before; and in
+/// both, the page's Back stays on screen above the keyboard. Mock data: `ws-strip`
+/// (`CMUX_MOBILE_MOCK_STRIP=1`, horizontal tabs on) where the build has it, else `ws-cmux`; the
+/// page-history dock from the tab-history gallery.
+final class ToolbarPlacementUITests: XCTestCase {
+    override func setUp() {
+        // Every state is a screenshot: one miss must not cost the rest.
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor func testA_TopLight() { walk(placement: "top", appearance: "light", largest: false) }
+    @MainActor func testB_TopDark() { walk(placement: "top", appearance: "dark", largest: false) }
+    @MainActor func testC_BottomLight() { walk(placement: "bottom", appearance: "light", largest: false) }
+    @MainActor func testD_BottomDark() { walk(placement: "bottom", appearance: "dark", largest: false) }
+    @MainActor func testE_TopLargestText() { walk(placement: "top", appearance: "dark", largest: true) }
+    @MainActor func testF_BottomLargestText() { walk(placement: "bottom", appearance: "light", largest: true) }
+    @MainActor func testG_TopLargestTextLight() { walk(placement: "top", appearance: "light", largest: true) }
+    @MainActor func testH_BottomLargestTextDark() { walk(placement: "bottom", appearance: "dark", largest: true) }
+
+    /// The page's ‹ › dock on a web page with history, in each placement and appearance.
+    @MainActor func testI_DockTopLight() { dock(placement: "top", appearance: "light") }
+    @MainActor func testJ_DockTopDark() { dock(placement: "top", appearance: "dark") }
+    @MainActor func testK_DockBottomLight() { dock(placement: "bottom", appearance: "light") }
+    @MainActor func testL_DockBottomDark() { dock(placement: "bottom", appearance: "dark") }
+
+    /// Flipped live on an open grid, no relaunch: the switch's link moves New and Done between the rows.
+    /// No placement launch argument here (it would shadow the stored switch), and the link goes through
+    /// the system to the running app: `XCUIApplication.open` relaunches it, back on the Workspaces list.
+    @MainActor func testM_LiveFlip() {
+        let app = open(placement: nil, appearance: "light", largest: false)
+        defer { app.terminate() }
+        flip(app, to: "top")
+        openGrid(app)
+        assertGridControls(app, top: true, "before the flip")
+        shot(app, "flip-0-top")
+        flip(app, to: "bottom")
+        // Still on the grid: a relaunch would land on the Workspaces list.
+        XCTAssertTrue(app.staticTexts["workspace.grid.title"].exists, "bottom: still on the grid (no relaunch)\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForExistence(timeout: 10), "bottom: More is back\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "flip-1-bottom")
+        assertGridControls(app, top: false, "after the flip to bottom")
+        flip(app, to: "top")
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForNonExistence(timeout: 10), "top: More is gone\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "flip-2-top")
+        assertGridControls(app, top: true, "after the flip back to top")
+    }
+
+    /// Sets `shell.toolbarPlacement` with its `cmux-dev://switch` link in the running app (same process).
+    @MainActor
+    private func flip(_ app: XCUIApplication, to placement: String) {
+        XCUIDevice.shared.system.open(URL(string: "cmux-dev://switch?name=shell.toolbarPlacement&value=\(placement)")!)
+        // A system "Open in cmux?" confirmation, where the OS asks.
+        let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if open.waitForExistence(timeout: 2) { open.tap() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "back in the app after the link")
+        pause(0.8)
+    }
+
+    // MARK: The walk
+
+    @MainActor
+    private func walk(placement: String, appearance: String, largest: Bool) {
+        let p = "\(placement)-\(appearance)\(largest ? "-ax5" : "")"
+        let top = placement == "top"
+        var app = open(placement: placement, appearance: appearance, largest: largest)
+
+        // The agent chat under the top bar (and its horizontal tabs, in a build that has them).
+        let tabsButton = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        XCTAssertTrue(tabsButton.waitForExistence(timeout: 20), "\(p): the page\n\(app.debugDescription)")
+        pause(1.5)
+        shot(app, "\(p)-1-chat")
+
+        // The grid: New and Done in the top row, or the bottom bar.
+        openGrid(app)
+        shot(app, "\(p)-2-grid")
+        assertGridControls(app, top: top, p)
+        if top {
+            // More's Close All Tabs is Done's touch and hold.
+            app.buttons["tabs.overview.done"].press(forDuration: 1.0)
+            XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): Done's hold menu")
+            pause(0.6)
+            shot(app, "\(p)-3-grid-done-hold")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+            pause(0.8)
+        } else {
+            app.buttons["tabs.overview.more"].tap()
+            XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): More's menu")
+            pause(0.6)
+            shot(app, "\(p)-3-grid-more")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+            pause(0.8)
+        }
+        // New's menu, where it is.
+        let new = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex
+            .first { $0.isHittable }
+        if let new {
+            new.tap()
+            pause(0.8)
+            shot(app, "\(p)-4-grid-new-menu")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            pause(0.8)
+        } else {
+            XCTFail("\(p): New\n\(app.debugDescription)")
+        }
+
+        // The terminal, from its card.
+        let zsh = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh'")).firstMatch
+        if zsh.waitForExistence(timeout: 5) {
+            // Its card's lower half: the card's top can sit under the header at the largest text size.
+            zsh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
+            pause(1.5)
+            shot(app, "\(p)-5-terminal")
+            if let field = composer(app) {
+                field.tap()
+                pause(1.5)
+                shot(app, "\(p)-6-terminal-keyboard")
+                assertBackAboveKeyboard(app, p)
+            }
+        } else {
+            XCTFail("\(p): zsh's card\n\(app.debugDescription)")
+        }
+        app.terminate()
+
+        // The agent chat with its composer's keyboard up: Back stays one tap away with a top bar.
+        app = open(placement: placement, appearance: appearance, largest: largest)
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch.waitForExistence(timeout: 20))
+        pause(1.0)
+        if let field = composer(app) {
+            field.tap()
+            pause(1.5)
+            shot(app, "\(p)-7-chat-keyboard")
+            assertBackAboveKeyboard(app, p)
+        } else {
+            XCTFail("\(p): the chat's composer\n\(app.debugDescription)")
+        }
+    }
+
+    @MainActor
+    private func dock(placement: String, appearance: String) {
+        let p = "dock-\(placement)-\(appearance)"
+        let app = XCUIApplication()
+        app.launchArguments += ["-cmux-mobile-tab-history", "dock", "-cmux-mobile-tab-history-steps", "2",
+                                "-cmux-mobile-tab-history-back", "1",
+                                "-devswitch.shell.toolbarPlacement", placement,
+                                "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
+                                "-cmuxMobile.settings.appearance", appearance]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 20), "\(p) Back\n\(app.debugDescription)")
+        // The real pages load and the script walks two links and one step back.
+        pause(14)
+        let back = app.buttons["Back"].firstMatch, pageBack = app.buttons["Page Back"].firstMatch
+        XCTAssertTrue(pageBack.waitForExistence(timeout: 10), "\(p): the dock\n\(app.debugDescription)")
+        shot(app, "\(p)-1-page")
+        let screen = app.windows.firstMatch.frame
+        if pageBack.exists, back.exists {
+            print("CMUX_TOOLBAR_PLACEMENT \(p) back=\(back.frame) dock=\(pageBack.frame)")
+            if placement == "top" {
+                XCTAssertLessThan(pageBack.frame.minY, screen.height * 0.25, "\(p): the dock is under the top bar")
+                XCTAssertGreaterThan(pageBack.frame.minY, back.frame.maxY, "\(p): one row under Back")
+                XCTAssertEqual(pageBack.frame.minX, back.frame.minX, accuracy: 2, "\(p): lined up with Back")
+            } else {
+                XCTAssertGreaterThan(pageBack.frame.minY, screen.height * 0.75, "\(p): the dock is on the bottom edge")
+            }
+        }
+        pageBack.tap()
+        pause(3)
+        shot(app, "\(p)-2-page-back")
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func open(placement: String?, appearance: String, largest: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", appearance,
+                                "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        if let placement { app.launchArguments += ["-devswitch.shell.toolbarPlacement", placement] }
+        if largest {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launch()
+        app.passFirstRunSetup()
+        // `ws-strip` (a build with horizontal tabs' mock data), else the mock `cmux` workspace.
+        let strip = app.buttons["workspace.row.ws-strip"], cmux = app.buttons["workspace.row.ws-cmux"]
+        XCTAssertTrue(cmux.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        let id = strip.exists ? "ws-strip" : "ws-cmux"
+        (strip.exists ? strip : cmux).tap()
+        _ = app.descendants(matching: .any)["workspace.\(id)"].waitForExistence(timeout: 15)
+        return app
+    }
+
+    @MainActor
+    private func openGrid(_ app: XCUIApplication) {
+        let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 15), "Tabs\n\(app.debugDescription)")
+        tabs.tap()
+        _ = app.staticTexts["workspace.grid.title"].waitForExistence(timeout: 10)
+        pause(1.5)
+    }
+
+    /// New and Done in the top row with no bottom bar (top), or the bottom bar's Done and More in the top row (bottom).
+    @MainActor
+    private func assertGridControls(_ app: XCUIApplication, top: Bool, _ label: String) {
+        let screen = app.windows.firstMatch.frame
+        let dones = app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex.filter { $0.frame.width > 0 }
+        let done = dones.first { top ? $0.frame.maxY < screen.height * 0.25 : $0.frame.minY > screen.height * 0.75 }
+        print("CMUX_TOOLBAR_PLACEMENT \(label) done=\(dones.map(\.frame))")
+        XCTAssertNotNil(done, "\(label): Done at the \(top ? "top" : "bottom")\n\(app.debugDescription)")
+        XCTAssertEqual(app.buttons["tabs.overview.more"].exists, !top, "\(label): More only with the bottom bar")
+        let count = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ Tabs?'")).allElementsBoundByIndex
+            .filter { $0.frame.minY > screen.height * 0.75 }
+        XCTAssertEqual(count.isEmpty, top, "\(label): the bottom bar's count only at the bottom")
+        // Back stays on the row with the trailing controls at every text size (the header once grew past it at AX5).
+        let back = app.buttons["Workspaces"].firstMatch, more = app.buttons["tabs.overview.more"]
+        if top, let done, back.exists {
+            XCTAssertEqual(back.frame.midY, done.frame.midY, accuracy: 1, "\(label): Back and Done share the row")
+        } else if !top, back.exists, more.exists {
+            XCTAssertEqual(back.frame.midY, more.frame.midY, accuracy: 1, "\(label): Back and More share the row")
+        }
+    }
+
+    /// The page's Back is on screen and above the keyboard.
+    @MainActor
+    private func assertBackAboveKeyboard(_ app: XCUIApplication, _ label: String) {
+        let keyboard = app.keyboards.firstMatch
+        let back = app.buttons["Back"].firstMatch
+        guard keyboard.waitForExistence(timeout: 3), back.exists else { return }
+        print("CMUX_TOOLBAR_PLACEMENT \(label) keyboard=\(keyboard.frame) back=\(back.frame)")
+        XCTAssertLessThan(back.frame.maxY, keyboard.frame.minY, "\(label): Back above the keyboard")
+        XCTAssertTrue(back.isHittable, "\(label): Back is hittable with the keyboard up")
+    }
+
+    @MainActor
+    private func composer(_ app: XCUIApplication) -> XCUIElement? {
+        // The chat's collapsed Reply bar opens its field and keyboard; the terminal raises its keyboard from the key row.
+        let ids = ["agentChat.composer.collapsed", "chat.composer.field", "conversation.composer.text",
+                   "terminal.key.keyboard", "terminal.keyboardToggle"]
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ids))
+            .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+        if field == nil { print("CMUX_TOOLBAR_PLACEMENT no composer field") }
+        return field
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        // Wall clock of the shot, to find it in the step's screen recording.
+        print("CMUX_TOOLBAR_SHOT \(name) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = "toolbar-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
