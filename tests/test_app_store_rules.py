@@ -195,6 +195,39 @@ class Source(unittest.TestCase):
             (root / "cmux-next-ios/App/Transcriber.swift").write_text("import Speech\nlet r = SFSpeechRecognizer()\n")
             self.assertIn("uses SFSpeechRecognizer", check("--source", str(root)).stdout)
 
+    def _private_framework_tree(self, swift: str, rel: str = "Packages/iOS/Kit/Sources/Kit/Art.swift") -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        make_source(tmp, INTENTS % ("It is transcribed on this device.", ""), PROPS)
+        (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / rel).write_text(swift)
+        return tmp
+
+    def test_a_private_framework_path_in_a_shipped_package_is_refused(self) -> None:
+        # 2026-12-03, #73277: CmuxConversationUI named ChatKit's path again; 7 INTERNAL builds failed after merge.
+        tree = self._private_framework_tree('let p = "/System/Library/PrivateFrameworks/ChatKit.framework"\n')
+        result = check("--source", str(tree))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Art.swift:1: 2.5.1-private-framework", result.stdout + result.stderr)
+
+    def test_the_path_behind_the_non_production_guard_passes(self) -> None:
+        tree = self._private_framework_tree(
+            "#if !CMUX_MOBILE_PRODUCTION\n#if targetEnvironment(simulator)\nlet x = 1\n#endif\n"
+            'let p = "/System/Library/PrivateFrameworks/ChatKit.framework"\n#endif\n'
+            '// a comment may name /System/Library/PrivateFrameworks/ freely\n', "cmux-next-ios/App/Art.swift")
+        result = check("--source", str(tree))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_else_branch_of_the_guard_is_refused(self) -> None:
+        tree = self._private_framework_tree(
+            '#if !CMUX_MOBILE_PRODUCTION\nlet a = 1\n#else\nlet p = "/System/Library/PrivateFrameworks/X.framework"\n#endif\n')
+        self.assertEqual(check("--source", str(tree)).returncode, 1)
+
+    def test_tests_never_ship(self) -> None:
+        tree = self._private_framework_tree('let p = "/System/Library/PrivateFrameworks/X.framework"\n',
+                                            "Packages/iOS/Kit/Tests/KitTests/ArtTests.swift")
+        self.assertEqual(check("--source", str(tree)).returncode, 0)
+
     def test_this_checkout_passes(self) -> None:
         result = check("--source", str(ROOT))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

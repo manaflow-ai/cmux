@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "type": "subscriptionGroupLocalizations",
+      "id": "61e9a978-06d1-4745-9240-64808cb5854b",
+      "attributes": {
+        "name": "cmux",
+        "customAppName": null,
+        "locale": "ja",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroupLocalizations/61e9a978-06d1-4745-9240-64808cb5854b"
+      }
+    },
+    {
+      "type": "subscriptionGroupLocalizations",
+      "id": "2b5f20cf-a87d-413e-a3f9-c0fd3c346100",
+      "attributes": {
+        "name": "cmux",
+        "customAppName": null,
+        "locale": "en-US",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroupLocalizations/2b5f20cf-a87d-413e-a3f9-c0fd3c346100"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/subscriptionGroupLocalizations?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 2,
+      "limit": 200
+    }
+  }
+}

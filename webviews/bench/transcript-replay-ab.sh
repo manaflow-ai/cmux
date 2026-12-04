@@ -8,7 +8,9 @@
 # goes to OUT (default $FAST_CHECKS_OUT) as `<before|after>-<round>.log`; scripts/ci/transcript_replay_report.py reads
 # them. BASE `-` measures this checkout only. With DURESS=1 and stress-ng on PATH, each side also takes one reading of
 # scripts/measure/replay-under-load.sh --cores 2 (`duress-<side>.json`), after the rounds.
+# bash32-parse: skip (transcript-replay-perf-report.yml runs it on cmux-linux; declare -A)
 set -euo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "$0 needs bash 4 or later (macOS /bin/bash is 3.2): run it on the fleet, cmux-ci test -- bash $0, or with a newer bash" >&2; exit 2; }
 base="${1:?usage: transcript-replay-ab.sh BASE [rounds]}"
 rounds="${2:-1}"
 cd "$(dirname "$0")/.."

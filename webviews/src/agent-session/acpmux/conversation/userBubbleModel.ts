@@ -2,6 +2,7 @@ import type { AcpmuxRow, PromptContentPart } from "../model";
 import { type FileAttachmentInfo } from "../FileAttachment";
 import { attachmentPath } from "../fileAttachmentModel";
 import { withoutAttachedFileNotes } from "../attachments";
+import { videoRatio } from "../composer/videoShape";
 
 /// The files a recorded prompt sent (its `inlineParts`: documents, audio, resource links), drawn
 /// as a sent prompt draws them; a file that is an image's companion, a video, or an image's
@@ -62,13 +63,20 @@ export const SENT_IMAGE_MAX_WIDTH = 480;
 /// (Leo, 2026-11-22: "having this square is kinda strange"). Its size, from its frames note, its chip's
 /// host read or the size acpmux kept with it (sentVideos.ts), is known before the tile draws; one with
 /// only its chip's header shape (composer/videoShape.ts) takes that shape; square while neither is known.
+/// Its shape is the composer chip's: the chip's own when it has one, else videoShape.ts videoRatio of
+/// its size (within VIDEO_RATIO, the poster cropped past it), so the composer and the bubble never
+/// compute two shapes for one video.
 export function sentVideoSize(video: { width?: number; height?: number; shape?: number }): {
   width: number;
   height: number;
 } {
-  if (video.width && video.height) return sentImageSize(video);
-  if (video.shape) return sentImageSize({ width: 1000 * video.shape, height: 1000 });
-  return { width: SENT_IMAGE_HEIGHT, height: SENT_IMAGE_HEIGHT };
+  // The chip's shape when it went from the composer (the box it drew there), else its own size's
+  // under the composer's rule: one shape from the paste to the sent message, and after a reload.
+  const sized = Boolean(video.width && video.height);
+  const ratio = video.shape || (sized ? videoRatio(video) : 0);
+  if (!ratio) return { width: SENT_IMAGE_HEIGHT, height: SENT_IMAGE_HEIGHT };
+  const height = sized ? video.height! : 1000;
+  return sentImageSize({ width: height * ratio, height });
 }
 
 /// A sent image's thumbnail box for an image of `size`: the whole image in its own shape, at most

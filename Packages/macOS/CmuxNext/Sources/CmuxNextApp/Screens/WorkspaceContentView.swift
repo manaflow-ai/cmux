@@ -8,7 +8,7 @@ import Observation
 /// One workspace's content: the layout on top and the screen tab bar along
 /// the bottom edge. The bar takes space only while the workspace has two or
 /// more screens (`showsBar`); with one screen the layout fills the view.
-final class WorkspaceContentView: NSView {
+final class WorkspaceContentView: LiveResizeHoldingView {
     let layoutView: NSView
     let bar: TabStripView
     private(set) var emptyView: NSView?
@@ -22,7 +22,9 @@ final class WorkspaceContentView: NSView {
             needsLayout = true
         }
     }
-    private var tokenObservation: Task<Void, Never>?
+    /// Cancelled on release by ``OwnedTask``'s own nonisolated deinit (cx-t7hu), so this view needs no deinit and does not
+    /// depend on ``LiveResizeHoldingView``'s deinit isolation (nightly run 47262057604).
+    private var tokenObservation: OwnedTask?
     /// Parked in its window (``ParkingContainer``): set with `isHidden` by `WindowRootView`, so it is
     /// redundant while hidden parking is the only parking.
     private(set) var isParkedOffScreen = false
@@ -53,19 +55,11 @@ final class WorkspaceContentView: NSView {
         addSubview(bar)
         tokenObservation = Task { [weak self] in
             for await _ in ObservationStream({ Metrics.tabStripHeight }) { self?.needsLayout = true }
-        }
+        }.owned()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            tokenObservation?.cancel()
-        }
-    }
 
     nonisolated override var isFlipped: Bool { true }
 

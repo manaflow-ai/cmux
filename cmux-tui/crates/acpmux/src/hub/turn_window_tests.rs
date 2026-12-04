@@ -285,10 +285,17 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
         .sum()
 }
 
+#[cfg(unix)]
 fn cpu_ms() -> f64 {
     // SAFETY: getrusage writes the struct it is given.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
     let ms = |t: libc::timeval| t.tv_sec as f64 * 1e3 + t.tv_usec as f64 / 1e3;
     ms(usage.ru_utime) + ms(usage.ru_stime)
+}
+
+/// Windows: no getrusage in libc there; the window's wall time and bytes still print.
+#[cfg(not(unix))]
+fn cpu_ms() -> f64 {
+    0.0
 }

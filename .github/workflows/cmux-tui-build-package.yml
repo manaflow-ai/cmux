@@ -355,6 +355,29 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix) }}
     steps:
+      - name: Verify nightly compiler runner capacity
+        if: matrix.runner == 'cmux-owned-build-x64-64vcpu'
+        shell: bash
+        run: |
+          cpus=$(nproc)
+          printf 'Compiler CPU availability: %s\n' "$cpus"
+          if (( cpus < 64 )); then
+            echo '::error::The nightly compiler runner must expose at least 64 CPUs.'
+            exit 1
+          fi
+          cgroup=$(awk -F: '$1 == "0" {print $3; exit}' /proc/self/cgroup)
+          while [[ -n "$cgroup" ]]; do
+            scope="/sys/fs/cgroup${cgroup%/}"
+            if [[ -r "$scope/cpu.max" ]]; then
+              read -r quota period < "$scope/cpu.max"
+              printf 'Compiler CPU quota (%s): %s %s\n' "$cgroup" "$quota" "$period"
+              if [[ "$quota" != max ]] && (( quota < 64 * period )); then
+                echo '::error::The nightly compiler runner has a CPU quota below 64 CPUs.'
+                exit 1
+              fi
+            fi
+            cgroup=${cgroup%/*}
+          done
       - name: Checkout caller or requested ref
         id: checkout
         continue-on-error: true
@@ -1583,6 +1606,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          # A newer run already saved this leg's delta: its upload would be minutes on the publish path
+          # for an archive no prefix restore reads (scripts/ci/r2-cache.sh).
+          CI_CACHE_R2_SKIP_SUPERSEDED: "1"
         with:
           backend: r2
           path: ${{ runner.temp }}/cargo-delta-out
@@ -1725,7 +1751,11 @@ jobs:
 
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
-        run: echo "version=$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # An assignment, not echo's argument: a failed version helper fails the step instead of writing an empty version.
+        run: |
+          version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install zig
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5

@@ -307,8 +307,8 @@ enum SidebarStyle {
             }
         }
     }
-    /// A name's ink: an archived one drops to the tertiary step instead of a dimmed copy of its own ink.
-    static func nameInk(_ ink: TextInk, archived: Bool) -> NSColor { (archived ? TextInk.tertiary : ink).color }
+    /// A name's ink: an archived one drops to the tertiary step, or its own ink dimmed (``archivedNameInk(own:tertiary:)``).
+    static func nameInk(_ ink: TextInk, archived: Bool) -> NSColor { archived ? archivedNameInk(own: ink.color, tertiary: TextInk.tertiary.color) : ink.color }
     /// An archived row's icon and group bar (its text takes ``TextInk/tertiary``) (plans/cmux-next/archiving-DESIGN.md): dimmed, still legible.
     static let archivedAlpha: CGFloat = 0.45
     /// The connected-shape prototype applies only to band headers; quiet looks keep their geometry.
