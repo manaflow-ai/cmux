@@ -42,7 +42,7 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("hideLoneChatTab", json!(false)),
         ("stripScrollbar", json!("system")),
         ("agentBadges", json!("off")),
-        ("terminalAgentMarks", json!(false)),
+        ("terminalAgentMarks", json!(true)),
         ("hoverCardsEnabled", json!(true)),
         ("pageDeveloperTools", json!(true)),
         ("calmMode", json!("off")),

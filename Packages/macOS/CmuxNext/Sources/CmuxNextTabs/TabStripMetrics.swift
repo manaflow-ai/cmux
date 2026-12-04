@@ -64,7 +64,7 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// `experiments.terminalAgentMark` (off by default): a terminal agent's tab draws its mark on the soft rounded
     /// square (`TabIcon.terminalAgentMark`); off, it draws the bare mark as a GUI agent chat does. Read with the tokens,
     /// so flipping the switch redraws the strip live.
-    public var terminalAgentMarks = false
+    public var terminalAgentMarks = true
 
     public var stripHeight: CGFloat
     public var tabHeight: CGFloat
