@@ -89,9 +89,9 @@ import Testing
                              kind: icon == nil ? .terminal : .browser, unread: unread, activity: activity)
         }
         return [
-            row(selected.rawValue, "Login for Linear - lawrence@manaflow.ai", favicon(gmail)),
+            row(selected.rawValue, "Login for Linear - you@example.com", favicon(gmail)),
             row("ws-matrix-gmail-short", "Inbox", favicon(gmail)),
-            row(hovered.rawValue, "manaflow-ai/cmux pull requests", favicon(SidebarFaviconLegibilityTests.monoMark(white: false))),
+            row(hovered.rawValue, "example/widgets pull requests", favicon(SidebarFaviconLegibilityTests.monoMark(white: false))),
             row("ws-matrix-tile", "Roadmap", favicon(whiteTile), activity: .working),
             row("ws-matrix-white", "Deploy preview", favicon(SidebarFaviconLegibilityTests.monoMark(white: true)), unread: .dot),
             row("ws-matrix-disc", "Google Search results for favicon sizes", favicon(marginDisc), activity: .waiting),
