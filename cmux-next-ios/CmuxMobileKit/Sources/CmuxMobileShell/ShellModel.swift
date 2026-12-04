@@ -540,11 +540,6 @@ final class ShellModel {
             terminalTabs.sessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
-            terminalTabs.macLinkUp = nil
-            terminalTabs.artifactSourceProvider = nil
-            terminalTabs.uploaderProvider = nil
-            terminalTabs.screenTextProvider = nil
-            creator.backend = offlineCreation
             #if DEBUG
             // `-cmux-mobile-mock-live-terminals` (mock mode): the mock Mac's terminals attach as a live
             // Mac's do. A tab opened here before the mock Mac made it shows the connecting page,
@@ -556,6 +551,11 @@ final class ShellModel {
                 }
             }
             #endif
+            terminalTabs.macLinkUp = nil
+            terminalTabs.artifactSourceProvider = nil
+            terminalTabs.uploaderProvider = nil
+            terminalTabs.screenTextProvider = nil
+            creator.backend = offlineCreation
         }
     }
 
