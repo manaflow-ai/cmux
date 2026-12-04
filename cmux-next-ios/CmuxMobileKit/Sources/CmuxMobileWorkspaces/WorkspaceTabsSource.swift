@@ -2119,10 +2119,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // Agent chats' actions: WorkspaceTabsSource+AgentChats.swift. Saved tab groups and the menus:
     // WorkspaceTabsSource+Menus.swift.
 }
-#endif
 
 extension EnvironmentValues {
     /// The live page's insets, for a tab card laid out as its page is (`WorkspaceTabCard`).
     @Entry public var workspaceTabCardInsets: EdgeInsets?
 }
-
+#endif
