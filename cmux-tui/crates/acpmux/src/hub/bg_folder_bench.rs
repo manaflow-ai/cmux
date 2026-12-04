@@ -9,7 +9,8 @@
 //! every chat run (their runner's lock held). Legs, each timed in CPU time of the process:
 //! `tick`, an idle look over every chat (`Hub::bg_running_count`, as `sessions_at_work` and
 //! `in_use` do); `list`, the coordinator's `_acpmux/bg/list` (`Hub::bg_list`); and the same after
-//! a new task's record lands (`list_after_start`).
+//! a new task's record lands (`list_after_start`); and the bytes of a list's reply, whole
+//! (`list_reply_bytes`) and narrowed to the running tasks or one id (`BgListFilter`).
 
 use super::*;
 
@@ -137,6 +138,16 @@ fn bg_folder_bench() {
     leg("tick", &|| sessions.iter().map(|s| hub.bg_running_count(s)).sum());
     let list = || hub.bg_list(&coordinator)["tasks"].as_array().map_or(0, Vec::len);
     leg("list", &list);
+    // What the daemon answers a list over the socket: the views, then their JSON bytes. `running`
+    // and `ids` are the hooks' narrowed asks (`BgListFilter`).
+    let reply = |filter: &BgListFilter| {
+        let v = hub.bg_list_where(&coordinator, &BgScope::Every, filter);
+        serde_json::to_vec(&v).unwrap().len()
+    };
+    leg("list_reply_bytes", &|| reply(&BgListFilter::default()));
+    leg("list_running_reply_bytes", &|| reply(&BgListFilter { running: true, ids: None }));
+    let one = BgListFilter { running: false, ids: Some([format!("bg-{:012x}", big / 2)].into()) };
+    leg("list_id_reply_bytes", &|| reply(&one));
     // A start lands a record: the coordinator's folder changed since the last look.
     let dir = hub.bg_dir(&coordinator);
     let started = std::cell::Cell::new(0usize);

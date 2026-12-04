@@ -9,8 +9,14 @@ self-hosted-runner:
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
     - cmux-mac
-    # The VM host's own runner: nightly.yml macos-matrix-nightly (Tart VMs of each supported macOS) only.
+    # The macOS VM pool (.github/macos-vm-pool.json): nightly.yml macos-matrix-vm and macos-matrix-vm-fallback (Tart
+    # VMs of each supported macOS) only. They reach it through matrix values, listed here for the label registries.
     - cmux-lawrence-2
+    - cmux-macos-vm-1
+    - cmux-macos-vm-2
+    - cmux-macos-vm-3
+    - cmux-macos-vm-4
+    - cmux-macos-vm-5
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
     - blacksmith-6vcpu-macos-latest
@@ -32,6 +38,7 @@ self-hosted-runner:
     # The one owned Linux label (runners.json `owned`, scripts/ci/one_linux_label.py). Most jobs reach it
     # inside an expression, which actionlint does not check; base-only jobs name it bare (#55036 and after).
     - cmux-linux
+    - cmux-owned-build-x64-64vcpu
     # The nightly GCP Linux pool's label, named bare by cmux-machine-channel-thin.yml's profiles job.
     - cmux-gcp-nightly-x64
     # One-job JIT VMs that cmuxterm-hq gha-runners makes for CI repair jobs only
