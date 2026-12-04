@@ -45,7 +45,8 @@ jobs:
 
   proof:
     needs: self-edit
-    if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository)) }}
+    # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD; re-enable only after migrating to tests/fixtures/model-stub.
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
     environment:
       name: cmux-next-vm-image-dev
       deployment: false

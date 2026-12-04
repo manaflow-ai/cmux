@@ -3519,6 +3519,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_iroh_monitor_simulator_plan.py
 
+      - name: Validate no unmocked LLM inference in CI workflows
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -I tests/test_ci_no_unmocked_llm_inference.py
+
       - name: Validate Python R2 appcast upload guard
         if: ${{ !cancelled() && matrix.group == 'release-tooling' }}
         run: ./tests/test_ci_r2_upload_python.sh

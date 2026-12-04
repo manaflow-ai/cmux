@@ -47,7 +47,8 @@ jobs:
 
   check:
     needs: self-edit
-    if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD; re-enable only after migrating to tests/fixtures/model-stub.
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     environment:
       name: cmux-next-vm-image-dev

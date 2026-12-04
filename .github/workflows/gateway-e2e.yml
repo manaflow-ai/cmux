@@ -281,8 +281,8 @@ jobs:
 
   mac:
     needs: [e2e, runner]
-    # The runner job is only a placement: its failure keeps Blacksmith.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' }}
+    # Disabled: sends live unmocked Codex inference through team subrouter (100.89.225.106:31415).
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
     environment:
       name: cmux-next-vm-image-dev
       deployment: false

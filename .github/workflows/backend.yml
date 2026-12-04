@@ -2156,15 +2156,12 @@ jobs:
           curl -fsS https://cloud-api.cmux.dev/v1/health
           echo "::error title=cmux-api rolled back automatically::${CANDIDATE:0:12} turned production's stub journey red (green before it); automatic promotes hold it and take the next newer staging-proven commit after the 6 h spacing."
           exit 1
-      # The real-model journey proves the deploy (its verdict annotation); it never rolls back.
+      # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD; the stub journey above gates rollback.
       - name: Cloud journey (prod)
-        if: always()
+        if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          # The journey's own Claude login first: the repository's is shared by claude.yml, cloud-chat-proof and
-          # every journey, and its weekly limit turned run 44764045780's after-promote reply red.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
           TARGET: prod
         run: bash scripts/cmux-next/cloud-journey-ci.sh

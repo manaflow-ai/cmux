@@ -204,7 +204,8 @@ jobs:
       name: ci-attribution-agent
       deployment: false
     needs: [analyze, report]
-    if: ${{ needs.analyze.outputs.state == 'red' && needs.analyze.outputs.fix == 'true' && !inputs.dry_run && !inputs.head }}
+    # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD.
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the Claude token and the fix PR App key
     timeout-minutes: 30
     concurrency:
