@@ -72,6 +72,21 @@ struct SpacesPerWindowTests {
         #expect(try await fixture.stripHidden(c), "a window with one space shows the space strip")
     }
 
+    /// The first window of a fresh install holds only its Home in Default; after New Space it is on the new space and
+    /// its Home keeps Default its own, so Previous Space goes back (the fleet before/after run of 2026-12-03 showed the
+    /// window with one space: the Home counted for none).
+    @Test func aWindowsHomeKeepsDefaultItsOwn() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        let windows = fixture.services.windows
+        try #require(fixture.services.machines.local.store.workspaces.first { $0.key?.rawValue == "c1" }).kind = "home"
+        let c = try #require(windows.openWindow(workspaces: ["c1"], frame: CGRect(x: 160, y: 160, width: 900, height: 600)))
+        defer { c.teardown(); c.window?.close() }
+        c.state.profileID = Self.work
+        #expect(fixture.bar(c.state) == [Self.home, Self.work.rawValue], "a window with its Home and the Work space lists \(fixture.bar(c.state))")
+        #expect(windows.stepProfile(by: -1, in: c.state) && c.state.profileID == .defaultProfile, "Previous Space did not go back to Default")
+    }
+
     /// Relaunch and crash recovery read the saved records: each window comes back on its space, with its spaces. While the
     /// launch runs (the saved windows not installed yet) a window's spaces come from its launch list (`provisional`), so the
     /// strip, the title and Next Space never drop to the current space alone. The steps are `WindowManager.restore`'s; its
