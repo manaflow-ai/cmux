@@ -97,7 +97,7 @@ extension AppServices {
         // A sign-out starts: the GitHub App lease goes (its install revoke may fail), and the person's own sign-out forgets the paired phones.
         cloud.willSignOut.append { [weak self] in self?.githubAppLease.signOutStarted(); self?.iphone.signOutStarted() }
         let cloud = cloud, machines = machines
-        let signedOutPrompt = CloudSignedOutPrompt.start(auth: cloud.auth, window: { [weak self] in self?.windows.active?.window ?? NSApp.mainWindow }, reportSignOut: { [reporter = crashReporting.reporter, bundle = environment.launch.bundleID] in reporter.reportSignOut(SignOutEvent(ending: $0, reason: $1, bundleID: bundle)) })
+        let signedOutPrompt = CloudSignedOutPrompt.start(auth: cloud.auth, window: { [weak self] in self?.windows.active?.window ?? NSApp.mainWindow }, reportSignOut: { [reporter = crashReporting.reporter, bundle = environment.launch.bundleID ?? "unknown"] in reporter.reportSignOut(SignOutEvent(ending: $0, reason: $1, bundleID: bundle)) })
         return Task { [weak self] in
             defer { signedOutPrompt.cancel() }
             var account: (user: String, team: String)?
