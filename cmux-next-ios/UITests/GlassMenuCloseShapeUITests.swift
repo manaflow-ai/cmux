@@ -134,6 +134,38 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The current tab's chip in the top bar (ChipMenu): a UIKit button under the chip opens the
+    /// tab's menu; the chip sits on the strip's glass capsule.
+    @MainActor func testTabChipClosesIntoItsCapsuleLight() { tabChip(appearance: "light") }
+    @MainActor func testTabChipClosesIntoItsCapsuleDark() { tabChip(appearance: "dark") }
+
+    @MainActor
+    private func tabChip(appearance: String) {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        let launched = launch(app, appearance: appearance, ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                                            "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                                            "-devswitch.shell.toolbarPlacement", "top"])
+        launched.passFirstRunSetup(appearTimeout: 3)
+        let row = app.buttons["workspace.row.ws-strip"]
+        guard row.waitForExistence(timeout: 30) else { return XCTFail("\(appearance): the ws-strip row\n\(app.debugDescription)") }
+        row.tap()
+        guard app.descendants(matching: .any)["tabs.strip"].firstMatch.waitForExistence(timeout: 15) else {
+            return XCTFail("\(appearance): the tab strip\n\(app.debugDescription)")
+        }
+        pause(1.5)
+        let chip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.' AND selected == true")).firstMatch
+        guard chip.waitForExistence(timeout: 10), chip.isHittable else {
+            return XCTFail("\(appearance): the current tab's chip\n\(app.debugDescription)")
+        }
+        // The page under the top bar: the menu takes the tap that closes it.
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        for round in 1...2 {
+            cycle(app, chip, item: "Copy Tab ID", outside: outside, name: "tab-chip-\(appearance)", round: round)
+        }
+        app.terminate()
+    }
+
     // MARK: One open and close
 
     /// How far (0-255, largest channel) a patch may move and still count as unchanged.
@@ -152,8 +184,7 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
             print("GLASSMENU \(name) frame=\(frame) rest-luma=\(Int(Self.luma(rest, around: frame) ?? -1))")
         }
         button.tap()
-        let menuItem = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", item)).firstMatch
-        guard menuItem.waitForExistence(timeout: 5) else {
+        guard waitFor(5, { Self.menuShows(app, item) }) else {
             return XCTFail("\(name) round \(round): the menu (\(item)) did not open\n\(app.debugDescription)")
         }
         pause(0.8)
@@ -180,7 +211,7 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         XCTAssertFalse(reads.isEmpty, "\(name) round \(round): no screenshot read")
         XCTAssertLessThan(squares.count, 2,
                           "\(name) round \(round): the button was drawn as a square in \(squares.count) of \(reads.count) reads after its menu closed (first at \(String(format: "%.2f", squares.first?.t ?? 0)) s)")
-        XCTAssertTrue(menuItem.waitForNonExistence(timeout: 5), "\(name) round \(round): the menu closes")
+        XCTAssertTrue(waitFor(5, { !Self.menuShows(app, item) }), "\(name) round \(round): the menu closes")
     }
 
     // MARK: Reading the button's shape
@@ -265,6 +296,24 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Whether a row of the open menu, labeled `item`, is on screen (sized: the app keeps hidden,
+    /// zero-size elements with some of these labels, such as its Command Palette key).
+    @MainActor
+    static func menuShows(_ app: XCUIApplication, _ item: String) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", item)).allElementsBoundByIndex
+            .contains { $0.exists && $0.frame.width > 40 && $0.frame.height > 20 }
+    }
+
+    @MainActor
+    private func waitFor(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if condition() { return true }
+            pause(0.2)
+        } while Date() < end
+        return false
+    }
 
     @MainActor
     private func launch(appearance: String, _ arguments: [String]) -> XCUIApplication {
