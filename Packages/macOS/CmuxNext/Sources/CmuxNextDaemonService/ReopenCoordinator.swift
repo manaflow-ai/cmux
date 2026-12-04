@@ -185,7 +185,7 @@ public final class ReopenCoordinator {
     public func endClose(
         _ token: CloseToken,
         succeeded: Bool,
-        currentClosedIDs: @MainActor () -> Set<String>,
+        currentClosedIDs: @escaping @MainActor () -> Set<String>,
         waitForClosedChange: @MainActor (@escaping @MainActor () -> Bool) async -> Void
     ) async {
         guard var state = closesByMachine[token.machineID], state.activeTokens.contains(token.id) else { return }
