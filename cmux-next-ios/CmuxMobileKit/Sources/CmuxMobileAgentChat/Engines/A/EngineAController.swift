@@ -279,6 +279,7 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
         if placement == .external { externalMetricsChanged() }
         // The chat engines bench measures the transcript from its first frame, under the push.
+        Self.shown.add(self)
         ChatBench.attach(self)
     }
 
@@ -290,7 +291,12 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        ChatBench.detach(self)
+        // Another engine A transcript still on screen (a tab beside this one) answers for the bench.
+        if let other = Self.shown.allObjects.first(where: { $0 !== self && $0.view.window != nil }) {
+            ChatBench.attach(other)
+        } else {
+            ChatBench.detach(self)
+        }
     }
 
     private var keyboardPinApplies: Bool {
@@ -787,11 +793,26 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
 
     // MARK: ChatBenchProbe
 
-    var benchScrollView: UIScrollView? { scrollView }
+    /// Every engine A transcript alive: a tab pager keeps its neighbours' chats loaded beside the
+    /// one on screen, and whichever attached last answers for the one the reader sees.
+    private static let shown = NSHashTable<EngineAController>.weakObjects()
+
+    /// The engine A transcript centred in the window (this one when none is).
+    private var benchShown: EngineAController {
+        guard let window = view.window else { return self }
+        return Self.shown.allObjects.first { controller in
+            guard controller.view.window === window else { return false }
+            let frame = controller.view.convert(controller.view.bounds, to: nil)
+            return abs(frame.midX - window.bounds.midX) < window.bounds.width / 4
+        } ?? self
+    }
+
+    var benchScrollView: UIScrollView? { benchShown.scrollView }
 
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
-        scrollView.indexPathsForVisibleItems.sorted().compactMap { indexPath in
-            guard let id = list.geometry.id(at: indexPath), let cell = scrollView.cellForItem(at: indexPath) else { return nil }
+        let shown = benchShown
+        return shown.scrollView.indexPathsForVisibleItems.sorted().compactMap { indexPath in
+            guard let id = shown.list.geometry.id(at: indexPath), let cell = shown.scrollView.cellForItem(at: indexPath) else { return nil }
             return ChatBenchRow(id: id, frame: ChatBenchRows.drawnFrame(cell, in: window))
         }
     }
