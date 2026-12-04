@@ -1,0 +1,176 @@
+// cmux-web-test-timeout: 300
+// Lawrence 2026-12-03, typing "opus" into the composer's model menu (a video: no letter showed
+// until the word was typed, a Backspace took 300 ms to show): "i'm typing "o p u s" like opus but i
+// think our search is super slow here, make it faster". The compact menu (QuickModelColumns) with
+// the harnesses and router lists of his Mac (test/browser/visible-lists/model-menu.case.tsx, about
+// 1,100 models), in a production build in headless Chromium. Each key of "opus" and its Backspaces:
+// - leaves the field reading what was typed (no letter dropped or reordered), also typed in a burst;
+// - mounts the rows in view (a viewport each side), not every match: "o" matches most of the catalog;
+// - costs main-thread time (the key and its two frames) printed against 8 ms, one frame at 120 Hz,
+//   with a ::warning over it: perf never blocks a merge (CLAUDE.md), and the CI runner is slower than
+//   a Mac. A key over CEILING_MS fails: that is the old menu's class of cost (p95 196 ms, every match
+//   drawn), not a runner's noise.
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { requireBrowserLane } from "./support/requireBrowserLane";
+import type { VisibleListsServer } from "./support/visibleLists";
+
+/** One frame at 120 Hz: the goal, printed and warned. */
+const KEY_BUDGET_MS = 8;
+/** A key past this draws far more than the rows in view (before the fix: p50 45 ms, p95 196 ms). */
+const CEILING_MS = 50;
+
+await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async () => {
+  setDefaultTimeout(280_000);
+  const { startVisibleLists } = await import("./support/visibleLists");
+  let server: VisibleListsServer | undefined;
+  beforeAll(async () => {
+    server = await startVisibleLists();
+  });
+  afterAll(async () => {
+    await server?.stop();
+  });
+
+  test("each key typed into the model menu's search keeps its letter, and its time is printed against one 120 Hz frame", async () => {
+    for (const copies of [1, 10]) {
+      const open = await server!.open("model-menu", copies);
+      try {
+        const keys = await open.measureKeys(32);
+        console.log(
+          `model-menu catalog x${copies}: key ms p50 ${keys.p50} p95 ${keys.p95} max ${keys.max} (each: ${keys.ms.join(" ")})`,
+        );
+        console.log(
+          `model-menu catalog x${copies}: script/style/layout ms of the first keys: ${keys.parts
+            .slice(0, 8)
+            .map((part) => `${part.script}/${part.style}/${part.layout}`)
+            .join(" ")}`,
+        );
+        expect(keys.wrongText, "the field after each key").toEqual([]);
+        if (keys.p95 > KEY_BUDGET_MS)
+          console.log(
+            `::warning title=model-menu keystroke budget::catalog x${copies}: p95 ${keys.p95} ms per key, over ${KEY_BUDGET_MS} ms (one 120 Hz frame)`,
+          );
+        // His Mac's catalog holds the ceiling; ten times it is printed, so growth reads at a glance.
+        if (copies === 1) expect(keys.max, "main-thread ms per key, the slowest").toBeLessThanOrEqual(CEILING_MS);
+      } finally {
+        await open.close();
+      }
+    }
+  });
+
+  test('"o", which most of the catalog matches, mounts the rows in view, not every match', async () => {
+    const open = await server!.open("model-menu", 1);
+    try {
+      await open.page.focus(".acpmux-cols input");
+      await open.page.keyboard.press("o");
+      await open.page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+      const { rows } = await open.counts();
+      const viewRows = await open.page.evaluate(() => {
+        const list = (
+          window as unknown as { __visibleListControls: { list(): HTMLElement } }
+        ).__visibleListControls.list();
+        const row = list.querySelector<HTMLElement>('[role="option"]')!.getBoundingClientRect().height || 28;
+        return Math.ceil(list.clientHeight / row);
+      });
+      console.log(`model-menu "o": ${rows} rows mounted, ${viewRows} in view`);
+      expect(rows, `mounted rows against ${viewRows} in view`).toBeLessThanOrEqual(3 * viewRows + 3);
+    } finally {
+      await open.close();
+    }
+  });
+
+  // Printed, not asserted: where a key spends its time (self time by function, from a CPU profile,
+  // with the line it runs), so a slow run names its cause. "o" alone (the first search, most of the
+  // catalog), then the rest of "opus" and back.
+  test("prints where the keys of opus spend their time", async () => {
+    const open = await server!.open("model-menu", 1);
+    try {
+      const cdp = await open.page.context().newCDPSession(open.page);
+      await open.page.focus(".acpmux-cols input");
+      await cdp.send("Debugger.enable");
+      await cdp.send("Profiler.enable");
+      await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
+      const sources = new Map<string, string[]>();
+      const lineOf = async (scriptId: string, line: number) => {
+        if (!sources.has(scriptId)) {
+          const { scriptSource } = await cdp.send("Debugger.getScriptSource", { scriptId }).catch(() => ({
+            scriptSource: "",
+          }));
+          sources.set(scriptId, scriptSource.split("\n"));
+        }
+        return (sources.get(scriptId)![line] ?? "").trim().slice(0, 110);
+      };
+      for (const keys of [["o"], ["p", "u", "s", "Backspace", "Backspace", "Backspace", "Backspace"]]) {
+        await cdp.send("Profiler.start");
+        for (const key of keys) {
+          await open.page.keyboard.press(key);
+          await open.page.evaluate(
+            () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+          );
+        }
+        const { profile } = await cdp.send("Profiler.stop");
+        const self = new Map<string, { ms: number; scriptId: string; line: number }>();
+        const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+        const gaps = profile.timeDeltas ?? [];
+        (profile.samples ?? []).forEach((id, at) => {
+          const { functionName, url, lineNumber, scriptId } = byId.get(id)!.callFrame;
+          if (functionName === "(idle)" || functionName === "(program)") return;
+          const name = `${functionName || "(anonymous)"} ${url.split("/").at(-1)}:${lineNumber + 1}`;
+          const entry = self.get(name) ?? { ms: 0, scriptId, line: lineNumber };
+          entry.ms += (gaps[at] ?? 0) / 1000;
+          self.set(name, entry);
+        });
+        // Total time by function too (itself and what it calls), counted once per sample.
+        const parent = new Map<number, number>();
+        for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+        const total = new Map<string, number>();
+        (profile.samples ?? []).forEach((id, at) => {
+          const seen = new Set<string>();
+          for (let node: number | undefined = id; node !== undefined; node = parent.get(node)) {
+            const { functionName, url, lineNumber } = byId.get(node)!.callFrame;
+            if (!functionName || functionName.startsWith("(")) continue;
+            seen.add(`${functionName} ${url.split("/").at(-1)}:${lineNumber + 1}`);
+          }
+          for (const name of seen) total.set(name, (total.get(name) ?? 0) + (gaps[at] ?? 0) / 1000);
+        });
+        console.log(
+          `model-menu ${keys.join(" ")}, total ms:\n${[...total]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 30)
+            .map(([name, ms]) => `  ${ms.toFixed(1)}  ${name}`)
+            .join("\n")}`,
+        );
+        const top = [...self].sort((a, b) => b[1].ms - a[1].ms).slice(0, 20);
+        const lines = await Promise.all(top.map(([, entry]) => lineOf(entry.scriptId, entry.line)));
+        console.log(
+          `model-menu ${keys.join(" ")}, self ms:\n${top
+            .map(([name, entry], index) => `  ${entry.ms.toFixed(1)}  ${name}  | ${lines[index]}`)
+            .join("\n")}`,
+        );
+      }
+    } finally {
+      await open.close();
+    }
+  });
+
+  test('"opus" typed in a burst reads "opus" and lists Opus first', async () => {
+    const open = await server!.open("model-menu", 1);
+    try {
+      await open.page.focus(".acpmux-cols input");
+      await open.page.keyboard.type("opus");
+      await open.page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+      const shown = await open.page.evaluate(() => ({
+        text: document.querySelector<HTMLInputElement>(".acpmux-cols input")!.value,
+        first: document.querySelector('.acpmux-cols-list[role="listbox"] [role="option"] .acpmux-cols-name')
+          ?.textContent,
+      }));
+      expect(shown.text).toBe("opus");
+      expect(shown.first).toBe("Opus 5.5");
+    } finally {
+      await open.close();
+    }
+  });
+});
