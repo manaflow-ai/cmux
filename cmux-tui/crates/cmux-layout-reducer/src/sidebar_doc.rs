@@ -40,9 +40,6 @@ pub mod order_key;
 mod pin_tests;
 pub mod plan;
 pub mod project;
-pub mod project_delta;
-#[cfg(test)]
-mod project_delta_tests;
 #[cfg(test)]
 mod project_tests;
 pub mod reduce;
