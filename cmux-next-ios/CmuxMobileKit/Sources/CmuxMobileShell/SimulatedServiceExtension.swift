@@ -24,17 +24,39 @@ struct SimulatedServiceExtension {
         PushRegistration.shared.didRegister(deviceToken: Data(repeating: 0xab, count: 32))
     }
 
-    /// The value is a file path, or the APNs body itself (starting with `{`), which a UI
-    /// test can pass in its launch environment without sharing a file with the app.
+    /// `SIMCTL_CHILD_CMUX_MOBILE_DEV_PUSH_ACCOUNT=<user id>`: the signed-in account the
+    /// service extension reads (`PushActiveAccount`), which a mock sign-in never publishes, so
+    /// a capture of a routable push shows what a signed-in phone shows instead of the
+    /// withheld banner (`ServicePush.withheld`).
+    static let accountVariable = "CMUX_MOBILE_DEV_PUSH_ACCOUNT"
+
+    /// The value is a file path, or the APNs body itself (starting with `{`), or a JSON array
+    /// of bodies posted oldest first, which a UI test can pass in its launch environment
+    /// without sharing a file with the app.
     static func deliverIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let value = environment[variable], !value.isEmpty,
-              let data = value.hasPrefix("{") ? Data(value.utf8) : FileManager.default.contents(atPath: value) else { return }
+              let data = value.hasPrefix("{") || value.hasPrefix("[") ? Data(value.utf8) : FileManager.default.contents(atPath: value)
+        else { return }
+        // `SIMCTL_CHILD_CMUX_MOBILE_DEV_PUSH_CLEAR=1`: Notification Center starts empty, so one capture's
+        // pushes never sit among an earlier launch's.
+        if environment["CMUX_MOBILE_DEV_PUSH_CLEAR"] == "1" {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        }
+        if let user = environment[accountVariable], !user.isEmpty, let account = PushActiveAccount.current() {
+            try? account.update(userID: user)
+        }
+        let bodies: [[String: Any]] = switch try? JSONSerialization.jsonObject(with: data) {
+        case let list as [[String: Any]]: list
+        case let one as [String: Any]: [one]
+        default: []
+        }
         // A fresh simulator was never asked: ask first (a no-op once answered), so the push shows.
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in post(data) }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in
+            for (index, body) in bodies.enumerated() { post(body, index: index) }
+        }
     }
 
-    private static func post(_ data: Data) {
-        guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+    private static func post(_ body: [String: Any], index: Int) {
         let content = UNMutableNotificationContent()
         let aps = body["aps"] as? [String: Any]
         if let alert = aps?["alert"] as? [String: Any] {
@@ -59,7 +81,9 @@ struct SimulatedServiceExtension {
             ?? service.inert(content, trust: keys?.trust()) ?? service.categorized(content) ?? content
         // The extension's last step too: a chat muted on this phone arrives quietly.
         let opened = PushChatMutes.live().quieted(served) ?? served
-        let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: nil)
+        // Oldest first: each a moment after the one before, so Notification Center keeps their order.
+        let trigger = index == 0 ? nil : UNTimeIntervalNotificationTrigger(timeInterval: 0.4 * Double(index), repeats: false)
+        let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: trigger)
         UNUserNotificationCenter.current().add(request) { error in
             if let error { Logger(subsystem: "dev.cmux.mobile", category: "push").error("simulated service push: \(String(describing: error), privacy: .public)") }
         }
