@@ -142,10 +142,20 @@ public struct WorkspacesList: View {
     /// Memoized: the body reads it for the rows, the subtitle, the refresh
     /// state and the animations, and it is built once per change.
     var inbox: WorkspaceInbox {
-        inboxMemo.inbox(WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
-                                                  workspacesRevision: store.workspacesRevision, query: query,
-                                                  context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
-                                                                                  phases: phases)))
+        // Rows a busy Mac changed in place since the last inbox: the memo updates those alone.
+        let changed = inboxMemo.revision.flatMap { since in store.rowsChanged(since: since).map { (since, $0) } }
+        #if DEBUG
+        let (whole, patches) = (inboxMemo.wholeBuilds, inboxMemo.patches)
+        defer {
+            ListApplyProbe.shared.count("ws.inbox.whole", inboxMemo.wholeBuilds - whole)
+            ListApplyProbe.shared.count("ws.inbox.patch", inboxMemo.patches - patches)
+        }
+        #endif
+        return inboxMemo.inbox(WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
+                                                         workspacesRevision: store.workspacesRevision, query: query,
+                                                         context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
+                                                                                         phases: phases),
+                                                         changedRows: changed))
     }
 
     /// The Macs with rows on screen whose list is live, for the connect timeline.
@@ -165,53 +175,35 @@ public struct WorkspacesList: View {
     }
 
     /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
-    private var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
+    var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
 
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
         WorkspacesLaunchState.resolve(team: store.teamDataState, hasMacs: !macs.isEmpty,
-                                      hasWorkspaces: !store.activeWorkspaces.isEmpty, isOffline: store.isOffline)
-    }
-
-    /// The list's own placeholder rows fill the page (Macs known, no rows yet).
-    private var listShowsPlaceholder: Bool { inbox.isLoading && inbox.folds.isEmpty }
-
-    /// The page shows placeholder rows over everything: the team's first load, or no Mac line yet.
-    private var pageShowsPlaceholder: Bool {
-        if case .firstLoad = launchState { return true }
-        return listShowsPlaceholder
+                                      hasWorkspaces: store.hasActiveWorkspaces, isOffline: store.isOffline)
     }
 
     public var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.list.body")
+        #endif
         groupDialogs(page)
     }
 
     private var page: some View {
+        // The page reads no workspace: the rows, the subtitle and the toolbar's recent folders
+        // are their own views (`WorkspacesListRows`, `WorkspacesToolbarHost`), so a Mac update re-runs
+        // those, not this body with its dialogs, sheets and toolbar host.
         content
             .navigationTitle("Workspaces")
-            .navigationSubtitle(subtitle)
-            // The toolbar from plain values in a view of its own: SwiftUI skips it
-            // when they did not change, so a workspace update does not rebuild
-            // the bar's items (it did, at about 10 ms, on every Mac tree update).
-            .background { toolbarHost }
+            .background { WorkspacesToolbarHost(host: self) }
+            // Says "Updating…" only when a refresh is slow: it reads the inbox (every workspace),
+            // so it is its own view, re-run by a Mac update instead of this page.
+            .background { WorkspacesRefreshWatch(host: self, showsUpdating: $showsUpdating) }
             // The chosen Mac is the linked Mac: on a choice, on launch with a
             // remembered choice, and when the chosen Mac comes online.
             .onChange(of: scope.macToLink(in: macs), initial: true) { _, id in
                 if let id { linking?.link(id) }
-            }
-            // Set when the page's placeholders show; kept while this load lasts, so the list's
-            // own placeholder rows that replace them (a Mac line arrived) skip their show delay.
-            .onChange(of: pageShowsPlaceholder || inbox.isLoading, initial: true) { _, loading in
-                placeholdersShown = loading && (placeholdersShown || pageShowsPlaceholder)
-            }
-            .task(id: isRefreshing) {
-                // Say "Updating…" only when a refresh is slow, not on every one.
-                guard isRefreshing else {
-                    showsUpdating = false
-                    return
-                }
-                try? await Task.sleep(for: .seconds(1.5))
-                if !Task.isCancelled { showsUpdating = true }
             }
             .alert(unavailableTitle, isPresented: isPresented($unavailable), presenting: unavailable) { _ in
                 Button("OK", role: .cancel) {}
@@ -295,18 +287,19 @@ public struct WorkspacesList: View {
 
     /// Filtered: the Mac and its presence. Else "Updating…" for a slow
     /// refresh, "2 need you", or with several Macs how many are online.
-    private var subtitle: String {
+    /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
+    func subtitle(_ inbox: WorkspaceInbox?) -> String {
         if let mac = scopedMac {
             return "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
         }
         let state = launchState
         // One loading indicator at a time: over the placeholder rows the page already says it loads.
-        if showsUpdating && isRefreshing && state.allowsUpdatingSubtitle && !listShowsPlaceholder { return "Updating…" }
+        if showsUpdating && isRefreshing && state.allowsUpdatingSubtitle && !Self.listShowsPlaceholder(inbox) { return "Updating…" }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
-        if case .content(refreshFailed: true) = state, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
+        if case .content(refreshFailed: true) = state, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
         }
-        let waiting = inbox.needsYouCount
+        let waiting = inbox?.needsYouCount ?? 0
         if waiting > 0 { return waiting == 1 ? "1 needs you" : "\(waiting) need you" }
         if macs.count > 1 { return "\(macs.filter(\.isOnline).count) of \(macs.count) Macs online" }
         return ""
@@ -389,21 +382,47 @@ public struct WorkspacesList: View {
     }
 
     /// The placeholder rows show while the team loads (`firstLoad`) and then while the Macs'
-    /// lists load (`listShowsPlaceholder`). Both phases draw this one view in one place, so the
+    /// lists load (`showsPlaceholderRows`). Both phases draw this one view in one place, so the
     /// hand-off between them keeps it: two copies were two views, and the second started
     /// hidden for its show delay, so the rows blinked out for a quarter second mid-load.
-    private var showsSkeleton: Bool {
+    /// The skeleton is its own view (`WorkspacesSkeletonHost`): whether it shows reads the
+    /// inbox, and the page reads no workspace.
+    private var content: some View {
+        ZStack {
+            launchContent
+            // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
+            WorkspacesSkeletonHost(host: self)
+        }
+    }
+
+    /// Whether the page's skeleton shows (`WorkspacesSkeletonHost`'s body); `inbox` is nil on
+    /// the team's first load.
+    func showsSkeleton(_ inbox: WorkspaceInbox?) -> Bool {
         switch launchState {
         case .firstLoad: true
-        case .noMacs, .content: !macs.isEmpty && listShowsPlaceholder
+        case .noMacs, .content: !macs.isEmpty && Self.listShowsPlaceholder(inbox)
         case .failed: false
         }
     }
 
-    private var content: some View {
-        ZStack {
-            launchContent
-            if showsSkeleton { skeleton(store.isOffline ? "Waiting for a connection…" : "Loading workspaces…") }
+    /// The list's own placeholder rows fill the page (Macs known, no rows yet).
+    static func listShowsPlaceholder(_ inbox: WorkspaceInbox?) -> Bool {
+        guard let inbox else { return false }
+        return inbox.isLoading && inbox.folds.isEmpty
+    }
+
+    /// The skeleton and the load flag the list's own placeholder rows read: set when the page's
+    /// placeholders show, kept while this load lasts, so the list's rows that replace them (a
+    /// Mac line arrived) skip their show delay.
+    func skeletonHost() -> some View {
+        let inbox: WorkspaceInbox? = if case .firstLoad = launchState { nil } else { self.inbox }
+        // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
+        let shows = showsSkeleton(inbox)
+        return Group {
+            if shows { skeleton(store.isOffline ? "Waiting for a connection…" : "Loading workspaces…") }
+        }
+        .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
+            placeholdersShown = loading && (placeholdersShown || shows)
         }
     }
 
@@ -411,6 +430,7 @@ public struct WorkspacesList: View {
         switch launchState {
         case .firstLoad:
             Color.clear
+                .navigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
                        message: offline ? "This iPhone is offline. Workspaces load when it's back online."
@@ -418,6 +438,7 @@ public struct WorkspacesList: View {
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
+                .navigationSubtitle(subtitle(nil))
         case .noMacs, .content:
             if macs.isEmpty {
                 ConnectMacEmptyState(
@@ -428,8 +449,9 @@ public struct WorkspacesList: View {
                     noMacsForAccount: store.accountMacCount == 0,
                     openAccount: openAccount
                 )
+                .navigationSubtitle(subtitle(nil))
             } else {
-                list(inbox)
+                WorkspacesListRows(host: self)
             }
         }
     }
@@ -445,6 +467,14 @@ public struct WorkspacesList: View {
     /// diffable data source (`WorkspacesCollection`), fed plain values. The
     /// empty states, the placeholders and the close popover's anchor stay
     /// SwiftUI over it.
+    /// The rows and the subtitle over them: `WorkspacesListRows`'s body, so the workspaces it
+    /// reads re-run it alone.
+    func rows() -> some View {
+        let inbox = inbox
+        return list(inbox)
+            .navigationSubtitle(subtitle(inbox))
+    }
+
     private func list(_ inbox: WorkspaceInbox) -> some View {
         WorkspacesCollection(model: listModel(inbox), actions: collectionActions, control: listControl,
                              membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
@@ -516,7 +546,70 @@ public struct WorkspacesList: View {
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups)
-        return listMemo.value(input) { buildListModel(inbox, input) }
+        let patch = inboxMemo.lastPatch
+        let version = inboxMemo.builds
+        return listMemo.value(input, patch: { last, model in
+            // The inbox changed rows in place, or moved rows within their lists (an active workspace
+            // jumping to the top), and nothing else the model reads changed: those rows' items and
+            // places alone. Group by Folder buckets rows by their folders, so it builds whole.
+            guard let patch, input.grouping == .none, !inbox.isMacOrder, last.inboxBuild == input.inboxBuild - 1 else { return false }
+            var same = last
+            same.inboxBuild = input.inboxBuild
+            guard same == input else { return false }
+            var moved: Set<String> = []
+            if patch.moved {
+                for (section, list) in [("needs", inbox.needsYou), ("pinned", inbox.pinned), ("recent", inbox.recent)] {
+                    guard list.contains(where: { patch.rows.contains($0.id) }) else { continue }
+                    guard let s = model.sections.firstIndex(where: { $0.id == section }) else { return false }
+                    guard Self.move(rows: patch.rows, in: &model.sections[s], to: list, moved: &moved) else { return false }
+                }
+            }
+            var items: Set<String> = []
+            for id in patch.rows.union(patch.runEnds) {
+                let key = WorkspacesListModel.rowID(id)
+                guard case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
+                model.items[key] = .row(rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none,
+                                                 pending: input.pending, tracks: input.tracks))
+                items.insert(key)
+            }
+            model.patchedFrom = model.version
+            model.version = version
+            model.patchedItems = items
+            model.patchedMoves = moved
+            #if DEBUG
+            ListApplyProbe.shared.count("ws.model.patch")
+            #endif
+            return true
+        }) {
+            #if DEBUG
+            ListApplyProbe.shared.count("ws.model.whole")
+            #endif
+            var model = buildListModel(inbox, input)
+            model.version = version
+            return model
+        }
+    }
+
+    /// Puts `rows` of `section` (the list's rows after any title) where they are in `list`, the
+    /// inbox's new order: each moved row taken out and put back at its place (O(rows moved) edits,
+    /// with a scan of the ids to find each). False when the section is not the list's rows.
+    static func move(rows: Set<String>, in section: inout ListSectionIDs, to list: [Workspace], moved: inout Set<String>) -> Bool {
+        let offset = section.items.first?.hasPrefix("title.") == true ? 1 : 0
+        guard section.items.count == list.count + offset else { return false }
+        var targets: [(index: Int, key: String, was: Int)] = []
+        for (index, ws) in list.enumerated() where rows.contains(ws.id) {
+            let key = WorkspacesListModel.rowID(ws.id)
+            guard let was = section.items.firstIndex(of: key) else { return false }
+            targets.append((index + offset, key, was))
+        }
+        for target in targets.sorted(by: { $0.was > $1.was }) { section.items.remove(at: target.was) }
+        for target in targets.sorted(by: { $0.index < $1.index }) {
+            section.items.insert(target.key, at: target.index)
+            if target.index != target.was { moved.insert(target.key) }
+        }
+        // The result must be the list's order (a row of another section never moves in here).
+        for target in targets where section.items[target.index] != target.key { return false }
+        return true
     }
 
     /// Sections and items for the collection, in the SwiftUI list's order:
@@ -684,16 +777,18 @@ public struct WorkspacesList: View {
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
-    /// unfolds it (Collapse / Expand Workspace Group, on the Mac too); hold it
-    /// for the Mac's group actions.
+    /// unfolds it on this phone only (the Mac's sidebar keeps its own fold, so the
+    /// tap needs no Mac and cannot fail); hold it for the Mac's group actions.
     private func groupHeader(_ header: WorkspaceGroupHeaderModel) -> some View {
         let (group, canEdit) = (header.group, header.canEdit)
         return Button {
-            guard canEdit, header.count > 0 else { return }
+            guard header.count > 0 else { return }
             theme.haptics.selection()
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: header.macID, !group.isCollapsed) }
         } label: {
             GroupHeaderLabel(group: group, count: header.count)
+                // One identity per group: a cell reused for another group's header shows its fold at once.
+                .id(group.id)
                 // The row's spacing is part of the target (it was the text's
                 // line only, about 17 pt): same layout, a 32 pt tap target.
                 .padding(.top, 10)
@@ -977,12 +1072,11 @@ public struct WorkspacesList: View {
         switch MacEmptyState.resolve(isOnline: mac.isOnline, list: listState(mac.id), connection: store.macConnection[mac.id],
                                      tracksLive: store.tracksMacData, reach: linking?.reach(mac.id) ?? .none, canCreate: canCreate) {
         case .offline:
-            EmptyState(
-                symbol: "moon.zzz",
-                title: "\(displayName(mac)) is offline",
-                message: "\(RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt)). Open cmux on it to see its workspaces."
-            )
-            .accessibilityIdentifier("workspaces.empty.offline")
+            // Home's words for the same Mac (``MacOfflineCopy``).
+            let offline = MacOfflineCopy(macName: displayName(mac), shows: .workspaces,
+                                         lastSeen: RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt))
+            EmptyState(symbol: MacOfflineCopy.symbol, title: "\(offline.title)", message: "\(offline.message)")
+                .accessibilityIdentifier("workspaces.empty.offline")
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
@@ -1030,7 +1124,7 @@ public struct WorkspacesList: View {
         }
     }
 
-    private var toolbarHost: some View {
+    func toolbarHost() -> some View {
         let target = target
         let macs = macs
         let entries = macs.count > 1 ? macText.entries(MacFilterMemo.Input(macs: macs, accountMacs: accountMacs, connection: store.macConnection,
@@ -1059,6 +1153,55 @@ public struct WorkspacesList: View {
     func retry() async {
         await retryLoad?()
     }
+}
+
+/// The Workspaces rows and the subtitle over them: the part of the page that reads the
+/// workspaces, so a busy Mac's updates re-run this view, not the page with its dialogs.
+struct WorkspacesListRows: View {
+    let host: WorkspacesList
+
+    var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.rows.body")
+        #endif
+        host.rows()
+    }
+}
+
+/// The page's one skeleton: whether it shows reads the inbox, so it is its own view.
+struct WorkspacesSkeletonHost: View {
+    let host: WorkspacesList
+
+    // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
+    var body: some View { host.skeletonHost() }
+}
+
+/// The page's slow-refresh watch (`WorkspacesList.isRefreshing`): "Updating…" shows in the
+/// subtitle only when a refresh takes 1.5 s, not on every one. Its own view because it reads the
+/// inbox, which every Mac update changes.
+struct WorkspacesRefreshWatch: View {
+    let host: WorkspacesList
+    @Binding var showsUpdating: Bool
+
+    var body: some View {
+        let refreshing = host.isRefreshing
+        Color.clear.task(id: refreshing) {
+            guard refreshing else {
+                showsUpdating = false
+                return
+            }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { showsUpdating = true }
+        }
+    }
+}
+
+/// The toolbar's model (its New Workspace menu lists recent folders by the Mac's activity): its
+/// own view, so reading the workspaces for it does not re-run the page.
+struct WorkspacesToolbarHost: View {
+    let host: WorkspacesList
+
+    var body: some View { host.toolbarHost() }
 }
 
 /// A row's inputs as plain values: SwiftUI compares them and skips the row
@@ -1092,6 +1235,9 @@ struct WorkspaceListRow: View, Equatable {
     nonisolated static func == (a: Self, b: Self) -> Bool { a.model == b.model }
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.row.body")
+        #endif
         let ws = model.workspace
         let host = host
         Button {
@@ -1193,6 +1339,10 @@ struct WorkspacesToolbar: View, Equatable {
                         host.create(start, directory: directory, on: model.target?.id)
                     }
                     .equatable()
+                    // iOS 26 UIKitBarButtonItem for Menu(..., primaryAction:) stays disabled if
+                    // updated in place from disabled -> enabled; replacing the item across the
+                    // availability transition builds a fresh enabled UIBarButtonItem.
+                    .id(model.target != nil)
                 }
             }
     }
@@ -1304,8 +1454,15 @@ struct FrameProbe: UIViewRepresentable {
 }
 
 /// A row's press feedback: the `fillSelected` color behind the whole row
-/// while the finger is down. A scroll or a swipe cancels the press, so it
-/// never stays on behind swipe actions.
+/// while the finger is down, and only then. A scroll or a swipe cancels the
+/// press, so it never stays on behind swipe actions.
+///
+/// On and off with the finger, never faded: SwiftUI animates a button
+/// style's release, so the fill used to fade out over the opening page and
+/// was still on the row as the list came back (Aziz, 2026-12-03: "the
+/// highlighting after-effect from clicking a workspace, which I hate"). No
+/// row is drawn as selected before or after a page opens
+/// (`WorkspaceRowNoHighlightUITests`).
 struct RowPressStyle: ButtonStyle {
     /// The press began (the fill shows): the row's warm ahead (`rowPressBegan`).
     var pressBegan: () -> Void = {}
@@ -1317,6 +1474,8 @@ struct RowPressStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 1 : 0)
                     .padding(.vertical, -10)
                     .padding(.trailing, -20)
+                    // The release's (and any enclosing) animation never reaches the fill.
+                    .transaction { $0.animation = nil }
             }
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed { pressBegan() }
@@ -1359,6 +1518,8 @@ struct GroupHeaderLabel: View {
             Image(systemName: "chevron.right")
                 .font(theme.type.meta.weight(.semibold))
                 .rotationEffect(.degrees(group.isCollapsed ? 0 : 90))
+                // Turns with the rows sliding out or in (the list animates the fold), not at once.
+                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: group.isCollapsed)
                 .foregroundStyle(theme.colors.label2)
                 .frame(width: Self.titleLeading(typeSize))
             Text(group.displayName)
@@ -1940,15 +2101,30 @@ struct NewWorkspaceButton: View, Equatable {
     func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
 
     var body: some View {
-        Menu {
-            menu
-        } label: {
-            Label("New Workspace", systemImage: "square.and.pencil")
-        } primaryAction: {
-            let tap = tap ?? NewWorkspaceTap(start: .terminal, directory: nil)
-            create(tap.start, tap.directory)
+        Group {
+            if let mac = target {
+                Menu {
+                    menu
+                } label: {
+                    Label("New Workspace", systemImage: "square.and.pencil")
+                } primaryAction: {
+                    let current = creator.tapStart(on: mac.id)
+                    create(current.start, current.directory)
+                }
+                .accessibilityIdentifier("workspaces.new")
+                .accessibilityHint(
+                    tap?.opensAgentChat == true
+                        ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
+                        : "Creates a workspace with a terminal on \(displayName(mac))"
+                )
+            } else {
+                Button {} label: {
+                    Label("New Workspace", systemImage: "square.and.pencil")
+                }
+                .disabled(true)
+                .accessibilityIdentifier("workspaces.new")
+            }
         }
-        .disabled(target == nil)
         .alert("Open Folder", isPresented: $openingFolder) {
             TextField("~/code/project", text: $folderText)
                 .textInputAutocapitalization(.never)
@@ -1966,12 +2142,6 @@ struct NewWorkspaceButton: View, Equatable {
         } message: {
             Text(folderRefusal ?? "")
         }
-        .accessibilityIdentifier("workspaces.new")
-        .accessibilityHint(target.map { mac in
-            tap?.opensAgentChat == true
-                ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
-                : "Creates a workspace with a terminal on \(displayName(mac))"
-        } ?? "")
     }
 
     /// Long press: the other ways to start, in four short groups (2026-11-18 reorganize). New
