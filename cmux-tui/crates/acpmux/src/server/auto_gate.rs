@@ -97,11 +97,14 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
         && laptop
         && row["here"] == true
         && row.get("moving").is_none();
-    let asker = if persons(conn) {
-        Asker::Person
-    } else if conn.caller().is_none() {
-        // An agent's shell that named no chat: the person decides, in the app.
+    // `ask`: the app relays an agent's ask for a chat no tab shows (`CloudMoveAsks`): the person
+    // decides on the chat's card, even though the app's connection is theirs.
+    let relayed = params.get("ask").and_then(Value::as_bool) == Some(true);
+    let asker = if relayed || (!persons(conn) && conn.caller().is_none()) {
+        // An agent's shell that named no chat, or an ask the app relays: the person decides.
         Asker::Unnamed
+    } else if persons(conn) {
+        Asker::Person
     } else {
         Asker::Agent {
             own_chat: conn.caller() == Some(s.id.as_str()),

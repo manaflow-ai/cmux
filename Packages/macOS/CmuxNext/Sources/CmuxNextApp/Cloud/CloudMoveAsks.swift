@@ -55,9 +55,9 @@ final class CloudMoveAsks {
     /// The agent's ask: checks the chat, then (in tracked work) shows the card in it, or moves at
     /// once from an "Always" folder. Throws before anything shows when the chat can't move.
     func ask(_ invocation: ActionInvocation, services: AppServices) throws {
-        guard let session = invocation.callerAgentSession, let (tab, pane) = Self.chat(session, services: services) else {
-            throw ActionFailure(message: CloudMoveAskStrings.notInChat)
-        }
+        guard let session = invocation.callerAgentSession else { throw ActionFailure(message: CloudMoveAskStrings.notInChat) }
+        // No tab shows the chat: the daemon asks the person on the chat itself (its card, Needs your input, the feed).
+        guard let (tab, pane) = Self.chat(session, services: services) else { return services.registry.trackOrRefuse(Task { await Self.askDaemon(session, services) }) }
         if let target = invocation.target, target.kind != .tab || (target.id != tab.id && target.id != tab.resourceID?.rawValue) {
             throw ActionFailure(message: CloudMoveAskStrings.onlyOwnChat)
         }
@@ -103,7 +103,7 @@ final class CloudMoveAsks {
                 guard let self, let services else { return }
                 let retries = services.cloud.moveRetries
                 for tab in retries.tabs where asks[tab] == nil && services.locateTab(tab, onMachine: services.machines.local.machineID)?.0.agentSession != nil {
-                    guard let retry = retries[tab], dismissed()[tab] != Self.fingerprint(retry) else { continue }
+                    guard let retry = retries[tab], dismissed()[tab] != retry.fingerprint else { continue }
                     let text = if case .show = retry { CloudMoveStrings.unfinishedShow } else { CloudMoveStrings.unfinishedMove }
                     asks[tab] = Ask(folder: "", always: false, scope: nil)
                     offered.insert(tab)
@@ -170,7 +170,7 @@ final class CloudMoveAsks {
             show(tab, .working, CloudMoveStrings.moving, [], services: services)
         case .notNow, .dismiss:
             // A launch offer the person dismissed stays dismissed for that same retry (a later stop asks again).
-            if offered.contains(tab), let retry = services.cloud.moveRetries[tab] { rememberDismissed(tab, Self.fingerprint(retry)) }
+            if offered.contains(tab), let retry = services.cloud.moveRetries[tab] { rememberDismissed(tab, retry.fingerprint) }
             close(tab, services: services)
         }
     }
@@ -190,6 +190,14 @@ final class CloudMoveAsks {
         asks[tab] = nil
         offered.remove(tab)
         services.cloud.toolCards.set([], owner: Self.owner, tab: tab) { _, _, _ in }
+    }
+
+    /// The agent's ask for a chat no tab shows, relayed to acpmux (`_acpmux/chat_move` `ask`), which raises the ask on the chat.
+    private static func askDaemon(_ session: String, _ services: AppServices) async -> ActionWorkFailure? {
+        guard let environment = QuitAgents.environment(services), let line = await AcpmuxPersonLine.open(environment) else { return ActionWorkFailure(CloudMoveAskStrings.noMove) }
+        defer { line.close() }
+        let answer = await line.call("_acpmux/chat_move", ["sessionId": session, "on": "cloud", "ask": true])
+        return ["asked", "already"].contains(answer?["status"] as? String) ? nil : ActionWorkFailure(CloudMoveAskStrings.noMove)
     }
 
     /// The local chat tab of agent session `session`, with its pane.
@@ -216,13 +224,6 @@ final class CloudMoveAsks {
     }
 
     // MARK: Persisted grants and unfinished moves
-
-    /// A Retry as text: a launch offer Dismissed stays dismissed until its tab's Retry changes.
-    static func fingerprint(_ retry: CloudMoveRetries.Retry) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        return (try? encoder.encode(retry)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-    }
 
     private func dismissed() -> [String: String] {
         guard let defaults = defaults() else { return dismissedMemory }
