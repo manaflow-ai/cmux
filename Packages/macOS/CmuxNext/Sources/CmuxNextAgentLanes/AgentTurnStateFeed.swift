@@ -90,7 +90,7 @@ public final class AgentTurnStateFeed {
         self.peerSessionChanged = peerSessionChanged
         lanes.socketPath = socketPath
         source = host ?? AgentTurnStateStore.localSource
-        if let host { turns.mirroredHosts.insert(host) }
+        if let host, !turns.mirroredHosts.contains(host) { turns.mirroredHosts.insert(host) } // an insert of a present host still notifies every row
     }
 
     /// The app's own acpmux pushed peer `peer`'s link state (`_acpmux/peer_state_changed`:

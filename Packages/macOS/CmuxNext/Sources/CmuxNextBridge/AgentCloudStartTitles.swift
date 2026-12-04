@@ -74,12 +74,21 @@ public final class AgentCloudStartTitles {
     public func endWorkspace(_ id: String?) { if let id, cloudWorkspaces.contains(id) { cloudWorkspaces.remove(id) } }
 
     /// The Send of `tab` starts a Cloud chat whose first prompt is `task`; `untitled` when it names nothing (only attachments).
+    /// Each prune writes only when it removes something: an assign of an equal collection still notifies every
+    /// reader (each sidebar row's name reads ``title(of:)``).
     public func begin(_ tab: TabModel, task: String, untitled: String) {
-        titles = titles.filter { $0.value.tab != nil }
-        inPlace = inPlace.filter { titles[$0] != nil && $0 != ObjectIdentifier(tab) }
+        let live = titles.filter { $0.value.tab != nil }
+        if live.count != titles.count { titles = live }
+        let kept = inPlace.filter { titles[$0] != nil && $0 != ObjectIdentifier(tab) }
+        if kept.count != inPlace.count { inPlace = kept }
         titles[ObjectIdentifier(tab)] = Entry(tab: tab, title: Self.title(task: task) ?? untitled)
-        cloudSends = cloudSends.filter { $0.value.tab != nil }
+        pruneSends()
         cloudSends[ObjectIdentifier(tab)] = Mark(tab: tab)
+    }
+
+    private func pruneSends() {
+        let live = cloudSends.filter { $0.value.tab != nil }
+        if live.count != cloudSends.count { cloudSends = live }
     }
 
     /// Whether `tab`'s Send started a Cloud chat that is starting or failed (``begin(_:task:untitled:)`` until ``opened(_:)``):
@@ -95,7 +104,7 @@ public final class AgentCloudStartTitles {
     /// The person pressed Send on `tab` with Cloud picked (its gesture, before the start reaches the runner, cmux#51000): its tab wears the
     /// cloud from now, as ``begin(_:task:untitled:)`` marks it.
     public func sending(_ tab: TabModel) {
-        cloudSends = cloudSends.filter { $0.value.tab != nil }
+        pruneSends()
         if cloudSends[ObjectIdentifier(tab)]?.tab !== tab { cloudSends[ObjectIdentifier(tab)] = Mark(tab: tab) }
     }
 
@@ -103,7 +112,7 @@ public final class AgentCloudStartTitles {
     /// the tab keeps its start's title for that chat (``inPlaceTitle(of:)``), past ``end(_:)``.
     public func opened(_ tab: TabModel) {
         if cloudSends[ObjectIdentifier(tab)] != nil { cloudSends[ObjectIdentifier(tab)] = nil }
-        if titles[ObjectIdentifier(tab)]?.tab === tab { inPlace.insert(ObjectIdentifier(tab)) }
+        if titles[ObjectIdentifier(tab)]?.tab === tab, !inPlace.contains(ObjectIdentifier(tab)) { inPlace.insert(ObjectIdentifier(tab)) }
     }
 
     /// The start of `tab` ended (refused, failed or handed over): it reads as its page again. A tab that shows its chat in place
