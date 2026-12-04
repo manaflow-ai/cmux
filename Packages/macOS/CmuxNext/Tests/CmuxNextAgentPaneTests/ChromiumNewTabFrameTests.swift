@@ -24,14 +24,14 @@ struct ChromiumNewTabFrameTests {
     private static let size = NSSize(width: 813, height: 611)
 
     /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium.
-    private func chromiumNewTabPage() async throws -> (AgentPaneView, FakeChromiumHosting) {
+    private func chromiumNewTabPage(size: NSSize = ChromiumNewTabFrameTests.size) async throws -> (AgentPaneView, FakeChromiumHosting) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
                                               source: .bundled(file), pageHost: true, testRoot: true, chromium: hosting))
         if let page = view.page { await page.chromiumStart?.value }
-        view.frame = NSRect(origin: .zero, size: Self.size)
+        view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
         #expect(view.debugShowsChromium, "the page shows in Chromium")
         view.layoutSubtreeIfNeeded()
@@ -70,6 +70,29 @@ struct ChromiumNewTabFrameTests {
         // Held: the next spare at this size and content takes no picture again.
         await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
         #expect(page.calls.filter { $0.method == "Page.captureScreenshot" }.count == 1, "a frame already held is not pictured again")
+    }
+
+    /// In the app a New Tab page has its omnibar row over it, so the page's own picture is its pane less the row, and no
+    /// picture of the pane's size was ever kept: a cold Cmd-T had nothing to show until its page painted
+    /// (`debug.new_tab state` read `new_tab_frames: []`, 2026-12-04). The frame is the whole pane: the page at its bottom,
+    /// where the page draws, and the row's band clear above it, where the pane draws the row itself.
+    @Test func aSpareUnderItsOmnibarRowGivesAFrameOfItsWholePaneWithThePageBelowTheRow() async throws {
+        let size = NSSize(width: 797, height: 603), row: CGFloat = 40
+        let (view, hosting) = try await chromiumNewTabPage(size: size)
+        view.topBar.set(NSView(), height: { row })
+        view.layoutSubtreeIfNeeded()
+        let page = try #require(hosting.made.last)
+        let png = try Self.clearPNG(NSSize(width: size.width, height: size.height - row))
+        page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
+        AgentPaneNewTabFrame.shared.pageMade(view.model)
+        await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
+        let image = try #require(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua),
+                                 "no New Tab frame at the pane's size: the page's picture under its row is not the pane's size")
+        let pixels = NSBitmapImageRep(cgImage: try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        #expect(image.size == size && pixels.pixelsHigh == Int(size.height) * 2)
+        // The page's square lies 10 to 50 pixels over the page's bottom edge, so over the frame's: not 80 pixels (the row) higher.
+        #expect((pixels.colorAt(x: 30, y: pixels.pixelsHigh - 30)?.alphaComponent ?? 0) > 0.9, "the page's pixels are not where the page draws them")
+        #expect((pixels.colorAt(x: 30, y: 30)?.alphaComponent ?? 1) < 0.1, "the row's band is not clear: the frame covers the pane's own row")
     }
 
     @Test func aChromiumNewTabPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints() async throws {

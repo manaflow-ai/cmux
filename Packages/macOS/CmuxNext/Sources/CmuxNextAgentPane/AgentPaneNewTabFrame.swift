@@ -41,6 +41,23 @@ public final class AgentPaneNewTabFrame {
         return frames.last { $0.generation == generation && $0.appearance == appearance && size == $0.size }?.image
     }
 
+    /// `page`, a picture of a New Tab page's own area (under its omnibar row, which the pane draws itself), as the frame of
+    /// its whole pane of `size`: the page at the bottom, the row's band clear above it, so the frame drawn from the pane's
+    /// top-left corner puts each pixel where the page draws it. Nil when the picture is not of that pane's page (another
+    /// width, or taller). Before 2026-12-04 a picture had to be the pane's size, and no New Tab page with its row ever
+    /// gave one: Cmd-T with no spare showed nothing until the page painted.
+    static func paneFrame(_ page: NSImage, size: CGSize) -> NSImage? {
+        guard page.size.width == size.width, page.size.height <= size.height, page.size.height > 0 else { return nil }
+        guard page.size != size else { return page }
+        guard let pixels = page.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let scale = CGFloat(pixels.width) / size.width, height = Int((size.height * scale).rounded())
+        guard let context = CGContext(data: nil, width: pixels.width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: pixels.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(pixels, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height)) // the bottom: the page lies under the row
+        return context.makeImage().map { NSImage(cgImage: $0, size: size) }
+    }
+
     /// Keeps `image` as the frame at `size` and `appearance`, the newest one.
     func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64) {
         frames.removeAll { $0.size == size && $0.appearance == appearance }
@@ -83,7 +100,7 @@ public final class AgentPaneNewTabFrame {
             settle.schedule(after: .milliseconds(400)) { @MainActor in
                 withExtendedLifetime(settle) {}
                 defer { redraw?.givesNewTabFrame = false }
-                guard let self, let view, let host, let redraw, view.model.newTab != nil, !view.pageDrawsOverCovers, view.isDescendant(of: host),
+                guard let self, let view, let host, let redraw, view.model.newTab != nil, view.isDescendant(of: host),
                       view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model)
@@ -91,8 +108,8 @@ public final class AgentPaneNewTabFrame {
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
-                      let snapshot = await redraw.snapshot(), snapshot.size == size, view.snapshotKeepsClearAreas,
-                      takenAt == self.generation, self.shows(view.model) == before else { return }
+                      let picture = await view.pageDrawsOverCovers ? redraw.clearAreaSnapshot() : redraw.snapshot(), view.snapshotKeepsClearAreas || view.pageDrawsOverCovers,
+                      let snapshot = Self.paneFrame(picture, size: size), takenAt == self.generation, self.shows(view.model) == before else { return }
                 self.store(snapshot, size: size, appearance: appearance, generation: takenAt)
             }
         }

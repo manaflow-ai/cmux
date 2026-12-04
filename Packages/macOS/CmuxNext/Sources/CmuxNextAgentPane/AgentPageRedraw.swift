@@ -138,6 +138,14 @@ public final class AgentPageRedraw {
         return try? await webView?.takeSnapshot(configuration: nil)
     }
 
+    /// A picture of the page as it draws now that keeps its clear areas clear (Chromium's PNG,
+    /// ``PageWebView/clearAreaSnapshot()``; WebKit's own picture keeps them): a frame the pane shows through.
+    func clearAreaSnapshot() async -> NSImage? {
+        if let snapshotOverride { return await snapshotOverride() }
+        if let page { return await page.clearAreaSnapshot() }
+        return try? await webView?.takeSnapshot(configuration: nil)
+    }
+
     /// Snapshots the page as WebKit draws it now in `pane` (a parked New Tab spare), kept when `pane`
     /// is still where and as large as it was when the snapshot is ready: the image its move into a
     /// pane shows until it draws there is then this page at that size.
@@ -151,8 +159,8 @@ public final class AgentPageRedraw {
         // task-owner: one snapshot; dropped when the page moved or resized meanwhile
         Task { @MainActor [weak self, weak page, weak pane, weak place] in
             defer { completion() }
-            let image = await self?.snapshot()
-            guard let image, image.size == size, page?.snapshotKeepsClearAreas ?? true,
+            let image = await self?.snapshot().flatMap { AgentPaneNewTabFrame.paneFrame($0, size: size) }
+            guard let image, page?.snapshotKeepsClearAreas ?? true,
                   let pane, pane.superview === place, pane.frame.size == size else { return }
             self?.remembered = (image, size, appearance, generation)
             guard generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
@@ -171,7 +179,7 @@ public final class AgentPageRedraw {
         // task-owner: one snapshot; dropped when the page moved, resized or drew other content meanwhile
         Task { [weak page, weak pane, weak place, weak model] in
             defer { completion() }
-            guard let image = await page?.clearAreaSnapshot(), image.size == size, let pane, pane.superview === place, pane.frame.size == size,
+            guard let image = await page?.clearAreaSnapshot().flatMap({ AgentPaneNewTabFrame.paneFrame($0, size: size) }), let pane, pane.superview === place, pane.frame.size == size,
                   generation == frames.generation, let model, frames.shows(model).0 else { return }
             frames.store(image, size: size, appearance: appearance, generation: generation)
         }
