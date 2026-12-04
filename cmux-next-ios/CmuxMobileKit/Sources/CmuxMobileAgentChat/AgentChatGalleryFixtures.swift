@@ -83,6 +83,7 @@ enum AgentChatGalleryFixtures {
     /// A screenshot-like PNG as base64 (a title bar, a sidebar, lines of text, a tray), the Mac
     /// gallery's ReadImageResult picture: a desktop window, or a phone screen (`tall`).
     static func screenshotPNG(tall: Bool) -> String {
+        // width-allow: the pixel size of a fixture picture (a phone screenshot's), never a layout width.
         let size = tall ? CGSize(width: 390, height: 844) : CGSize(width: 880, height: 520)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
