@@ -264,10 +264,22 @@ public struct SSHConnectionSharingOptions: Sendable {
         // to one at ControlPath even with ControlMaster=no.
         let suppliedControlPath = resolver.optionValue(named: "ControlPath", in: merged)
         let migratedSharedTemporaryControlPath = suppliedControlPath.map(isSharedTemporaryControlPath) == true
-        let migratedGeneratedReleaseControlPath = suppliedControlPath.map(isLegacyGeneratedReleaseControlPath) == true
-        let migratedGeneratedControlPath = migratedSharedTemporaryControlPath || migratedGeneratedReleaseControlPath
+        let releaseSocketName = suppliedControlPath.flatMap(legacyGeneratedReleaseSocketName)
+        let migratedGeneratedControlPath = migratedSharedTemporaryControlPath || releaseSocketName != nil
         if migratedGeneratedControlPath {
-            let replacement = defaultControlPath ?? "none"
+            let replacement: String
+            if let releaseSocketName {
+                // A saved digest may be the only remaining record of the resolved route.
+                // Keep it within this build's directory unless current route options override it.
+                let controlMaster = resolver.optionValue(named: "ControlMaster", in: merged)
+                if let directory = controlSocketDirectoryPath, !isDisabled(controlMaster) {
+                    replacement = "\(directory)/\(releaseSocketName)"
+                } else {
+                    replacement = "none"
+                }
+            } else {
+                replacement = defaultControlPath ?? "none"
+            }
             merged = merged.map { option in
                 guard resolver.optionKey(option) == "controlpath" else { return option }
                 return "ControlPath=\(replacement)"
@@ -767,16 +779,18 @@ public struct SSHConnectionSharingOptions: Sendable {
         ) != nil
     }
 
-    /// Whether `path` is the release app's generated socket path from a snapshot written before
-    /// tagged builds received their own socket directory. A non-release build must migrate this
-    /// path to its own directory; preserving it as a custom path would reconnect to the release
-    /// app's master. Custom paths under the same parent remain user-managed.
-    private func isLegacyGeneratedReleaseControlPath(_ path: String) -> Bool {
-        guard let releaseDirectory = legacyGeneratedReleaseControlSocketDirectory else { return false }
+    /// Returns the saved socket name for a generated release path a tagged build must migrate.
+    /// Custom paths under the same parent remain user-managed.
+    private func legacyGeneratedReleaseSocketName(_ path: String) -> String? {
+        guard let releaseDirectory = legacyGeneratedReleaseControlSocketDirectory else { return nil }
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ["\(releaseDirectory)/", "~/.cmux/ssh/"].contains { prefix in
-            trimmed == prefix + "%C" || isResolvedControlPath(trimmed, in: String(prefix.dropLast()))
+        for directory in [releaseDirectory, "~/.cmux/ssh"] {
+            if trimmed == directory + "/%C" { return "%C" }
+            if isResolvedControlPath(trimmed, in: directory) {
+                return String(trimmed.suffix(SSHControlSocketDirectory.socketNameLength))
+            }
         }
+        return nil
     }
 
     private func isResolvedControlPath(_ path: String, in directory: String) -> Bool {

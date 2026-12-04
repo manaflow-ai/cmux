@@ -931,15 +931,22 @@ final class RemoteTmuxControlConnection {
         self.stderrPipeReader = stderrPipeReader
         stderrStreamOpen = true
         let reader = ObjectIdentifier(stderrPipeReader)
+        let generation = processGeneration
         stderrTask = Task { [weak self] in
             for await chunk in stderrPipeReader.stream {
+                // Buffered output can arrive after cancellation and belongs to the old spawn.
+                guard let self, self.processGeneration == generation,
+                      self.stderrPipeReader === stderrPipeReader else {
+                    stderrPipeReader.close()
+                    break
+                }
                 // An empty chunk is the reader's catch-up marker, never output.
                 guard !chunk.isEmpty else {
-                    self?.resumeStderrCatchUpWaiters(reader: reader, all: false)
+                    self.resumeStderrCatchUpWaiters(reader: reader, all: false)
                     continue
                 }
                 if let text = String(data: chunk, encoding: .utf8), !text.isEmpty {
-                    self?.appendStderr(text)
+                    self.appendStderr(text)
                 }
                 stderrPipeReader.release(chunk)
             }
