@@ -4,6 +4,12 @@ import Testing
 @testable import CmuxMobileWorkspaces
 
 #if os(iOS)
+@testable import CmuxTabsKit
+import SwiftUI
+import UIKit
+#endif
+
+#if os(iOS)
 /// A browser tab beside the active one is mounted as a live page (the tab strip's neighbours). Its
 /// page built a `WKWebView` in its first body, on the main thread, in the first frame of every
 /// workspace open next to a browser tab (2026-12-04 hang tour: 60 to 130 ms of a 0.8 s open). It now
@@ -54,6 +60,33 @@ import Testing
         let docs = try #require(source.workspaceTab("t-docs"))
         #expect(!source.defersWebView(docs))
         #expect(source.isContentReady("t-docs"))
+    }
+
+    /// With the horizontal tabs, each live page beside the active one has its own bottom row
+    /// (TabsKit's `livePageTabs`). The browser row asked `browser(_:)` for its Keyboard toggle, which
+    /// made the neighbour's web view from the row's body: the 2026-12-04 hang tour's 0.5 to 0.8 s
+    /// first open of ws-cmux/t-zsh, beside t-docs, stacked under `WorkspaceTabAccessory`.
+    @Test func aNeighboursBottomRowLeavesItsWebViewAlone() throws {
+        let source = source(active: "t-zsh")
+        var context = TabsKitContentContext(pageSize: CGSize(width: 402, height: 874), safeAreaInsets: EdgeInsets(),
+                                            isInteractive: false, isZoomGestureActive: false,
+                                            isToolbarCollapsed: false, onScroll: { _ in })
+        context.showsTabStrip = true
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: WorkspaceTabAccessory(source: source, tabID: "t-docs", context: context))
+        window.rootViewController = host
+        window.isHidden = false
+        for _ in 0..<3 {
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+        }
+        #expect(host.view.intrinsicContentSize.height > 0 || host.sizeThatFits(in: window.bounds.size).height > 0,
+                "the browser's bottom row never rendered")
+        #expect(source.existingBrowser("t-docs") == nil, "the bottom row built its neighbour's web view")
+        let docs = try #require(source.workspaceTab("t-docs"))
+        #expect(source.defersWebView(docs))
+        #expect(source.streamedPage(docs) == nil)
     }
 
     @Test func onlyBrowserTabsWait() throws {

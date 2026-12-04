@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileBrowserStream
 import CmuxMobileModel
 import Foundation
 
@@ -31,6 +32,15 @@ extension WorkspaceTabsSource {
         let macID = store.workspace(id: workspaceID)?.macID
         if native.isNative(tab: tab.id, macID: macID) { return false }
         return streamedBrowser(tab) == nil
+    }
+
+    /// The tab's page when the Mac streams it, for chrome that only reads it (the bottom row's
+    /// Keyboard toggle); nil for this iPhone's own page, and it never builds one. Each live page
+    /// beside the active one has its own bottom row (TabsKit's `livePageTabs`), so a row that asked
+    /// `browser(_:)` made its neighbour's web view in the open's first frame after all.
+    func streamedPage(_ tab: WorkspaceTab) -> StreamedBrowserModel? {
+        guard tab.kind == .browser, !tab.isProvisional, nativeBrowser(tab) == nil else { return nil }
+        return streamedBrowser(tab)
     }
 
     /// A waiting neighbour's page appeared: its web view comes once the screen has been still.
