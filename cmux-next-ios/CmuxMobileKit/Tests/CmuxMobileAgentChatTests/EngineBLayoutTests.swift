@@ -127,5 +127,22 @@ import UIKit
         view.release(hold)
         #expect(view.guardedRect.maxY == 2_800)
     }
+
+    /// An offset set with no animation (the first position at the bottom, a jump to the oldest row) leaves
+    /// the presentation layer at the old place until the next commit: the drawn region is then what shows,
+    /// never the span between the two (every row in it placed and drawn on the spot).
+    @Test func theDrawnRegionFollowsThePresentationOnlyWhileBoundsAnimate() {
+        let view = BListView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        view.contentSize = CGSize(width: 390, height: 20_000)
+        view.contentOffset = CGPoint(x: 0, y: 15_000)
+        #expect(!BListView.animatesBounds(view.layer))
+        #expect(view.drawnRect == view.visibleRect)
+        let move = CABasicAnimation(keyPath: "bounds.origin")
+        move.duration = 10
+        view.layer.add(move, forKey: "bounds.origin")
+        #expect(BListView.animatesBounds(view.layer))
+        view.layer.removeAllAnimations()
+        #expect(!BListView.animatesBounds(view.layer))
+    }
 }
 #endif

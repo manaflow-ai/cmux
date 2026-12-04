@@ -79,10 +79,21 @@ final class BListView: UIScrollView {
     /// What shows now, in content coordinates (the model bounds: where the list is going).
     var visibleRect: CGRect { CGRect(x: 0, y: contentOffset.y, width: bounds.width, height: bounds.height) }
 
-    /// What is drawn this frame, in content coordinates (the presentation bounds, mid-animation).
+    /// What is drawn this frame, in content coordinates: the presentation bounds while Core Animation
+    /// moves them (the keyboard's curve, a spring), else what shows.
+    ///
+    /// Only then: the presentation layer is the last committed frame, so right after an offset set with no
+    /// animation (the first position at the bottom, a jump to the oldest row) it is still the old place,
+    /// and its union with the new one spans every row between, each of them placed and drawn on the spot.
     var drawnRect: CGRect {
-        let bounds = layer.presentation()?.bounds ?? layer.bounds
+        guard Self.animatesBounds(layer), let presented = layer.presentation() else { return visibleRect }
+        let bounds = presented.bounds
         return CGRect(x: 0, y: bounds.minY, width: bounds.width, height: bounds.height)
+    }
+
+    /// Core Animation moves the layer's bounds (UIKit animates `contentOffset` as `bounds` or `bounds.origin`).
+    static func animatesBounds(_ layer: CALayer) -> Bool {
+        layer.animationKeys()?.contains { $0.hasPrefix("bounds") } == true
     }
 
     /// Every row that must have its pixels: what shows, what is drawn mid-animation and the held rows.
