@@ -1,12 +1,21 @@
-/* ComposerWhere.gallery.tsx: a composer's bottom row with stand-in chips around the real controls. */
+/* ComposerWhere.gallery.tsx: a chat's composer row (stand-in chips around the real controls) beside Session Info. */
 .composer-where-gallery {
+  display: flex;
+  height: 100%;
+  box-sizing: border-box;
+}
+.composer-where-gallery__chat {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 4px;
-  height: 100%;
-  box-sizing: border-box;
   padding: 0 12px 12px;
+}
+.composer-where-gallery__info {
+  position: relative;
+  flex: 0 0 300px;
+  height: 100%;
 }
 .composer-where-gallery__box {
   display: flex;
@@ -22,18 +31,7 @@
   gap: var(--ds-space-1);
   font-size: var(--text-control, 13px);
 }
-.composer-where-gallery__pair {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-}
-.composer-where-gallery__under {
-  display: flex;
-  align-items: center;
-  padding: 0 var(--ds-space-2);
-  font-size: var(--text-detail, 12px);
-}
-/* The row as it shipped: the device glyph in its 14 px square (11.5 x 6.5 px of ink) and the inert ring drawn. */
+/* As shipped: the device glyph in its 14 px square (11.5 x 6.5 px of ink) and the inert ring drawn. */
 .composer-where-gallery.composer-where-gallery--before .acpmux-icon.acpmux-device-icon {
   width: 14px;
   height: 14px;

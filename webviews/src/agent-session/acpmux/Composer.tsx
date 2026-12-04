@@ -5,9 +5,7 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatMachine, chatPlace } from "./chatMachine";
-import { MachineChip } from "./machine/MachineChip";
-import { PlaceInMachineChip } from "./place/placeInMachineChip";
+import { chatPlace } from "./chatMachine";
 import React, {
   useCallback,
   useEffect,
@@ -147,7 +145,6 @@ import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
-import { useAutoCloudLab } from "./chatDisplay";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
@@ -514,10 +511,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
-  onMoveTo?(id: string): void;
-  /// Says a refused machine chip action in the pane's toast (its plain error).
-  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   /// The New Tab page's Hybrid control, before a chat starts (see ComposerContext).
@@ -832,8 +825,6 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
-  onMoveTo,
-  onMachineNotice,
   placeControl,
   newTabPlaceControl,
   offloads,
@@ -2501,12 +2492,6 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
-  // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
-  const claimsNow = useRef({ queued: 0, hasDraft: false });
-  useEffect(() => {
-    claimsNow.current = { queued: ownQueue(snapshot.queue).length, hasDraft };
-  });
-  const machineClaims = useCallback(() => claimsNow.current, []);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
@@ -2572,8 +2557,6 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
-  // AutoCloud's feature flag (`labs.autoCloud`, default off): off, the machine chip below is not drawn.
-  const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
       locationVisible &&
@@ -2791,15 +2774,8 @@ function ComposerFrame({
   // Slot as last rendered, kept until its session changes (new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
   const keepLocationSlot = stripNow.keep;
-  // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
+  // Page's route to its acpmux (chatMachine.ts); ComposerContext keys lists on its machine's name, not this object.
   const route = chatPlace(snapshot);
-  // The machine chip's machine (chatMachine.ts), as the location row names it.
-  const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
-  // The machine chip draws in a started chat's bottom row; it then also carries the place choices.
-  const machineChipShown = autoCloudLab && !shell && !locationVisible && Boolean(snapshot.sessionId);
-  // Its machine's last reading (acpmux's peer health), for the card's meters.
-  const chipPeer = snapshot.summary?.peer;
-  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -3682,15 +3658,6 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
-            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
-                `placeControl`). The location strip that also takes it shows only before the first send, so
-                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
-                be able to toggle a chat on and off of autocloud"). */}
-            {/* The machine chip carries the place choices (Local, AutoCloud, Cloud) wherever it draws, so the place
-                chip stays out of a row that has it (place/placeInMachineChip.ts). */}
-            {!locationVisible && (
-              <PlaceInMachineChip.Provider value={machineChipShown}>{placeControl}</PlaceInMachineChip.Provider>
-            )}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
@@ -3700,39 +3667,13 @@ function ComposerFrame({
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
+        // The Customize button when its experiment is on (ComposerCustomizer.tsx).
         footCenter={
           <>
-            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* Gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until launch: off, a started
-                chat's composer has no machine picker (machineChipShown). */}
-            {machineChipShown ? (
-              <span className="acpmux-machine-chip-slot" data-place="center">
-                <MachineChip
-                  session={snapshot.sessionId}
-                  kind={chipMachine.kind}
-                  name={chipMachine.name}
-                  localName={localName}
-                  ramFreeGB={chipReading?.ramFreeGB}
-                  load1={chipReading?.load1}
-                  cores={chipReading?.cores}
-                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
-                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
-                  onRefresh={onRefreshMachines}
-                  offloads={offloads}
-                  offloadReasons={offloadReasons}
-                  onOffload={onOffload}
-                  onMoveTo={onMoveTo}
-                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
-                  claims={machineClaims}
-                />
-                {/* The Customize button (an experiment) is centered here too: beside the chip it sits
-                    off the chip's end (machineChip.css), never on it. */}
-                <ComposerCustomizer />
-              </span>
-            ) : (
-              <ComposerCustomizer />
-            )}
+            {/* No machine chip: where a started chat runs, and moving it, is Session Info's machine row
+                (session-info/EnvironmentSection.tsx, MachineRowMenu). Leo, 2026-12-04: "uhhh we dont need any of the
+                machine stuff in the composer. but the session info row can have that". */}
+            <ComposerCustomizer />
           </>
         }
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when

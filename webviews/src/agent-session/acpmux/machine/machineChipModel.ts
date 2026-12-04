@@ -263,21 +263,3 @@ export function failedText(
   const headline = t(lines.headline.key, lines.headline.params);
   return lines.detail ? `${headline}. ${t(lines.detail.key, lines.detail.params)}` : headline;
 }
-
-/// The place choices the composer's machine chip offers: the app's `place.modes` (AutoCloud on in Settings lets each
-/// chat turn it on or off), else all three while Settings > Experiments > Cloud Toggle is on, else none: the same
-/// rule the place chip it replaces drew by (place/PlaceMounts.tsx `useOffered`).
-export function composerPlaceChoices(place: PlaceState | undefined, cloudToggle: boolean): readonly PlaceMode[] {
-  if (!place) return NO_PLACES;
-  if (place.modes?.length) return place.modes;
-  return cloudToggle ? ALL_PLACES : NO_PLACES;
-}
-const ALL_PLACES: readonly PlaceMode[] = ["local", "auto", "cloud"];
-const NO_PLACES: readonly PlaceMode[] = [];
-
-/// The word after the chip's name for the chat's place: AutoCloud only. Local is the plain chip (the machine's name
-/// says where), and Cloud draws the Cloud machine's name and icon, so only AutoCloud, which says what happens next,
-/// needs a word.
-export function placeWordKey(pin: PlaceMode | undefined): "sessionInfo.place.autoCloud" | undefined {
-  return pin === "auto" ? "sessionInfo.place.autoCloud" : undefined;
-}

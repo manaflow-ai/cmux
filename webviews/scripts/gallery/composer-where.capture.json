@@ -8,7 +8,7 @@
       "name": "before",
       "entry": "agent-pane.composer-where",
       "variant": "before",
-      "width": 760,
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -19,7 +19,7 @@
       "name": "before-machine-open",
       "entry": "agent-pane.composer-where",
       "variant": "before-machine-open",
-      "width": 760,
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -30,7 +30,7 @@
       "name": "before-place-open",
       "entry": "agent-pane.composer-where",
       "variant": "before-place-open",
-      "width": 760,
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -38,10 +38,10 @@
       }
     },
     {
-      "name": "a-local",
+      "name": "after-menu",
       "entry": "agent-pane.composer-where",
-      "variant": "a-local",
-      "width": 760,
+      "variant": "after-menu",
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -49,10 +49,10 @@
       }
     },
     {
-      "name": "a-open",
+      "name": "after-menu-open",
       "entry": "agent-pane.composer-where",
-      "variant": "a-open",
-      "width": 760,
+      "variant": "after-menu-open",
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -60,10 +60,10 @@
       }
     },
     {
-      "name": "a-autocloud",
+      "name": "after-menu-cloud-open",
       "entry": "agent-pane.composer-where",
-      "variant": "a-autocloud",
-      "width": 760,
+      "variant": "after-menu-cloud-open",
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -71,10 +71,10 @@
       }
     },
     {
-      "name": "a-cloud",
+      "name": "after-segmented",
       "entry": "agent-pane.composer-where",
-      "variant": "a-cloud",
-      "width": 760,
+      "variant": "after-segmented",
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {
@@ -82,54 +82,10 @@
       }
     },
     {
-      "name": "a-cloud-open",
+      "name": "after-stacked",
       "entry": "agent-pane.composer-where",
-      "variant": "a-cloud-open",
-      "width": 760,
-      "height": 460,
-      "deviceScaleFactor": 2,
-      "arms": {
-        "now": ""
-      }
-    },
-    {
-      "name": "b-segmented",
-      "entry": "agent-pane.composer-where",
-      "variant": "b-segmented",
-      "width": 760,
-      "height": 460,
-      "deviceScaleFactor": 2,
-      "arms": {
-        "now": ""
-      }
-    },
-    {
-      "name": "c-place-only",
-      "entry": "agent-pane.composer-where",
-      "variant": "c-place-only",
-      "width": 760,
-      "height": 460,
-      "deviceScaleFactor": 2,
-      "arms": {
-        "now": ""
-      }
-    },
-    {
-      "name": "c-away",
-      "entry": "agent-pane.composer-where",
-      "variant": "c-away",
-      "width": 760,
-      "height": 460,
-      "deviceScaleFactor": 2,
-      "arms": {
-        "now": ""
-      }
-    },
-    {
-      "name": "neon-two-tier",
-      "entry": "agent-pane.composer-where",
-      "variant": "neon-two-tier",
-      "width": 760,
+      "variant": "after-stacked",
+      "width": 900,
       "height": 460,
       "deviceScaleFactor": 2,
       "arms": {

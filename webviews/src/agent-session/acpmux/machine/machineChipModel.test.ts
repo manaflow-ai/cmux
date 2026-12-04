@@ -13,8 +13,6 @@ import {
   otherMoveTargets,
   shownMachineName,
   failedLines,
-  composerPlaceChoices,
-  placeWordKey,
   failedText,
 } from "./machineChipModel";
 import { isRawMachineId } from "../machineCardText";
@@ -312,17 +310,4 @@ test("with the place choices in the menu, no move is offered twice", () => {
   expect(machineMenuRows({ ...away, placeChoices: ["local", "auto", "cloud"] })).toEqual(on);
   // Other Cloud machines still have their submenu.
   expect(machineMenuRows({ ...away, devices: 2, placeChoices: ["local", "cloud"] })).toEqual({ ...on, devices: true });
-});
-
-test("the composer chip's place choices and its word", () => {
-  const local: PlaceState = { mode: "local", at: "local" };
-  expect(composerPlaceChoices(undefined, true)).toEqual([]);
-  expect(composerPlaceChoices(local, false)).toEqual([]);
-  expect(composerPlaceChoices(local, true)).toEqual(["local", "auto", "cloud"]);
-  expect(composerPlaceChoices({ ...local, modes: ["local", "auto"] }, false)).toEqual(["local", "auto"]);
-  // The same array each time, so a streamed token keeps the chip's memo.
-  expect(composerPlaceChoices(local, true)).toBe(composerPlaceChoices({ ...local }, true));
-  expect(placeWordKey("auto")).toBe("sessionInfo.place.autoCloud");
-  expect(placeWordKey("local")).toBeUndefined();
-  expect(placeWordKey("cloud")).toBeUndefined();
 });

@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState, memo, useContext } from "react";
-import { PlaceInMachineChip } from "./placeInMachineChip";
+import { useEffect, useMemo, useState, memo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
@@ -48,9 +47,8 @@ export function PlaceChip({
   // The chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until launch: off, a
   // started chat's composer has no Local / Cloud / Auto picker at all.
   const lab = useAutoCloudLab();
-  const inMachineChip = useContext(PlaceInMachineChip);
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
-  if (!lab || inMachineChip || !on || !place || !actions) return null;
+  if (!lab || !on || !place || !actions) return null;
   return <PlaceControl place={place} look={look} onMode={actions.setMode} />;
 }
 
