@@ -5,7 +5,8 @@ import Foundation
 ///
 /// A guest never comes back by itself and never adds a second menu bar icon (Leo 2026-12-03, a try copy
 /// that loginwindow reopened at his next login, a day after its lane: "why are there 3 opened things?").
-public enum GuestLaunch {
+public struct GuestLaunch {
+    public init() {}
     /// The environment variable that gives a side instance its menu bar item back, to try a menu bar change.
     public static let menuBarOverrideKey = "CMUX_SIDE_MENU_BAR"
 
