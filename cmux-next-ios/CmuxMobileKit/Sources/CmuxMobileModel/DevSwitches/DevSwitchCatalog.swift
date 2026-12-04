@@ -28,5 +28,6 @@ extension DevSwitches {
         .featuresMatchMacTheme,
         .featuresLongPressMenus,
         .tabsQuickSlideLanding,
+        .featuresVoice,
     ]
 }

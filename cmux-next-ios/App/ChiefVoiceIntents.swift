@@ -50,9 +50,18 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Record Voice Note for Chief"
     static let description = IntentDescription("Opens cmux and records a voice note. It is transcribed on this device and sent to your Chief.")
     static let openAppWhenRun = true
+    /// Voice is hidden for v1 (UnfinishedFeature.voice): Shortcuts and Spotlight do not list this
+    /// action in Release, and the App Shortcut below is left out of Release.
+    #if DEBUG
+    static let isDiscoverable = true
+    #else
+    static let isDiscoverable = false
+    #endif
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        // Hidden: a shortcut made before v1 only opens cmux; nothing records.
+        guard UnfinishedFeature.voice.isEnabled() else { return .result() }
         await ChiefVoice.controller.handle(.voiceNote)
         return .result()
     }
@@ -95,7 +104,7 @@ struct CmuxMobileAppShortcuts: AppShortcutsProvider {
             shortTitle: "Call Chief",
             systemImageName: "phone.fill"
         )
-        #endif
+        // Voice is hidden for v1 (UnfinishedFeature.voice): no Voice Note shortcut in Release.
         AppShortcut(
             intent: RecordChiefVoiceNoteIntent(),
             phrases: [
@@ -105,6 +114,7 @@ struct CmuxMobileAppShortcuts: AppShortcutsProvider {
             shortTitle: "Voice Note for Chief",
             systemImageName: "waveform"
         )
+        #endif
         AppShortcut(
             intent: MessageChiefIntent(),
             phrases: [

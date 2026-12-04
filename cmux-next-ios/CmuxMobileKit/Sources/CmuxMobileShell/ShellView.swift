@@ -362,12 +362,12 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
-    /// Calls are hidden for v1 (UnfinishedFeature.chiefCalls). Voice mode is a call to an agent on
-    /// the same OpenAI key page, so it goes with them: no composer voice button while hidden.
-    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var callsSwitch = ""
+    /// Voice mode is hidden for v1 (UnfinishedFeature.voice): with no account installed there is no
+    /// voice button in either composer and nothing starts the voice bar. A flip installs or removes it.
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
 
     private var voiceAccountID: String? {
-        guard UnfinishedFeature.chiefCalls.isEnabled(stored: callsSwitch), shell.auth.isSignedIn else { return nil }
+        guard UnfinishedFeature.voice.isEnabled(stored: voiceSwitch), shell.auth.isSignedIn else { return nil }
         return shell.auth.user?.id
     }
 
