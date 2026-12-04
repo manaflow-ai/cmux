@@ -105,12 +105,12 @@ struct DividerDrag {
             model.equalizeSplit(id, geometry: screen.baseGeometry)
         case let .columnEdge(id):
             guard let column = screen.layout.columns.first(where: { $0.id == id }) else { return }
-            let preset = ColumnWidthPreset.next(after: column.width).rawValue
-            // A strip column's preset never leaves the strip short of the screen (`StripStart.filling`); a dock's is its own.
+            // A strip column's preset never leaves the strip short of the screen (`StripStart.filling`) and always moves
+            // an edge (`StripStart.nextPreset`); a dock's is its own.
             guard let strip = stripStart(), strip.columns.contains(where: { $0.id == id }) else {
-                return model.setColumnWidth(id, width: preset, transaction: .make(), phase: .ended)
+                return model.setColumnWidth(id, width: ColumnWidthPreset.next(after: column.width).rawValue, transaction: .make(), phase: .ended)
             }
-            EndedValues(strip.filling(id, to: preset)).send(in: model)
+            if let values = strip.nextPreset(id, after: column.width) { EndedValues(values).send(in: model) }
         case let .rowEdge(column, _):
             // The line between two rows is a divider too: its double-click evens the column's rows (#57175).
             model.equalizeRows(column, stack: screen.baseGeometry.rowStacks[column])

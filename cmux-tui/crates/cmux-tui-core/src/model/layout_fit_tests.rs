@@ -109,3 +109,16 @@ fn columns_that_end_short_fill_the_window_before_a_column_opens() {
     assert!(docked.fill_strip_before_insert());
     close(&widths(&docked), &[0.3, 0.25, 0.45, 0.4]);
 }
+
+#[test]
+fn every_column_insert_keeps_a_short_strips_last_column_at_its_shown_width() {
+    // A tab dragged to a new column inserts through `insert_layout_column_after`, as New Column
+    // does through `insert_layout_column_beside`: both fill the short strip first.
+    let mut short = screen(&[0.5, 0.25]);
+    assert!(short.insert_layout_column_after(11, 900, LayoutColumn::single(200, 0.4, 20)));
+    close(&widths(&short), &[0.5, 0.5, 0.4]);
+    // A refused insert (the target is in no column) changes no width.
+    let mut refused = screen(&[0.5, 0.25]);
+    assert!(!refused.insert_layout_column_after(99, 900, LayoutColumn::single(200, 0.4, 20)));
+    close(&widths(&refused), &[0.5, 0.25]);
+}

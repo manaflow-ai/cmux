@@ -102,6 +102,45 @@ struct ColumnStripFillTests {
         Self.expectFills(Self.placed(screen.layout, on: screen), gap: screen.screen.context.style.stripGap, "command")
     }
 
+    /// Widths that ended short before the drag (shown with the last column filled): the drag moves only its own edge,
+    /// and the columns after the neighbor keep the widths they show.
+    @Test func aDragOnAStripThatEndedShortMovesOnlyItsOwnEdge() throws {
+        let screen = Screen(Self.columns([0.3, 0.3, 0.2]))
+        defer { screen.window.closeAfterTest() }
+        let before = Self.placed(screen.layout, on: screen)
+        try screen.drag(.columnEdge("c0"), by: -60)
+        let after = Self.placed(screen.layout, on: screen)
+        let c0 = try #require(before.columns["c0"]), c2 = try #require(before.columns["c2"])
+        let movedC0 = try #require(after.columns["c0"]), movedC2 = try #require(after.columns["c2"])
+        #expect(abs(movedC0.maxX - (c0.maxX - 60)) < 1, "the dragged edge: \(c0.maxX) to \(movedC0.maxX)")
+        #expect(abs(movedC2.minX - c2.minX) < 1, "the edge after the neighbor moved: \(c2.minX) to \(movedC2.minX)")
+        #expect(abs(movedC2.width - c2.width) < 1, "the last column: \(c2.width) to \(movedC2.width)")
+        Self.expectFills(after, gap: screen.screen.context.style.stripGap, "ended short")
+    }
+
+    /// A double-click's preset always moves an edge: presets the fill turns back into what the strip shows are skipped,
+    /// and a lone column (always full width) gets none, so the click sends nothing.
+    @Test func aDoubleClickNeverPicksAPresetThatMovesNothing() throws {
+        func strip(_ widths: [Double]) -> StripStart {
+            StripStart(columns: widths.enumerated().map { .init(id: ColumnID("c\($0)"), width: $1, minimum: 100) }, viewport: 1600, gap: 8)
+        }
+        #expect(strip([1]).nextPreset("c0", after: 1) == nil)
+        #expect(strip([0.5]).nextPreset("c0", after: 0.5) == nil)
+        // [0.5, 0.25] shows [0.5, 0.5]: one third and a half both show c1 at 0.5, so the click goes to two thirds.
+        let values = try #require(strip([0.5, 0.25]).nextPreset("c1", after: 0.25))
+        #expect(values.contains(.width("c1", ColumnWidthPreset.twoThirds.rawValue)), "\(values)")
+        // Two half columns: the first column's edge cycles to two thirds, the neighbor keeps its width (the strip scrolls).
+        #expect(strip([0.5, 0.5]).nextPreset("c0", after: 0.5) == [.width("c0", ColumnWidthPreset.twoThirds.rawValue)])
+    }
+
+    /// A column held wider than its share by its panes' minimum width already overflows: narrowing a share that shows
+    /// no change gives the neighbor nothing.
+    @Test func aStripHeldWideByAMinimumGivesTheNeighborNothing() {
+        let strip = StripStart(columns: [.init(id: "c0", width: 0.3, minimum: 1200), .init(id: "c1", width: 0.3, minimum: 100)],
+                               viewport: 1600, gap: 8)
+        #expect(strip.filling("c0", to: 0.25) == [.width("c0", 0.25)])
+    }
+
     // MARK: Stored widths that end short
 
     /// Widths a preset, a close or another client left short show the last column widened to the window's edge.

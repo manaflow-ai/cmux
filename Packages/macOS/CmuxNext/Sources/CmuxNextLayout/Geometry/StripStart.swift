@@ -66,21 +66,61 @@ public nonisolated struct StripStart: Hashable, Sendable {
     /// width of screen"). While the shares still sum to the whole strip or more, only `column` changes, and a strip
     /// wider than the screen scrolls as before. Past that, the next column takes the room `column` gives up, so the
     /// edge moves like a split's divider and the columns after them stay where they are; the last column, with no
-    /// next one, stops narrowing where its edge reaches the window's edge.
+    /// next one, stops narrowing where its edge reaches the window's edge. Every share counts as the strip shows it
+    /// (``shownWidths()``), so widths that ended short before the drag move no edge the drag does not touch.
     public func filling(_ column: ColumnID, to width: Double) -> [DividerDragValue] {
         guard let index = columns.firstIndex(where: { $0.id == column }) else { return [.width(column, width)] }
-        let others = columns.indices.reduce(0.0) { $1 == index ? $0 : $0 + columns[$1].width }
-        let short = 1 - (width + others)
-        guard short > Self.fillTolerance else { return [.width(column, width)] }
+        let shown = shownWidths()
+        let others = shown.indices.reduce(0.0) { $1 == index ? $0 : $0 + shown[$1] }
+        // The dragged column shows no narrower than its panes' minimum width either.
+        let short = 1 - (max(width, fraction(columns[index].minimum)) + others)
         let range = ColumnWidthPreset.widthRange
-        guard index + 1 < columns.count else {
-            return [.width(column, min(max(1 - others, range.lowerBound), range.upperBound))]
+        var values: [DividerDragValue]
+        var set: Set<Int> = [index]
+        if short <= Self.fillTolerance {
+            values = [.width(column, width)]
+        } else if index + 1 == columns.count {
+            values = [.width(column, min(max(1 - others, range.lowerBound), range.upperBound))]
+        } else {
+            let next = shown[index + 1]
+            let grown = min(next + short, range.upperBound)
+            // A next column at the widest share takes no more: `column` stops narrowing there.
+            let kept = max(width, 1 - (others - next + grown))
+            values = [.width(column, kept), .width(columns[index + 1].id, grown)]
+            set.insert(index + 1)
         }
-        let next = columns[index + 1]
-        let grown = min(next.width + short, range.upperBound)
-        // A next column at the widest share takes no more: `column` stops narrowing there.
-        let kept = max(width, 1 - (others - next.width + grown))
-        return [.width(column, kept), .width(next.id, grown)]
+        // The last column keeps the width it shows: stored shares that ended short leave it wider on screen.
+        if let last = columns.indices.last, !set.contains(last), shown[last] - columns[last].width > Self.fillTolerance {
+            values.append(.width(columns[last].id, shown[last]))
+        }
+        return values
+    }
+
+    /// Each column's share as the strip shows it (`ColumnStripGeometry.frames`): never under its minimum, and the last
+    /// one widened to the window's edge when the shares end short of it.
+    public func shownWidths() -> [Double] {
+        var widths = columns.map { max($0.width, fraction($0.minimum)) }
+        let short = 1 - widths.reduce(0, +)
+        if short > Self.fillTolerance, let last = widths.indices.last { widths[last] += short }
+        return widths
+    }
+
+    /// A double-click on `column`'s edge: the first preset after `width`, in the cycle's order, whose fill
+    /// (``filling(_:to:)``) moves an edge on screen. Presets the fill turns back into what the strip shows now are
+    /// skipped, and nil when none moves one (a lone column is always full width), so the click sends nothing.
+    public func nextPreset(_ column: ColumnID, after width: Double) -> [DividerDragValue]? {
+        let shown = Dictionary(uniqueKeysWithValues: zip(columns, shownWidths()).map { ($0.0.id, ($0.1, $0.0.minimum)) })
+        var preset = width
+        for _ in ColumnWidthPreset.allCases {
+            preset = ColumnWidthPreset.next(after: preset).rawValue
+            let values = filling(column, to: preset)
+            let moves = values.contains { value in
+                guard case let .width(id, width) = value, let (now, minimum) = shown[id] else { return true }
+                return abs(max(width, fraction(minimum)) - now) > Self.fillTolerance
+            }
+            if moves { return values }
+        }
+        return nil
     }
 
     /// Shares that sum within this of the whole strip fill it: the daemon keeps widths as `f32`, and the strip's
