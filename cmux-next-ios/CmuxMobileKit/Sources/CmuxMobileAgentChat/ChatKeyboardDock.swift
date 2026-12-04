@@ -113,6 +113,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// A disclosure the person tapped is opening or closing (`holdForDisclosure`): until its
     /// animation completes, the tapped line stays where it is drawn.
     private var foldHolding = false
+    /// The tab grid holds this page (`AgentChatSurface.holdsTranscript`): the bottom inset waits for
+    /// the zoom and then follows it, so the keyboard leaving with Tabs moves nothing on the page.
+    private var zoomHold = TranscriptZoomHold()
+    private var zoomLink: CADisplayLink?
     /// A safety cap on the hold, should the animation's completion never come (a view torn down
     /// mid-animation). The hold normally ends on that completion (`toggleDisclosure`).
     private var foldHoldCap: Task<Void, Never>?
@@ -502,7 +506,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the keyboard's animation when the keyboard moves the stack.
     private func updateInsets() {
         guard view.bounds.height > 0 else { return }
-        let bottom = bottomInset
+        let bottom = heldBottom(live: bottomInset)
         let headerBottom = self.headerBottom
         let visible = view.bounds.height - headerBottom - bottom
         let top = max(headerBottom, headerBottom + visible - contentHeight)
@@ -790,6 +794,44 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             dragLink?.invalidate()
             dragLink = nil
         }
+    }
+
+    // MARK: Tab grid zoom
+
+    /// The bottom inset to apply: the live one, or while the tab grid holds the page, the one
+    /// `zoomHold` carries along with the zoom (`TranscriptZoomHold`).
+    private func heldBottom(live: CGFloat) -> CGFloat {
+        if placement == .external, surface.holdsTranscript, positionedInitially {
+            zoomHold.hold(scrollView.contentInset.bottom)
+        } else if zoomHold.held != nil {
+            zoomHold.release()
+        }
+        followZoom(zoomHold.follows(live: live))
+        return zoomHold.bottom(live: live)
+    }
+
+    private func followZoom(_ on: Bool) {
+        guard on != (zoomLink != nil) else { return }
+        if on {
+            let link = CADisplayLink(target: ZoomLinkTarget(self), selector: #selector(ZoomLinkTarget.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            zoomLink = link
+        } else {
+            zoomLink?.invalidate()
+            zoomLink = nil
+        }
+    }
+
+    /// Each display frame while the held inset still has somewhere to go: how small the zoom draws the page.
+    fileprivate func zoomFrame() {
+        guard surface.holdsTranscript, let window = view.window, view.bounds.width > 0 else {
+            followZoom(false)
+            view.setNeedsLayout()
+            return
+        }
+        let drawn = view.convert(view.bounds, to: window).width / view.bounds.width
+        guard zoomHold.zoomed(drawnScale: drawn, cardScale: surface.zoomCardScale) else { return }
+        UIView.performWithoutAnimation { updateInsets() }
     }
 
     fileprivate func draggedKeyboardFrame() {
@@ -1114,6 +1156,17 @@ private final class DragLinkTarget: NSObject {
     weak var owner: ChatTranscriptController?
     init(_ owner: ChatTranscriptController) { self.owner = owner }
     @objc func tick() { owner?.draggedKeyboardFrame() }
+}
+
+/// Breaks the zoom's display link's retain of the controller.
+@MainActor
+private final class ZoomLinkTarget: NSObject {
+    weak var owner: ChatTranscriptController?
+    init(_ owner: ChatTranscriptController) { self.owner = owner }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        owner.zoomFrame()
+    }
 }
 
 /// The transcript's end-editing tap runs beside the rows' own taps, and never takes a touch
