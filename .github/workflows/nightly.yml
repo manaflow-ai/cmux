@@ -5192,10 +5192,42 @@ jobs:
           INSTALLED_KEY: ${{ needs.build-nightly-app.outputs.cmux_tui_key }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/await-tree-marker.sh
 
-  # Why: docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md
-  macos-matrix-nightly:
+  # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-daily.md
+  # Leo, 2026-12-04: "we can just put those like in daily or so instead of e ery nightly run". The matrix runs on the
+  # first nightly-next publish run of each UTC day; this light job decides, and never holds a publish.
+  macos-matrix-due:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client]
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.runner-preflight.outputs.vm_host != 'offline' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # today's nightly.yml runs and their jobs
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - *github-token-for-git
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: |
+            scripts/ci/macos_matrix_gate.py
+            scripts/ci/github_refusal.py
+          sparse-checkout-cone-mode: false
+      - name: Has the macOS matrix run today
+        id: due
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS_MATRIX_EVERY_RUN: ${{ vars.MACOS_MATRIX_EVERY_RUN }}
+        run: python3 -I .publish-tooling/scripts/ci/macos_matrix_gate.py due --job macos-matrix-nightly --github-output "$GITHUB_OUTPUT"
+
+  # Why: docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md
+  macos-matrix-nightly:
+    needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client, macos-matrix-due]
+    if: "!cancelled() && needs.macos-matrix-due.outputs.due != 'false' && github.repository == 'manaflow-ai/cmux' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.runner-preflight.outputs.vm_host != 'offline' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
     runs-on: cmux-lawrence-2
     concurrency:
       group: macos-matrix-vm-host
@@ -7194,7 +7226,7 @@ jobs:
         timeout-minutes: 185
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180
+        run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
       - name: Refuse stray processes before the Sparkle key
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"

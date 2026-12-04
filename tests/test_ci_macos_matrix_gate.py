@@ -599,3 +599,41 @@ class MatrixJobWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DailyMatrix(unittest.TestCase):
+    """Leo, 2026-12-04: "we can just put those like in daily or so instead of e ery nightly run"."""
+
+    def _gate(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("macos_matrix_gate_daily", ROOT / "scripts/ci/macos_matrix_gate.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_due_when_no_run_today_checked(self):
+        gate = self._gate()
+        runs = [{"id": 1}, {"id": 2}]
+        jobs = {1: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "skipped"}], 2: []}
+        self.assertTrue(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "3")[0])
+
+    def test_not_due_after_a_pass_or_fail_or_running(self):
+        gate = self._gate()
+        for job in ({"status": "completed", "conclusion": "success"}, {"status": "completed", "conclusion": "failure"},
+                    {"status": "in_progress", "conclusion": None}):
+            runs = [{"id": 7}]
+            jobs = {7: [dict(job, name="macos-matrix-nightly")]}
+            self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
+
+    def test_own_run_and_cancelled_do_not_count(self):
+        gate = self._gate()
+        runs = [{"id": 8}, {"id": 9}]
+        jobs = {8: [{"name": "macos-matrix-nightly", "status": "in_progress"}],
+                9: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "cancelled"}]}
+        self.assertTrue(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+
+    def test_wiring(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("macos_matrix_gate.py due --job macos-matrix-nightly", text)
+        self.assertIn("needs.macos-matrix-due.outputs.due != 'false'", text)
+        self.assertIn('--hold-minutes 180 --daily', text)
