@@ -107,7 +107,10 @@ fn every_agent_prompt_groups_by_topic_only_and_lands_by_the_users_rule() {
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if name.starts_with("chief") {
-            assert!(flat.contains("into its topic group"), "{name}: no group rule");
+            assert!(
+                flat.contains("into its topic group"),
+                "{name}: no group rule"
+            );
         } else {
             assert!(
                 flat.contains("never make a sidebar group"),
