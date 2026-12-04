@@ -83,11 +83,17 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
     }
     let word = params.get("on").and_then(Value::as_str).unwrap_or_default();
     let to = Place::parse(word).ok_or_else(|| {
-        RpcError::invalid_params(format!("on must be local, cloud or auto (got {word:?})"))
+        RpcError::invalid_params(format!("on must be local or cloud (got {word:?})"))
     })?;
     let s = hub.resolve(session_key(params)?)?;
     let row = crate::auto_session::record::AutoRecord::row_of(hub.auto_record(&s).as_ref());
     let from = Place::of_row(&row);
+    // labs.autoCloud gate (AutoCloud not ready for launch): no move to AutoCloud from this Mac.
+    // A Cloud machine has no copy of the person's settings, so it keeps its own rules.
+    let on_machine = hub.auto_holder.get().is_some_and(|holder| holder.on_machine());
+    if to == Place::Auto && !on_machine && !crate::placement::labs_auto_cloud_on() {
+        return Err(RpcError::invalid_params(crate::placement::LABS_AUTO_CLOUD_OFF));
+    }
     // A chat kept in the Cloud that runs on this Mac with no move under way (it has not gone
     // yet, or the Cloud did not take it) is not there: asked again, it is moved, by the rules
     // for a chat set to auto.
