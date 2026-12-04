@@ -680,7 +680,14 @@ async fn antigravity_inband_not_found_and_network_errors_auto_resume() {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert_eq!(results.len(), 2, "expected automatic continuation for {err_text}");
+        let kinds: Vec<String> = hub
+            .events(&id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind != "session_update")
+            .map(|e| format!("{} {}", e.kind, e.msg))
+            .collect();
+        assert_eq!(results.len(), 2, "expected automatic continuation for {err_text}: {kinds:#?}");
         assert_eq!(results[0].msg["status"], "failed");
         assert_eq!(results[0].msg["errorSource"], "antigravity");
         assert_eq!(results[1].msg["status"], "completed");
