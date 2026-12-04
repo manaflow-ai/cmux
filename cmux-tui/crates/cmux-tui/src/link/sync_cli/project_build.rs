@@ -147,7 +147,7 @@ enum AttemptError {
 }
 
 struct Pass1Output {
-    buckets: DepthBuckets,
+    buckets: Option<DepthBuckets>,
     folder_costs: Option<File>,
     total_bincode_bytes: u64,
     saw_kept: bool,
@@ -169,10 +169,15 @@ fn build_attempt(
     include_kept: bool,
     fit_budget: u64,
 ) -> Result<AttemptOutcome, AttemptError> {
-    let first = run_pass1(runs, root_mtime, allow_fit, &[], &[], include_kept, want_base)?;
+    let abort_at = allow_fit.then_some(fit_budget);
+    let first =
+        run_pass1(runs, root_mtime, allow_fit, abort_at, &[], &[], include_kept, want_base)?;
     if !allow_fit || first.total_bincode_bytes <= fit_budget {
+        let Some(buckets) = first.buckets else {
+            return Err(AttemptError::Fatal(anyhow::anyhow!("missing depth buckets after pass 1")));
+        };
         return Ok(AttemptOutcome {
-            buckets: first.buckets,
+            buckets,
             base_stage: first.base_stage,
             saw_kept: first.saw_kept,
         });
@@ -244,13 +249,20 @@ fn build_attempt(
     }
     injected.sort_by(StagedRecord::cmp_order);
 
-    let pruned =
-        run_pass1(runs, root_mtime, false, &left_prefixes, &injected, include_kept, want_base)?;
-    Ok(AttemptOutcome {
-        buckets: pruned.buckets,
-        base_stage: pruned.base_stage,
-        saw_kept: pruned.saw_kept,
-    })
+    let pruned = run_pass1(
+        runs,
+        root_mtime,
+        false,
+        None,
+        &left_prefixes,
+        &injected,
+        include_kept,
+        want_base,
+    )?;
+    let Some(buckets) = pruned.buckets else {
+        return Err(AttemptError::Fatal(anyhow::anyhow!("missing depth buckets after prune pass")));
+    };
+    Ok(AttemptOutcome { buckets, base_stage: pruned.base_stage, saw_kept: pruned.saw_kept })
 }
 
 struct ActiveDir {
@@ -316,16 +328,18 @@ fn is_under_left(key: &[u8], left_prefixes: &[Vec<u8>], cursor: &mut usize) -> b
     false
 }
 
+#[allow(clippy::too_many_arguments, reason = "pass 1 streaming state parameters")]
 fn run_pass1(
     runs: &mut SortedRuns,
     root_mtime: i64,
     record_costs: bool,
+    fit_budget_abort: Option<u64>,
     left_prefixes: &[Vec<u8>],
     injected: &[StagedRecord],
     include_kept: bool,
     want_base: bool,
 ) -> Result<Pass1Output, AttemptError> {
-    let mut buckets = DepthBucketsWriter::new().map_err(|e| AttemptError::Fatal(e.into()))?;
+    let mut buckets = Some(DepthBucketsWriter::new().map_err(|e| AttemptError::Fatal(e.into()))?);
     let root_record = StagedRecord {
         nul_key: Vec::new(),
         priority: 0,
@@ -342,7 +356,9 @@ fn run_pass1(
         text_a: Vec::new(),
         text_b: Vec::new(),
     };
-    buckets.push(0, &root_record).map_err(|e| AttemptError::Fatal(e.into()))?;
+    if let Some(writer) = buckets.as_mut() {
+        writer.push(0, &root_record).map_err(|e| AttemptError::Fatal(e.into()))?;
+    }
 
     let mut costs_writer = if record_costs {
         Some(BufWriter::with_capacity(
@@ -367,6 +383,7 @@ fn run_pass1(
 
     let mut dir_stack: Vec<ActiveDir> = Vec::new();
     let mut root_total: u64 = ENTRY_BYTES;
+    let mut live_total: u64 = ENTRY_BYTES;
     let mut last_key: Option<Vec<u8>> = None;
     let mut last_kind: u8 = REC_DIR;
     let mut last_non_dir: Option<(Vec<u8>, bool)> = None;
@@ -455,26 +472,34 @@ fn run_pass1(
                 let prefix = rec.nul_key.get(..pos).unwrap_or_default();
                 let comp = rec.nul_key.get(split_pos..pos).unwrap_or_default();
                 if dir_stack.len() < depth {
-                    let implicit = StagedRecord {
-                        nul_key: prefix.to_vec(),
-                        priority: PRIO_EXPLICIT_DIR,
-                        rec_kind: REC_DIR,
-                        origin_kind: ORIGIN_NONE,
-                        has_id: false,
-                        mode: 0o755,
-                        size: 0,
-                        mtime_ns: root_mtime,
-                        dev: 0,
-                        ino: 0,
-                        aux_a: 0,
-                        aux_b: 0,
-                        text_a: Vec::new(),
-                        text_b: Vec::new(),
-                    };
-                    buckets.push(depth, &implicit).map_err(|e| AttemptError::Fatal(e.into()))?;
+                    let dir_cost = ENTRY_BYTES.saturating_add(comp.len() as u64);
+                    live_total = live_total.saturating_add(dir_cost);
+                    if fit_budget_abort.is_some_and(|budget| live_total > budget) {
+                        buckets = None;
+                        base_writer = None;
+                    }
+                    if let Some(writer) = buckets.as_mut() {
+                        let implicit = StagedRecord {
+                            nul_key: prefix.to_vec(),
+                            priority: PRIO_EXPLICIT_DIR,
+                            rec_kind: REC_DIR,
+                            origin_kind: ORIGIN_NONE,
+                            has_id: false,
+                            mode: 0o755,
+                            size: 0,
+                            mtime_ns: root_mtime,
+                            dev: 0,
+                            ino: 0,
+                            aux_a: 0,
+                            aux_b: 0,
+                            text_a: Vec::new(),
+                            text_b: Vec::new(),
+                        };
+                        writer.push(depth, &implicit).map_err(|e| AttemptError::Fatal(e.into()))?;
+                    }
                     dir_stack.push(ActiveDir {
                         nul_key: prefix.to_vec(),
-                        subtree_bytes: ENTRY_BYTES.saturating_add(comp.len() as u64),
+                        subtree_bytes: dir_cost,
                         leaf_count: 0,
                     });
                 }
@@ -485,22 +510,34 @@ fn run_pass1(
 
         let name_len = rec.nul_key.len().saturating_sub(split_pos) as u64;
         if rec.rec_kind == REC_DIR {
-            let mut dir_rec = rec.clone();
-            dir_rec.mode = 0o755;
-            dir_rec.size = 0;
-            dir_rec.mtime_ns = root_mtime;
-            buckets.push(depth, &dir_rec).map_err(|e| AttemptError::Fatal(e.into()))?;
+            let dir_cost = ENTRY_BYTES.saturating_add(name_len);
+            live_total = live_total.saturating_add(dir_cost);
+            if fit_budget_abort.is_some_and(|budget| live_total > budget) {
+                buckets = None;
+                base_writer = None;
+            }
+            if let Some(writer) = buckets.as_mut() {
+                let mut dir_rec = rec.clone();
+                dir_rec.mode = 0o755;
+                dir_rec.size = 0;
+                dir_rec.mtime_ns = root_mtime;
+                writer.push(depth, &dir_rec).map_err(|e| AttemptError::Fatal(e.into()))?;
+            }
             dir_stack.push(ActiveDir {
                 nul_key: rec.nul_key.clone(),
-                subtree_bytes: ENTRY_BYTES.saturating_add(name_len),
+                subtree_bytes: dir_cost,
                 leaf_count: 0,
             });
         } else {
-            buckets.push(depth, &rec).map_err(|e| AttemptError::Fatal(e.into()))?;
             if rec.rec_kind != REC_KEPT_FILE {
                 let mut cost = ENTRY_BYTES.saturating_add(name_len);
                 if rec.rec_kind == REC_LINK {
                     cost = cost.saturating_add(8).saturating_add(rec.text_a.len() as u64);
+                }
+                live_total = live_total.saturating_add(cost);
+                if fit_budget_abort.is_some_and(|budget| live_total > budget) {
+                    buckets = None;
+                    base_writer = None;
                 }
                 if let Some(parent) = dir_stack.last_mut() {
                     parent.subtree_bytes = parent.subtree_bytes.saturating_add(cost);
@@ -508,6 +545,9 @@ fn run_pass1(
                 } else {
                     root_total = root_total.saturating_add(cost);
                 }
+            }
+            if let Some(writer) = buckets.as_mut() {
+                writer.push(depth, &rec).map_err(|e| AttemptError::Fatal(e.into()))?;
             }
             if let Some(base) = base_writer.as_mut() {
                 let path = display_nul_key(&rec.nul_key);
@@ -555,7 +595,10 @@ fn run_pass1(
         Some(writer) => Some(writer.finish().map_err(|e| AttemptError::Fatal(e.into()))?),
         None => None,
     };
-    let buckets = buckets.finish().map_err(|e| AttemptError::Fatal(e.into()))?;
+    let buckets = match buckets {
+        Some(writer) => Some(writer.finish().map_err(|e| AttemptError::Fatal(e.into()))?),
+        None => None,
+    };
 
     Ok(Pass1Output { buckets, folder_costs, total_bincode_bytes: root_total, saw_kept, base_stage })
 }
