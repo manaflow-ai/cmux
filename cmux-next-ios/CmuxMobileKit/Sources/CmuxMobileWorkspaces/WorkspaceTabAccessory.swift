@@ -38,14 +38,8 @@ struct WorkspaceTabAccessory: View {
                     isZoomGestureActive: context.isZoomGestureActive, reportScroll: { context.reportScroll(fingerDelta: $0) }))
             case .browser where context.showsTabStrip:
                 // Horizontal tabs: the tabs fill the top bar, so the page's address sits at the
-                // bottom, where an agent tab has its composer (Aziz, 2026-11-24), in the old
-                // bottom bar's row: ‹ › and the Keyboard toggle beside it (I30).
-                BrowserBottomRow(tab: source.kitTab(tab, in: workspace),
-                                 streamed: source.browser(tab) as? StreamedBrowserModel,
-                                 onBack: { source.goBackInPage(tabID) }, onForward: { source.goForward(tabID) },
-                                 onAddress: { context.beginAddressEditing() },
-                                 onMenu: { context.openPageMenu(from: $0) }, onReload: { source.reloadOrStop(tabID) },
-                                 menuOpen: context.isPageMenuOpen, safeBottom: context.safeAreaInsets.bottom)
+                // bottom, where an agent tab has its composer (Aziz, 2026-11-24).
+                BrowserBottomSearchField(tab: source.kitTab(tab, in: workspace)) { context.beginAddressEditing() }
             case .browser:
                 EmptyView()
             case .simulator:

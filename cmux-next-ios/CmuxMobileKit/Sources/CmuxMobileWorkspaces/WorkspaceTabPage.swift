@@ -60,24 +60,13 @@ struct WorkspaceTabPage: View {
                 terminalPage(tab, workspace)
             }
         case .browser:
-            // With the horizontal tabs the bottom row is the old bottom bar, and the page ends where
-            // it ended above that bar: nothing of it hides under the row (I30).
-            let row = context.showsTabStrip
-            let insets = row ? BrowserBottomRow.pageInsets(insets, metrics: TabsKitTheme.mobile.metrics) : insets
             if let model = source.nativeBrowser(tab) {
                 NativeBrowserPage(model: model, macName: source.macName, insets: insets,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
                                   canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
             } else if let model = source.browser(tab) as? StreamedBrowserModel {
-                // The Keyboard button lines up with the toolbar's ‹ › dock (TabsKit's metrics); with
-                // the horizontal tabs it is the bottom row's trailing control instead
-                // (`BrowserBottomRow`), and the key bar's Hide Keyboard lines up under that.
-                let metrics = TabsKitTheme.mobile.metrics
-                StreamedBrowserPage(model: model, insets: insets,
-                                    controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
-                                    keyboardButton: !row,
-                                    reportScroll: { context.reportScroll(fingerDelta: $0) })
+                StreamedBrowserPage(model: model, insets: insets, reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
                             reportScroll: { context.reportScroll(fingerDelta: $0) })
