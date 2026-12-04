@@ -140,6 +140,29 @@ import UIKit
                 "opened at \(list.contentOffset.y), top is \(top) (content \(list.contentSize.height), bounds \(list.bounds.height))")
     }
 
+    /// Parity with the old list (fleet states ef10a4bf vs 491de6d1: rename-alert, refused-toast,
+    /// new-workspace-menu): at its top, the list stays at its top when the bar above it grows and
+    /// shrinks back (the search drawer showing for a menu or an alert, then tucking). On PagedList
+    /// it ended a drawer's height (52 pt) down, the Needs You title under the bar.
+    @Test func theListStaysAtItsTopThroughTheBarGrowingAndShrinking() async throws {
+        let (window, list) = try host(count: 30)
+        defer { window.isHidden = true }
+        try await idle(0.6)
+        let root = try #require(window.rootViewController)
+        func atTop() -> String? {
+            list.layoutIfNeeded()
+            let top = -list.adjustedContentInset.top
+            return abs(list.contentOffset.y - top) <= 1 ? nil : "offset \(list.contentOffset.y), top \(top)"
+        }
+        #expect(atTop() == nil, "not at the top after launch: \(atTop() ?? "")")
+        root.additionalSafeAreaInsets.top = 52
+        try await idle(0.3)
+        #expect(atTop() == nil, "not at the top with the bar grown: \(atTop() ?? "")")
+        root.additionalSafeAreaInsets.top = 0
+        try await idle(0.3)
+        #expect(atTop() == nil, "not at the top with the bar back: \(atTop() ?? "")")
+    }
+
     /// The list is its screen's content scroll view (top and bottom), so the search drawer, the
     /// navigation bar's scroll edge and the tab bar's minimize on scroll follow it.
     @Test func theListIsItsScreensContentScrollView() throws {
