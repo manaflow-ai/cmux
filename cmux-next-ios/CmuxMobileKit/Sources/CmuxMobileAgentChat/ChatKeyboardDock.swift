@@ -454,9 +454,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// (the dock guide's, which only the keyboard or the resting place moves) up to under the
     /// header and, for the pushed chat, the top of the dock's host, which draws nothing and
     /// takes no touch past it. The dock measures its stack at its ideal height and proposes no
-    /// height, so the list bounds itself by this. A height from UIKit's layout alone: the
-    /// list's cap was once its own window y less a ceiling, and on an iPhone 16e at AX5 the
-    /// overflowing stack moved with its own height, which hung the app on "/" (I35).
+    /// height, so the stack offers this to its composer as a height (`BottomStackColumn`). A
+    /// height from UIKit's layout alone: the list's cap was once read back from where the
+    /// stack was drawn, and on an iPhone 16e at AX5 the overflowing stack moved with its own
+    /// height, which hung the app on "/" (I35, I52).
     private func updateStackRoom(headerBottom: CGFloat) {
         guard view.window != nil else { return }
         var top = headerBottom + Self.contentGap

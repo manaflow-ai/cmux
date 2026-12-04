@@ -90,12 +90,13 @@ import UIKit
         #expect(list.bounds.contains(lastRow), "after scrolling the viewport is \(list.bounds), the last row \(lastRow)")
     }
 
-    /// The I35 hang: on an iPhone 16e at the largest text size with the keyboard up, the
-    /// composer card and one command row are taller than the room under the header. The
-    /// list's cap was its own window y less a ceiling; the stack overflowed its host, where it
-    /// was drawn moved with its height, and SwiftUI re-laid it out forever on "/". Here the
-    /// window is short instead of the keyboard tall: the stack settles, the list keeps one
-    /// row (it scrolls), and the room it was sized from is the dock's, not the list's.
+    /// The I35 and I52 hangs: on an iPhone 16e at the largest text size with the keyboard
+    /// up, the composer card and one command row are taller than the room under the header.
+    /// The list's cap was read back from where the stack was drawn (the list's window y, then
+    /// the composer's offset in the stack), where the stack was drawn moved with its height,
+    /// and SwiftUI re-laid it out forever on "/". Here the window is short instead of the
+    /// keyboard tall: the stack settles, the list keeps one row (it scrolls), and the room it
+    /// was sized from is the dock's, not the list's.
     @Test func aCardThatFillsTheRoomSettlesWithOneRow() throws {
         let chat = pushedChat(.accessibility5, size: CGSize(width: 390, height: 460))
         defer { chat.window.isHidden = true }

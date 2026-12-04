@@ -259,8 +259,9 @@ public final class AgentChatSurface {
     /// The height the bottom stack may take: from where the dock puts its bottom (over the
     /// keyboard, or at its resting place) up to the transcript's header and, for the pushed
     /// chat, the dock host's top. The transcript sets it as it lays out, from the keyboard,
-    /// the header and the resting place alone, so nothing the stack draws moves it; the
-    /// composer's slash-command list scrolls inside what it leaves over the composer card.
+    /// the header and the resting place alone, so nothing the stack draws moves it. The stack
+    /// offers the composer this less what shows over it, as a proposed height
+    /// (`BottomStackColumn`); its slash-command list scrolls inside what that leaves over the card.
     var stackRoom: CGFloat?
     /// The live transcript's scroll view (jump to bottom, demos).
     @ObservationIgnored weak var scroller: (any ChatTranscriptScrolling)?
@@ -762,11 +763,6 @@ public struct AgentChatBottomStack: View {
     @Bindable var surface: AgentChatSurface
     var bottomPadding: CGFloat = 8
     @State private var reportedHeight: CGFloat = 0
-    /// The composer's top in the stack: what the stack shows over it (an error,
-    /// queued prompts) and their spacing. In the stack's own space, measured from its top,
-    /// so the composer's height (its slash list) never moves it.
-    @State private var composerOffset: CGFloat = 0
-    nonisolated private static let stackSpace = "AgentChatBottomStack"
     /// The composer field's focus (a UITextView that follows it both ways).
     @State private var composerFocused = false
 
@@ -783,7 +779,9 @@ public struct AgentChatBottomStack: View {
 
     public var body: some View {
         VStack(spacing: 12) {
-            VStack(spacing: 12) {
+            // The composer is offered the stack's room less what shows over it, as a height
+            // (`BottomStackColumn`); nothing the stack draws comes back into its own layout.
+            BottomStackColumn(room: surface.stackRoom, spacing: 12) {
                 if let error = store.clientError {
                     // One symbol, no Retry: the draft is back in the composer, so Send retries it.
                     Button {
@@ -833,18 +831,14 @@ public struct AgentChatBottomStack: View {
                                  expandOnAppear: surface.replyInsteadOfPermission,
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,
-                                 suggestionsRoom: surface.stackRoom.map { max(0, $0 - composerOffset) },
                                  cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
                                  })
-                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.stackSpace)).minY }) { offset in
-                            if composerOffset != offset { composerOffset = offset }
-                        }
+                        .layoutValue(key: TakesStackRoom.self, value: true)
                         .transition(.opacity)
                 }
             }
-            .coordinateSpace(.named(Self.stackSpace))
             // The transcript's bottom margin follows this top. The jump
             // button is not in this stack: counting it moved the margin,
             // which moved the distance, which toggled the button (a layout

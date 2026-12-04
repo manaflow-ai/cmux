@@ -26,11 +26,6 @@ struct ChatComposer: View {
     var placeholderOverride: String?
     /// Sending answers the pending permission with a denial plus this message.
     var denyingPermission = false
-    /// The height the composer may take, its slash-command list and card together: the room
-    /// the chat's dock gives the bottom stack (above the keyboard or the resting place, under
-    /// the header) less what the stack shows over the composer; nil when the host does not
-    /// say. A size, never a position, so nothing the list draws can move it.
-    var suggestionsRoom: CGFloat?
     /// The cmux commands this chat offers (`/status`, `/fork`, `/continue`), listed before the
     /// agent's own, and what runs one when it is sent alone: nil when it ran, else the refusal
     /// shown over the composer (the draft stays). Empty: none offered.
@@ -67,9 +62,10 @@ struct ChatComposer: View {
     @State private var placedCollapsible: Bool?
 
     var body: some View {
-        // The list over the card, sized from the room and the card's height alone
-        // (`ComposerSuggestionsLayout`); the @ mention list keeps its own height.
-        ComposerSuggestionsLayout(bound: SlashSuggestionsBound(room: suggestionsRoom), spacing: 8) {
+        // The list over the card, sized from the height the composer is offered (the bottom
+        // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
+        // height alone (`ComposerSuggestionsLayout`); the @ mention list keeps its own height.
+        ComposerSuggestionsLayout(spacing: 8) {
             if !slashMatches.isEmpty {
                 slashSuggestions
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
