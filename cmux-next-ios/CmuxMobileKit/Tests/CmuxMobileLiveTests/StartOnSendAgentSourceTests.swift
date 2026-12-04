@@ -9,8 +9,9 @@ import Testing
 @MainActor
 @Suite struct StartOnSendAgentSourceTests {
     /// The bound session's source: what the queued messages reach.
+    @MainActor
     final class SessionSink: AgentSessionSource {
-        let summary = Self.summaryValue
+        let summary = SessionSink.summaryValue
         static let summaryValue = AgentSessionSummary(id: "s7", name: "Chat", harness: "claude", agentName: "Claude",
                                                       cwd: "/Users/me/app", workspaceTitle: "app", macName: "MacBook Pro")
         var sent: [AgentClientIntent] = []
@@ -22,6 +23,7 @@ import Testing
     }
 
     /// Scripted Mac: each start answers the next result (or throws), after `gate` opens.
+    @MainActor
     final class Mac {
         var results: [Result<AppTabStartResult, any Error>]
         var starts = 0
@@ -134,7 +136,10 @@ import Testing
         source.send(prompt("again", "p2"))
         try await waitUntil { store.returnedDraft != nil }
         #expect(store.returnedDraft?.text == "hello\n\nagain")
-        #expect(store.turns.first?.errorText == AgentStartCopy.notTrusted("app"))
+        // The messages leave the transcript (they never ran) and come back with why.
+        #expect(store.turns.isEmpty)
+        #expect(store.queue.isEmpty)
+        #expect(store.clientError == AgentStartCopy.notTrusted("app"))
         #expect(store.pendingPermission == nil)
         #expect(mac.starts == 1)
         #expect(mac.sink.sent.isEmpty)
@@ -148,7 +153,9 @@ import Testing
         source.send(prompt("hello", "p1"))
         try await waitUntil { store.pendingPermission != nil }
         let ask = try #require(store.pendingPermission?.request)
-        #expect(ask.toolCall.title == AgentStartCopy.homeTitle)
+        #expect(ask.heading == AgentStartCopy.homeTitle)
+        #expect(ask.toolCall.title == AgentStartCopy.homeBody)
+        #expect(ask.cwd == "/Users/me")
         #expect(ask.options.map(\.id) == ["use-home", "dont-start"])
         #expect(ask.options.map(\.name) == [AgentStartCopy.useHome, AgentStartCopy.dontStart])
         #expect(mac.sink.sent.isEmpty)
@@ -204,8 +211,8 @@ import Testing
         source.send(prompt("hello", "p1"))
         try await waitUntil { store.returnedDraft != nil }
         #expect(store.returnedDraft?.text == "hello")
-        #expect(store.turns.first?.status == .failed)
-        #expect(store.turns.first?.errorText == AgentStartCopy.failed(AgentStartCopy.aboveHome("/Users")))
+        #expect(store.turns.isEmpty)
+        #expect(store.clientError == AgentStartCopy.failed(AgentStartCopy.aboveHome("/Users")))
     }
 
     @Test func aFailedStartGivesEveryWaitingMessageBack() async throws {
@@ -220,7 +227,9 @@ import Testing
         mac.release()
         try await waitUntil { store.returnedDraft?.text.contains("two") == true }
         #expect(store.returnedDraft?.text == "one\n\ntwo")
-        #expect(store.turns.first?.status == .failed)
+        // No failed turn with a Retry that has no chat to ask: the messages are the draft again.
+        #expect(store.turns.isEmpty)
+        #expect(store.queue.isEmpty)
         #expect(store.clientError == AgentStartCopy.failed("the folder is gone"))
         #expect(source.waiting.isEmpty)
     }

@@ -282,12 +282,9 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             emit(.clientError(reason))
             return
         }
-        var events: [AgentSessionEvent] = [
-            .startState(turnId: first.turnID, label: nil),
-            .turnResult(turnId: first.turnID, status: .failed, errorText: reason, at: Date()),
-        ]
-        for prompt in back.dropFirst() { events.append(.dequeued(promptId: prompt.promptID)) }
-        emit(.batch(events))
+        // The messages leave the transcript (they never ran), then come back to the composer
+        // with why: the store's not-sent banner, no failed turn whose Retry has no chat to ask.
+        emit(.startWithdrawn(turnId: first.turnID, promptIDs: back.map(\.promptID)))
         for prompt in back {
             emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason))
         }
@@ -310,12 +307,11 @@ public final class StartOnSendAgentSource: AgentSessionSource {
 
     /// "Start in your home folder?", the Mac's own question before a chat starts there.
     func homeAsk(cwd: String, id: String) -> ACPPermissionRequest {
-        let call = ACPToolCall(id: id, title: AgentStartCopy.homeTitle, kind: .other, status: .pending,
-                               content: [.content(.text(AgentStartCopy.homeBody + "\n\n" + cwd))],
-                               locations: [.init(path: cwd)])
+        let call = ACPToolCall(id: id, title: AgentStartCopy.homeBody, kind: .other, status: .pending,
+                               content: [.content(.text(AgentStartCopy.homeBody))], locations: [.init(path: cwd)])
         return ACPPermissionRequest(id: id, toolCall: call, options: [
             ACPPermissionOption(id: Self.useHomeOptionID, name: AgentStartCopy.useHome, kind: .allowOnce),
             ACPPermissionOption(id: Self.dontStartOptionID, name: AgentStartCopy.dontStart, kind: .rejectOnce),
-        ], cwd: cwd)
+        ], cwd: cwd, heading: AgentStartCopy.homeTitle)
     }
 }

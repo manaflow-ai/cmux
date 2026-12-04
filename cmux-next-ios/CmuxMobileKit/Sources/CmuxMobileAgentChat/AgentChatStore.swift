@@ -1149,6 +1149,11 @@ public final class AgentChatStore {
             if status == .disconnected { retryRequested = false }
         case .startState(let turnId, let label):
             mutateTurn(turnId) { $0.startLabel = label }
+        case .startWithdrawn(let turnId, let promptIDs):
+            // Shown at once but never run: not a turn of the chat, and not a prompt the Mac saw.
+            turns.removeAll { $0.id == turnId }
+            queue.removeAll { promptIDs.contains($0.id) }
+            seenPromptIDs.subtract(promptIDs)
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false
