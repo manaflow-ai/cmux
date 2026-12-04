@@ -28,7 +28,7 @@ public final class PageRouter {
     public var didClose: (() -> Void)?
     private var subscriptions: [UInt64: PageSubscription] = [:]
     private var activeStreams: Set<UInt64> = []
-    private var streamProviders: [UInt64: (name: String, provider: any PageProvider)] = [:]
+    var streamProviders: [UInt64: (name: String, provider: any PageProvider)] = [:]
     private var sequences: [UInt64: UInt64] = [:]
     private var nextSubscription: UInt64 = 1
     private var nextCall: UInt64 = 1
@@ -42,6 +42,10 @@ public final class PageRouter {
     private(set) var builtIn: [UInt64: String] = [:]
     /// The owner link state the connection stream reports.
     public private(set) var connected = true
+    /// The page is hidden (its view sets it, ``PageShownPushes``): a whole-state event waits (PageRouter+HiddenPage.swift).
+    public var holdsPushes = false { didSet { if oldValue, !holdsPushes { releaseHeld() } } }
+    /// The newest event each whole-state subscription holds while the page is hidden.
+    var held: [UInt64: (data: JSONValue, publicationID: UInt64?)] = [:]
 
     public init(descriptor: PageDescriptor, routes: [PageRoute]) {
         self.descriptor = descriptor
@@ -370,6 +374,7 @@ public final class PageRouter {
 
     func deliver(sub: UInt64, _ data: JSONValue, publicationID: UInt64? = nil) {
         guard subscriptions[sub] != nil || builtIn[sub] != nil || activeStreams.contains(sub) else { return }
+        if holdsPushes, keepsNewestOnly(sub) { held[sub] = (data, publicationID); return }
         let seq = (sequences[sub] ?? 0) + 1
         sequences[sub] = seq
         let envelope: JSONValue = ["t": "ev", "sub": .number(Double(sub)), "seq": .number(Double(seq)), "data": data]
@@ -388,6 +393,7 @@ public final class PageRouter {
         streamProviders.removeValue(forKey: sub)
         builtIn.removeValue(forKey: sub)
         sequences.removeValue(forKey: sub)
+        held.removeValue(forKey: sub)
     }
 
     // MARK: Built-in streams
@@ -488,6 +494,7 @@ public final class PageRouter {
         streamProviders.removeAll()
         builtIn.removeAll()
         sequences.removeAll()
+        held.removeAll()
         let pending = pendingCalls
         pendingCalls.removeAll()
         for continuation in pending.values { continuation.resume(throwing: PageError.closed) }
@@ -527,67 +534,5 @@ public final class PageRouter {
         ]
         if let details = error.details { envelope["details"] = details }
         return .object(envelope)
-    }
-}
-
-/// One page call in flight: its work's task and the continuation the router answers. The first of
-/// the work's end and a cancel answers it (once); a cancel also cancels the task.
-@MainActor
-final class PageCallInFlight {
-    let op: String
-    /// When the call arrived (`systemUptime`).
-    let started = ProcessInfo.processInfo.systemUptime
-    private var continuation: CheckedContinuation<JSONValue, any Error>?
-    private var task: Task<Void, Never>?
-    private var cancelled = false
-
-    init(op: String) {
-        self.op = op
-    }
-
-    func start(_ continuation: CheckedContinuation<JSONValue, any Error>, _ work: @escaping @MainActor () async throws -> JSONValue) {
-        self.continuation = continuation
-        guard !cancelled else { return finish(.failure(PageError.opCancelled)) }
-        // task-owner: one page call; ends with its work or the page's cancel (navigation, tab close)
-        task = Task { @MainActor [weak self] in
-            let result: Result<JSONValue, any Error>
-            do { result = .success(try await work()) } catch { result = .failure(error) }
-            self?.finish(result)
-        }
-    }
-
-    func cancel() {
-        cancelled = true
-        task?.cancel()
-        finish(.failure(PageError.opCancelled))
-    }
-
-    private func finish(_ result: Result<JSONValue, any Error>) {
-        guard let continuation else { return }
-        self.continuation = nil
-        continuation.resume(with: result)
-    }
-}
-
-/// Events a provider sends before its subscription is registered and answered: held in order,
-/// then released once, after which events go straight to the page.
-@MainActor
-final class PageEarlyEvents {
-    private var held: [JSONValue]? = []
-
-    /// Whether any event is held (the subscription is not released and something arrived).
-    var isHolding: Bool { !(held?.isEmpty ?? true) }
-
-    /// Holds `data` while the subscription is not released yet; false once it is.
-    func hold(_ data: JSONValue) -> Bool {
-        guard held != nil else { return false }
-        held?.append(data)
-        return true
-    }
-
-    /// The held events, oldest first; later events are not held.
-    func release() -> [JSONValue] {
-        defer { held = nil }
-        return held ?? []
     }
 }

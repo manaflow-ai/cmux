@@ -38,6 +38,15 @@ struct PageWebViewChatZoomTests {
         #expect(Self.near(chief.webKitView.pageZoom, Self.uiScale * Self.chatZoom), "the page shows the chat zoom at once")
         #expect(Self.near(other.webKitView.pageZoom, Self.uiScale), "a page that does not follow keeps the UI scale")
 
+        // Shown, as a page is when Cmd-= reaches it: a hidden page takes a scale change when it shows (PageShownPushes).
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        content.addSubview(chief)
+        content.addSubview(other)
+
         // Cmd-= on the page steps `agentPane.zoom`: the page follows it live.
         design.agentPaneZoom = 1.2
         #expect(await Self.settles({ Self.near(chief.webKitView.pageZoom, Self.uiScale * 1.2) }), "page zoom \(chief.webKitView.pageZoom)")

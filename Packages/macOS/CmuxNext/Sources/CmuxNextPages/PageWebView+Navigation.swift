@@ -45,7 +45,7 @@ extension PageWebView {
         watchOverlayStart()
         // If this view joined a workspace/room scope mid-navigation, push its current theme at commit
         // instead of waiting for `didFinish` (Chromium already refreshed its document-start scripts).
-        if chromiumSession == nil { evaluateInPage(currentTheme().applyScript) }
+        if chromiumSession == nil { evaluateInPage(themeScripts.applyScript(currentTheme())) }
         onDocumentWillChange?(.committed)
     }
 

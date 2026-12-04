@@ -251,7 +251,7 @@ extension PageWebView {
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
-        bridge.install { [weak self] message in await self?.receive(message) }
+        bridge.install { [weak self] message in await self?.receive(message, asText: true) }
         bridge.onMessage = { [weak self] name, body in self?.chromiumMessage(name, body: body) }
         bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
         inputReadiness.editor = { [weak self, weak page] edit, expectedEpoch in

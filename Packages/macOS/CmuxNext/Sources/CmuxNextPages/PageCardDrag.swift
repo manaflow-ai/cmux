@@ -47,6 +47,9 @@ public final class PageCardDrag: PageProvider {
         return .null
     }
 
+    /// A place is where the card rests now, whole: a hidden page gets the last one when it shows.
+    public func keepsNewestOnly(stream: String) -> Bool { stream == prefix + "place" }
+
     public func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
                           onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
         guard stream == prefix + "place" else { throw PageError.unknownOp(stream) }

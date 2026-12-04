@@ -96,6 +96,7 @@ extension PageWebView {
     func reinstallPageScripts(documentAttributes: [String: String]) {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
+        documentStartTheme = nil // removed with the others: the next theme refresh installs it again
         controller.addUserScript(WKUserScript(source: PageInputReadiness.script, injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true, in: .page))
         Self.installPageScripts(controller, documentAttributes: documentAttributes)
