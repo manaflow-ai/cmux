@@ -45,6 +45,14 @@ public final class TerminalTabHost {
     /// Puts the page's views in (or out of) accessibility and hit-testing.
     /// SwiftUI's bridge reads a hosted view's `accessibilityElements`, so an
     /// empty list is set as well as the hidden flag.
+    ///
+    /// Turning a view's interaction off resigns a first responder inside it at
+    /// once (`-[UIView setUserInteractionEnabled:]`), so a page that holds the
+    /// keyboard keeps taking touches here: only the page's owner takes its
+    /// keyboard down (`releaseKeyboard`, on the update it stops taking input).
+    /// A page that never took input (a warm neighbour, a tab sliding in, a live
+    /// host a takeover put in a page's place) never kills the keyboard its
+    /// composer or terminal holds (keyboard P0, 008ef517: nothing opened it).
     static func expose(_ view: UIView, _ exposed: Bool) {
         if view.accessibilityElementsHidden == exposed { view.accessibilityElementsHidden = !exposed }
         if exposed {
@@ -52,7 +60,16 @@ public final class TerminalTabHost {
         } else if (view.accessibilityElements?.isEmpty ?? false) == false {
             view.accessibilityElements = []
         }
-        if view.isUserInteractionEnabled != exposed { view.isUserInteractionEnabled = exposed }
+        let interactive = exposed || view.holdsFirstResponder
+        if view.isUserInteractionEnabled != interactive { view.isUserInteractionEnabled = interactive }
+    }
+
+    /// The page stops taking input (a zoom to the grid, a swipe, the page
+    /// menu): a keyboard its own composer or terminal holds goes, as in Safari.
+    /// A keyboard another page or the address field holds stays.
+    static func releaseKeyboard(_ view: UIView) {
+        guard view.holdsFirstResponder else { return }
+        view.endEditing(true)
     }
 
     public func prepareCard() {
@@ -61,7 +78,10 @@ public final class TerminalTabHost {
         // does not lay the page out again until it zooms back in, so it is
         // taken out of accessibility and hit-testing here; the page's next
         // interactive update puts it back (V3-4, T-TABS-14).
-        controller.viewIfLoaded.map { Self.expose($0, false) }
+        controller.viewIfLoaded.map {
+            Self.releaseKeyboard($0)
+            Self.expose($0, false)
+        }
     }
 }
 
@@ -299,7 +319,7 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
-        TerminalTabHost.expose(controller.view, isInteractive)
+        //
         // A zoom to the grid, a swipe or the page menu takes the page: its
         // keyboard goes, as in Safari. Only on the update the page stops taking
         // input, and only a keyboard its own composer or terminal holds: every
@@ -307,12 +327,10 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // keyboard of the tab New Tab slid in, and that tab's own page, not yet
         // taking input mid-slide, took down the keyboard its composer raised as
         // it reached the window (I24: the keyboard rose and fell during the slide).
+        // The owner lets its keyboard go first; `expose` then never takes one.
         let wasInteractive = context.coordinator.wasInteractive
         context.coordinator.wasInteractive = isInteractive
-        if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive),
-           host.model.keyboardVisible, controller.view.holdsFirstResponder {
-            controller.hideKeyboard()
-        }
+        TerminalTabPage.takeInput(controller.view, wasInteractive: wasInteractive, isInteractive: isInteractive)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -332,9 +350,20 @@ extension TerminalTabPage {
     static func stopsTakingInput(wasInteractive: Bool?, isInteractive: Bool) -> Bool {
         wasInteractive == true && !isInteractive
     }
+
+    /// One update of a page's input: the page that stops taking input lets its own keyboard go
+    /// first, then the page is put in or out of hit-testing and accessibility. No other page's
+    /// update touches a keyboard: a warm neighbour, never interactive, leaves the active page's
+    /// terminal or composer keyboard up (keyboard P0, 008ef517).
+    static func takeInput(_ view: UIView, wasInteractive: Bool?, isInteractive: Bool) {
+        if stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive) {
+            TerminalTabHost.releaseKeyboard(view)
+        }
+        TerminalTabHost.expose(view, isInteractive)
+    }
 }
 
-private extension UIView {
+extension UIView {
     /// This view or one inside it holds the keyboard.
     var holdsFirstResponder: Bool {
         isFirstResponder || subviews.contains { $0.holdsFirstResponder }
