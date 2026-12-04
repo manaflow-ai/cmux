@@ -634,12 +634,15 @@ def style_prompt(rid, params):
                 return
             if sid in style_finish:
                 break
-            if sid in cancelled:
+            stop = sid in cancelled
+            if stop:
                 style_turns.pop(sid, None)
                 cancelled.discard(sid)
-                for i in ids if folds else [rid]:
-                    send({"jsonrpc": "2.0", "id": i, "result": {"stopReason": "cancelled"}})
-                return
+        if stop:
+            # Answered outside `lock`: `send` takes it, and it is not reentrant.
+            for i in ids if folds else [rid]:
+                send({"jsonrpc": "2.0", "id": i, "result": {"stopReason": "cancelled"}})
+            return
         time.sleep(0.01)
     time.sleep(0.1)
     with lock:
