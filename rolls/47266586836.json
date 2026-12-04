@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47266586836",
+  "recorded_at": "2026-12-04T04:59:04Z",
+  "reason": "cmux-tui 7a0fdf8bee3e changes the image's cmux-tui (pinned 11e2bcdbf32f)",
+  "dry_run": false,
+  "cmux_tui": "7a0fdf8bee3e5c611a8cc88ce0cc5c896b70fff3",
+  "fixes": [
+    {
+      "sha": "0d8d4654cfe74d4302c2ca78ee57e2622b378f81",
+      "mergedAt": "2026-12-03T19:35:33-08:00",
+      "subject": "measure: Mac daemon allocator A/B on the chat-size bench's daemon_mb (#71104)"
+    },
+    {
+      "sha": "6c7b24a5fefec7c041373deb5dcabb48011e22f1",
+      "mergedAt": "2026-12-03T19:33:28-08:00",
+      "subject": "cmux-tui: timing tests for the launch reads at 5 and 120 workspaces (#71453)"
+    },
+    {
+      "sha": "8e709ad2d1513df87ddb8dcde75cc31f7610210b",
+      "mergedAt": "2026-12-03T19:31:31-08:00",
+      "subject": "acpmux: a Cloud agent's card says its builds and tests run on a run VM (#72367)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T04:59:04Z",
+    "snapshot_id": "sh-49ceb07e509a4ab4808a9b0a9cdcf836",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47266586836): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6c3d22e5c203bc8bbf671c603a20c8324f5d361e",
+    "image": "cloud-native-auto-7a0fdf8b-47266586836-1",
+    "revision": "ci-47266586836-1",
+    "at": "2026-12-04T04:59:04Z"
+  },
+  "rolled_back": false
+}
