@@ -3,13 +3,8 @@ import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
-public import Foundation
+import Foundation
 import WebKit
-
-public extension Notification.Name {
-    /// Posted by an app-owned web page's context menu for Inspect Element (the page is the object).
-    static let cmuxNextInspectUIElement = Notification.Name("cmux.next.inspect-ui-element")
-}
 
 /// The agent pane's web view on the old host: WebKit's context menu goes through the pane
 /// (``AgentPaneView/editContextMenu(_:)``). On the page host the shared view's
@@ -349,9 +344,6 @@ extension AgentPaneView {
             },
             page: { [weak self] name, params in self?.runMessageAction(name, params) },
             pasteTarget: webView,
-            inspectElement: AgentPaneTunables.pointerInspector.value ? {
-                NotificationCenter.default.post(name: .cmuxNextInspectUIElement, object: self)
-            } : nil,
             inspectWithDevTools: { [weak self] in
                 guard let self else { return }
                 developerTools.inspect(self.page ?? self.webView)
