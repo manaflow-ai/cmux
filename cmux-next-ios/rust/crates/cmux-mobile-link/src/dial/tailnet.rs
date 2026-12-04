@@ -323,13 +323,17 @@ fn dialed(
 ) -> Dialed {
     let (path_tx, path) = watch::channel(LinkPath::Direct);
     let (peer_tx, peer_rx) = watch::channel(Some(peer.ip()));
+    let tailnet = Some(crate::link_report::CandidateKind::Tailnet);
+    let (route_tx, route) =
+        watch::channel(crate::link_report::CandidatePair { local: tailnet, remote: tailnet });
     Dialed {
         stream: Box::new(stream),
         path,
         peer: peer_rx,
+        route,
         // The watch senders live as long as the link: a dropped sender would
         // read as "changed" to whoever follows the path.
-        guard: Box::new((path_tx, peer_tx)),
+        guard: Box::new((path_tx, peer_tx, route_tx)),
         lane,
         media: None,
         webrtc_media: false,

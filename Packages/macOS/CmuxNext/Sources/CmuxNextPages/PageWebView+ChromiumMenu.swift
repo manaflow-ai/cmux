@@ -17,7 +17,7 @@ extension PageWebView {
     /// the page, else nil: what backs `PageCallContext.userGesture`.
     func recentUserGestureEvent(within seconds: TimeInterval = 1,
                                 now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval? {
-        guard chromiumSession != nil else { return webView.recentUserGestureEvent(within: seconds, now: now) }
+        guard chromiumSession != nil else { return webViewIfLoaded?.recentUserGestureEvent(within: seconds, now: now) }
         guard let last = chromiumUserEventUptime, now - last <= seconds else { return nil }
         return last
     }
@@ -89,6 +89,7 @@ extension PageWebView {
     public func selectedText() async -> String {
         let script = "String(getSelection())"
         guard let page = chromiumSession?.page else {
+            guard let webView = webViewIfLoaded else { return "" }
             return (try? await webView.evaluateJavaScript(script)) as? String ?? ""
         }
         guard let json = try? await page.devTools("Runtime.evaluate", params: ["expression": script, "returnByValue": true]) else { return "" }
@@ -99,7 +100,7 @@ extension PageWebView {
     /// responder action, in whichever engine shows it: the page never reads the pasteboard.
     public func performEdit(_ action: Selector) {
         guard chromiumSession != nil else {
-            NSApp.sendAction(action, to: webView, from: nil)
+            if let webView = webViewIfLoaded { NSApp.sendAction(action, to: webView, from: nil) }
             return
         }
         // The Chromium page has the keys in its own window: its view is the first responder there.

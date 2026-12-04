@@ -1334,7 +1334,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         stopBlankWatch()
         stopFollowFallback()
-        if chrome == .embedded, let image = snapshot() { model.snapshot = image }
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows something.
+        if chrome == .embedded, let image = snapshot(), model.snapshot == nil || !TerminalFrameKeep.isBlank(image) { model.snapshot = image }
     }
 
     /// The terminal or the composer gained or lost focus.
@@ -2908,7 +2909,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             copyMode.exit()
             selection.clear()
             scrollView.isScrollEnabled = false
-            scrollView.topEdgeEffect.style = .hard
+            // A full-screen app owns its screen: under the top bar only the terminal's background,
+            // no edge effect over it (Aziz, 2026-12-03).
+            scrollView.topEdgeEffect.isHidden = true
             placesFromReport = false
             statusScrim.isHidden = true
             tuiClip.isHidden = false
@@ -2928,7 +2931,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             endGridHold(layout: false)
             apply(replayHold.cancel(), pageWide: true)
             scrollView.isScrollEnabled = true
-            scrollView.topEdgeEffect.style = .soft
+            scrollView.topEdgeEffect.isHidden = false
             tuiClip.isHidden = true
             statusScrim.isHidden = false
             scrollView.addSubview(surface)
