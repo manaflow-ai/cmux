@@ -24,12 +24,11 @@ extension AppControl {
             .mainActor("debug.host_pressure") { call in
                 .value(HostPressureIndicatorView.debug(call.params))
             },
-            // The memory pressure toast now, at `level` ("warning" or "critical"), with this Mac's numbers.
+            // The memory pressure card now, at `level` ("warning" or "critical"), with this Mac's numbers.
             .mainActor("debug.memory_pressure_toast") { [weak services] call in
                 let level = MemoryPressureLevel(rawValue: call.params["level"]?.stringValue ?? "") ?? .warning
-                guard let services else { return .value(["started": .bool(false)]) }
-                MemoryPressureToast(host: services).show(level: level)
-                return .value(["started": .bool(true), "level": .string(level.rawValue)])
+                _ = services.map { MemoryPressureToast(host: $0).show(level: level) }
+                return .value(["started": .bool(services != nil), "level": .string(level.rawValue)])
             },
         ])
         #endif
