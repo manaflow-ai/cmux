@@ -26,7 +26,7 @@ struct PanePaintHoldUnpaintedChromiumTests {
     }
 
     /// A pane in a window that shows tab `old` (a plain view), with a cold Chromium New Tab page for tab `new`.
-    private struct Rig {
+    @MainActor private struct Rig {
         let window: NSWindow
         let pane: PaneContentView
         let old: NSView
@@ -116,8 +116,10 @@ struct PanePaintHoldUnpaintedChromiumTests {
         let rig = try await Rig()
         defer { rig.close() }
         let picture = NSImage(size: rig.pane.contentHost.bounds.size)
-        rig.page.drawsLastPage = { [pane = rig.pane, page = rig.page] in
+        var limitPassed = false // no picture at the show (the hold is taken), one when the limit asks
+        rig.page.drawsLastPage = { [weak pane = rig.pane, weak page = rig.page] in
             // What the app's `drawLastPage` does for a New Tab page with a picture.
+            guard limitPassed, let pane, let page else { return false }
             pane.showLaunchImage(picture)
             page.standOverPicture()
             page.holdChromiumPageUntilPainted()
@@ -125,6 +127,7 @@ struct PanePaintHoldUnpaintedChromiumTests {
         }
         try #require(rig.selectNew(), "setup: the pane took no hold for a cold page with no picture at its show")
         try await rig.clock.waitForSleeper()
+        limitPassed = true
         let end = try #require(await rig.holdEnd { rig.clock.advance(by: PanePaintHold.limit) }, "the hold ended before the row could wait for its end")
         try #require(!rig.page.model.hasPainted && rig.pane.launchImageView != nil, "setup: no picture came under the page at the limit")
         #expect(end.cells == [Rig.newTab.rawValue], "the hold ended with the strip's selected cells \(end.cells), not the new tab's")
