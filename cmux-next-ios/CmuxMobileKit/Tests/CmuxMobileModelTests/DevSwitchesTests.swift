@@ -73,7 +73,8 @@ import Testing
         #expect(history?.options.map(\.value) == ["dock", "today", "split", "address", "hold"])
         #expect(DevSwitches.named("tabs.paneTabs") == nil)
         #expect(DevSwitches.named("tabs.liveNeighbors")?.options.map(\.value) == ["on", "off"])
-        #expect(DevSwitches.named("tabs.liveNeighbors")?.defaultValue == "on")
+        // Ships off: the live neighbor pages froze INTERNAL builds on launch (2026-12-04).
+        #expect(DevSwitches.named("tabs.liveNeighbors")?.defaultValue == "off")
         #expect(DevSwitches.named("tabs.newTabMenu")?.options.map(\.value) == ["on", "off"])
         #expect(DevSwitches.named("tabs.newTabMenu")?.defaultValue == "on")
         // The drawn-tabs lane (pane stacks) was dropped: the grid is the base's.
