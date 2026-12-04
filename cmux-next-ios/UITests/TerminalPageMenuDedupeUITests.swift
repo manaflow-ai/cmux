@@ -31,7 +31,9 @@ final class TerminalPageMenuDedupeUITests: XCTestCase {
         let files = app.buttons["Files and Links"]
         XCTAssertTrue(files.waitForExistence(timeout: 10), "\(look): the page menu opened\n\(app.debugDescription)")
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the menu settles")], timeout: 1)
-        let rows = app.buttons.allElementsBoundByIndex.map(\.label)
+        // One snapshot of the tree: reading element by element raced the menu's own updates
+        // ("No matches found for Element at index 51").
+        let rows = try Self.buttonLabels(app.snapshot())
         let note = XCTAttachment(string: "\(look) page menu buttons: \(rows)")
         note.name = "\(look)-menu-rows"
         note.lifetime = .keepAlways
@@ -63,6 +65,11 @@ final class TerminalPageMenuDedupeUITests: XCTestCase {
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "\(look): a tap goes to the bottom and hides it")
         attach(page, "\(look)-after-jump")
         page.terminate()
+    }
+
+    /// Every button's label in `snapshot`, in tree order.
+    private static func buttonLabels(_ snapshot: XCUIElementSnapshot) -> [String] {
+        (snapshot.elementType == .button ? [snapshot.label] : []) + snapshot.children.flatMap { buttonLabels($0) }
     }
 
     /// Drags the rows down (content scrolls up) until `target` shows.
