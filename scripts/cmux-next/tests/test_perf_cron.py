@@ -511,7 +511,9 @@ class DecideTests(unittest.TestCase):
         state = cron.empty_state(T0)
         state["part_stored"] = {n: {"at": stored_at} for n in todo}
         state["part_rows"] = {"chat_size.ratio_max@h": {"p95": 8.2, "at": stored_at},
-                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at}}
+                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at},
+                              "memory.app_agents.idle_gpu_device_pct@h": {"p95": 0, "at": stored_at},
+                              "memory.app_agents.idle_disk_write_mb_per_h@h": {"p95": 0.5, "at": stored_at}}
         batch = cron.batch_parts(state, {"parts_todo": todo}, "launch", at(6))
         goals = [n for n in todo if cron.PART_BY_NAME[n].get("goal")]
         self.assertEqual(batch[:1 + len(goals)], ["launch", *goals])
@@ -540,8 +542,30 @@ class DecideTests(unittest.TestCase):
         todo = ["diff-viewer", "web-ui", "web-ui-god"]
         self.assertEqual(cron.part_order(state, todo, t), ["web-ui-god", "diff-viewer", "web-ui"])
         # Once a run stores the goal's rows the part is fresh again and keeps its place.
-        state["part_rows"]["webui.god_ratio.transcript_replay.long.token_ms@h"]["at"] = stored_at
-        self.assertEqual(cron.part_order(state, todo, t), todo)
+        for metric in ("heap_mb", "thought_ms", "token_ms"):
+            with self.subTest(metric=metric):
+                name = f"webui.god_ratio.transcript_replay.long.{metric}@h"
+                state["part_rows"][name] = {"p95": 1.5, "at": stored_at}
+                self.assertEqual(cron.part_order(state, todo, t), todo)
+                del state["part_rows"][name]
+
+    def test_memory_agents_stays_due_until_one_store_carries_idle_gpu_and_disk(self):
+        state = cron.empty_state(T0)
+        receipt = {"at": cron.iso(at(1)), "sha": "a" * 40, "run_url": "https://example.test/run/1"}
+        state["part_stored"] = {"memory-agents": receipt, "cef-resize": {"at": receipt["at"]}}
+        gpu = "memory.app_agents.idle_gpu_device_pct@bench"
+        disk = "memory.app_agents.idle_disk_write_mb_per_h@bench"
+        row = {**receipt, "p95": 0}
+        memory_rows = {"memory.app_agents.ratio_vs_empty@bench": {**receipt, "p95": 1.4}}
+        todo = ["build", "cef-resize", "memory-agents"]
+        for idle_rows in ({}, {gpu: row}, {disk: row}, {gpu: row, disk: {**row, "at": cron.iso(T0)}},
+                          {gpu: row, disk: {**row, "sha": "b" * 40}},
+                          {gpu: row, disk: {**row, "run_url": "https://example.test/run/2"}}):
+            with self.subTest(idle_rows=idle_rows):
+                state["part_rows"] = {**memory_rows, **idle_rows}
+                self.assertEqual(cron.part_order(state, todo, at(2)), ["build", "memory-agents", "cef-resize"])
+        state["part_rows"].update({gpu: row, disk: row})
+        self.assertEqual(cron.part_order(state, todo, at(2)), todo)
 
     def test_a_part_without_goal_rows_is_never_due_for_them(self):
         state = cron.empty_state(T0)
@@ -5643,7 +5667,9 @@ class StalePartFirstTests(unittest.TestCase):
                               "hot_swap.mac.focused_pane.p95_ms@h": dict(state["part_stored"]["hot-swap"]),
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
-                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"])}
+                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
+                              "memory.app_agents.idle_gpu_device_pct@h": dict(state["part_stored"]["memory-agents"]),
+                              "memory.app_agents.idle_disk_write_mb_per_h@h": dict(state["part_stored"]["memory-agents"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):

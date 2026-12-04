@@ -284,8 +284,10 @@ PARTS = [
     # so once due it goes right after the build (part_order). Without it the part kept its PARTS place behind every
     # stale Mac part: at tips 12aa19c228 and b767035490 (2026-11-23..25) the build was stored and the tip was given up
     # for a newer one before memory-agents ran, so the row went without a reading from 2026-11-23 19:17Z on.
+    # Idle GPU and disk also come from this part. A memory-only store leaves the pair due.
     {"name": "memory-agents", "args": [*MEASURE, "--config=bench", "--suite=memory-agents", "--agents=10"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-agents", "goal": "memory-per-chat",
+     "goal_rows": (r"memory\.app_agents\.idle_gpu_device_pct@", r"memory\.app_agents\.idle_disk_write_mb_per_h@"),
      "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
@@ -2099,18 +2101,23 @@ def part_order(state, todo, t, tail_by_age=False):
 
 
 def goal_rows_missing(state, name, stored):
-    """Whether a part's newest store (state['part_stored'] entry) carried none of its goal's rows (PARTS "goal_rows"),
-    so the part stays due (pure). store_part_rows moves the date of an incomplete part, so that a part failing one
-    bench does not take every Linux turn; but when the failed bench is the one behind the goal, the goal's row goes
-    unread while the part reads fresh: on 2026-11-26 web-ui-god stored 58 rows at 17:22Z without one
-    webui.god_ratio.transcript_replay.long row (transcript-replay-god timed out after 420 s), so NOW's
-    god_chat_replay_ratio_max kept its 5-day-old value and the part sat sixth among the next tip's Linux parts."""
-    pat = PART_BY_NAME.get(name, {}).get("goal_rows")
-    if not pat or not isinstance(stored, dict):
+    """Whether a part's newest store lacks a required goal row, so the part stays due (pure).
+
+    A single regex can match any of its alternatives at the newest store's timestamp. A tuple requires a
+    match for each pattern with the same timestamp, commit, and run URL as that store. store_part_rows
+    advances the store even if a bench failed, leaving the failed bench's rows at their older receipt.
+    """
+    patterns = PART_BY_NAME.get(name, {}).get("goal_rows")
+    if not patterns or not isinstance(stored, dict):
         return False
     rows = state.get("part_rows") if isinstance(state.get("part_rows"), dict) else {}
-    return not any(re.match(pat, n) and isinstance(r, dict) and r.get("at") == stored.get("at")
-                   for n, r in rows.items())
+    if isinstance(patterns, str):
+        return not any(re.match(patterns, n) and isinstance(r, dict) and r.get("at") == stored.get("at")
+                       for n, r in rows.items())
+    receipt_fields = ("at", "sha", "run_url")
+    current_names = [n for n, r in rows.items()
+                     if isinstance(r, dict) and all(r.get(k) == stored.get(k) for k in receipt_fields)]
+    return any(not any(re.match(pattern, n) for n in current_names) for pattern in patterns)
 
 
 # A failed_why of a history entry from before ran_failed: run-linux-part's own failure ("NAME: exit N", "NAME: timed
