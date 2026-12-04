@@ -21,6 +21,12 @@ export const HELD_KEPT = OLDER_PAGE_RECORDS / 4;
 /// How many records a chat left open holds before its oldest are let go (`shedOlderHeld`): twice what a cut
 /// keeps, so it sheds at most once per `HELD_KEPT` records, each time dropping what leaves in place (`dropHeldRun`).
 export const HELD_RECORDS = 2 * HELD_KEPT;
+/// How many records past a shed's count cut the rows on screen may hold back (`shedOlderHeld`, `setKeepFrom`): a
+/// cut through them took rows away while the reader watched, the view read them back as an older page and the next
+/// records shed them again (Leo, 2026-11-30: the stack of messages above "keeps reloading, keeps re-rendering", a
+/// coordinator's never-ending turn whose tool calls stream many records a row). `HELD_KEPT` let a screen of such
+/// rows fall past it. Two older pages: only the chat on screen holds them, and only while they are on screen.
+export const HELD_IN_VIEW = 2 * OLDER_PAGE_RECORDS;
 /// How many more records a chat that could not shed past `HELD_RECORDS` takes before it tries again
 /// (`shedOlderHeld`): the try walks the newest `HELD_KEPT` records, so a refused one costs O(1) a record.
 export const HELD_RETRY = HELD_KEPT / 4;
