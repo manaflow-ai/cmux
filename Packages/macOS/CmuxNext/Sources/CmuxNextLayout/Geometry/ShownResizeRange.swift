@@ -36,10 +36,19 @@ public nonisolated struct ShownResizeRange {
 
     /// The width fractions of a scrolling `column` the strip shows as different widths: from the fraction
     /// whose frame is the column's minimum width up. Nil for a docked column or a screen with no strip size.
+    /// The strip's last column narrows no further than the width that ends the strip at the window's edge: the strip
+    /// always fills the screen (`ColumnStripGeometry.frames`), so a narrower width would move nothing.
     public func width(of column: LayoutColumn) -> ClosedRange<Double>? {
-        Self.columnWidthRule(isColumns: geometry.isColumns, isDocked: column.dock != nil, stripWidth: geometry.stripWidth,
-                             minimumWidth: column.minimumSize(style: style).width, gap: style.stripGap)
-            .map { $0.lower...$0.upper }
+        guard let rule = Self.columnWidthRule(isColumns: geometry.isColumns, isDocked: column.dock != nil, stripWidth: geometry.stripWidth,
+                                              minimumWidth: column.minimumSize(style: style).width, gap: style.stripGap) else { return nil }
+        guard column.dock == nil, geometry.columnOrder.last == column.id, let first = geometry.columnOrder.first,
+              let firstFrame = geometry.columns[first], let frame = geometry.columns[column.id] else { return rule.lower...rule.upper }
+        // The columns' own extent, without an overlay dock's insets: from the gap before the first to the gap after the last.
+        let gap = style.stripGap
+        let overflow = max(0, frame.maxX + gap - (firstFrame.minX - gap) - geometry.stripWidth)
+        let fill = ColumnStripGeometry.fraction(forPixelWidth: frame.width - overflow, viewportWidth: geometry.stripWidth, gap: gap)
+        let lower = max(rule.lower, fill)
+        return lower...max(lower, rule.upper)
     }
 
     /// The widths of two neighbor strip columns of `layout` after a keyboard press moves the divider between them by

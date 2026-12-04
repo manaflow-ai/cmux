@@ -61,10 +61,38 @@ public nonisolated struct StripStart: Hashable, Sendable {
         return [.width(column, fraction(points(start.width) + delta)), .width(next.id, fraction(nextStart - delta))]
     }
 
-    /// Command: every scrolling column takes `width`, widened to the share the widest minimum needs.
+    /// A plain drag (and a double-click's preset): `column` takes `width`, and the strip never ends short of the
+    /// screen (Lawrence 2026-12-03: "non ideal behavior: being able to resize columns so it takes up less than full
+    /// width of screen"). While the shares still sum to the whole strip or more, only `column` changes, and a strip
+    /// wider than the screen scrolls as before. Past that, the next column takes the room `column` gives up, so the
+    /// edge moves like a split's divider and the columns after them stay where they are; the last column, with no
+    /// next one, stops narrowing where its edge reaches the window's edge.
+    public func filling(_ column: ColumnID, to width: Double) -> [DividerDragValue] {
+        guard let index = columns.firstIndex(where: { $0.id == column }) else { return [.width(column, width)] }
+        let others = columns.indices.reduce(0.0) { $1 == index ? $0 : $0 + columns[$1].width }
+        let short = 1 - (width + others)
+        guard short > Self.fillTolerance else { return [.width(column, width)] }
+        let range = ColumnWidthPreset.widthRange
+        guard index + 1 < columns.count else {
+            return [.width(column, min(max(1 - others, range.lowerBound), range.upperBound))]
+        }
+        let next = columns[index + 1]
+        let grown = min(next.width + short, range.upperBound)
+        // A next column at the widest share takes no more: `column` stops narrowing there.
+        let kept = max(width, 1 - (others - next.width + grown))
+        return [.width(column, kept), .width(next.id, grown)]
+    }
+
+    /// Shares that sum within this of the whole strip fill it: the daemon keeps widths as `f32`, and the strip's
+    /// frames cut the rest (`ColumnStripGeometry.frames`).
+    static let fillTolerance = 1e-4
+
+    /// Command: every scrolling column takes `width`, widened to the share the widest minimum needs and to an equal
+    /// share of the strip, so the columns never end short of the screen.
     public func uniform(_ width: Double) -> [DividerDragValue] {
         let floor = columns.map { fraction($0.minimum) }.max() ?? width
-        let shared = max(width, floor)
+        let even = columns.isEmpty ? width : 1 / Double(columns.count)
+        let shared = max(width, floor, even)
         return columns.map { .width($0.id, shared) }
     }
 }
