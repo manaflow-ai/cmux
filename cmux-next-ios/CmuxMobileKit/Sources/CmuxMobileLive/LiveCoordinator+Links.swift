@@ -305,9 +305,12 @@ extension LiveCoordinator {
         }
         // Streamed browser tabs that dropped open again on the focused Mac's link.
         StreamedBrowserDirectory.shared.linkChanged(macID: session.macID)
-        // The Mac app's own Feed requests, for as long as this link lives (#33818).
-        let needsYou = session.needsYou
-        Task { await needsYou.read(on: link, macID: macID) }
+        // The Mac app's own Feed requests, for as long as this link lives (#33818). Asked only
+        // while the Feed shows (FeedGate): they show nowhere else.
+        if feedEnabled {
+            let needsYou = session.needsYou
+            Task { await needsYou.read(on: link, macID: macID) }
+        }
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }
@@ -731,9 +734,51 @@ extension LiveCoordinator {
     /// sentence and whether asking again helps); nil derives it from `state`.
     private func setPairing(_ state: LinkPairing.State, for session: MacSession, access: MacAccess? = nil) {
         session.pairingState = state
-        if session === focused, pairingState != state { pairingState = state }
+        if session === focused { publishPairing() }
         let access = access ?? MacAccess(state)
         if macAccess[session.macID] != access { macAccess[session.macID] = access }
+    }
+
+    /// Whether the shell may tell the person about `session`'s pairing (its "Approve this iPhone on
+    /// …" banner, a refusal): only for the Mac they are using. That is the Mac they picked, the one
+    /// screen they have open, or their only Mac. The focus also falls to the first online Mac when
+    /// the picked one drops off for a moment (``LinkMachine/target(in:remembered:current:)``), and
+    /// a Mac reached that way asks nobody unprompted (2026-12-03: "Approve this iPhone on
+    /// Abdulaziz's MacBook Pro (2)" while Aziz worked on his other Mac). Its own screens (Connect
+    /// your Mac, its workspaces) still say where it stands.
+    func asksPerson(about session: MacSession) -> Bool {
+        Self.asksPerson(about: session.macID, showing: showingMacs, team: store.activeTeam)
+    }
+
+    /// ``asksPerson(about:)`` for Mac `macID`, the screens' `showing` Macs (nil: every Mac) and the
+    /// active team.
+    nonisolated static func asksPerson(about macID: String, showing: Set<String>?, team: Team?) -> Bool {
+        if let showing, showing == [macID] { return true }
+        guard let team else { return false }
+        if let picked = team.pickedMacID { return picked == macID }
+        return team.macs.count == 1 && team.macs.first?.id == macID
+    }
+
+    /// The shell's pairing state: the focused Mac's, quiet (``LinkPairing/State/idle``) for a Mac
+    /// the person is not using (``asksPerson(about:)``).
+    func publishPairing() {
+        var state = focused.pairingState
+        switch state {
+        case .idle, .paired: break
+        default: if !asksPerson(about: focused) { state = .idle }
+        }
+        if pairingState != state { pairingState = state }
+    }
+
+    /// The person opened `macIDs` (one Mac's screens): a Mac whose last ask lapsed with nobody
+    /// answering, or that is not ready yet, is asked again now, on its current link, rather than on
+    /// a timer. A Mac that refused this iPhone waits for the person (Retry).
+    func askAgainOnOpen(_ macIDs: Set<String>?) {
+        publishPairing()
+        guard let macIDs, macIDs.count == 1, let macID = macIDs.first, let session = sessions[macID],
+              session.pairingGate != nil, case .failed = session.pairingState else { return }
+        log.info("pairing: the person opened a Mac whose ask lapsed; asking again")
+        retry(macID: macID)
     }
 
     /// Proves this phone's keys on `auth`, starting at once off the main actor

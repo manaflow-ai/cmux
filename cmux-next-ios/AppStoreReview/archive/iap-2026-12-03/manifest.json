@@ -1,0 +1,613 @@
+{
+  "app": {
+    "name": "cmux",
+    "bundleId": "com.cmux.app",
+    "ascAppId": "6783338052"
+  },
+  "archivedAt": "2026-12-04T00:44:46.322731+00:00",
+  "reason": "1.0.0 ships without in-app purchases; subscriptions detached from submission a334b604, not deleted",
+  "products": [
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.next_max.monthly",
+      "referenceName": "cmux Max monthly",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 1,
+      "usdPrice": "299.99",
+      "territories": 175,
+      "localizations": [
+        "ja",
+        "en-US"
+      ],
+      "introductoryOffers": 0,
+      "reviewScreenshot": true,
+      "promoImages": 1
+    },
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.next_plus.monthly",
+      "referenceName": "cmux Plus monthly",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 3,
+      "usdPrice": "29.99",
+      "territories": 175,
+      "localizations": [
+        "en-US",
+        "ja"
+      ],
+      "introductoryOffers": 0,
+      "reviewScreenshot": true,
+      "promoImages": 1
+    },
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.next_pro.monthly",
+      "referenceName": "cmux Pro monthly",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 2,
+      "usdPrice": "74.99",
+      "territories": 175,
+      "localizations": [
+        "en-US",
+        "ja"
+      ],
+      "introductoryOffers": 0,
+      "reviewScreenshot": true,
+      "promoImages": 1
+    },
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.go.monthly",
+      "referenceName": "Go Monthly",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 6,
+      "usdPrice": "14.99",
+      "territories": 175,
+      "localizations": [
+        "ja",
+        "en-US"
+      ],
+      "introductoryOffers": 0,
+      "reviewScreenshot": true,
+      "promoImages": 1
+    },
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.max.monthly",
+      "referenceName": "Max Monthly",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 1,
+      "usdPrice": "299.99",
+      "territories": 175,
+      "localizations": [
+        "ja",
+        "en-US"
+      ],
+      "introductoryOffers": 0,
+      "reviewScreenshot": true,
+      "promoImages": 1
+    },
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.pro.monthly",
+      "referenceName": "Pro Monthly",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 2,
+      "usdPrice": "74.99",
+      "territories": 175,
+      "localizations": [
+        "en-US",
+        "ja"
+      ],
+      "introductoryOffers": 0,
+      "reviewScreenshot": true,
+      "promoImages": 1
+    },
+    {
+      "group": "cmux Plans",
+      "productId": "com.cmux.app.pro.trial.monthly",
+      "referenceName": "RETIRED - Pro Monthly Trial (unused, cannot be deleted)",
+      "state": "READY_TO_SUBMIT",
+      "period": "ONE_MONTH",
+      "groupLevel": 4,
+      "usdPrice": "74.99",
+      "territories": 175,
+      "localizations": [
+        "en-US",
+        "ja"
+      ],
+      "introductoryOffers": 175,
+      "reviewScreenshot": true,
+      "promoImages": 0
+    }
+  ],
+  "fileCount": 97,
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 3880,
+      "sha256": "272d59c5bd9efd8d2570151f0d3e61b9f761bedc49d9ce78c3f22fe038106f69"
+    },
+    {
+      "path": "asc-manifest.json",
+      "bytes": 474429,
+      "sha256": "22614868f3f1becef139cf1a61272461a7c368d453cf4b973714596431ae8c62"
+    },
+    {
+      "path": "asc/groups/22433557/localizations.json",
+      "bytes": 1074,
+      "sha256": "aef715ef65e14bc1a8082f2f1b6278a14e56a1768cb2b3f59a84720e2ccfcf47"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions.json",
+      "bytes": 39337,
+      "sha256": "3e81440fd7807c00f812e6c5785ca4e8342ca009fd66a1d925634ef98869360d"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/availability.json",
+      "bytes": 3959,
+      "sha256": "32d07da047999419836f9e9d37e9694dc848e6f911ab2ef6c101782f3b0a69e1"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/images.json",
+      "bytes": 931,
+      "sha256": "0906af14450672864d66412c1424428563bfb982637f591e0ce8ee18c0a8e042"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/introductory-offers.json",
+      "bytes": 220,
+      "sha256": "3689e0968a5ed18cb9a3418ed62e60958f40d906fd3669bbcf5177aa59a2bef2"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/localizations.json",
+      "bytes": 1115,
+      "sha256": "b9d0c947ed198658b3790197ae13252b41ac80c712cdc37fd2ab53c4576a2104"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "c1c73323ee6dc0e6e2968c983b54e31c076147d6faf794ef01fddf9c0865a4e0"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/prices.json",
+      "bytes": 315297,
+      "sha256": "13df6d88ee3037e2f113f5eeaf3141d27f53e46924a76bd53c38de8c05b76f13"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/promo-SOURCE",
+      "bytes": 978919,
+      "sha256": "26dbb8dfbc2a18a089d6156a51c4fa5e85993b0e2c861b1ded9288f6aa27b532"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "dcd1df9f66b3e5f2d297101333885be7661dda3fc42d1fa31c0fa19b1cc89354"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/review-screenshot-SOURCE",
+      "bytes": 220502,
+      "sha256": "f5efeb81ae185e9ae6fc753c03c727e430879579bd87555121f7b6cc02016239"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "490007391999fcd70d333388a27123e34e0227465dfbca2f4dbc01b353de4df6"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/subscription.json",
+      "bytes": 5188,
+      "sha256": "8b89f52e4ce43558667f73048725191ad2835519b18de005a91725c1b1549d32"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.go.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "7caff145777b63449e1cd7e59fc02dfaa033f2412e1eee26491679d5e316e847"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/availability.json",
+      "bytes": 3959,
+      "sha256": "3fdfed74ea6bb214abc81677cc30f5a77429659ed56a5d85b204107d28d19404"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/images.json",
+      "bytes": 927,
+      "sha256": "9c79a00559ba2678504f6a7438554bd1699ac54ec2e533067b9db969f1e996ed"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/introductory-offers.json",
+      "bytes": 220,
+      "sha256": "3c9eda0e8be02e69c03af943ee01be95fea4dfa269ba346627b4cc59d3337b9d"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/localizations.json",
+      "bytes": 1151,
+      "sha256": "5f2275fcf57a9e33aeef503616b94c05831411fad3a99158a946d6f2fe26277d"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "68722eb458db0c0258213312d3a56e2b3098f05586325c8a30e899554210c134"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/prices.json",
+      "bytes": 315862,
+      "sha256": "b215991f554121b2ce24ec3dd85ff20412fc3d43fbf5279aa071be551dacbd27"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/promo-SOURCE",
+      "bytes": 1031803,
+      "sha256": "671bcffbdd75c459e411801767c52f0c774602dfce1b3962ac9c0e9130d62559"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "3df514d18a0300ad5e65c63bd65702b4e606f48ccfaa17a3f8e3c1fdc0d0371f"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/review-screenshot-SOURCE",
+      "bytes": 220502,
+      "sha256": "ca1c6c8828c88386844aaf6f2eb7354267df7ef36388218823ecae83fcacc1da"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "b90ce7dec27b74b37a9cdcf914e1c69d95af2fd4f1b432094e0b990d467a19b8"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/subscription.json",
+      "bytes": 5190,
+      "sha256": "244c1f545ef9b48f79b0a5e95c11658cb9825e1416494d405d72547c87fe2ec5"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.max.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "81a2c1b369d4d2eedbf3096b3934f7b6062fcc763827eab7fba7b17c8e7bcf35"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/availability.json",
+      "bytes": 3959,
+      "sha256": "0fd06419b756d39b9d374e83093738f4f4d3bb49dea7be6c5f2ff3f096bfa735"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/images.json",
+      "bytes": 930,
+      "sha256": "1abfe437863ba695dfd609c01a66c8422d0f3057410d15e4e5e217b0a735e2cb"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/introductory-offers.json",
+      "bytes": 220,
+      "sha256": "7297f96e3a7a29f3ed2899c7a8dd24e1305adc4542ea37b571f2510e4d728eb1"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/localizations.json",
+      "bytes": 1128,
+      "sha256": "d16670795d85229e973643cd4db5cca3534b3eff0160a93b8ba1f7e8fe987c41"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "8d1aa874a863965ad1f81721ad7a5c1fd304a78c16c474b2d1750b70c791fcec"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/prices.json",
+      "bytes": 315862,
+      "sha256": "6efecd2b831a175332799995965830e81e090b96c236bbade78208db9d3b74f2"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/promo-SOURCE",
+      "bytes": 127040,
+      "sha256": "f08526cfada627debc2d3b29b595242a4377a93cc0664670a62f08507ee0621d"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "e38522e6486483d5310e12c76599fd67ba67484a18b17ca6c33a967643f161d5"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/review-screenshot-SOURCE",
+      "bytes": 261321,
+      "sha256": "be3ba87b1ce34a7b1be36e6d8a499e64ddfe1628dec73099f698c7d3589031c1"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "1c7f502f138384d73ff29a89ec729f6dc88d743d765ae32838ab9f24e86bb83e"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/subscription.json",
+      "bytes": 4980,
+      "sha256": "b7b60102b54b6da0df952aa87cd4deb606cd454a02f049179cee7064cea8b3d7"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_max.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "7f50289a90037d1bff9ce7447538d59b2d19f8354623f2d598c6f5d444d1a627"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/availability.json",
+      "bytes": 3959,
+      "sha256": "56b8cd98e807b741db6f4c97721d2cf4bc290abc7ad73c1dfe91e30d6be23515"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/images.json",
+      "bytes": 930,
+      "sha256": "355315ce65a05ddaa328ff34af0cfec3c03feb7583fc3b8e2bf15204f3fbcd08"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/introductory-offers.json",
+      "bytes": 220,
+      "sha256": "30853a48b96b19e3c78e3736993fe80556122dd338fed3a0669f1c54ada8791f"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/localizations.json",
+      "bytes": 1127,
+      "sha256": "3646c3fad61d20199a5a2c814e43c0b9a8effa8f972d3de1c21294678c977cc0"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "fe24d62ec11569a5a67883e6e6b18d6f2eb2eed9e6545b07c270e2884b16385b"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/prices.json",
+      "bytes": 315340,
+      "sha256": "62a6ee774acec80a16ae7b21510ac582f510e89bca6573bad3018da208cd269a"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/promo-SOURCE",
+      "bytes": 128345,
+      "sha256": "f457ed4d42fb8511cde06e4ae35912734592b486b1ecdc939efad16b523db716"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "de8f6989207eb633995d65a42c0751765eb59adf310acbac3af573958e155d2e"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/review-screenshot-SOURCE",
+      "bytes": 261321,
+      "sha256": "afa975d68de3769eb94b408f0101811ab298f83d4395c34ceaffe25352d6d6d9"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "3b0df8be4b4b1b2490fa286ec7f3854c90a14a449d6aeb7812035d5ca44953f1"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/subscription.json",
+      "bytes": 4982,
+      "sha256": "ae79b8911c79732612fe49433e1efc0d1874d507630ee1e8970c2d71b4e9aa89"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_plus.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "24ee62175881665526095ab83fee51165a9e279baec901e1ceb9c61b27e5f946"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/availability.json",
+      "bytes": 3959,
+      "sha256": "9060385f2557905fa63a0374de2872f127048384689b09c81bbd4d030a850e30"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/images.json",
+      "bytes": 930,
+      "sha256": "e989dc3118040fc7c7b0d692b75f967762e0b5616c93ad20816737d80ae6daf0"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/introductory-offers.json",
+      "bytes": 220,
+      "sha256": "4a10469e185747e041457fbce63fe810f7d2ea1bf145d36b2c767ceee7889b3e"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/localizations.json",
+      "bytes": 1126,
+      "sha256": "bc31a39ae0f1da0acab1b138a3d30fed6a2b67426cc82d275076668a36fb660f"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "8b984f98a29105d1433dbdc770a8a93cec83a162bfbe31dd3250a211671f5b2a"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/prices.json",
+      "bytes": 315396,
+      "sha256": "98e273c867be892cef52b1d6f49f6d759877b767f1be790928896b6426cf79ef"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/promo-SOURCE",
+      "bytes": 128407,
+      "sha256": "9b01392c5e3e05263041bca0674a7e73f475e62db5fb731f1ebb375255c5762b"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "589d8b410ba586833a2b5780cdc2963891e5f3613676d18a196aee86df4b1984"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/review-screenshot-SOURCE",
+      "bytes": 261321,
+      "sha256": "137717b0eee46ca285bcbd51ee0327b313619560687e5292ca92812733c2fc3f"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "30f6f4c6f60b3029f566f4208a62661b76339fe3a83db18197a34bc61a93b8c9"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/subscription.json",
+      "bytes": 4980,
+      "sha256": "c6951fb5367eb35b4b6bba9d93c8c595440a547fe6dba588b16e9243326d97d6"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.next_pro.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "799a716f41e03360679a972ab8ae90766d4cb6af96ecf90cbfed2ff59d8e4ab7"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/availability.json",
+      "bytes": 3959,
+      "sha256": "fc70c08d79b1735a2281761aee708871bcc883c7451153398e6450e5754ba152"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/images.json",
+      "bytes": 927,
+      "sha256": "47f8d2d2734705ac9676f9d3525d330758334d74bdb7dc53aea2be2228e75ebc"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/introductory-offers.json",
+      "bytes": 220,
+      "sha256": "990dd8ee1f68248caacc934b606a1b336f3965a5f57408fc232d54ea09c0a2c6"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/localizations.json",
+      "bytes": 1149,
+      "sha256": "2e810ee8c56d9bc626ef355743eb48203ca13d5ea4274275ae3b4df75cfe5c53"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "97bc94b12e34177b30bb40cb882202292c22a1644c2175d91ed6f4506fd347e0"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/prices.json",
+      "bytes": 315396,
+      "sha256": "180a8797ce2fc4f0dc4bb5738021ec970429282830e0cf7d68c89b203b57b532"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/promo-SOURCE",
+      "bytes": 1045867,
+      "sha256": "32cfc12a211d6a3047f8840cab51f85a0995efdfd37396c551eaceecd2eca883"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "55a5ac68075e8458ee019a98b059a60be5c31fb482d71d890ff61f56a68b7d7c"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/review-screenshot-SOURCE",
+      "bytes": 220502,
+      "sha256": "de83a10c8bf0b4ad4cabee8440f6726b92acd66115efe8f8dae202b2dd00650c"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "89e54d7afd47dadccc2c7bc1aa23c19474652f13883dcb245919102b7cc76007"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/subscription.json",
+      "bytes": 5190,
+      "sha256": "ec886ca19b6bead5bd455947b2b9d6f3c32112eccc33f69a1ae224082c286bbe"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "5a08a9ae6dfedf81ce3026809a112ed5d7d0766d18822c2ab8262f4f850728ff"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/availability.json",
+      "bytes": 928,
+      "sha256": "16b87e50ce588df55cea021a6cc51fc93a1af7b1e25cd760585b3036eefb7131"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/images.json",
+      "bytes": 206,
+      "sha256": "3d1b8cc89e281a90a5297d0e3406263c6da91e2f8786a71d49967dd564f49651"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/introductory-offers.json",
+      "bytes": 101899,
+      "sha256": "67a70359b04ad85951346fa400225e9a92cf654a4b9b06d0931c5a385f191775"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/localizations.json",
+      "bytes": 1149,
+      "sha256": "a4fab06b65b53793af078093ecaafeeefe4e227461fe76db08e181ca7daa2556"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/offer-codes.json",
+      "bytes": 212,
+      "sha256": "3f802b57e697b24284d1674d1b83e567f2d85896ea339e97dc839192f90b500e"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/prices.json",
+      "bytes": 315396,
+      "sha256": "e5f3aade893395efdc7d123ce033c8fe6c19848274b520edbd7adaa374f1ad8c"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/promotional-offers.json",
+      "bytes": 219,
+      "sha256": "b02104a82e1b81fc00d98b15dcaaa2d2d4bc48c4c1499c110820622dda4f0365"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/review-screenshot-SOURCE",
+      "bytes": 220502,
+      "sha256": "3fedf94f51584a7c5abd427a918e4f7c270d94fd5990abc12e99082550dcc704"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/review-screenshot.json",
+      "bytes": 975,
+      "sha256": "5124ffd2fd53db991d6bcbed2fa975c154c0d81ee6e44dcead984ee38f16b54b"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/subscription.json",
+      "bytes": 5240,
+      "sha256": "41f67a656d7d94460289ea547abe3c1ac2e1fe887fd3778fb8c536fbad17ab47"
+    },
+    {
+      "path": "asc/groups/22433557/subscriptions/com.cmux.app.pro.trial.monthly/win-back-offers.json",
+      "bytes": 215,
+      "sha256": "5a3c2df8b72940bfbfb13f80fefb5ef76ce5566b9481b42863c755667fa00b88"
+    },
+    {
+      "path": "asc/in-app-purchases.json",
+      "bytes": 209,
+      "sha256": "6c24dac91663065031ab0cb24d4234982fa41993577c04869a9b77d8e3b44422"
+    },
+    {
+      "path": "asc/subscription-groups.json",
+      "bytes": 1433,
+      "sha256": "a39260beb6ffd85bc140d4c0e94bbd994bcaf80db4256850611c28b27f1bbada"
+    },
+    {
+      "path": "repo/CmuxBilling.storekit",
+      "bytes": 4163,
+      "sha256": "4a0369b4e276a2260a44f3db80bc5ab9c38d402f74c3e7f7eafc48552811291f"
+    },
+    {
+      "path": "repo/sandbox-purchase-mac.md",
+      "bytes": 3095,
+      "sha256": "1239fa0d63340a2abb679b8e99dc4e3daafc117a56733b8a1a94ca21e2d58f7b"
+    },
+    {
+      "path": "repo/subscriptions/promo-next_max.png",
+      "bytes": 93384,
+      "sha256": "1ce8f87d21d0e45a23ff07cd4491d47c720a153fcc54aeaba335c9fd1126241d"
+    },
+    {
+      "path": "repo/subscriptions/promo-next_plus.png",
+      "bytes": 94902,
+      "sha256": "d140e17cf8ba9fa1c216531c49e68e2977ad1028f49c7ede66517ee211262644"
+    },
+    {
+      "path": "repo/subscriptions/promo-next_pro.png",
+      "bytes": 95129,
+      "sha256": "639f22f3a073f0024f5e8b421890105fbb934dad26dbfbeb13b6243524185e19"
+    },
+    {
+      "path": "repo/subscriptions/records.json",
+      "bytes": 1305,
+      "sha256": "24480d9606e7466528192d7f902bdd44168feb523b1d0442b7f356fbe5959c6b"
+    },
+    {
+      "path": "repo/subscriptions/review-plans.png",
+      "bytes": 170674,
+      "sha256": "1cf9678aabdd1f59abad38ec0b9e51d295eb40678bb489e41c2b51942f0be0d4"
+    }
+  ]
+}

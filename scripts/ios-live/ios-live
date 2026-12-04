@@ -247,6 +247,7 @@ BOOT
 # refused there ("the broker relay carries no stdin", c-7ad32b0e51), and it keeps 262144 bytes of stdout, so one part is
 # 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts.
 pull_file() {
+  rm -f "$2"  # a failed pull never leaves an earlier copy to read as this one
   rsync -q -e reach "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
   pull_parts "$1" "$2"
 }

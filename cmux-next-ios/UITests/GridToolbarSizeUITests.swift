@@ -13,7 +13,8 @@ final class GridToolbarSizeUITests: XCTestCase {
     func testTopControlsMatchTheBottomBar() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        // The bottom thumb row's grid (`shell.toolbarPlacement` bottom); the top placement's is below.
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-devswitch.shell.toolbarPlacement", "bottom"]
         app.launch()
 
         app.passFirstRunSetup()
@@ -68,6 +69,58 @@ final class GridToolbarSizeUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         attach(app, appearance == .dark ? "grid-light" : "grid-dark")
         XCUIDevice.shared.appearance = appearance
+    }
+
+    /// One toolbar at the top (`shell.toolbarPlacement` top): Workspaces, New and Done share the
+    /// grid's top row, all one 48 pt circle size, and nothing is left at the bottom edge.
+    @MainActor
+    func testTopPlacementPutsNewAndDoneInTheTopRow() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-devswitch.shell.toolbarPlacement", "top"]
+        app.launch()
+
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-cmux"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        row.tap()
+        let tabsButton = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        XCTAssertTrue(tabsButton.waitForExistence(timeout: 15), "tabs button\n\(app.debugDescription)")
+        tabsButton.tap()
+
+        let screen = app.windows.firstMatch.frame
+        func control(_ label: String) -> XCUIElement? {
+            app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first { e in
+                let f = e.frame
+                return e.exists && f.width > 0 && f.minX >= 0 && f.maxX <= screen.maxX + 1 && f.maxY < screen.height * 0.2
+            }
+        }
+        var back: XCUIElement?, new: XCUIElement?, done: XCUIElement?
+        let settled = expectation(for: NSPredicate { _, _ in
+            back = control("Workspaces")
+            new = control("New") ?? control("New Tab")
+            done = control("Done")
+            guard let b = back, let n = new, let d = done else { return false }
+            return abs(b.frame.midY - n.frame.midY) < 1 && abs(b.frame.midY - d.frame.midY) < 1
+        }, evaluatedWith: nil)
+        wait(for: [settled], timeout: 15)
+        guard let back, let new, let done else { return XCTFail("grid top row\n\(app.debugDescription)") }
+        attach(app, "grid-top")
+        print("CMUX_MOBILE_UI_SIZES top back=\(back.frame) new=\(new.frame) done=\(done.frame)")
+        for (name, f) in [("New", new.frame), ("Done", done.frame)] {
+            XCTAssertEqual(f.height, back.frame.height, accuracy: 1, "\(name) is \(f.size), Workspaces is \(back.frame.size)")
+            XCTAssertGreaterThanOrEqual(f.height, 44, "\(name) is under the 44 pt minimum hit target")
+        }
+        // New, then Done, on the trailing side; Done 20 pt from the edge.
+        XCTAssertLessThan(new.frame.maxX, done.frame.minX)
+        XCTAssertEqual(done.frame.maxX, screen.maxX - 20, accuracy: 2)
+        // No bottom bar and no More: Close All Tabs is Done's touch and hold.
+        XCTAssertFalse(app.buttons["tabs.overview.more"].exists, "More is gone with the toolbar at the top")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex
+            .contains { $0.frame.minY > screen.height * 0.8 }, "nothing at the bottom edge")
+        done.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "Done's hold menu\n\(app.debugDescription)")
+        attach(app, "grid-top-done-hold")
     }
 
     @MainActor
