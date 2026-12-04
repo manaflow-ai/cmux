@@ -57,7 +57,8 @@ VISUAL_GATE = {"route-visual-gate-nightly", "macos-matrix-nightly"}
 # resolve-nightly-cmux-tui-client and published-build hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917),
 # so off their pinned first attempt they take the one mini, never cmux-linux, which pull request jobs share.
 LINUX_POOL_JOBS = {"prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews"}
+                   "check-nightly-webviews", "early-nightly-webviews", "nightly-next-hedge-verdict",
+                   "place-nightly-next-hedge"}
 # report-nightly-shelf-red holds issues: write, so it takes the nightly mini like the other nightly report jobs.
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.
