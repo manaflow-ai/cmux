@@ -58,14 +58,13 @@ import UIKit
         window.rootViewController = controller
         window.makeKeyAndVisible()
         settle()
-        let list = try #require(Self.find(UICollectionView.self, in: window) { $0.accessibilityIdentifier == "workspaces.list" },
-                                "no Workspaces list in the page")
+        let list = try #require(Self.find(WorkspacesCollectionView.self, in: window), "no Workspaces list in the page")
         return Host(window: window, list: list, banner: banner)
     }
 
-    private static func find<V: UIView>(_ type: V.Type, in view: UIView, where match: (V) -> Bool = { _ in true }) -> V? {
-        if let found = view as? V, match(found) { return found }
-        for sub in view.subviews { if let found = find(type, in: sub, where: match) { return found } }
+    private static func find<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
+        if let match = view as? V { return match }
+        for sub in view.subviews { if let match = find(type, in: sub) { return match } }
         return nil
     }
 

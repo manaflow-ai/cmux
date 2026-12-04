@@ -288,7 +288,7 @@ final class WorkspacePickerSource: PagedListSource {
 }
 
 /// Ids in order with O(1) insert, move and remove (the picker's copy of the list's order).
-struct IDOrder {
+private struct IDOrder {
     private var head: String?
     private var tail: String?
     private var next: [String: String] = [:]
@@ -297,16 +297,6 @@ struct IDOrder {
 
     func contains(_ id: String) -> Bool { members.contains(id) }
     func before(_ id: String) -> String? { prev[id] }
-    var count: Int { members.count }
-    /// The last id, nil when empty.
-    var last: String? { tail }
-
-    init() {}
-
-    /// `ids` in this order (each once).
-    init(_ ids: [String]) {
-        for id in ids { append(id) }
-    }
 
     func all() -> [String] {
         var out: [String] = []

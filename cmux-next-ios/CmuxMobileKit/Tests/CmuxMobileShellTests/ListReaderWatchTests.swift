@@ -6,7 +6,7 @@ import Testing
 /// The Workspaces stress suite's measure: the row being read moves on screen exactly as the finger
 /// does (not at all at rest), from laid-out values; UIKit's own moves are not measured, and a row
 /// that itself moved away is not followed (the list keeps the row after it in place).
-@MainActor @Suite struct ListReaderWatchTests {
+@Suite struct ListReaderWatchTests {
     /// The list: `arrived` new rows at the top, then w0...w19.
     private func order(arrived: Int = 0) -> [String] {
         (0..<arrived).map { "n\($0)" } + (0..<20).map { "w\($0)" }
@@ -189,26 +189,5 @@ import Testing
         #expect(watch.maxShift == 1)
         #expect(watch.summary == "samples=\(watch.samples) dragged=0 shifted=1 maxShift=1.0 above=0")
     }
-
-    #if os(iOS)
-    /// The reader is the row PagedList anchors: the first whose top shows below the top edge. A row
-    /// the edge cuts is not it, even with most of it showing (the watch once took the first row whose
-    /// middle was below the edge, and counted that row's own height change as a shift).
-    @Test func theReaderIsTheFirstRowWhoseTopShows() {
-        let frames: [String: CGRect] = [
-            "a": CGRect(x: 0, y: 0, width: 10, height: 100),
-            "b": CGRect(x: 0, y: 100, width: 10, height: 100),
-            "c": CGRect(x: 0, y: 200, width: 10, height: 100),
-        ]
-        let order = ["a", "b", "c"]
-        // The edge cuts b near its top: most of b shows, yet c is the reader.
-        #expect(ListReaderWatchProbe.reader(top: 110, bottom: 900, order: order, frame: { frames[$0] }) == "c")
-        // On b's top: b.
-        #expect(ListReaderWatchProbe.reader(top: 100, bottom: 900, order: order, frame: { frames[$0] }) == "b")
-        #expect(ListReaderWatchProbe.reader(top: 100.4, bottom: 900, order: order, frame: { frames[$0] }) == "b")
-        // Nothing starts on screen: none.
-        #expect(ListReaderWatchProbe.reader(top: 210, bottom: 290, order: order, frame: { frames[$0] }) == nil)
-    }
-    #endif
 }
 #endif

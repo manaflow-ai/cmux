@@ -32,18 +32,15 @@ import UIKit
     struct Host {
         let window: UIWindow
         let navigation: UINavigationController
-        let list: PagedListController<WorkspacesListEntry, EmptyView>
-        let view: UICollectionView
+        let list: WorkspacesListController
+        let view: WorkspacesCollectionView
     }
 
     /// The Workspaces tab's shape: an inline title over a search drawer that
-    /// collapses on scroll, the list (PagedList's, as the tab draws it) as the screen's content
-    /// scroll view.
+    /// collapses on scroll, the list as the screen's content scroll view.
     private func host(refresh: @escaping () async -> Void) -> Host {
-        let list = PagedListController<WorkspacesListEntry, EmptyView>(direction: .down, appearance: .plain,
-                                                                       row: { _ in EmptyView() },
-                                                                       edgeView: { _, _ in AnyView(EmptyView()) })
-        let view: UICollectionView = list.collectionView
+        let list = WorkspacesListController(control: WorkspacesListControl())
+        let view = list.makeView()
         let screen = UIViewController()
         screen.navigationItem.title = "Workspaces"
         screen.navigationItem.largeTitleDisplayMode = .never
@@ -52,13 +49,18 @@ import UIKit
         view.frame = screen.view.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         screen.view.addSubview(view)
-        screen.setContentScrollView(view, for: .top)
         let navigation = UINavigationController(rootViewController: screen)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = navigation
         window.makeKeyAndVisible()
-        list.setRefresh(refresh)
-        list.update(sections: [], edge: .end)
+        let actions = WorkspacesCollectionActions(
+            row: { _ in preconditionFailure("the empty list has no rows") },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: refresh
+        )
+        list.update(model: WorkspacesListModel(), actions: actions, animated: false, membershipKey: 0)
         window.layoutIfNeeded()
         return Host(window: window, navigation: navigation, list: list, view: view)
     }

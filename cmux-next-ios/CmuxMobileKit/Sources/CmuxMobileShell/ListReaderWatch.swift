@@ -28,7 +28,7 @@ import CoreGraphics
 /// offset is still (`slide`: an animated apply sliding it under bounds that do not move with it) is
 /// a shift too.
 ///
-/// The reader is the list's rule (PagedList's, `PagedListController`): the first row at or below
+/// The reader is the list's rule (`WorkspacesListController.restore`): the first row at or below
 /// the one being read that kept its place in the list order. A row that itself left for another
 /// place (the reader going into Needs You) is not followed: the list keeps the row after it in
 /// place, and that row is measured. Rows that kept their order are the longest run of the reader's
@@ -161,17 +161,13 @@ struct ListReaderWatch: Equatable {
 #endif
 
 #if os(iOS) && DEBUG
-import CmuxMobileWorkspaces
 import UIKit
 
 /// `CMUX_MOBILE_LIST_READER_WATCH=1` (the list rig, `LIST_PASSES=0`): feeds `ListReaderWatch` from
 /// the list on screen every display frame, and shows its counts as an invisible element
 /// ("list.reader.watch", the counts as its label, set in the frame they change) for a UI test. The rows are a
 /// diffable list's (`String` item ids): their order, their laid-out frames, and their cells'
-/// presentation layers against the list's for a slide drawn while the offset is still. A list on
-/// PagedList (its data source's items are the library's) is read through the rows its screen registers
-/// (`ListRowsLookup`, by the list's accessibility identifier): its held rows in the order they are laid
-/// out, their frames, and the cell drawn at each frame.
+/// presentation layers against the list's for a slide drawn while the offset is still.
 @MainActor
 final class ListReaderWatchProbe: NSObject {
     private let find: () -> UIScrollView?
@@ -213,7 +209,7 @@ final class ListReaderWatchProbe: NSObject {
             window.addSubview(label)
             self.label = label
         }
-        guard let list, let rows = Self.rows(of: list) else { return }
+        guard let list, let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
         let pan = list.panGestureRecognizer
         let state = pan.state
         // In the window: a scroll view's own coordinates move with the finger.
@@ -240,14 +236,16 @@ final class ListReaderWatchProbe: NSObject {
         lastPanState = state
         lastInBounds = inBounds
         lastInset = inset
-        let order = rows.order()
-        watch.frame(motion, offset: offset, order: order, reader: reader(list, order: order, frame: rows.frame),
-                    laid: { rows.frame($0)?.minY }, slide: { id in
+        let order = source.snapshot().itemIdentifiers
+        watch.frame(motion, offset: offset, order: order, reader: reader(list, source), laid: { id in
+            guard let path = source.indexPath(for: id) else { return nil }
+            return list.layoutAttributesForItem(at: path)?.frame.minY
+        }, slide: { id in
             // On screen: the cell as drawn against the list's bounds as drawn, less the same as laid
             // out. An animated apply that moves the offset to keep a row in place animates the
             // bounds with the cells, so that row stays where it is on screen.
-            guard let cell = rows.cell(id), let drawn = cell.layer.presentation(),
-                  let bounds = list.layer.presentation() else { return nil }
+            guard let path = source.indexPath(for: id), let cell = list.cellForItem(at: path),
+                  let drawn = cell.layer.presentation(), let bounds = list.layer.presentation() else { return nil }
             return (drawn.frame.minY - bounds.bounds.minY) - (cell.layer.frame.minY - list.layer.bounds.minY)
         })
         // Every frame it changes: a test reads the counts of the frame it asks in.
@@ -258,48 +256,16 @@ final class ListReaderWatchProbe: NSObject {
         }
     }
 
-    /// The row PagedList anchors (`PagedListController.readingRowID`, its `captureAnchor`): the first
-    /// row whose top shows below the bars. A row the top edge cuts is not the reader, whatever share
-    /// of it shows: the list keeps the row after it in place, so the cut row's own height change
-    /// moves only what is above the edge. Nil at the top of the list.
-    private func reader(_ list: UICollectionView, order: [String], frame: (String) -> CGRect?) -> String? {
+    /// The first row at least half below the bars (`WorkspacesListController.readingAnchor`'s
+    /// rule); nil at the top of the list.
+    private func reader(_ list: UICollectionView, _ source: UICollectionViewDiffableDataSource<String, String>) -> String? {
         let top = list.contentOffset.y + list.adjustedContentInset.top
         guard top > 0.5 else { return nil }
-        return Self.reader(top: top, bottom: list.bounds.maxY, order: order, frame: frame)
-    }
-
-    /// The first of `order` whose top is at or below `top` and above `bottom` (the anchor rule).
-    static func reader(top: CGFloat, bottom: CGFloat, order: [String], frame: (String) -> CGRect?) -> String? {
-        for id in order {
-            guard let rect = frame(id), rect.maxY > top, rect.minY < bottom else { continue }
-            if rect.minY >= top - 0.5 { return id }
+        for path in list.indexPathsForVisibleItems.sorted() {
+            guard let frame = list.layoutAttributesForItem(at: path)?.frame, frame.midY > top else { continue }
+            return source.itemIdentifier(for: path)
         }
         return nil
-    }
-
-    /// A list's rows, as the watch reads them: their ids in laid-out order, each one's frame in the
-    /// list's content, and the cell drawn for it.
-    struct Rows {
-        let order: () -> [String]
-        let frame: (String) -> CGRect?
-        let cell: (String) -> UICollectionViewCell?
-    }
-
-    static func rows(of list: UICollectionView) -> Rows? {
-        if let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> {
-            return Rows(order: { source.snapshot().itemIdentifiers },
-                        frame: { id in source.indexPath(for: id).flatMap { list.layoutAttributesForItem(at: $0)?.frame } },
-                        cell: { id in source.indexPath(for: id).flatMap { list.cellForItem(at: $0) } })
-        }
-        guard let identifier = list.accessibilityIdentifier, let registered = ListRowsLookup.byIdentifier[identifier] else { return nil }
-        // The control's frames are from the list's top edge: add the offset for the content's.
-        let frame: (String) -> CGRect? = { id in registered.frame(id)?.offsetBy(dx: 0, dy: list.contentOffset.y) }
-        return Rows(order: {
-            registered.ids().compactMap { id in frame(id).map { (id, $0.minY) } }.sorted { $0.1 < $1.1 }.map(\.0)
-        }, frame: frame, cell: { id in
-            guard let rect = frame(id) else { return nil }
-            return list.visibleCells.first { abs($0.frame.minY - rect.minY) < 0.5 && abs($0.frame.height - rect.height) < 0.5 }
-        })
     }
 }
 #endif

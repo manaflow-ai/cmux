@@ -46,5 +46,19 @@ import UIKit
             #expect(height(WorkspaceRow(workspace: workspace(), status: status), .large) == twoLines, "\(status)")
         }
     }
+
+    /// The list's height cache shares one height per row shape: a blank row
+    /// must not take the height a two-line row with the same icon measured.
+    @Test func heightCacheKeepsBlankRowsApartFromTwoLineRows() {
+        func item(_ ws: Workspace) -> WorkspacesListItem {
+            .row(WorkspaceRowModel(workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true,
+                                   canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false))
+        }
+        let cache = WorkspacesHeightCache()
+        let placed = workspace(branch: "main")
+        cache.store(.init(id: "ws-placed", item: item(placed)), width: 390, height: 60)
+        let blank = cache.height(.init(id: "ws-bare", item: item(workspace())), width: 390)
+        #expect(blank != 60, "a blank row took the two-line row's cached height")
+    }
 }
 #endif

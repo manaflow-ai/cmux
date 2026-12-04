@@ -3,7 +3,7 @@ import XCTest
 /// The Workspaces list's interactions with real touches, on mock data: a row's
 /// long-press menu, its trailing swipe actions (Rename and Close, each asking
 /// first), the pull-down search, an offline Mac's fold line, and a tap that
-/// opens the workspace. The list is a UIKit collection view (PagedList, `workspaces.list`),
+/// opens the workspace. The list is a UIKit collection view (WorkspacesCollection),
 /// so these go through UIKit's own context menu, swipe and scroll paths.
 final class WorkspacesListUITests: XCTestCase {
     override func setUp() {
