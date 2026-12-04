@@ -196,6 +196,38 @@ import Testing
         #expect(store.item(id: "e2900")?.isRead == true)
     }
 
+    /// A live event that comes in while a jump from deep runs (the head shown, more than a window of newer
+    /// events on disk) is the Feed's newest when the return lands, and is there once: it does not go to the
+    /// older spill with the window (app probe 35123444: the pill's landing showed stress-live-300, then 296).
+    @Test func anArrivalDuringTheJumpStaysTheNewestThroughTheReturn() async {
+        let total = 3000
+        let store = Self.store(events: total)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        #expect(store.newerOnDisk > FeedStore.memoryLimit)
+        #expect(store.showHead())
+        store.insert(FeedSpillTests.item(total), atTop: true)
+        #expect(store.items.first?.id == "e\(total)", "the arrival did not land above the head")
+
+        await store.returnToNewest()
+        #expect(store.newerOnDisk == 0)
+        #expect(store.items.first?.id == "e\(total)", "the return put \(store.items.first?.id ?? "none") first, not the arrival")
+        #expect(store.items.count == FeedStore.memoryLimit)
+        #expect(Self.isOneRun(store.items))
+        var seen = [String: Int]()
+        for item in store.items { seen[item.id, default: 0] += 1 }
+        var broken = 0
+        while store.olderOnDisk > 0 {
+            let before = Set(store.items.map(\.id))
+            await store.loadOlderPage()
+            if !Self.isOneRun(store.items) { broken += 1 }
+            for item in store.items where !before.contains(item.id) { seen[item.id, default: 0] += 1 }
+        }
+        #expect(broken == 0, "the window broke its order \(broken) times walking down")
+        #expect(seen["e\(total)"] == 1, "the arrival showed \(seen["e\(total)"] ?? 0) times")
+        #expect(seen.count == total + 1)
+    }
+
     /// A list whose top and end show together (`loadOlder(slides: false)`) reads back to the cap and
     /// stops, instead of sliding back and forth between its two edges.
     @Test func aShortListReadsBackToTheCapAndStops() async {
@@ -477,6 +509,39 @@ import Testing
         #expect(over == 0)
         #expect(store.needsYouIDs == ["e2500"])
         #expect(store.items.first?.id == "e2999")
+    }
+
+    /// Open asks that come while the reader is deep never leave memory (shipped kept every one), and
+    /// each takes the place of the window's oldest other row: the Feed holds no more than the cap, and
+    /// the rows that made room go to disk below and come back as the reader reads on, none lost.
+    @Test func openAsksArrivingWhileDeepStayAndTheCapHolds() async {
+        let total = 3000
+        let store = Self.store(events: total)
+        defer { store.useSpill(nil) }
+        for _ in 0..<6 { await store.loadOlderPage() }
+        #expect(store.newerOnDisk > 0)
+        #expect(store.rowsHeld() == Self.cap, "the deep Feed holds \(store.rowsHeld()) rows before the asks")
+        let before = Set(store.items.map(\.id))
+        let asks = (total..<(total + 5)).map { FeedSpillTests.item($0, ask: true) }
+        for ask in asks { store.insert(ask, atTop: true) }
+        let askIDs = Set(asks.map(\.id))
+        #expect(store.needsYouIDs == askIDs, "open asks in memory: \(store.needsYouIDs.sorted())")
+        #expect(store.rowsHeld() <= Self.cap, "the Feed holds \(store.rowsHeld()) rows with \(asks.count) asks")
+        // Room made at the window's end: its oldest rows, as many as the asks.
+        let left = before.subtracting(store.items.map(\.id))
+        let oldest = before.compactMap(Self.number).sorted().prefix(asks.count).map { "e\($0)" }
+        #expect(left == Set(oldest), "the rows that made room: \(left.sorted()), the window's oldest \(oldest)")
+        var seen = Set(store.items.map(\.id)), over = 0, lost = 0
+        while store.olderOnDisk > 0 {
+            await store.loadOlderPage()
+            seen.formUnion(store.items.map(\.id))
+            if store.rowsHeld() > Self.cap { over += 1 }
+            if !askIDs.isSubset(of: store.needsYouIDs) { lost += 1 }
+        }
+        #expect(over == 0, "\(over) pages left more than the cap in memory")
+        #expect(lost == 0, "an open ask left memory on \(lost) pages")
+        #expect(left.isSubset(of: seen), "rows that made room never came back: \(left.subtracting(seen).sorted())")
+        #expect(store.items.last?.id == "e0")
     }
 
     /// While the reader is deep the archive saves exactly what the shipped Feed saved holding every
