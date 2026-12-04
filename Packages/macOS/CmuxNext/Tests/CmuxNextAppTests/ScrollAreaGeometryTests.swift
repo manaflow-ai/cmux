@@ -115,6 +115,29 @@ import Testing
         #expect(scroll.state.spring.target < 0.5)
     }
 
+    /// The column strip the scroll reducer reads gives a pane inside a scroll area its area's window,
+    /// also when the area is scrolled and the pane shows cut or not at all: the strip's reveal shows
+    /// the window, and the area's own camera brings the pane into it. The frame the screen shows for
+    /// such a pane is only the part its area shows at that moment.
+    @Test func theColumnStripGivesAScrollAreaPaneItsAreasWindow() throws {
+        let base = ScreenGeometry.compute(Self.stripLayout, viewport: Self.viewport, style: Self.style(scrollAreas: true))
+        let area = try #require(base.scrollAreas[SplitID("s1")])
+        #expect(area.maxOffset > 1, "the area scrolls: \(area.maxOffset)")
+        let whole = try #require(base.panes[PaneID("p1")])
+        for offset in [0, area.maxOffset / 2, area.maxOffset] {
+            let shown = base.shiftingAreas([SplitID("s1"): offset])
+            if offset > 1 { #expect((shown.panes[PaneID("p1")]?.width ?? 0) < whole.width - 0.5, "p1 shows cut at area offset \(offset)") }
+            let strip = try #require(ColumnStrip(layout: Self.stripLayout, geometry: shown, gap: 8))
+            let column = try #require(strip.columns.first { $0.id == ColumnID("c1") })
+            for pane in area.panes {
+                #expect(column.paneFrames[pane] == area.window,
+                        "\(pane) at area offset \(offset): \(String(describing: column.paneFrames[pane])) vs \(area.window)")
+            }
+            let neighbor = try #require(strip.columns.first { $0.id == ColumnID("c2") })
+            #expect(neighbor.paneFrames[PaneID("q")] == shown.panes[PaneID("q")], "a pane outside an area keeps its own frame")
+        }
+    }
+
     /// A docked column or a split screen refuses a side-by-side split with no room today; with
     /// scroll areas on, the split happens and the panes scroll. Strip columns keep opening a
     /// new column (column-scroll.md W5).

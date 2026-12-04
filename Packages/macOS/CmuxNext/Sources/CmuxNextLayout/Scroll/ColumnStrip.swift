@@ -49,7 +49,10 @@ public nonisolated struct ColumnStrip: Hashable, Sendable {
             guard scrolling.contains(column.id), let frame = geometry.columns[column.id] else { return nil }
             let panes = column.root.panes
             var frames: [PaneID: CGRect] = [:]
-            for pane in panes { frames[pane] = geometry.panes[pane] }
+            // The focus reveal shows the focused pane's own frame (column-scroll.md F4). A pane in a
+            // scroll area gives the area's window instead: the area's own camera brings the pane into
+            // that window, and its frame here is only the part the area shows now.
+            for pane in panes { frames[pane] = geometry.scrollAreaWindow(of: pane) ?? geometry.panes[pane] }
             return Column(id: column.id, frame: frame, panes: panes, paneFrames: frames)
         }
         self.init(columns: columns, viewportWidth: geometry.stripWidth, contentWidth: geometry.contentWidth, gap: gap)
