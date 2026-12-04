@@ -40,6 +40,9 @@ public protocol WindowDockFrame: AnyObject {
     func frameShow(_ id: String, thisWindow: Bool)
     /// Opens a new workspace in this window (in `cwd`, or the focused workspace's directory); its id, nil on failure.
     func frameCreateWorkspace(cwd: String?) async -> String?
+    /// Opens the workspace a dock made for the empty `edge` holds; its id, nil on failure. Default: a plain
+    /// workspace (``frameCreateWorkspace(cwd:)``); the App seeds the right edge's from `dock.json` (``DockConfig``).
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String?
     /// Docks workspace `id` at `edge` once the daemon reports it (a workspace made for an empty edge).
     func frameDockWhenReported(_ id: String, at edge: DockEdge)
     /// Lists workspace `id` in this window without selecting it.
@@ -48,4 +51,8 @@ public protocol WindowDockFrame: AnyObject {
     func frameDidChange()
     /// Saves the window record on settle, with no new placement (a change only the panes read).
     func frameSaveRecord()
+}
+
+public extension WindowDockFrame {
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? { await frameCreateWorkspace(cwd: cwd) }
 }

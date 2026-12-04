@@ -33,13 +33,14 @@ public extension WindowDockFrame {
     }
 
     /// Shows or hides the dock at `edge`; with none there, a new workspace opens docked there (in the focused
-    /// workspace's directory when `cwd` is nil). Hiding the dock that has the focus gives it to the stage.
+    /// workspace's directory when `cwd` is nil; the right edge's is the Dock sidebar, seeded from `dock.json`:
+    /// ``frameCreateDockWorkspace(at:cwd:)``). Hiding the dock that has the focus gives it to the stage.
     func toggleDock(_ edge: DockEdge, cwd: String?) {
         switch frameDocks.toggle(edge) {
         case .empty:
             // task-owner: one workspace for the empty edge, bounded by the daemon's reply.
             Task { [weak self] in
-                guard let made = await self?.frameCreateWorkspace(cwd: cwd) else { return }
+                guard let made = await self?.frameCreateDockWorkspace(at: edge, cwd: cwd) else { return }
                 self?.frameDockWhenReported(made, at: edge)
             }
             return

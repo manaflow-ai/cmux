@@ -237,3 +237,25 @@ it have no tabbar, ensure cmd shift p actions for it too".
 - Code: the frame operations (`WindowDockFrame+Operations`) and every dock action (`WindowDockActions`) are
   CmuxNextDaemonService's (`WindowDock/`); the App gives them one-line forwards (`WindowController: WindowDockFrame`,
   `AppServices+WindowDockHost`).
+
+## The Dock sidebar (cmux#74660, 2026-12-04)
+
+User (Austin, verbatim): "we should add the dock back to cmux next like we have for cmux classic, cmd opt b should be
+the shortcut to open the right sidebar (with just the dock)".
+
+- Classic's Dock was a right-sidebar tab holding a split area of terminals and pages, seeded from
+  `~/.config/cmux/dock.json`, and ⌥⌘B was classic's Toggle Right Sidebar. NEXT's right sidebar is gone; the right
+  window dock is its place: a workspace at the window's right edge, 30% wide, that stays when the stage switches.
+- `window.toggleDockRight` (Toggle Right Dock) takes ⌥⌘B by default and sits in the View menu after Toggle Left
+  Sidebar (⌘B). It shows and hides the right dock as before.
+- On a window with no right dock, its new workspace is the Dock: named Dock, seeded from `dock.json` beside the
+  settings file (`BuildStatePaths.configDirectory`: `~/.config/cmux-next/dock.json`, a DEV build's own folder) in
+  classic's format (`DockConfig`): one pane per control, top to bottom, a terminal running the control's command (then
+  a login shell, so quitting the tool leaves a prompt) or a browser tab on its URL; `height` weighs the panes. Folders
+  resolve as classic's global Dock did (none: home; relative: under home). No file: one terminal, as before. A file
+  that does not load: a toast ("Could not load the Dock config…"), the reason in the log, and one terminal.
+- Not ported: classic's per-project `.cmux/dock.json` and its trust prompt (classic's sidebar Dock read only the global
+  file), `chief` controls (left out) and `"chrome": false` (pages open with their toolbar).
+- Code: `DockConfig` (CmuxNextDaemonService/WindowDock), `WindowDockFrame.frameCreateDockWorkspace(at:cwd:)`,
+  `DockSidebarSeed` (App), `DaemonConnection.newCommandPane(below:in:command:cwd:env:)`. Tests:
+  `DockSidebarConfigTests`.

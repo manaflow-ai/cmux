@@ -277,6 +277,11 @@ extension WindowController: WindowDockFrame {
     var frameMembers: [String] { services.windows.registry.members(of: state.id) }
     func frameShow(_ id: String, thisWindow: Bool) { services.windows.show(workspaceID: id, in: state, from: thisWindow ? .thisWindow : .anywhere) }
     func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
+    /// The right edge's is the Dock sidebar (cmux#74660): seeded from dock.json (``DockSidebarSeed``).
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? {
+        guard edge == .right else { return await frameCreateWorkspace(cwd: cwd) }
+        return await DockSidebarSeed(services: services, windowID: state.id).create(cwd: cwd)
+    }
     func frameDockWhenReported(_ id: String, at edge: DockEdge) {
         pendingDocks[id] = edge
         frameDidChange()
