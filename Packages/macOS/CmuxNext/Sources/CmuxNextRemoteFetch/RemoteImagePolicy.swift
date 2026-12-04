@@ -6,7 +6,8 @@ public import Foundation
 /// `localhost` or `.local` names, every address public and the connection pinned to a checked one,
 /// at most ``GuardedRemoteFetch/maximumRedirects`` redirects each checked the same way), image
 /// types only, at most ``maximumBytes``.
-public nonisolated enum RemoteImagePolicy {
+public nonisolated struct RemoteImagePolicy {
+    public nonisolated init() {}
     public static let maximumBytes = 10 * 1024 * 1024
     public static let timeout: Duration = .seconds(15)
 
