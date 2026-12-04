@@ -103,6 +103,12 @@ async fn set(hub: &Arc<Hub>, session: &Arc<Session>, params: &Value) -> Result<V
         // With no loop no chat has Auto on: off is how it is, on is not to be had.
         return if auto { Err(not_running()) } else { Ok(row_of(hub, session)) };
     };
+    // labs.autoCloud gate (AutoCloud not ready for launch): Auto on without keeping the chat in
+    // the Cloud is AutoCloud; Cloud (`keepInCloud: true`) stays.
+    let auto_cloud = auto && keep != Some(true) && !holder.on_machine();
+    if auto_cloud && !crate::placement::labs_auto_cloud_on() {
+        return Err(RpcError::invalid_params(crate::placement::LABS_AUTO_CLOUD_OFF));
+    }
     let row = holder.set_auto(&session.id, auto, keep).await?;
     Ok(json!({ "autoSession": row }))
 }
@@ -120,6 +126,10 @@ async fn set_mode(hub: &Arc<Hub>, session: &Arc<Session>, mode: Mode) -> Result<
         // With no loop no chat has Auto on: local is how it is, the others are not to be had.
         return if mode == Mode::Local { Ok(row_of(hub, session)) } else { Err(not_running()) };
     };
+    // labs.autoCloud gate (AutoCloud not ready for launch).
+    if mode == Mode::Auto && !holder.on_machine() && !crate::placement::labs_auto_cloud_on() {
+        return Err(RpcError::invalid_params(crate::placement::LABS_AUTO_CLOUD_OFF));
+    }
     let id = session.id.as_str();
     let row = match mode {
         Mode::Auto => holder.set_auto(id, true, Some(false)).await?,
