@@ -29,6 +29,9 @@ struct EngineEDrawnRows {
 /// waits until ``claim(_:)`` names the chat, so an opened chat only attaches and draws.
 @MainActor
 final class EngineEWebHost: NSObject {
+    /// The size the last chat laid its page out at (EngineEController), for the next prewarmed page.
+    static var lastSize: CGSize?
+
     let webView: WKWebView
     private(set) var bridge: EngineEBridge?
     /// The page's `ready` asks, waiting for a chat.
@@ -65,8 +68,10 @@ final class EngineEWebHost: NSObject {
         configuration.userContentController = controller
         seedScript = WKUserScript(source: Self.seedSource(seed), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
         controller.addUserScript(seedScript)
-        // A phone-sized frame until the chat's view places it: the page lays out once at about its size.
-        let frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        // The last chat's size (or a phone-sized placeholder before the first) until the chat's view places it,
+        // so a prewarmed page lays out once at about its size.
+        let size = Self.lastSize ?? CGSize(width: 402, height: 874) // width-allow: a placeholder frame replaced at layout
+        let frame = CGRect(origin: .zero, size: size)
         webView = WKWebView(frame: frame, configuration: configuration)
         super.init()
         let proxy = EngineEMessageProxy(owner: self)

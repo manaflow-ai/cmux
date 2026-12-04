@@ -230,6 +230,7 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if view.bounds.width > 0, view.bounds.height > 0 { EngineEWebHost.lastSize = view.bounds.size }
         if placement == .external { externalMetricsChanged() }
         // The stack's resting gap to the view's bottom: the web view's bottom stays that far below the stack's,
         // so at rest it is the view's bottom and with the keyboard up it rides above it.
