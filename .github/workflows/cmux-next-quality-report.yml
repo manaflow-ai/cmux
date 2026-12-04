@@ -46,9 +46,9 @@ jobs:
   report:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # Every bounded step at its limit fits: Rust setup 30, the home's build 25, the gate step 165, the gate home 20, and
-    # the seven token mints (247 minutes), with room for the unbounded report steps.
-    timeout-minutes: 255
+    # Every bounded step at its limit fits: Rust setup 30, the home's build 40, the gate step 165, the gate home 20, and
+    # the seven token mints (262 minutes), with room for the unbounded report steps.
+    timeout-minutes: 270
     permissions:
       contents: read
     steps:
@@ -121,16 +121,18 @@ jobs:
       # The home below only reads the rows the gates wrote, so it gets its own build before the gates run. When the
       # gates spend their whole limit (run 45522943505: the core group alone ran past 85 minutes on a slow runner),
       # acpmux was never built under the gate profile, and the home spent its 17 minutes compiling and wrote nothing.
-      # Built here, the home runs in seconds and writes a report, naming every gate that did not get to run.
+      # Built here, the home runs in seconds and writes a report, naming every gate that did not get to run. The build
+      # takes 7 to 10 minutes on most runners but 23 on a slow one (run 47244232298, Dec 4), where the old 1,380 s cut
+      # stopped it; the home then spent its own 17 minutes compiling and wrote nothing. 2,280 s leaves that room.
       - name: Build the v2 gate home
         if: steps.done.outputs.done != 'true'
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 40
         working-directory: cmux-tui
         # `timeout` inside the step's limit, as for the gates below: a cargo the runner leaves behind holds the lock.
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          timeout --signal=TERM --kill-after=60s 1380s cargo bench --profile gate -p acpmux --bench v2 --no-run
+          timeout --signal=TERM --kill-after=60s 2280s cargo bench --profile gate -p acpmux --bench v2 --no-run
 
       - name: Run v2 gate measures
         if: steps.done.outputs.done != 'true'
