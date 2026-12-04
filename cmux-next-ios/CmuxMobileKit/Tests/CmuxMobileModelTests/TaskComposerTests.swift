@@ -41,10 +41,25 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
         let five = (1...5).map { TaskAgentPick(harness: "a\($0)") }
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", picks: five)) == .tooManyAgents)
-        // No agents connected on the only Mac: no Mac takes tasks.
+        // No agents connected on the only Mac: no Mac takes tasks, and New Task says to set one
+        // up there (I37: the button stays; it no longer hides).
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
         #expect(creator.taskMacs.isEmpty)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noAgentSetUp)
+        #expect(TaskStartBlocker.noAgentSetUp.message == "Set up an agent in cmux on your Mac to start tasks from your iPhone.")
+        // No Mac online at all: that is what it says.
+        backend.creatable = []
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
+    }
+
+    /// I37 (2026-12-03): the New Task button shows on every root page; with no agent it opens
+    /// and says why (``TaskStartBlocker/noAgentSetUp``), never vanishes.
+    @Test func theNewTaskButtonNeverHidesForNoAgents() throws {
+        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/NewTaskFloatingButton.swift")
+        let text = try String(contentsOf: button, encoding: .utf8)
+        #expect(text.contains("private var shows: Bool { atRoot }"))
+        #expect(!text.contains("taskMacs.isEmpty"))
+        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
     }
 
     @Test func homeIsNeverATaskFolderAndANoFolderMacSaysSo() {
@@ -335,6 +350,11 @@ import Testing
         return WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: backend, defaults: defaults, taskDrafts: drafts)
     }
 
+    /// The drafts list's rows: every saved draft but the one the composer holds.
+    static func otherDrafts(_ creator: WorkspaceCreator) async -> [UUID] {
+        await creator.taskDrafts.page(after: nil, limit: 1_000, excluding: creator.taskDraft.id).drafts.map(\.id)
+    }
+
     static func png(_ byte: UInt8) -> TaskImage {
         TaskImage(data: Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: byte, count: 12)))
     }
@@ -380,11 +400,13 @@ import Testing
         creator.newTaskDraft()
         creator.taskDraft.prompt = "B"
         let b = creator.taskDraft.id
-        #expect(creator.otherTaskDrafts.map(\.id) == [a])
+        #expect(await Self.otherDrafts(creator) == [a])
+        #expect(creator.otherTaskDraftCount == 1)
         #expect(await creator.resumeTaskDraft(a))
         #expect(creator.taskDraft.prompt == "A")
         #expect(Set(creator.taskDrafts.drafts.map(\.id)) == [a, b])
-        #expect(creator.otherTaskDrafts.map(\.id) == [b])
+        #expect(await Self.otherDrafts(creator) == [b])
+        #expect(creator.otherTaskDraftCount == 1)
     }
 
     @Test func startTakesTheDraftOffTheList() async throws {

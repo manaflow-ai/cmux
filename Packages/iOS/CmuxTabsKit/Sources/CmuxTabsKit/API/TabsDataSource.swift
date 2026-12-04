@@ -96,6 +96,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Back / forward (`TabsKitTabFeatures.history`).
     func goBack(_ id: TabsKitTab.ID)
     func goForward(_ id: TabsKitTab.ID)
+    /// Top-left Back under a history-style prototype that keeps it for leaving the tab
+    /// (`TabsKitHistoryStyle.backLeaves`). Default: `goBack`.
+    func leave(_ id: TabsKitTab.ID)
+    /// One step back in the page's own history (the prototypes' page controls). Default: `goBack`.
+    func goBackInPage(_ id: TabsKitTab.ID)
     /// True when `history(_:for:)` returns lists: long-pressing back or
     /// forward then shows them in a menu.
     var providesHistoryMenus: Bool { get }
@@ -113,6 +118,17 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
     func isContentReady(_ id: TabsKitTab.ID) -> Bool
+    /// `id` just became the active tab: return true once to open its address field (a new browser
+    /// tab opened ready to type, as Safari's is). Default false.
+    func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool
+    /// A finger is on something that opens `id`: its card touched or lifted
+    /// into its menu, or a toolbar swipe heading to it. Start what its live
+    /// content needs (a terminal's attach) so it is ready when the tab shows.
+    /// Called again for the same tab; keep it cheap and bounded. Default: nothing.
+    func warmAhead(_ id: TabsKitTab.ID)
+    /// The touch that warmed a card became a scroll of the overview: let go of
+    /// what ``warmAhead(_:)`` started. Default: nothing.
+    func letGoWarmAhead()
     /// Groups of items above Close Tab and Close Other Tabs in a card's
     /// long-press menu (Safari: Copy Link, Duplicate Tab). Default none.
     func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
@@ -136,6 +152,10 @@ public protocol TabsDataSource: AnyObject, Observable {
     var notice: String? { get }
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
+    /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
+    /// order: the tabs of its pane. They may include tabs `tabs` leaves out (a grid filter hides a
+    /// kind): a pane's strip shows all of the pane. Default: all of `tabs`.
+    func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab]
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -166,6 +186,8 @@ extension TabsDataSource {
     public func resumeLiveContent(_ id: TabsKitTab.ID) {}
     public func goBack(_ id: TabsKitTab.ID) {}
     public func goForward(_ id: TabsKitTab.ID) {}
+    public func leave(_ id: TabsKitTab.ID) { goBack(id) }
+    public func goBackInPage(_ id: TabsKitTab.ID) { goBack(id) }
     public var providesHistoryMenus: Bool { false }
     public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] { [] }
     public func goToHistoryItem(_ item: TabsKitHistoryItem, in id: TabsKitTab.ID) {}
@@ -173,6 +195,9 @@ extension TabsDataSource {
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
+    public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
+    public func warmAhead(_ id: TabsKitTab.ID) {}
+    public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
     public var pinnedTabIDs: Set<TabsKitTab.ID> { [] }
@@ -182,6 +207,7 @@ extension TabsDataSource {
     public func moveTab(_ id: TabsKitTab.ID, to index: Int) {}
     public var notice: String? { nil }
     public func clearNotice() {}
+    public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
 }
 
 extension EnvironmentValues {
@@ -205,7 +231,15 @@ public struct TabsKitContentContext {
     public var isZoomGestureActive: Bool
     /// The toolbar is collapsed into the pill.
     public var isToolbarCollapsed: Bool
+    /// The top bar shows the paged strip of tabs (`TabsKitToolbarStyle.pagedTabs`) instead of
+    /// the address capsule: a page with an address puts its own search field at the bottom.
+    public var showsTabStrip: Bool = false
     let onScroll: @MainActor (CGFloat) -> Void
+    var onBeginAddressEditing: @MainActor () -> Void = {}
+
+    /// Opens the address field (the active tab's URL, its suggestions and other tabs), as a tap
+    /// on the address capsule does: the strip's bottom search field calls it.
+    @MainActor public func beginAddressEditing() { onBeginAddressEditing() }
 
     init(pageSize: CGSize, safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool, isToolbarCollapsed: Bool,
          onScroll: @escaping @MainActor (CGFloat) -> Void) {

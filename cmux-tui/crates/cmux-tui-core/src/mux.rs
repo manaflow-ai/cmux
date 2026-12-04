@@ -12,8 +12,8 @@ pub(crate) use journal_plugin_demand::demand_tapped as journal_plugin_demand_tap
 pub(crate) use terminal_size_clamp::clamp_terminal_size;
 mod terminal_exit_snapshot;
 use terminal_exit_snapshot::{
-    render_terminal_output_plain, run_placement_for_surface, terminal_exit_snapshot_in_state,
-    terminal_output_read_result,
+    ProjectionTooLarge, render_terminal_output_plain, render_terminal_output_plain_lossy,
+    run_placement_for_surface, terminal_exit_snapshot_in_state, terminal_output_read_result,
 };
 mod terminal_records;
 #[cfg(test)]
@@ -236,7 +236,7 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
-mod program_resume;
+pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
@@ -371,9 +371,11 @@ mod terminal_reap;
 pub(crate) use terminal_port_watch::PortMark;
 mod terminal_tail_pins;
 pub(crate) use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
+mod hookless_agent;
 #[cfg(unix)]
 mod terminal_rehost;
 mod terminal_relaunch;
+pub(crate) use hookless_agent::HooklessProbe;
 pub(crate) mod terminal_respawn;
 mod terminal_sizing;
 pub(crate) use terminal_sizing::host_policy;

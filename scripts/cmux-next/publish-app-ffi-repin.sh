@@ -442,6 +442,10 @@ tip="$(git rev-parse HEAD)"
 # wait fails the job (rate_limit_gate) instead of leaving a stale head behind a
 # green run (2026-11-20: #48065, runs 44804668946 and 44820694017).
 hold_min="${REPIN_HOLD_MIN:-90}"
+# A head past hold_min whose checks are still running and none failed keeps its head until hold_max_min: a move
+# cancels every running check. 2026-11-30: #68891 was moved 12 times in 20 hours with no failed check, so its CI never
+# finished and the app FFI pin sat behind #68973.
+hold_max_min="${REPIN_HOLD_MAX_MIN:-240}"
 # The open PR, the head's commit, check runs and statuses are read with the
 # job's GITHUB_TOKEN (contents, pull-requests, checks and statuses: read): the
 # pull-request token has none of the last three and may be missing, and a
@@ -462,8 +466,8 @@ held_pr() {
   fi
   age="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')" || return 2
   [[ "$age" =~ ^[0-9]+$ ]] || return 2
-  if (( age >= hold_min )); then
-    echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min): moving it" >&2
+  if (( age >= hold_max_min )); then
+    echo "#$number's head ${previous:0:12} is $age min old (hold bound $hold_max_min min): moving it" >&2
     return 1
   fi
   # Every page of check runs, at the head and at the base commit it was staged on: a check that fails the same way
@@ -527,6 +531,10 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' < <(printf '%s\n' "$head_runs"))" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
+  if (( age >= hold_min && (failed > 0 || running == 0) )); then
+    echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min), $failed failed, $running running: moving it" >&2
+    return 1
+  fi
   # A head far behind the tip is rebuilt at the tip on the newest release when the drift broke it: a failed check of
   # its own while others still run would otherwise keep it. 2026-11-28: cmux#65686 sat at c55f0e5b, 53 commits behind
   # feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the app FFI pin fell 251 min behind

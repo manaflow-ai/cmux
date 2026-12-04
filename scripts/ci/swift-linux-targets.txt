@@ -98,8 +98,8 @@ Packages/macOS/CmuxUpdater  CmuxUpdaterCoreTests
 Packages/macOS/CmuxUpdater  CmuxUpdaterTestSupport
 cmux-next-ios/CmuxMobileKit  CmuxMobileAuth
 cmux-next-ios/CmuxMobileKit  CmuxMobileAuthTests
-cmux-next-ios/CmuxMobileKit  CmuxMobileDesignCore
-cmux-next-ios/CmuxMobileKit  CmuxMobileDesignCoreTests
+cmux-next-ios/CmuxMobileKit  CmuxMobileLive
+cmux-next-ios/CmuxMobileKit  CmuxMobileLiveTests
 cmux-next-ios/CmuxMobileKit  CmuxMobileModel
 cmux-next-ios/CmuxMobileKit  CmuxMobileModelTests
 cmux-next-ios/CmuxMobileKit  CmuxMobileNotifications
@@ -108,5 +108,7 @@ cmux-next-ios/CmuxMobileKit  CmuxMobileRealtime
 cmux-next-ios/CmuxMobileKit  CmuxMobileRealtimeTests
 cmux-next-ios/CmuxMobileKit  CmuxMobileTransport
 cmux-next-ios/CmuxMobileKit  CmuxMobileTransportTests
+cmux-next-ios/CmuxMobileKit  CmuxMobileWorkspaces
+cmux-next-ios/CmuxMobileKit  CmuxMobileWorkspacesTests
 vendor/stack-auth-swift-sdk-prerelease  StackAuth
 vendor/stack-auth-swift-sdk-prerelease  StackAuthTests
