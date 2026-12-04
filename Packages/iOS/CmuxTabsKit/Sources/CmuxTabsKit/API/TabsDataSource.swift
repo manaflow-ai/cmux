@@ -96,6 +96,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Back / forward (`TabsKitTabFeatures.history`).
     func goBack(_ id: TabsKitTab.ID)
     func goForward(_ id: TabsKitTab.ID)
+    /// Top-left Back under a history-style prototype that keeps it for leaving the tab
+    /// (`TabsKitHistoryStyle.backLeaves`). Default: `goBack`.
+    func leave(_ id: TabsKitTab.ID)
+    /// One step back in the page's own history (the prototypes' page controls). Default: `goBack`.
+    func goBackInPage(_ id: TabsKitTab.ID)
     /// True when `history(_:for:)` returns lists: long-pressing back or
     /// forward then shows them in a menu.
     var providesHistoryMenus: Bool { get }
@@ -113,6 +118,14 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
     func isContentReady(_ id: TabsKitTab.ID) -> Bool
+    /// A finger is on something that opens `id`: its card touched or lifted
+    /// into its menu, or a toolbar swipe heading to it. Start what its live
+    /// content needs (a terminal's attach) so it is ready when the tab shows.
+    /// Called again for the same tab; keep it cheap and bounded. Default: nothing.
+    func warmAhead(_ id: TabsKitTab.ID)
+    /// The touch that warmed a card became a scroll of the overview: let go of
+    /// what ``warmAhead(_:)`` started. Default: nothing.
+    func letGoWarmAhead()
     /// Groups of items above Close Tab and Close Other Tabs in a card's
     /// long-press menu (Safari: Copy Link, Duplicate Tab). Default none.
     func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
@@ -166,6 +179,8 @@ extension TabsDataSource {
     public func resumeLiveContent(_ id: TabsKitTab.ID) {}
     public func goBack(_ id: TabsKitTab.ID) {}
     public func goForward(_ id: TabsKitTab.ID) {}
+    public func leave(_ id: TabsKitTab.ID) { goBack(id) }
+    public func goBackInPage(_ id: TabsKitTab.ID) { goBack(id) }
     public var providesHistoryMenus: Bool { false }
     public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] { [] }
     public func goToHistoryItem(_ item: TabsKitHistoryItem, in id: TabsKitTab.ID) {}
@@ -173,6 +188,8 @@ extension TabsDataSource {
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
+    public func warmAhead(_ id: TabsKitTab.ID) {}
+    public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
     public var pinnedTabIDs: Set<TabsKitTab.ID> { [] }
