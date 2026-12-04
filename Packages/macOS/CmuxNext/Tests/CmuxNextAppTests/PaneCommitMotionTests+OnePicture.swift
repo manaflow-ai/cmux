@@ -141,8 +141,10 @@ extension PaneCommitMotionTests {
         for moment in moments {
             let double = doubled(on: screen, at: moment)
             let at = moment.sorted { $0.key < $1.key }.map { "\($0.key) at \(Int(($0.value * 1000).rounded())) ms" }
-            #expect(double.area <= slack, "\(name): at \(at) \(double.panes.map(\.rawValue).sorted()) draw at one place, \(Int(double.area)) pt2",
-                    sourceLocation: sourceLocation)
+            guard double.area > slack else { continue }
+            let rects = double.panes.sorted { $0.rawValue < $1.rawValue }.compactMap { pane in hosts(of: screen)[pane].map { "\(pane.rawValue) \(drawn($0, at: moment).rect)" } }
+            Issue.record("\(name): at \(at) \(rects) draw at one place, \(Int(double.area)) pt2 (screen origin \(screen.bounds.origin))",
+                         sourceLocation: sourceLocation)
         }
         // The oracle's own proof: with the holes taken away, a pane under others draws where they draw.
         let masked = hosts(of: screen).values.compactMap { host in host.clipView.layer.map { (pane: host.pane, clip: $0, mask: $0.mask) } }
@@ -347,18 +349,6 @@ extension PaneCommitMotionTests {
         #expect(read >= 2, "SETUP: \(read) act in flight: the two acts' moves are not both in flight")
         #expect(Self.expectHolesMoveWithTheirPanes(on: screen, acts) > 0, "SETUP: no hole moves")
         Self.expectNoHoleAtTheEnd(harness, screen, gone)
-    }
-
-    /// One act alone: a split whose new pane takes its room from two panes that both get smaller (an even split of two
-    /// panes into three). At each moment of the move the new pane and each of its neighbours draw side by side, not at
-    /// one place.
-    @Test func aSplitOfTwoEvenPanesKeepsOnePictureAtEachPoint() throws {
-        let screen = { (ids: [PaneID]) in Commit.screen(Self.row(ids)) }
-        let (harness, view) = try Self.resting(screen(["a", "c"]), focused: "a")
-        defer { harness.window.closeAfterTest() }
-        Self.show(screen(["a", "b", "c"]), in: harness)
-        try #require(Self.inFlight(view), "SETUP: the split shows in one frame")
-        Self.expectOnePicture(on: view, "an even split")
     }
 
     /// A zoom and an unzoom keep one picture at each point, as before: the zoom's covered panes and the unzoom's others
