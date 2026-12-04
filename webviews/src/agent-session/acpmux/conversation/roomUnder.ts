@@ -236,13 +236,34 @@ export function floorEnd(input: {
   return end - shrank;
 }
 
-export function roomUnder(input: RoomUnderInput): RoomUnder {
+/// What of the stack's parts the room has not taken this pass: a positive hold lies over the rows' foot, a
+/// negative one stays under them as room. `trayBase`: the tray height the room has taken. `lifting`: the
+/// view draws the composer card's growth as lift (`roomUnder`), so the card holds none.
+export type StackHolds = { trayHold: number; trayBase: number; cardHold: number; noticeHold: number; copyHold: number };
+
+export type StackHoldsInput = Pick<
+  RoomUnderInput,
+  | "following"
+  | "sessionSwitched"
+  | "openedAtLatest"
+  | "overlayDock"
+  | "dockSpace"
+  | "dockTray"
+  | "dockCard"
+  | "dockNotice"
+  | "restExtra"
+  | "copyDock"
+  | "lineLast"
+  | "rowsGrew"
+  | "bases"
+  | "running"
+>;
+
+/// The stack's holds (`trayHold`, `cardHold`, `noticeHold`, `copyHold`): the one rule of both lists
+/// (`roomUnder` here, list/listStackRoom.ts for the anchored list).
+export function stackHolds(input: StackHoldsInput, lifting: boolean): StackHolds {
   const { following, sessionSwitched, openedAtLatest, dockSpace, dockTray, dockCard, dockNotice, bases } = input;
   const released = rowsMoved(input);
-  // The composer card's growth since the view began following, drawn as lift.
-  const lifting =
-    following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
-  const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
   // The tray: what the reader opened or folded lies over the rows' foot until the rows move.
   // The tray's own shrink (a background command's line that left, the hat going once nothing runs)
   // moves no row either (issue 66758: "the transcript keeps shifting up and down" while an agent
@@ -290,6 +311,17 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     (input.copyDock ?? 0) > 0 && dockSpace > 0 && following
       ? Math.max(0, (input.copyDock ?? 0) - (dockSpace - noticeHold))
       : 0;
+  return { trayHold, trayBase, cardHold, noticeHold, copyHold };
+}
+
+export function roomUnder(input: RoomUnderInput): RoomUnder {
+  const { following, sessionSwitched, openedAtLatest, dockSpace, dockCard, dockNotice, bases } = input;
+  const released = rowsMoved(input);
+  // The composer card's growth since the view began following, drawn as lift.
+  const lifting =
+    following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
+  const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
+  const { trayHold, trayBase, cardHold, noticeHold, copyHold } = stackHolds(input, lifting);
   const holds = trayHold + cardHold + noticeHold - copyHold;
   const rowsAtDock = input.rowsHeight + input.over + input.dockRoom - holds;
   const atDock = Math.max(input.floor, rowsAtDock);
