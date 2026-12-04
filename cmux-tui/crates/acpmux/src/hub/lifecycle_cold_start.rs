@@ -206,11 +206,12 @@ impl Hub {
                 .as_ref()
                 .and_then(|m| m.get("currentModeId"))
                 .and_then(Value::as_str)
-                // A Web start begins in Manual until the remote guard settles it.
+                // A Web start begins in Manual until the remote guard settles it; else the mode
+                // the profile starts a chat in (its own skip flag's Bypass permissions, else Auto).
                 .unwrap_or(if meta.remote_origin {
                     "default"
                 } else {
-                    crate::claude_stdio::OWN_MODE
+                    crate::claude_stdio::unchosen_mode(profile)
                 })
                 .to_owned();
             // A remote chain never runs in full access (remote_sandbox.rs),
