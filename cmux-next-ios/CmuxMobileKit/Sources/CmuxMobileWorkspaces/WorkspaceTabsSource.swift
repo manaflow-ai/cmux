@@ -24,7 +24,7 @@ private let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 @Observable
 public final class WorkspaceTabsSource: TabsDataSource {
     #if DEBUG
-    @ObservationIgnored nonisolated(unsafe) static var captureSheetOpened = false
+    nonisolated(unsafe) static var captureSheetOpened = false
     #endif
     public let workspaceID: String
     /// The tab chosen on this screen. When it disappears (a new workspace
