@@ -311,9 +311,12 @@ final class TerminalKeyboardP0UITests: XCTestCase {
     private func dismissKeyboard(_ app: XCUIApplication) {
         guard app.keyboards.count > 0 else { return }
         mark("dismiss-keyboard")
-        let key = app.descendants(matching: .any)["terminal.key.keyboard"]
-        if key.exists, key.isHittable { key.tap() }
-        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        // Every live page has its own key row: the active page's is the hittable one.
+        let key = app.descendants(matching: .any).matching(identifier: "terminal.key.keyboard").allElementsBoundByIndex
+            .first { $0.isHittable }
+        key?.tap()
+        let down = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        record("CMUX_KBD_P0_SOFT cell=\(cell) keyboardKeyTapped=\(key != nil) keyboardWentDown=\(down)")
         step(app, "keyboard-dismissed")
     }
 
