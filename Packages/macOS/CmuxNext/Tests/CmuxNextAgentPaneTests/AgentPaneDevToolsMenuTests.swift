@@ -96,7 +96,7 @@ struct AgentPaneDevToolsMenuTests {
         let row = try #require(rows.first)
         #expect(rows.count == 1)
         #expect(row.title == PageDeveloperTools.title)
-        #expect(!row.isAlternate && row.keyEquivalentModifierMask.isEmpty)
+        #expect(!row.isAlternate && row.keyEquivalent.isEmpty)
         _ = (row.target as? NSObject)?.perform(row.action)
         #expect(ran == 1)
     }
