@@ -1803,7 +1803,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // leaving the top: the indicator's away state waits for the pin below.
         pinningTop = pinsTop
         // The rows change: what the passes read of them before is read again (I8-9).
-        layout.noteChange()
+        (layout as? PagedListLayout)?.noteChange()
         if engine == nil || rowsChanged || !reconfigure.isEmpty || !reload.isEmpty {
             // No diff animation: a page lands out of view, or under a reader who stays put; rows that
             // arrive at the newest end slide in on the list's spring below.
@@ -2365,7 +2365,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// The layout's count of the changes that can move a row (``PagedListLayout/generation``). nil for
     /// a layout that does not count them: every pass then reads in full.
-    private var layoutGeneration: Int? { layout.generation }
+    private var layoutGeneration: Int? { (layout as? PagedListLayout)?.generation }
 
     /// Remembers where the reader is now.
     private func takePlace() {
