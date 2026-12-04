@@ -3075,18 +3075,42 @@
 }
 
 :root[data-settings-look="refined"] .settings .devices-device > .row-main {
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: var(--ds-space-3);
 }
 
 :root[data-settings-look="refined"] .settings .devices-service-icon {
-  margin-top: var(--grid-half-step);
+  margin-top: 0;
   color: var(--polish-ink);
 }
 
 :root[data-settings-look="refined"] .settings .devices-service-icon[data-offline] {
   color: var(--polish-muted);
   opacity: 0.68;
+}
+
+:root[data-settings-look="refined"] .settings .devices-glyph-host {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-settings-look="refined"] .settings .devices-online-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--look-px-5);
+  color: var(--polish-muted);
+  font-size: var(--text-detail);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .devices-online-dot {
+  width: var(--look-px-6);
+  height: var(--look-px-6);
+  border-radius: var(--ds-radius-full, 999px);
+  background: var(--look-ink-56);
+  flex: none;
 }
 
 :root[data-settings-look="refined"] .settings .devices-badge {
@@ -3105,45 +3129,11 @@
   opacity: 0.5;
 }
 
-:root[data-settings-look="refined"] .settings .devices-fingerprint-row {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--look-px-6);
-  margin-top: var(--ds-space-2);
-  padding: var(--grid-half-step) var(--look-px-6) var(--grid-half-step) var(--ds-space-2);
-  border-radius: 6px;
-  border: 1px solid var(--look-line);
-  background: color-mix(in srgb, var(--polish-ink) 3.5%, transparent);
-  max-width: 100%;
-}
-
-:root[data-settings-look="refined"] .settings .devices-fingerprint-label {
-  font-size: var(--text-caption);
-  color: var(--polish-muted);
-}
-
-:root[data-settings-look="refined"] .settings .devices-fingerprint-code {
-  font-size: var(--page-text-size-11-5);
-  color: var(--polish-ink);
-  letter-spacing: 0.01em;
-}
-
-:root[data-settings-look="refined"] .settings .devices-copy {
-  height: var(--look-px-20);
-  min-height: var(--look-px-20);
-  padding: 0 var(--look-px-6);
-  border-radius: 4px; /* radius-allow: nested inline copy button inside 6px chip */
-  font-size: var(--text-caption);
-  font-weight: var(--look-weight-medium);
-  color: var(--polish-muted);
-}
-
 :root[data-settings-look="refined"] .settings .devices-controls {
   align-self: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--ds-space-2);
 }
 
 :root[data-settings-look="refined"] .settings .devices-screen-action {
@@ -3156,12 +3146,18 @@
 }
 
 :root[data-settings-look="refined"] .settings .devices-access {
-  gap: var(--look-px-6);
+  display: flex;
+  width: var(--look-devices-access-w, 126px);
+  flex: none;
 }
 
-:root[data-settings-look="refined"] .settings .devices-access-label {
-  font-size: var(--text-detail);
-  color: var(--polish-muted);
+:root[data-settings-look="refined"] .settings .devices-access > .select {
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .devices-access .ui-select-button {
+  width: 100%;
+  justify-content: space-between;
 }
 
 :root[data-settings-look="refined"] .settings .devices-inline-panel {
