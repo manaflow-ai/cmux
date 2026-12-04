@@ -67,6 +67,7 @@ cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanc
 cmux-next-ios/PROTOCOL.md
 cmux-next-ios/SECURITY.md
 cmux-next-ios/design/duress-sim.md
+cmux-next-ios/docs/infinite-lists.md
 cmux-next-ios/project.yml
 cmux-next-ios/rust/Cargo.lock
 cmux-next-ios/rust/scripts/build-xcframework.sh
