@@ -308,7 +308,7 @@ extension WorkspaceTabsSource {
             }
             let copy = TabsKitMenuItem(title: "Copy Directory", systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.subtitle ?? workspace.directory }
             // The Mac shows Restart Shell Here only on a tab whose shell ended.
-            let restart = tab.hasEndedShell && canEditTabs
+            let restart = showsEndedShell(tab) && canEditTabs
                 ? [TabsKitMenuItem(title: Self.restartShellTitle, systemImage: "arrow.counterclockwise") { [weak self] in
                     Task { await self?.restartShell(tab.id) }
                 }] : []

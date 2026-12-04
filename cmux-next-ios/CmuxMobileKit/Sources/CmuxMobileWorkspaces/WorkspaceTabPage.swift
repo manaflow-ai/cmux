@@ -82,24 +82,12 @@ struct WorkspaceTabPage: View {
         }
     }
 
-    /// A terminal tab's terminal face.
+    /// A terminal tab's terminal face. Nothing is ever drawn over it: a shell the Mac says ended
+    /// shows its last screen, and the line by the composer says "Process exited" with Restart
+    /// Shell Here, as the Mac's status line does (Aziz, 2026-12-03: "get rid of this shell
+    /// completed completely, I should never see this").
     private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-        source.terminal.page(for: tab, in: workspace, context: terminalContext)
-            .overlay {
-                // The Mac's dead-tab overlay: the shell ended; its button restarts it.
-                if tab.hasEndedShell {
-                    VStack(spacing: 12) {
-                        Text("The shell ended.").font(.headline)
-                        Button(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise") {
-                            Task { await source.restartShell(tab.id) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!source.canEditTabs)
-                    }
-                    .padding(20)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
-                }
-            }
+        source.terminal.page(for: tab, in: workspace, context: terminalContext(tab))
     }
 
     /// A card's space under its newest turn: the page's own at rest, above the composer
@@ -110,13 +98,24 @@ struct WorkspaceTabPage: View {
         surface.restingTranscriptBottomInset
     }
 
-    private var terminalContext: TerminalTabContext {
+    private func terminalContext(_ tab: WorkspaceTab) -> TerminalTabContext {
         let context = context
         let tabID = tabID
+        let ended = source.showsEndedShell(tab)
+        // Spelled as a statement body: Xcode 27.2 types a single-expression closure in a ternary
+        // as `() async -> ()?` and refuses it here.
+        var restart: (@MainActor () async -> Void)?
+        if ended, source.canEditTabs {
+            restart = { [weak source] in
+                guard let source else { return }
+                await source.restartShell(tabID)
+            }
+        }
         return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } })
+                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } },
+                                  shellEnded: ended, restartShell: restart)
     }
 }
 #endif

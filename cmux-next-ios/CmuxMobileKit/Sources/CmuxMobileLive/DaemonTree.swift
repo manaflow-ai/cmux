@@ -470,8 +470,7 @@ public struct DaemonTree: Sendable {
             let subtitle = Self.abbreviated(tab["cwd"] as? String)
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
-            // Only the Mac's own terminals restart (`restart-tab`: kind pty).
-            if tab["kind"] as? String == "pty", tab["dead"] as? Bool == true { terminal.shellEnded = true }
+            if shellEnded(tab) { terminal.shellEnded = true }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
@@ -496,6 +495,18 @@ public struct DaemonTree: Sendable {
         default:
             return nil
         }
+    }
+
+    /// Whether `tab`'s shell ended on the Mac: a terminal of the Mac's own (`restart-tab`: kind
+    /// `pty`) the Mac lists `dead`, and not parked. A parked tab (lazy start, `park-tabs`:
+    /// `relaunch.on_show`) is listed dead only because no shell runs in it yet: the Mac starts it
+    /// on its first need, the phone's attach among them (cmux-tui `terminal_respawn/lazy.rs`), and
+    /// the Mac app shows it as a terminal that opens, never with its Restart button
+    /// (`TabRelaunch.startsOnShow`). Read as ended, a terminal-focused workspace flashed "The
+    /// shell ended." while it opened, until the woken shell's tree arrived.
+    static func shellEnded(_ tab: [String: Any]) -> Bool {
+        guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
+        return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool != true
     }
 
     /// The title of the chat `tab` shows (its first line, at most 80 characters), when it is an
