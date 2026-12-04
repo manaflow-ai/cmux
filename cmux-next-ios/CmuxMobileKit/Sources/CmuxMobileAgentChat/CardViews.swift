@@ -5,57 +5,6 @@ import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
 
-/// SPEC 6.7 plan card with live step glyphs.
-struct PlanCard: View {
-    let entries: [ACPPlanEntry]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "list.bullet.clipboard")
-                Text("Plan").font(.headline)
-                Spacer()
-                Text("\(entries.count { $0.status == .completed }) of \(entries.count)")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        glyph(entry.status)
-                        Text(InlineMarkdownCache.shared.attributed(entry.content))
-                            .font(.subheadline)
-                            .foregroundStyle(entry.status == .completed ? .secondary : .primary)
-                            .strikethrough(entry.status == .completed, color: .secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
-        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: entries)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func glyph(_ status: ACPPlanEntry.Status) -> some View {
-        switch status {
-        case .pending:
-            Image(systemName: "circle").foregroundStyle(.tertiary)
-        case .inProgress:
-            Image(systemName: "circle.dotted")
-                .foregroundStyle(.primary)
-                .symbolEffect(.rotate, options: .repeat(.continuous))
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(Color.cmuxMobileSuccess)
-                .transition(.symbolEffect(.appear))
-        }
-    }
-}
-
 /// SPEC 6.5 permission card in the transcript; resolved requests collapse to a summary row.
 struct PermissionCard: View {
     let record: PermissionRecord
@@ -85,9 +34,11 @@ struct PermissionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text("\(agentName) wants to \(action)").font(.headline)
+                    Text(record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
                 }
-                if let plan = record.request.plan {
+                if record.request.heading != nil {
+                    Text(record.request.toolCall.title).font(.subheadline)
+                } else if let plan = record.request.plan {
                     // The plan as the transcript renders a reply (the Mac pane's plan card).
                     StreamingMarkdown(markdown: plan, isStreaming: false, animatesBlocks: false)
                 } else if let command = record.request.toolCall.command {

@@ -353,6 +353,39 @@ pi 1.5.2, amp), so cmux emits the record for each from its hooks or plugins:
 | opencode | journal plugin `session.created`/`session.deleted`, plus backfill | `opencode --session <id>` |
 | pi | journal extension session events, plus backfill | `pi --session <id>` |
 
+### Model and effort
+
+Lawrence, 2026-12-02: agy sessions resumed with `agy --conversation <id>`
+ran Claude Opus 5.5 instead of Gemini 4 Neon (High). A CLI resumed with no
+`--model` takes its current default, and agy keeps one default for every
+session (`~/.gemini/antigravity-cli/settings.json` "model", the last model
+any session picked; its log at 17:18 shows three resumed sessions taking
+"Claude Opus 5.5 (Medium)"). So the hook keeps each session's model, effort
+and permission flag in its ledger line (`model`, `effort`, `permission`) and
+puts them after the resume words of its report
+(`cmux-tui-hook/session_model.rs`):
+
+- model: the payload's `model` (a string, or an object's `id`), else the
+  CLI's own `--model X`, `--model=X` or `-m X` (codex `-c model=X`), else for
+  agy its settings model as an id (`Gemini 4 Neon (High)` is
+  `gemini-4-neon-high`, as `agy models` lists it). 1-128 of
+  `[A-Za-z0-9._:/@+,=[]-]`, never starting with `-`.
+- effort: the payload's `effort`, `reasoning_effort` or `effort_level`, else
+  the CLI's flag. claude and agy `--effort`, pi `--thinking`, codex
+  `-c model_reasoning_effort=`; gemini, cursor-agent and opencode have none
+  (cursor-agent names it inside its model). 2-10 lowercase letters.
+- permission: only a fixed list per CLI (claude and agy
+  `--dangerously-skip-permissions`, codex `--yolo`,
+  `--dangerously-bypass-approvals-and-sandbox`, `--full-auto`, gemini
+  `--yolo`/`-y`, cursor-agent `--force`/`-f`/`--yolo`, opencode `--auto`). No
+  other flag: one may carry a prompt, a path or a secret.
+
+`cmux sessions resume` takes the same three from the ledger line, each
+checked again. Not covered: a model switched inside a session after its
+start (no hook reports it), and claude and codex panes whose relaunch record
+resumes them (Harness, before Program): that path keeps the flags the CLI
+was started with (`relaunch_store/agent_launch.rs`), not a payload model.
+
 `tests/session_ledger.rs` runs the hook helper once per CLI with that CLI's
 own payload shape, inside a pty that has a token, and checks the ledger line
 and the exact OSC 7577 bytes (mac verified with the token); and runs backfill

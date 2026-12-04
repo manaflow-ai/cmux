@@ -22,9 +22,13 @@ Rules (each finding names its rule):
   background-mode        every UIBackgroundModes value is one iOS knows (BACKGROUND_MODES).
   90474-ipad-orientation an app that runs on iPad without UIRequiresFullScreen lists all four
                          iPad orientations.
-  2.5.1-private-framework (built app only) no binary in the app names a
-                         /System/Library/PrivateFrameworks/ path (App Review 2.5.1; the 1.0.0
-                         upload's IPA check, run 44431574873, found ChatKit's).
+  2.5.1-private-framework no binary in the app names a /System/Library/PrivateFrameworks/ path
+                         (App Review 2.5.1; the 1.0.0 upload's IPA check, run 44431574873, found
+                         ChatKit's). On sources: no Swift file the app builds from (cmux-next-ios,
+                         Packages/iOS, Packages/Shared) names one outside `#if !CMUX_MOBILE_PRODUCTION`,
+                         the guard every shipping configuration compiles out. 2026-12-03: #73277
+                         restored ChatKit lookups #50300 had moved behind it, and every cmux INTERNAL
+                         build failed this rule on the built app for 15 hours after merge.
 
 Exit 1 with one line per finding ("<file>: <rule>: <text>"), else 0. There is no escape hatch:
 Apple has none either.
@@ -205,7 +209,46 @@ def _project_info_without_yaml(text: str) -> dict:
     return info
 
 
+# Swift the app is built from: the app itself and the packages it links. Tests and verify trees never ship.
+SHIPPED_SWIFT_ROOTS = ("cmux-next-ios", "Packages/iOS", "Packages/Shared")
+NOT_SHIPPED_PARTS = {".build", "verify", "Tests", "UITests", "FlowSuite"}
+PRIVATE_FRAMEWORKS_SOURCE = "PrivateFrameworks/"
+# Only this condition compiles out of Production, TestFlight (cmux INTERNAL) and AppStore alike
+# (cmux-next-ios/project.yml: each sets CMUX_MOBILE_PRODUCTION).
+NON_PRODUCTION_GUARD = "!CMUX_MOBILE_PRODUCTION"
+
+
+def private_framework_lines(text: str) -> list[int]:
+    """1-based lines naming a PrivateFrameworks/ path outside `#if !CMUX_MOBILE_PRODUCTION` (comments ignored)."""
+    code = SWIFT_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    stack: list[bool] = []  # per open #if: is the current branch the non-production one?
+    found = []
+    for number, line in enumerate(code.splitlines(), 1):
+        directive = line.strip()
+        if directive.startswith("#if"):
+            stack.append(directive[3:].strip() == NON_PRODUCTION_GUARD)
+        elif directive.startswith(("#elseif", "#else")) and stack:
+            stack[-1] = False
+        elif directive.startswith("#endif") and stack:
+            stack.pop()
+        elif PRIVATE_FRAMEWORKS_SOURCE in line and not any(stack):
+            found.append(number)
+    return found
+
+
+def check_private_framework_paths(root: Path, findings: Findings) -> None:
+    for base in SHIPPED_SWIFT_ROOTS:
+        for path in sorted((root / base).rglob("*.swift")):
+            if NOT_SHIPPED_PARTS & set(path.relative_to(root).parts):
+                continue
+            for number in private_framework_lines(path.read_text(encoding="utf-8", errors="replace")):
+                findings.add(f"{path.relative_to(root).as_posix()}:{number}", "2.5.1-private-framework",
+                             "names a /System/Library/PrivateFrameworks/ path outside #if !CMUX_MOBILE_PRODUCTION; "
+                             "every cmux INTERNAL and App Store build would fail the built-app check")
+
+
 def check_source(root: Path, findings: Findings) -> None:
+    check_private_framework_paths(root, findings)
     app_root = root / "cmux-next-ios"
     swift_files = sorted(p for p in app_root.rglob("*.swift") if ".build" not in p.parts and "verify" not in p.parts)
     intent_keys: set[str] = set()

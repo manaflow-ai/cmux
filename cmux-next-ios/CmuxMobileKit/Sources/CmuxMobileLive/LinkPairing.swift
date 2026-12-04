@@ -24,9 +24,6 @@ public struct LinkPairing: Sendable {
     /// has no shared keychain group (or in tests): pushes stay unsealed.
     public let push: PushKeys?
 
-    /// A scanned pairing code waiting for its Mac's challenge (``PairInvite``).
-    public let invites: PairInvites
-
     /// This app's bundle id, sent with `auth` as `bundleId` (PROTOCOL.md "Pairing"): a tagged dev
     /// Mac pairs its own tag's phone app (`dev.cmux.mobile.<tag>`) without its Allow prompt
     /// (SECURITY.md "Dev auto-approve"). Every other Mac ignores it. Nil sends none.
@@ -34,27 +31,27 @@ public struct LinkPairing: Sendable {
 
     // Network exchange and the Mac's Allow prompt have different budgets.
     static let defaultHandshakeTimeout: Duration = .seconds(15)
-    static let defaultApprovalTimeout: Duration = .seconds(180)
+    /// The Mac holds a pairing ask for 30 minutes (hostd `APPROVAL_WAIT`), and its prompt does not
+    /// expire: the phone waits a little longer, so an Allow given any time in that window lets it in
+    /// at once with nothing more to do on the phone, and the phone never asks again by itself.
+    static let defaultApprovalTimeout: Duration = .seconds(30 * 60 + 30)
     /// Channels opened behind auth may wait for both the proof and the Allow prompt.
     public static let authorizationTimeout = defaultHandshakeTimeout + defaultApprovalTimeout
     var handshakeTimeout: Duration = defaultHandshakeTimeout
     var approvalTimeout: Duration = defaultApprovalTimeout
     private let clockNow: @Sendable () -> Duration
 
-    public init(keys: PhoneKeys, phoneID: String, name: String, pins: MacPins = .standard, push: PushKeys? = nil,
-                invites: PairInvites = PairInvites()) {
-        self.init(keys: keys, phoneID: phoneID, name: name, pins: pins, push: push, invites: invites,
-                  clock: ContinuousClock())
+    public init(keys: PhoneKeys, phoneID: String, name: String, pins: MacPins = .standard, push: PushKeys? = nil) {
+        self.init(keys: keys, phoneID: phoneID, name: name, pins: pins, push: push, clock: ContinuousClock())
     }
 
     init<C: Clock<Duration>>(keys: PhoneKeys, phoneID: String, name: String, pins: MacPins,
-                             push: PushKeys?, invites: PairInvites, clock: C) {
+                             push: PushKeys?, clock: C) {
         self.keys = keys
         self.phoneID = phoneID
         self.name = name
         self.pins = pins
         self.push = push
-        self.invites = invites
         let start = clock.now
         self.clockNow = { start.duration(to: clock.now) }
     }
@@ -120,6 +117,10 @@ public struct LinkPairing: Sendable {
         case "mac_identity_changed", "bad_mac_proof", "wrong_mac", "bad_request", "unpaired": return nil
         // The Mac asks about one phone a few times per 10 minutes; asking sooner is refused again.
         case "rate_limited": return .seconds(60)
+        // Nobody answered the Mac's prompt in its whole wait (30 minutes): the request still waits
+        // in the Mac's Settings > Mobile. The phone asks again when the person opens that Mac
+        // (`LiveCoordinator.showing(macIDs:)`) or on a new link, never on a timer.
+        case "timeout": return nil
         default:
             let backoff = [1, 2, 4, 8, 15]
             return .seconds(attempt < backoff.count ? backoff[max(attempt, 0)] : 30)
@@ -267,11 +268,9 @@ public struct LinkPairing: Sendable {
                     return .refused(LinkError(code: "wrong_mac", message: "The Mac answered with another device id"))
                 }
                 // The Mac's identity key: its proof must hold, and match the pin.
-                var provenNow: String?
                 switch Self.check(value, mac: mac, phone: phoneID, macNonce: opened.macNonce, challenge: nonce, pinned: pinned) {
                 case .proven(let key):
                     proven = key
-                    provenNow = key
                 case .unproven: break
                 case .refused(let error): return .refused(error)
                 }
@@ -280,10 +279,7 @@ public struct LinkPairing: Sendable {
                 let payload = LinkAuthPayload(mac: mac, phone: phoneID, nonce: nonce, identityKey: identity,
                                               approvalKey: approval, action: "pair")
                 let signature = try keys.signIdentity(payload.message)
-                var reply: [String: JSONValue] = ["signature": .string(ApprovalPayload.hex(signature))]
-                // A scanned code stands in for the Mac's Allow prompt, only on the Mac that just
-                // proved the key the code names (never in `open`'s args, sent before any proof).
-                if let token = invites.token(mac: mac, provenKey: provenNow) { reply["pairToken"] = .string(token) }
+                let reply: [String: JSONValue] = ["signature": .string(ApprovalPayload.hex(signature))]
                 let bytes = try JSONEncoder().encode(JSONValue.object(reply))
                 try await exchange(channel, until: deadline, approval: waitingForApproval,
                                    operation: { try await channel.send(bytes) })

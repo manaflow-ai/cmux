@@ -2960,7 +2960,9 @@ function shapeTurn(
   const noticeStarted = user.incoming?.kind === "notice" || user.incoming?.kind === "inbox";
   // acpmux's next attempt of a failed prompt is `P~resume-n` (hub/auto_resume.rs SUFFIX); one that
   // failed too says so on its card (cmux#34369).
-  const failedAgain = isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? "");
+  // A chat.rows turn end carries it from the daemon (rows/adapter.ts `turnSummary`); only a turn end
+  // folded from v1 records on the page is still worked out here.
+  const failedAgain = summary.failedAgain === true || (isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? ""));
   const continuable =
     offers && lastSummary < 0 && isFailed(summary) && (noticeStarted || body.some((row) => row.kind !== "user"));
   // The hint renders only for a settled retry target; skip scanning the body per live token.
@@ -3511,6 +3513,8 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "permission" ||
   // A move to the fallback harness changes who answers; folded, nobody would see it.
   row.kind === "failover" ||
+  // A machine / Cloud handoff divider marks where execution moved; never fold it into a turn.
+  row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
   // So is where the person left off (SinceDivider.tsx).

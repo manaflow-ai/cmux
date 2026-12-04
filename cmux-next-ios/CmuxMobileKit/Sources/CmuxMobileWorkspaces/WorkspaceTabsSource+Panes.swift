@@ -38,6 +38,28 @@ extension WorkspaceTabsSource {
         }]
     }
 
+    /// The paged strip's tabs (Settings › Horizontal Tabs): the tabs of the pane that holds `id`,
+    /// in the pane's order. The overview's pane filter does not apply: it picks which panes the
+    /// grid shows, and a pane's strip always lists the whole pane (with browsers hidden from the
+    /// grid, a browser beside a terminal would otherwise come and go as the active tab changed).
+    /// A workspace its Mac has not laid out yet, or a tab no pane lists (screen sharing), shows the
+    /// grid's tabs.
+    public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
+        let listed = tabs
+        // A tab opened here that the layout does not list yet is in the pane of the tab it was
+        // picked over (+NewTabNow), after that pane's tabs, as the Mac puts a new tab.
+        let panes = layout?.panes ?? []
+        let anchor = panes.first(where: { $0.tabIDs.contains(id) })
+            ?? newTabPane(id).flatMap { from in panes.first { $0.tabIDs.contains(from) } }
+        guard let pane = anchor else { return tabs }
+        let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let laidOut = Set(panes.flatMap(\.tabIDs))
+        let opened = newTabsOpened(over: pane.tabIDs).filter { !laidOut.contains($0) }
+        let inPane = (pane.tabIDs + opened).compactMap { byID[$0] }
+        return inPane.isEmpty ? tabs : inPane
+    }
+
+
     /// The pane's name, else "Pane 2".
     public func title(of pane: WorkspaceLayout.Pane) -> String { layout?.title(of: pane) ?? "Pane" }
 
@@ -136,37 +158,6 @@ extension WorkspaceTabsSource {
     /// Move Tab to Pane…: the end of `pane`'s tabs.
     public func moveTab(_ tab: WorkspaceTab, to pane: WorkspaceLayout.Pane) async {
         await onMac("move", tab.title) { try await $0.moveTab(tab, toPane: pane.id, in: $1) }
-    }
-
-    /// A tab row dropped on the Panes page: `tabID` into `pane` at `offset` among its rows. The
-    /// page and the grid show it there at once, so the drop settles in one motion; then the Mac
-    /// moves it (`move-tab`), and a refusal puts both back (as the grid's drag does).
-    @discardableResult
-    public func dropTab(_ tabID: String, into pane: WorkspaceLayout.Pane, at offset: Int) -> Task<Void, Never>? {
-        guard let layout, let workspace, let paneBackend, let tab = workspaceTab(tabID),
-              let drop = layout.dropping(tabID, into: pane.id, at: offset) else { return nil }
-        let anchor = drop.before.flatMap { workspaceTab($0) }
-        let oldTabs = workspace.tabs.map(\.id)
-        store.setLayout(drop.layout, in: workspaceID)
-        // The grid lists the panes' tabs in order: the tab goes before the tab now after it.
-        let flat = drop.layout.panes.flatMap(\.tabIDs)
-        if let from = oldTabs.firstIndex(of: tabID), let own = flat.firstIndex(of: tabID) {
-            let next = flat[(own + 1)...].first { $0 != tabID && oldTabs.contains($0) }
-            let position = next.flatMap { oldTabs.firstIndex(of: $0) }.map { $0 > from ? $0 - 1 : $0 } ?? oldTabs.count - 1
-            if position != from { store.moveTab(tabID, in: workspaceID, to: position) }
-        }
-        refreshTabs()
-        return Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try await paneBackend.moveTab(tab, toPane: pane.id, before: anchor, in: workspace)
-            } catch {
-                self.store.setLayout(layout, in: self.workspaceID)
-                if let from = oldTabs.firstIndex(of: tabID) { self.store.moveTab(tabID, in: self.workspaceID, to: from) }
-                self.refreshTabs()
-                self.show(error, doing: "move", tab.title)
-            }
-        }
     }
 
     /// Resize Pane: the divider one step toward its second side (`+1`) or its first (`-1`).

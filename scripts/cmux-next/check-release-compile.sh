@@ -151,7 +151,7 @@ while IFS= read -r setting; do
     exit 2
   fi
   extra_settings+=("$setting")
-done <<< "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}"
+done < <(printf '%s\n' "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}")
 
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   xcode_app="${CMUX_RELEASE_COMPILE_XCODE:-}"

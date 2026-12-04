@@ -57,6 +57,30 @@ set -euo pipefail
 # KeepAlive) runs scripts/ci/cmux_next_pair_e2e.py --hold: it launches the Mac app signed in, pairs the phone,
 # writes pair.json and holds; when the Mac app exits it ends and launchd starts it again, so a crash or a reboot
 # heals with a fresh pairing. The supervisor keeps the phone's app running in between.
+#
+# Data floor (IOS_LIVE_MIN_FREE_GIB, default 40, 0 turns it off): a slot is 10-35 GiB each of src, test-src and
+# test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
+# IOS_LIVE_ROOT), `slot-take` takes no new slot (exit 3, as when every slot is held, so the client goes on to the next
+# host; a holder still renews hers), `test-start` starts no run (exit 3) and the warm keeper starts no build.
+# aws-m4pro-7, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
+# whose df says nothing readable (Linux df has no -g) keeps no floor.
+#
+# FFI cache (scripts/ci/ios_ffi_cache.py): every FFI restore and build here (up, swap, pair-up, and a test run's
+# cmux-next-ios-sim.sh) gets a CMUX_CI_CACHE_DIR when the caller names none: the host's fleet worker's own cmux-ci cache
+# (the first of IOS_LIVE_FLEET_CACHE_DIRS that exists and this user may write), else IOS_LIVE_ROOT/cache, one for every
+# slot of the host. A local miss reads the fleet's component store and the R2 seed (no token: reads need none) and waits
+# for a fleet step already building that key; a slot never uploads or claims a key (that takes a step's CI_JOB_DIR and
+# job id, which a slot never has). A miss builds in the cache's warm cargo targets, not in each checkout's
+# cmux-next-ios/rust/target (about 9 GiB a checkout, removed). aws-m4pro-1, 2026-12-04: every slot build said
+# "ios-ffi cache: off" and built the FFI cold, 1982-4259 s each.
+#
+# Build slots (IOS_LIVE_BUILD_SLOTS, default a quarter of the host's cores, at least 1): at most that many builds at once
+# on the host, across its slots, person slots and pairs. A build is the FFI build, the app build of up, swap, pair-up
+# and phone-build, a pair's Mac app, and a test run's compiles (xcodebuild build, build-for-testing, test; cargo build,
+# run, test; through shims on the run's PATH). Each holds one flock of IOS_LIVE_ROOT/logs/build.N.lock while it runs;
+# test-without-building and the simulator runs take none. A build that finds every slot held says so in one line and
+# waits; a test run counts that wait in its wait_s. aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once
+# held its load average at 600-1000.
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
@@ -94,8 +118,17 @@ elif [[ -n "$slot" ]]; then
   pooled=1
 fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
+# The client always sends IOS_LIVE_MIN_FREE_GIB, so a caller's floor never carries over to the next caller; host.conf
+# (the last take's) is for the launchd supervisor, which has no client env. Base 10: "040" is 40, not octal 32.
+min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
+[[ "$min_free" =~ ^[0-9]{1,6}$ ]] || { echo "ios-live: bad IOS_LIVE_MIN_FREE_GIB $min_free" >&2; exit 1; }
+min_free=$((10#$min_free))
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+# AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
+# 2026-12-01: `pair tap` was "axe: command not found", and brew there refused for an old Command Line Tools).
+axe_version=2.2.0
+axe_sha256=456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922
 jobs="${IOS_LIVE_JOBS:-4}"
 src="$root/src"
 sims="$root/sims"
@@ -107,6 +140,16 @@ die() { echo "ios-live: $*" >&2; exit 1; }
 # two pairs on the shared agent account never see each other's Mac.
 pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"; echo "livepair-$h-$1"; }
 signin_file="$base_root/signin/agent.json"
+# below_floor: the Data volume that holds base_root has less than min_free GiB free (the top of this file). Sets
+# data_free (empty when df says nothing readable, which is never below the floor).
+data_free=""
+below_floor() {
+  data_free="$(df -g "$base_root" 2>/dev/null | awk 'NR == 2 { print $4 }')" || data_free=""
+  [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < min_free ))
+}
+# floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
+# may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
+floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
 # The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
 # fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
 # tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
@@ -214,7 +257,7 @@ import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
 LOG_BASE = base
 '"$lease_log_py"'
-only_built = len(sys.argv) > 6 and sys.argv[6] == "built"
+mode = sys.argv[6] if len(sys.argv) > 6 else ""  # "built": no cold slot; "own": a renewal only (the Data floor)
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
     lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -237,7 +280,7 @@ def built(i):
     except Exception: return False
 # Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
 # built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
-for pick in ("own", "built") if only_built else ("own", "built", "free"):
+for pick in {"own": ("own",), "built": ("own", "built")}.get(mode, ("own", "built", "free")):
     for i in range(1, n + 1):
         if pick == "built" and not built(i): continue
         lock, path, cur = read(i)
@@ -262,6 +305,22 @@ pick_xcode() {
   DEVELOPER_DIR="$(xcode-select -p)"; export DEVELOPER_DIR
 }
 
+# ensure_axe: `axe` on PATH, the host's own when it has one, else the pinned release under tools_root.
+ensure_axe() {
+  command -v axe >/dev/null 2>&1 && return 0
+  local d="$tools_root/axe-$axe_version" tmp
+  if [[ ! -x "$d/axe" ]]; then
+    tmp="$(mktemp -d "$tools_root/.axe.XXXXXX")"
+    curl -fsSL --retry 3 -o "$tmp/axe.tgz" \
+      "https://github.com/cameroncooke/AXe/releases/download/v$axe_version/AXe-macOS-v$axe_version-universal.tar.gz" \
+      && [[ "$(shasum -a 256 "$tmp/axe.tgz" | cut -d' ' -f1)" == "$axe_sha256" ]] \
+      && mkdir "$tmp/x" && tar -xzf "$tmp/axe.tgz" -C "$tmp/x" && [[ -x "$tmp/x/axe" ]] \
+      || { rm -rf "$tmp"; die "AXe $axe_version fetch failed (or its checksum differs)"; }
+    mv "$tmp/x" "$d" 2>/dev/null; rm -rf "$tmp"
+    [[ -x "$d/axe" ]] || die "no axe binary at $d/axe"
+  fi
+  export PATH="$d:$PATH"
+}
 ensure_xcodegen() {
   local d="$tools_root/xcodegen-$xcodegen_version"
   xcodegen="$d/xcodegen/bin/xcodegen"
@@ -319,6 +378,223 @@ checkout() {
   echo "$sha"
 }
 
+# --- the FFI cache and build slots (both at the top of this file) ------------------------------------------------------
+# ffi_cache_env: CMUX_CI_CACHE_DIR for scripts/ci/ios_ffi_cache.py when the caller named none, and no job identity, so
+# this host only reads the fleet's store: export and the key claim need a step's CI_JOB_DIR and CMUX_CI_JOB_ID.
+fleet_cache_dirs="${IOS_LIVE_FLEET_CACHE_DIRS:-/Volumes/ephemeral0/cmux-ci/fleet-worker/cache/cmux-ci /Users/Shared/cmux-build-fleet/cache/cmux-ci}"
+ffi_cache_env() {
+  unset CI_JOB_DIR CMUX_CI_JOB_ID CMUX_CI_COMPONENT_EARLY
+  [[ -z "${CMUX_CI_CACHE_DIR:-}" ]] || return 0
+  local d
+  for d in $fleet_cache_dirs; do
+    if [[ -d "$d" && -w "$d" ]]; then export CMUX_CI_CACHE_DIR="$d"; return 0; fi
+  done
+  mkdir -p "$base_root/cache" && export CMUX_CI_CACHE_DIR="$base_root/cache"
+}
+
+build_slot_count() {
+  local n="${IOS_LIVE_BUILD_SLOTS:-}"
+  if [[ -z "$n" ]]; then
+    n="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+    n=$(( n / 4 )); (( n >= 1 )) || n=1
+  fi
+  [[ "$n" =~ ^[1-9][0-9]?$ ]] || die "bad IOS_LIVE_BUILD_SLOTS $n"
+  echo "$n"
+}
+# build_slot_py MODE LOCK_DIR N WAIT_FILE [--say=FILE] ...: exec a build holding the first free LOCK_DIR/build.I.lock
+# (I in 1..N), which the build and its children inherit, as with_lock's flock.
+#   run LABEL LOG CMD...      CMD is a build; its stdout and stderr go to LOG (- leaves them alone).
+#   shim SHIM_DIR TOOL ARG... TOOL (xcodebuild, cargo) from PATH after SHIM_DIR; only a build action takes a slot.
+# A caller that holds a slot (IOS_LIVE_BUILD_SLOT, set for the build) takes no second one. With every slot held it says
+# so once (stderr, and FILE), keeps WAIT_FILE.waiting.PID while it waits, polls every IOS_LIVE_BUILD_POLL s (5), then
+# appends "START_MS END_MS" of its wait to WAIT_FILE.
+build_slot_py='
+import fcntl, os, signal, socket, sys, time
+mode, lock_dir, n, wait_file, args = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5:]
+say = args.pop(0)[len("--say="):] if args and args[0].startswith("--say=") else ""
+XCODE_BUILDS = {"build", "build-for-testing", "test", "archive", "analyze", "install", "installsrc", "docbuild"}
+XCODE_NO_BUILD = {"clean", "test-without-building"}
+# Flags that take no value: the word after one is an action. After any other flag the word is its value.
+XCODE_PLAIN = {"-quiet", "-verbose", "-json", "-alltargets", "-allowProvisioningUpdates",
+               "-allowProvisioningDeviceRegistration", "-parallelizeTargets", "-hideShellScriptEnvironment",
+               "-skipMacroValidation", "-skipPackagePluginValidation", "-disableAutomaticPackageResolution",
+               "-onlyUsePackageVersionsFromResolvedFile", "-skipUnavailableActions", "-showBuildTimingSummary"}
+# Invocations that build nothing; any other xcodebuild with no action builds (its default action).
+XCODE_MODES = {"-version", "-list", "-showsdks", "-showBuildSettings", "-showdestinations", "-showTestPlans",
+               "-resolvePackageDependencies", "-exportArchive", "-exportNotarizedApp", "-exportLocalizations",
+               "-importLocalizations", "-create-xcframework", "-checkFirstLaunchStatus", "-runFirstLaunch",
+               "-downloadPlatform", "-downloadAllPlatforms", "-importPlatform", "-license", "-help", "-usage",
+               "-find", "-find-executable", "-find-library", "-showComponent"}
+CARGO_BUILDS = {"build", "b", "run", "r", "rustc", "test", "t", "bench", "check", "c", "clippy", "doc", "d", "install"}
+CARGO_VALUED = {"-Z", "-C", "--config", "--color", "--manifest-path"}
+
+def builds(tool, a):
+    if tool == "xcodebuild":
+        words = [w for i, w in enumerate(a) if not w.startswith("-") and "=" not in w
+                 and (i == 0 or not a[i - 1].startswith("-") or a[i - 1] in XCODE_PLAIN)]
+        if any(w in XCODE_BUILDS for w in words):
+            return True
+        return not any(w in XCODE_NO_BUILD for w in words) and not any(w in XCODE_MODES for w in a)
+    i = 0
+    while i < len(a):
+        if a[i] in CARGO_VALUED:
+            i += 2
+        elif a[i].startswith(("-", "+")):
+            i += 1
+        else:
+            return a[i] in CARGO_BUILDS
+    return False
+
+log = "-"
+if mode == "shim":
+    shim_dir, tool, args = os.path.realpath(args[0]), args[1], args[2:]
+    exe = next((os.path.join(d, tool) for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and os.path.realpath(d) != shim_dir and os.path.isfile(os.path.join(d, tool))
+                and os.access(os.path.join(d, tool), os.X_OK)), None)
+    if exe is None:
+        sys.exit("ios-live build shim: no %s on PATH after %s" % (tool, shim_dir))
+    argv, label = [exe] + args, " ".join([tool] + args)[:160]
+    if os.environ.get("IOS_LIVE_BUILD_SLOT") or not builds(tool, args):
+        os.execv(exe, argv)
+else:
+    label, log, argv = args[0], args[1], args[2:]
+
+def redirect():
+    if log != "-":
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        os.dup2(fd, 1); os.dup2(fd, 2); os.close(fd)
+
+if os.environ.get("IOS_LIVE_BUILD_SLOT"):
+    redirect(); os.execvp(argv[0], argv)
+
+def gone(signum, frame):
+    raise SystemExit(128 + signum)
+for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(s, gone)
+os.makedirs(lock_dir, exist_ok=True)
+poll = float(os.environ.get("IOS_LIVE_BUILD_POLL") or 5)
+t0, marker, held = time.time(), None, None
+try:
+    while held is None:
+        for i in range(1, n + 1):
+            path = os.path.join(lock_dir, "build.%d.lock" % i)
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                continue
+            held = (fd, path)
+            break
+        else:
+            if marker is None:
+                marker = "%s.waiting.%d" % (wait_file, os.getpid())
+                open(marker, "w").close()
+                line = ("ios-live: waiting for a build slot: %s runs at most %d builds at once (IOS_LIVE_BUILD_SLOTS); %s\n"
+                        % (socket.gethostname().split(".")[0], n, label))
+                sys.stderr.write(line); sys.stderr.flush()
+                if say:
+                    with open(say, "a") as f: f.write(line)
+            time.sleep(poll)
+    if marker is not None:
+        with open(wait_file, "a") as f:
+            f.write("%d %d\n" % (t0 * 1000, time.time() * 1000))
+finally:
+    if marker is not None:
+        try: os.remove(marker)
+        except OSError: pass
+for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(s, signal.SIG_DFL)
+os.set_inheritable(held[0], True)
+os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
+redirect()
+os.execvp(argv[0], argv)
+'
+# build_slot_run LABEL LOG CMD...: CMD under a build slot (build_slot_py run); its wait goes to build_wait_file.
+build_wait_file="$root/logs/build-wait.ms"
+build_slot_run() {
+  local n; n="$(build_slot_count)" || exit 1
+  python3 -I -c "$build_slot_py" run "$base_root/logs" "$n" "$build_wait_file" "$@"
+}
+# build_wait_ms FILE: how long the waits in FILE took, overlapping waits counted once (a test run builds two at once).
+build_wait_ms() {
+  python3 -I -c 'import sys
+try: spans = sorted(tuple(int(x) for x in l.split()) for l in open(sys.argv[1]) if len(l.split()) == 2)
+except OSError: spans = []
+total, end = 0, None
+for a, b in spans:
+    if end is None or a > end: total += b - a; end = b
+    elif b > end: total += b - end; end = b
+print(total)' "$1"
+}
+# build_shims TDIR: TDIR/bin/xcodebuild and TDIR/bin/cargo, first on a test run's PATH: a build action takes a build
+# slot (build_slot_py shim); its wait goes to TDIR/build-wait.ms and its line to TDIR/run.log too.
+build_shims() {
+  local bin="$1/bin" py t n
+  py="$(command -v python3)"; n="$(build_slot_count)" || exit 1
+  mkdir -p "$bin"
+  printf '%s\n' "$build_slot_py" >"$bin/build-slot.py"
+  for t in xcodebuild cargo; do
+    printf '#!/bin/bash\nexec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
+      "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
+    chmod +x "$bin/$t"
+  done
+}
+
+# test_proof SUMMARY: why a run that exited 0 proves nothing (printed), or nothing. A step that ran prints its header and
+# its build line; a test run, test results from an xcresult with at least one test run; shots, its screens line.
+# cmux10s-mac-mini, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): a ref whose sim script sourced a
+# lib file the commit lacks exited 0 in 1-3 s under /bin/bash 3.2 (a failed `source` under set -e with an EXIT trap
+# exits 0), and `ios-live test` reported a pass with no build and no test.
+test_proof() { python3 -I -c '
+import re, sys
+try:
+    text = open(sys.argv[1]).read()
+except OSError:
+    print("the step wrote no SUMMARY.md"); sys.exit(0)
+head = re.search(r"^# cmux-next-ios simulator step \((\S+)\)$", text, re.M)
+if not head:
+    print("SUMMARY.md has no step header, so the step never ran (it says: %s)" % " ".join(text.split())[:120]); sys.exit(0)
+if not re.search(r"^- build: \d+ s ", text, re.M):
+    print("SUMMARY.md has no build line: nothing was built"); sys.exit(0)
+if head.group(1) == "test":
+    runs = re.findall(r"^- (CmuxMobileKit tests \(iOS simulator\)|UI tests .*?): exit -?\d+, (.*)$", text, re.M)
+    if not runs:
+        print("SUMMARY.md has no test results: no xcresult"); sys.exit(0)
+    ran = 0
+    for name, rest in runs:
+        counts = re.match(r"passed (\d+), failed (\d+)", rest)
+        if not counts:
+            print("%s left no xcresult (%s)" % (name.strip(), rest.split(",")[0])); sys.exit(0)
+        ran += int(counts.group(1)) + int(counts.group(2))
+    if ran == 0:
+        print("0 tests executed"); sys.exit(0)
+elif head.group(1) == "shots" and not re.search(r"^- screens: \d+ s$", text, re.M):
+    print("SUMMARY.md has no screens line: no screenshot was taken")
+' "$1"; }
+
+# The test device: iPhone 17 Pro, unless the run names one (device=NAME) or its scene picks one (appstore=). Named, so
+# cmux-next-ios-sim.sh takes the newest runtime that has it: its fallback, the newest runtime's first iPhone, was the
+# two-display iPhone Duo on cmux10s-mac-mini (2026-12-04: its newest runtime, iOS 27.2 iPhone19,4, lists only that).
+test_device="iPhone,17,Pro"
+# device_say DEVICE: "iPhone 17 Pro, iOS 27.2 (24B8117)", the device type and runtime the run gets, by
+# scripts/ci/ios_sim_runtime.py of this slot's test tree (else its app checkout); the bare name when neither is there.
+device_say() {
+  local py="" d
+  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes"; return 0; }
+  for d in "$root/test-src" "$root/src"; do
+    if [[ -f "$d/scripts/ci/ios_sim_runtime.py" ]]; then py="$d/scripts/ci/ios_sim_runtime.py"; break; fi
+  done
+  [[ -n "$py" ]] && bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("ios_sim_runtime", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+listing = json.load(sys.stdin)
+rt, _, name = m.select(listing, [], sys.argv[2])
+r = next(x for x in listing["runtimes"] if x["identifier"] == rt)
+print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null || echo "${1//,/ }"
+}
+
 # The Rust FFI is the slow part (about 5 min cold). It is rebuilt only when its inputs change: from
 # the fleet's FFI cache when this host has it, else by cargo; a host with no Rust iOS targets
 # (a laptop) gets it copied in with `ios-live ffi-sync`.
@@ -330,26 +606,35 @@ build_ffi() {
   command -v rustup >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
   local stamp xcf="$src/cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
   stamp="$(ffi_stamp | tr '\n' '-')"
+  # An FFI build runs in the cache's warm cargo targets (ffi_cache_env), so the checkout's own (about 9 GiB) is left over.
+  rm -rf "$src/cmux-next-ios/rust/target"
   if [[ -f "$xcf/Info.plist" && "$(cat "$root/ffi.stamp" 2>/dev/null)" == "$stamp" ]]; then ffi_how=unchanged; return 0; fi
   if [[ -f "$base_root/ffi/synced" ]]; then  # copied in by `ios-live ffi-sync` (a host with no Rust iOS targets)
     mkdir -p "$src/cmux-next-ios/CmuxMobileKit"
     rsync -a "$base_root/ffi/Frameworks" "$base_root/ffi/Sources" "$src/cmux-next-ios/CmuxMobileKit/"
     ffi_how="synced from $(cat "$base_root/ffi/synced")"; echo "$stamp" >"$root/ffi.stamp"; return 0
   fi
+  ffi_cache_env
+  # The key as the fleet's steps make it, so this host restores their builds: cmux-next-ios-sim.sh names the workspace's
+  # pinned toolchain (RUSTUP_TOOLCHAIN is one of the key's inputs; the FFI's own rust-toolchain.toml pins the same).
+  if [[ -z "${RUSTUP_TOOLCHAIN:-}" && -f "$src/cmux-tui/rust-toolchain.toml" ]]; then
+    local pin; pin="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$src/cmux-tui/rust-toolchain.toml" | head -n 1)"
+    [[ -z "$pin" ]] || export RUSTUP_TOOLCHAIN="$pin"
+  fi
   local key=""
   key="$(cd "$src" && python3 -I scripts/ci/ios_ffi_cache.py key "$src" "$root/logs/ffi-inputs.json" 2>/dev/null)" || key=""
-  if [[ "$key" =~ ^[0-9a-f]{64}$ ]] && (cd "$src" && python3 -I scripts/ci/ios_ffi_cache.py restore "$src" "$key") >"$root/logs/ffi-cache.log" 2>&1 \
+  if [[ "$key" =~ ^[0-9a-f]{64}$ ]] && (cd "$src" && python3 -I scripts/ci/ios_ffi_cache.py restore "$src" "$key" "$root/logs/ffi-inputs.json") >"$root/logs/ffi-cache.log" 2>&1 \
     && [[ -f "$xcf/Info.plist" ]]; then
-    ffi_how="cache hit"
+    ffi_how="cache hit $(grep -h '^ios-ffi cache: hit' "$root/logs/ffi-cache.log" | tail -n 1 | sed 's/^ios-ffi cache: hit //')"
   elif command -v rustup >/dev/null 2>&1; then
     # A miss builds as the simulator CI step does (scripts/ci/cmux-next-ios-sim.sh):
     # build-xcframework.sh adds the iOS targets the workspace's pinned toolchain lacks, the build
-    # runs in a warm per-worker cargo target dir when CMUX_CI_CACHE_DIR names one, and the result
+    # runs in a warm cargo target dir of the cache under a build slot, and the result
     # is stored under its key so the next run on this host restores it.
     local rc_file="$root/logs/ffi-build.rc" rc=0
     rm -f "$rc_file"
-    (cd "$src" && JOBS="$jobs" python3 -I scripts/ci/ios_ffi_cache.py build "$src" "$rc_file" \
-      bash cmux-next-ios/rust/scripts/build-xcframework.sh) >"$root/logs/ffi.log" 2>&1 || rc=$?
+    (cd "$src" && JOBS="$jobs" build_slot_run "the FFI build" "$root/logs/ffi.log" python3 -I scripts/ci/ios_ffi_cache.py build \
+      "$src" "$rc_file" bash cmux-next-ios/rust/scripts/build-xcframework.sh) || rc=$?
     [[ -f "$rc_file" ]] && rc="$(cat "$rc_file")"
     [[ "$rc" == 0 ]] || { tail -40 "$root/logs/ffi.log"; die "FFI build failed (log $root/logs/ffi.log)"; }
     ffi_how=built
@@ -381,17 +666,17 @@ build_app() {
   [[ -z "$pair" ]] || tag_settings=("CMUX_MOBILE_DEV_TAG=.$(pair_tag "$pair")" "CMUX_MOBILE_TAG=.$(pair_tag "$pair")")
   if has_live_code && [[ -z "$pair" ]]; then
     build_kind=live-code
-    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) >"$log" 2>&1 \
+    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" build_slot_run "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
       || { tail -30 "$log"; die "live code build failed (log $log)"; }
     app="$(cat "$root/live/app-path")"
   else
     build_kind=plain
     plain_build() {
-      xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
+      build_slot_run "the app build" "$log" xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
         -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
         COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
-        'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build >"$log" 2>&1
+        'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build
     }
     if ! plain_build; then
       # A slot's module cache can be left with truncated .pcm files (a build killed mid-write, a
@@ -500,13 +785,15 @@ rebuild() {
   base="$(checkout "$ref" "$patch")"
   [[ -n "$patch" && -s "$patch" ]] && digest="$(shasum -a 256 "$patch" | cut -c1-12)"
   pick_xcode; ensure_xcodegen
+  : >"$build_wait_file"  # this rebuild's waits for a build slot (build_slot_run), in ffi_ms and build_ms
   t1=$(now_ms); build_ffi; t2=$(now_ms); gen_project; t3=$(now_ms); build_app; t4=$(now_ms)
   ensure_device; install_and_launch; t5=$(now_ms)
   [[ -n "$patch" && -s "$patch" ]] && cp "$patch" "$root/current.patch" || rm -f "$root/current.patch"
   rm -rf "$root/live-patches"  # the new build has none of the live patches in it
   state_set base="$base" patch="$digest" owner="$owner" udid="$udid" bundle_id="$bundle_id" app="$app" \
     build_kind="$build_kind" last_kind="$kind" ffi_how="$ffi_how" gen_how="$gen_how" \
-    ffi_ms=$((t2-t1)) gen_ms=$((t3-t2)) build_ms=$((t4-t3)) install_launch_ms=$((t5-t4)) total_ms=$((t5-t0))
+    ffi_ms=$((t2-t1)) gen_ms=$((t3-t2)) build_ms=$((t4-t3)) build_wait_ms="$(build_wait_ms "$build_wait_file")" \
+    install_launch_ms=$((t5-t4)) total_ms=$((t5-t0))
   cat "$root/state.json"
 }
 
@@ -688,8 +975,16 @@ warm_tick() {
   [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
-  [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
+  # The stamp's age by python, not BSD `stat -f %m`, so the tests read it on Linux too.
+  python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < float(sys.argv[2]) else 1)' "$stamp" "$every" 2>/dev/null && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
+  # Under the Data floor no warm build starts (each is a checkout, a DerivedData and a test tree). Said at most once per
+  # IOS_LIVE_WARM_EVERY: the stamp is touched as for a start.
+  if below_floor; then
+    echo "$(date -u +%FT%TZ) warm: Data $data_free GiB free, under the $min_free GiB floor; no warm build" >&2
+    touch "$stamp"; return 0
+  fi
   # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
   tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" \
     || tip="$(set -o pipefail; git ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
@@ -718,8 +1013,9 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
-# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts).
-supervisor_version=3
+# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: the Data floor stops warm builds,
+# 5: warm builds take build slots and the FFI cache).
+supervisor_version=5
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -809,8 +1105,16 @@ case "$cmd" in
 warm_slots=$IOS_LIVE_WARM_SLOTS"
     [[ -z "${IOS_LIVE_WARM_EVERY:-}" ]] || conf="$conf
 warm_every=$IOS_LIVE_WARM_EVERY"
+    [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]] || conf="$conf
+min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
       printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
+    fi
+    # Under the Data floor only your own slot renews; a new holder is turned away (exit 3, as "every slot is held").
+    if below_floor; then
+      rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?
+      (( rc == 3 )) && floor_refuse "no new slot here"
+      exit "$rc"  # 0: your slot renewed; anything else is slots_py's own failure, not the floor
     fi
     slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
@@ -900,6 +1204,14 @@ except Exception: print(0)' "$root/state.json")" ;;
       pair-e2e) [[ -f "$signin_file" ]] || die "pair-e2e needs this host's agent session: ios-live signin $(hostname -s)" ;;
       *) die "test runs cmux-next-ios-sim.sh test, shots, build or pair-e2e (got ${args[0]:-nothing})" ;;
     esac
+    # A run grows test-src and test-dd; under the Data floor it would fill the volume (cmux10s-mac-mini, 2026-12-04: a
+    # UI test's app install found no space and xcodebuild retried it for 58 min, no test run).
+    ! below_floor || floor_refuse "no test run here"
+    # The device (test_device unless the run names one), said before the id: the client prints it first.
+    dev=""
+    for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done
+    dev_how=""; [[ -n "$dev" ]] || { dev="$test_device"; args+=("device=$dev"); dev_how=" (the default; device=NAME for another)"; }
+    echo "device: $(device_say "$dev")$dev_how"
     id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
@@ -916,8 +1228,10 @@ os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$tdir"
     echo "$id" ;;
   _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
+    # Its compiles take build slots through the shims first on its PATH (build_shims); its FFI uses the host's cache.
     tdir="${1:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
+    unset IOS_LIVE_BUILD_SLOT
     trap 'echo "${rc:-70}" >"$tdir/rc"' EXIT
     t0=$(now_ms); echo "$t0" >"$tdir/start_ms"
     patch=""; [[ -f "$tdir/patch" ]] && patch="$tdir/patch"
@@ -930,12 +1244,24 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
-    (cd "$src" && env ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
+    ffi_cache_env; build_shims "$tdir"
+    rm -rf "$src/cmux-next-ios/rust/target"  # the FFI builds in the cache's warm cargo targets (ffi_cache_env)
+    (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
+    # Exit 0 is a pass only with its proof (test_proof); else exit 1, and SUMMARY.md (test-summary) says why.
+    if [[ "$rc" == 0 ]]; then
+      why="$(test_proof "$tdir/SUMMARY.md")" || why="the proof check failed"
+      if [[ -n "$why" ]]; then
+        rc=1; printf -- '- ios-live: exit 1, no proof of a run: %s\n' "$why" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
+      fi
+    fi
+    # wait_s: the wait for the slot's test lock and for build slots; run_s: the rest.
     python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
-json.dump({"wait_s": round((t[1]-t[0])/1000,1), "run_s": round((int(sys.argv[2])-t[1])/1000,1), "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
-      "$tdir" "$(now_ms)" "$rc" || true ;;
+b=int(sys.argv[4]); end=int(sys.argv[2])
+json.dump({"wait_s": round((t[1]-t[0]+b)/1000,1), "run_s": round((end-t[1]-b)/1000,1), "build_wait_s": round(b/1000,1),
+  "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
+      "$tdir" "$(now_ms)" "$rc" "$(build_wait_ms "$tdir/build-wait.ms")" || true ;;
   test-status)  # test-status ID: "running SECONDS" or "done RC WAIT_S RUN_S"
     tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
     if [[ -f "$tdir/rc" ]]; then
@@ -944,7 +1270,8 @@ try: t=json.load(open(sys.argv[1]+"/timing.json"))
 except Exception: t={"wait_s":"?","run_s":"?"}
 print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' "$tdir"
     else
-      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))"
+      waiting=""; ! compgen -G "$tdir/build-wait.ms.waiting.*" >/dev/null || waiting=" waiting for a build slot"
+      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))$waiting"
     fi ;;
   test-summary)  # test-summary ID: the run's SUMMARY.md, else its step log's tail
     tdir="$root/tests/${1:?test-summary ID}"
@@ -955,10 +1282,11 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     owner="${1:?phone-build OWNER}"
     has_live_code || die "this base has no live code (scripts/live-code/ios-sim.sh)"
     phone_base="$(state_get base)"; [[ -n "$phone_base" ]] || die "nothing is up yet: ios-live up first"
-    checkout "$phone_base" >/dev/null
+    checkout "$phone_base" >/dev/null; pick_xcode; ensure_xcodegen
     t0=$(now_ms); log="$root/logs/phone-build-$(date -u +%Y%m%dT%H%M%SZ).log"
-    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" LIVE_CODE_IOS_SDK=iphoneos bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
-      >"$log" 2>&1 || { tail -30 "$log"; die "phone live code build failed (log $log)"; }
+    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" LIVE_CODE_IOS_SDK=iphoneos \
+      build_slot_run "the phone build" "$log" bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
+      || { tail -30 "$log"; die "phone live code build failed (log $log)"; }
     state_set phone_base="$phone_base" phone_build_ms=$(( $(now_ms) - t0 )) >/dev/null
     echo "phone-app $(cat "$root/phone/app-path")"
     echo "phone-base $phone_base" ;;
@@ -995,7 +1323,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     out="${1:-$root/shot.png}"; [[ "$out" == /* ]] || out="$HOME/$out"
     ensure_device; mkdir -p "$(dirname "$out")"; rm -f "$out"
     if ! err="$(simctl io "$udid" screenshot "$out" 2>&1)" || ! test -s "$out"; then
-      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 <<<"$err" | tr '\n' ' ')"
+      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 < <(printf '%s\n' "$err") | tr '\n' ' ')"
       echo "$msg"; echo "$msg" >&2; exit 1
     fi
     echo "$out" ;;
@@ -1015,10 +1343,10 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
 
   tree)  # the accessibility tree (read-only; needs AXe)
-    ensure_device; command -v axe >/dev/null || die "no axe on this host (brew install cameroncooke/axe/axe)"
+    ensure_device; ensure_axe
     axe describe-ui --udid "$udid" ;;
-  tap) ensure_device; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
-  type) ensure_device; axe type "${2:?}" --udid "$udid" ;;
+  tap) ensure_device; ensure_axe; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
+  type) ensure_device; ensure_axe; axe type "${2:?}" --udid "$udid" ;;
 
   window)  # open the Simulator app on this device, in the background (for a person at the host).
     # Xcode 27 ships no Simulator.app: its Device Hub (com.apple.dt.Devices) shows simulators instead.
@@ -1107,7 +1435,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
-    if ! bash "$self" _pair-mac-build "$tag"; then
+    if ! build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
       if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
         git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
@@ -1117,7 +1445,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
         fi
       fi
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
-      bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+      build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= \
@@ -1168,7 +1496,15 @@ PLIST
     mv "$plist.tmp" "$plist"
     domain="gui/$(id -u)"
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    launchctl bootstrap "$domain" "$plist" || die "could not load $plist (is $(id -un) logged in to the GUI?)"
+    # bootout returns before the old job is gone; a bootstrap then fails with "5: Input/output error" (cmux10s-mac-mini
+    # and cmux11s-mac-mini, 2026-12-01: the pair stayed down until a hand retry loaded it). Wait for it, then retry.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl print "$domain/$label" >/dev/null 2>&1 || break; sleep 1; done
+    loaded=""
+    for _ in 1 2 3 4 5; do
+      launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }
+      sleep 2
+    done
+    [[ -n "$loaded" ]] || die "could not load $plist (is $(id -un) logged in to the GUI?)"
     (supervise_install) >&2 || true
     echo "pair $pair: $label loaded (log $root/logs/hold.log)" ;;
   _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
@@ -1237,6 +1573,7 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
     # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
     [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
+    [[ "$cmd" == pair-start ]] && ensure_axe  # setup leaves the host with every tool a pair's commands use
     [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
     mkdir -p "$root/logs"

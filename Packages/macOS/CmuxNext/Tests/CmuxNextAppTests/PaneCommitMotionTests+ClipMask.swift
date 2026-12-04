@@ -127,10 +127,11 @@ extension PaneCommitMotionTests {
         try #require(!Self.inFlight(screen), "SETUP: the zoom does not rest")
         let area = PaneContentAreaView(frame: content.bounds), picture = Picture(frame: content.bounds)
         area.autoresizingMask = [.width, .height]
-        // The area's own ground: the pane shows it in strips beside its content while it gets smaller.
-        area.wantsLayer = true
-        area.layer?.backgroundColor = NSColor.systemTeal.cgColor
         picture.autoresizingMask = [.width, .height]
+        // The pane's ground (`paneGroundColor`: the view that fills its content area): the pane shows it in strips beside
+        // its content while it gets smaller. The area paints its own layer itself, so the picture gives it.
+        picture.wantsLayer = true
+        picture.layer?.backgroundColor = NSColor.systemTeal.cgColor
         area.addSubview(picture)
         content.addSubview(area)
         harness.model.apply(screens: Zoom.screens())

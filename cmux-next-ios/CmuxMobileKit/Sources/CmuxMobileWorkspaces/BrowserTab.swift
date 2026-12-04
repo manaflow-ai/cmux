@@ -45,6 +45,12 @@ public final class BrowserTabModel: BrowserTabState {
     @ObservationIgnored var loopbackIsOpen: (@MainActor (URL) -> Bool)?
     /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this Mac.").
     @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> String?)?
+    /// Reads an HTML file on the tab's Mac (`file:///…/report.html`) over the link (nil:
+    /// such a page is the Mac's only).
+    @ObservationIgnored var readMacHTML: (@MainActor (URL) async throws -> String)?
+    /// The Mac file this page shows (its address bar reads it, not `about:blank`).
+    @ObservationIgnored private(set) var macFile: URL?
+    @ObservationIgnored private var macFileRead: Task<Void, Never>?
     /// Opened on the iPhone from a Mac's page: the Mac's own addresses (`localhost`)
     /// are not loaded here, and an unreachable host says so.
     @ObservationIgnored private var guardian: MacAddressGuard?
@@ -92,6 +98,13 @@ public final class BrowserTabModel: BrowserTabState {
     /// shows why instead.
     public func load(_ target: URL) {
         let reach = PhoneReach(target)
+        macFileRead?.cancel()
+        macFileRead = nil
+        if guardian != nil, BrowserPagePlacement.isMacHTMLFile(target), let read = readMacHTML {
+            loadMacFile(target, read: read)
+            return
+        }
+        macFile = nil
         if guardian != nil, reach == .macOnly {
             refuse(target)
             return
@@ -108,6 +121,35 @@ public final class BrowserTabModel: BrowserTabState {
         url = target
         urlChanged?(target)
         webView.load(URLRequest(url: target))
+    }
+
+    /// An HTML file on the Mac: its bytes come over the link and load here as a page
+    /// (relative images and scripts beside it stay on the Mac; a self-contained report shows whole).
+    private func loadMacFile(_ target: URL, read: @escaping @MainActor (URL) async throws -> String) {
+        problem = nil
+        macFile = target
+        url = target
+        urlChanged?(target)
+        isLoading = true
+        progress = 0.1
+        // task-owner: this tab's one Mac file read; the next load cancels it
+        macFileRead = Task { [weak self] in
+            do {
+                let html = try await read(target)
+                guard let self, !Task.isCancelled, self.macFile == target else { return }
+                self.webView.loadHTMLString(html, baseURL: nil)
+            } catch is CancellationError {
+            } catch {
+                guard let self, !Task.isCancelled, self.macFile == target else { return }
+                self.isLoading = false
+                self.progress = 1
+                let name = target.lastPathComponent
+                let reason = error is MacHTMLUnavailable ? "" : UserFacingError.message(error, fallback: "")
+                self.refuse(target, detail: reason.isEmpty
+                    ? String(localized: "This iPhone couldn't read \(name) from the Mac. The mirrored page can show it.")
+                    : String(localized: "This iPhone couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
+            }
+        }
     }
 
     func refuse(_ target: URL, detail: String? = nil) {
@@ -146,6 +188,11 @@ public final class BrowserTabModel: BrowserTabState {
             // A card keeps the address that failed in the bar (as Safari does); WebKit
             // puts its own back on the last page that loaded.
             guard let value, model.problem == nil else { return }
+            // A Mac file's page loads as a string (`about:blank`): the bar keeps the file.
+            if value.absoluteString == "about:blank", let file = model.macFile {
+                model.url = file
+                return
+            }
             model.url = value
             model.urlChanged?(value)
         }
@@ -154,7 +201,16 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.canGoForward) { model, value in model.canGoForward = value }
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
+        // The page's own top color (its theme-color, else its top background, iOS 15's
+        // `underPageBackgroundColor`): the horizontal tabs' band under the top bar takes it.
+        watch(\.themeColor) { model, value in model.themeColor = value }
+        watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
+
+    private var themeColor: UIColor?
+    private var underPageColor: UIColor?
+    /// The color at the page's top edge, or nil before a page draws.
+    public var topColor: UIColor? { themeColor ?? underPageColor }
 
     public var host: String { url.map(TabsKitAddress.displayLabel(for:)) ?? "" }
 
@@ -175,12 +231,38 @@ public final class BrowserTabModel: BrowserTabState {
         personNavigated?()
         _ = webView.goForward()
     }
+
+    /// The page's back or forward list, nearest first: a title (the host when the page
+    /// had none) and the short address.
+    public func historyEntries(_ direction: TabsKitHistoryDirection) -> [(title: String, subtitle: String)] {
+        let list = direction == .back ? webView.backForwardList.backList.reversed() : webView.backForwardList.forwardList
+        return list.map { item in
+            let label = TabsKitAddress.displayLabel(for: item.url)
+            return (item.title.flatMap { $0.isEmpty ? nil : $0 } ?? label, label)
+        }
+    }
+
+    /// Jumps `steps` entries through the history (negative: back).
+    public func go(steps: Int) {
+        guard steps != 0, let item = webView.backForwardList.item(at: steps) else { return }
+        personNavigated?()
+        _ = webView.go(to: item)
+    }
     public func reloadOrStop() {
         if isLoading {
+            if let read = macFileRead {
+                read.cancel()
+                macFileRead = nil
+                isLoading = false
+                progress = 1
+            }
             webView.stopLoading()
         } else if let problem {
             // Try Again: the failed address, not the last page that loaded.
             load(problem.url)
+        } else if let file = macFile, webView.url?.absoluteString == "about:blank" {
+            // Reload a Mac file: read it again (the agent may have rewritten it).
+            load(file)
         } else {
             _ = webView.reload()
         }
@@ -278,6 +360,13 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
             }
             return
         }
+        // A link to another HTML file on the Mac: read over the link like the first one.
+        if reach == .macOnly, BrowserPagePlacement.isMacHTMLFile(target), let model, model.readMacHTML != nil {
+            decisionHandler(.cancel)
+            model.personNavigated?()
+            model.load(target)
+            return
+        }
         if reach == .macOnly || reach == .macLoopback {
             model?.refuse(target)
             decisionHandler(.cancel)
@@ -319,13 +408,20 @@ struct BrowserPage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.backgroundColor = .systemBackground
         let web = model.webView
+        // The new container starts at the web view's own size, not zero: a web view laid out at
+        // zero for a frame clamps its scroll offset to the top, so a page brought back (a strip
+        // swipe, the grid) landed at another scroll place than the card it slid in as (Aziz,
+        // 2026-11-28: "flicker into a different scroll position or frame once the drag ends").
+        let container = UIView(frame: CGRect(origin: .zero, size: web.bounds.size))
+        container.backgroundColor = .systemBackground
+        let offset = web.scrollView.contentOffset
         web.removeFromSuperview()
         web.frame = container.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(web)
+        // And it keeps the place it was read at, which its card's picture shows.
+        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
         return container
     }

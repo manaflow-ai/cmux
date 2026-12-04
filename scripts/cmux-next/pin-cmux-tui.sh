@@ -460,7 +460,7 @@ print(max(1, wait))
 github_get() {
   local url="$1" headers body rc status wait auth=() spares=() spare_at=0
   [[ -n "${GH_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer $GH_TOKEN")
-  read -r -a spares <<<"${GH_TOKEN_SPARES:-}" || true
+  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
   headers="$(mktemp "${TMPDIR:-/tmp}/cmux-tui-api.XXXXXX")" || return 1
   while :; do
     : > "$headers"
@@ -473,7 +473,7 @@ github_get() {
     if (( rc == 0 )) && [[ -z "$status" || "$status" == 2?? ]]; then
       rm -f "$headers"; printf '%s\n' "$body"; return 0
     fi
-    if (( rc != 0 )) || ! wait="$(rate_limit_wait "$status" "$headers" <<<"$body")"; then
+    if (( rc != 0 )) || ! wait="$(rate_limit_wait "$status" "$headers" < <(printf '%s\n' "$body"))"; then
       rm -f "$headers"; return 1
     fi
     while (( spare_at < ${#spares[@]} )) && [[ -z "${spares[$spare_at]}" || "${spares[$spare_at]}" == "${GH_TOKEN:-}" ]]; do
@@ -530,7 +530,7 @@ elif any(r.get("status") != "completed" for r in runs):
     print("active")
 else:
     print("ended " + ", ".join("%s: %s" % (r.get("conclusion") or "unknown", r.get("html_url") or r.get("id")) for r in runs))
-' <<<"$body" 2>/dev/null || echo unknown
+' < <(printf '%s\n' "$body") 2>/dev/null || echo unknown
 }
 
 # Prints how cmux-tui artifacts runs of commit <sha> are doing, one line,
@@ -572,7 +572,7 @@ active = [r for r in runs if r.get("status") != "completed"]
 # inspect the newest run so a completed preflight failure keeps its job and URL.
 for r in active or runs[:1]:
     print(r.get("id"))
-' <<<"$runs" 2>/dev/null || echo unknown)"
+' < <(printf '%s\n' "$runs") 2>/dev/null || echo unknown)"
   [[ "$ids" != unknown ]] || { echo unknown; return 0; }
   [[ -n "$ids" ]] || { echo none; return 0; }
   jobs_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-jobs.XXXXXX")" || { echo unknown; return 0; }
@@ -582,7 +582,7 @@ for r in active or runs[:1]:
     [[ "$id" =~ ^[0-9]+$ ]] || { rm -rf "$jobs_dir"; echo unknown; return 0; }
     body="$(github_get "$api/actions/runs/$id/jobs?filter=latest&per_page=100")" || { rm -rf "$jobs_dir"; echo unknown; return 0; }
     printf '%s\n' "$body" > "$jobs_dir/jobs/$id"
-  done <<<"$ids"
+  done < <(printf '%s\n' "$ids")
   CMUX_TUI_CI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ci" 2>/dev/null && pwd)" python3 - "$jobs_dir" "$now" "$stall" "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}" <<'PY' 2>/dev/null || echo unknown
 import datetime, json, os, re, sys
 jobs_dir, now, stall, web = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -770,7 +770,7 @@ if not runs or any(r.get("status") != "completed" or r.get("conclusion") not in 
     sys.exit(1)
 for r in runs:
     print(int(r["id"]))
-' <<<"$runs" 2>/dev/null)" || return 1
+' < <(printf '%s\n' "$runs") 2>/dev/null)" || return 1
   while read -r id; do
     jobs="$(github_get "$api/actions/runs/$id/jobs?filter=latest&per_page=100")" || return 1
     python3 -c '
@@ -779,8 +779,8 @@ jobs = json.loads(sys.stdin.read())["jobs"]
 coalesce = [j.get("conclusion") for j in jobs if j.get("name") == "coalesce" or str(j.get("name")).startswith("coalesce /")]
 preflight = [j.get("conclusion") for j in jobs if j.get("name") == "cmux-tui tree preflight"]
 sys.exit(0 if "success" in coalesce and preflight and all(c == "skipped" for c in preflight) else 1)
-' <<<"$jobs" 2>/dev/null || return 1
-  done <<<"$ids"
+' < <(printf '%s\n' "$jobs") 2>/dev/null || return 1
+  done < <(printf '%s\n' "$ids")
 }
 
 # Prints the newer head of the pushed branch (GITHUB_REF) when <sha> was
@@ -836,7 +836,7 @@ active_publisher_for_key() {
 import json, sys
 runs = json.loads(sys.stdin.read())["workflow_runs"]
 assert isinstance(runs, list) and all(isinstance(r, dict) and isinstance(r.get("status"), str) for r in runs)
-' <<<"$body" 2>/dev/null || {
+' < <(printf '%s\n' "$body") 2>/dev/null || {
     echo "note: the cmux-tui artifacts runs list is unreadable: a same-tree run is unknown" >&2; echo unknown; return 0; }
   # Depth 1 only in a shallow checkout: in a full clone --depth writes
   # .git/shallow and truncates history for every worktree sharing it. The blob
@@ -866,7 +866,7 @@ for run in active:
     if sha not in seen:
         seen.add(sha)
         print(sha)
-' "${CMUX_TUI_TREE_SKIP_PUBLISHERS:-}" <<<"$body")
+' "${CMUX_TUI_TREE_SKIP_PUBLISHERS:-}" < <(printf '%s\n' "$body"))
   (( ${#candidates[@]} > 0 )) || return 0
   deadline=$(( $(date +%s) + budget ))
   if (( ${#missing[@]} > 0 )); then
@@ -1240,8 +1240,8 @@ on_origin_branch() {
   descendants="$(git -C "$repo_root" rev-list --ancestry-path "^$commit" --all HEAD 2>/dev/null)" || return 1
   descendants+=$'\n'"$commit"
   for branch in feat-cmux-next feat-cmux-next-acpmux; do
-    sha="$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }' <<<"$heads")"
-    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && grep -qxF "$sha" <<<"$descendants" && return 0
+    sha="$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }' < <(printf '%s\n' "$heads"))"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && grep -qxF "$sha" < <(printf '%s\n' "$descendants") && return 0
   done
   [[ -n "$heads" ]] || return 1
   # Full SHAs only on both sides: an empty line must never match.
@@ -1723,8 +1723,8 @@ probe_checkout_tree() {
   # tree in its history, or are skipped when there is none. Never failed.
   if [[ "$state" != ready && "${CMUX_TUI_TREE_BASE_FALLBACK:-}" == 1 ]]; then
     if resolved="$(CMUX_TUI_TREE_DISPATCH='' GITHUB_STEP_SUMMARY='' resolve_newest_published_tree)"; then
-      fetch_key="$(awk -F= '$1 == "key" { print $2 }' <<<"$resolved")"
-      reason="this pull request changes no cmux-tui or ghostty-next path; its tree $key is $state, so the tree jobs use the newest published tree $fetch_key (from $(awk -F= '$1 == "source_commit" { print substr($2, 1, 12) }' <<<"$resolved"))"
+      fetch_key="$(awk -F= '$1 == "key" { print $2 }' < <(printf '%s\n' "$resolved"))"
+      reason="this pull request changes no cmux-tui or ghostty-next path; its tree $key is $state, so the tree jobs use the newest published tree $fetch_key (from $(awk -F= '$1 == "source_commit" { print substr($2, 1, 12) }' < <(printf '%s\n' "$resolved")))"
       state=ready
     else
       reason="this pull request changes no cmux-tui or ghostty-next path, its tree $key is $state, and no tree in its recent history is published; the tree jobs are skipped"
@@ -1746,7 +1746,7 @@ probe_checkout_tree() {
       echo "tree_key=$key"
       [[ -z "$fetch_key" ]] || echo "tree_fetch_key=$fetch_key"
       echo "tree_state=$state"
-      echo "tree_reason=$(tr -d '\r\n' <<<"$reason")"
+      echo "tree_reason=$(tr -d '\r\n' < <(printf '%s\n' "$reason"))"
       if [[ -n "$refill" && "$state" != ready && "$state" != skipped && "$source" == commit:* ]]; then
         echo "tree_refill=1"
         echo "tree_source=${source#commit:}"
@@ -2009,7 +2009,7 @@ resolve_newest_published_tree() {
   # The nightly runs the TIP's workflow but checks out the resolved commit, so
   # that commit must carry the tip's copy of these paths (the workflow file):
   # otherwise the workflow calls scripts the build commit does not have.
-  read -r -a same_paths <<<"${CMUX_TUI_TREE_SAME_PATHS:-}"
+  read -r -a same_paths < <(printf '%s\n' "${CMUX_TUI_TREE_SAME_PATHS:-}")
   for same_path in ${same_paths[@]+"${same_paths[@]}"}; do
     tip_blobs+=("$(git rev-parse -q --verify "HEAD:$same_path" 2>/dev/null || echo missing)")
   done
@@ -2047,7 +2047,7 @@ resolve_newest_published_tree() {
       skipped_skew=$((skipped_skew + 1)); behind=$((behind + 1)); continue
     fi
     if cached_keys="$(probe_cache_keys "$rev")"; then
-      read -r key legacy_keys <<<"$cached_keys"
+      read -r key legacy_keys < <(printf '%s\n' "$cached_keys")
     else
       key="$(tree_key "$rev" 2>/dev/null)" || { skips+="  ${rev:0:12}: no tree key"$'\n'; behind=$((behind + 1)); continue; }
       legacy_keys="$(legacy_tree_key "$rev" | tr '\n' ' ')"
@@ -2062,7 +2062,7 @@ resolve_newest_published_tree() {
       [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
       [[ "$bad_keys" == *" $candidate "* ]] && continue
       # A verified tree is checked once.
-      commit="$(tr ' ' '\n' <<<"$good_keys" | awk -F= -v k="$candidate" '$1 == k { print $2; exit }')"
+      commit="$(tr ' ' '\n' < <(printf '%s\n' "$good_keys") | awk -F= -v k="$candidate" '$1 == k { print $2; exit }')"
       [[ -n "$commit" ]] && { key="$candidate"; break; }
       distinct=$((distinct + 1))
       vrc=0
@@ -2496,7 +2496,7 @@ PY
       exit 1
     fi
     resolved="$(CMUX_TUI_TREE_DISPATCH='' GITHUB_STEP_SUMMARY='' resolve_newest_published_tree)" || exit 1
-    awk -F= '$1 == "key" { print $2 }' <<<"$resolved" | grep .
+    awk -F= '$1 == "key" { print $2 }' < <(printf '%s\n' "$resolved") | grep .
     ;;
   wait)
     wait_for_checkout_tree

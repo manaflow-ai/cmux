@@ -190,9 +190,12 @@ fn workspace_menus_are_one_level_deep_with_a_flat_more() {
     let at = listed.iter().position(|id| *id == "notifications.dismissHighlight");
     assert!(at.is_some(), "Dismiss Highlight is not in WORKSPACE_MORE: {listed:?}");
     assert_eq!(at.map(|i| listed.get(i + 1)), Some(Some(&"notifications.toggleWorkspaceMute")));
-    assert!(!menu.entries.contains(&Entry::Action("notifications.dismissHighlight")), "the top level grew");
+    assert!(
+        !menu.entries.contains(&Entry::Action("notifications.dismissHighlight")),
+        "the top level grew"
+    );
     assert!(!shown.contains(&"notifications.setWorkspaceSound"), "Notification Sound is back");
-    assert!(!shown.iter().any(|id| *id == "workspace.closeAll"), "Close All is back");
+    assert!(!shown.contains(&"workspace.closeAll"), "Close All is back");
 }
 
 /// A debug-build-only action places itself in no menu, so Release and Debug builds share one tree.

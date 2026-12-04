@@ -544,7 +544,7 @@ select_cmux_shim_target() {
   local path_entry=""
   local candidate=""
 
-  IFS=':' read -r -a path_entries <<< "${PATH:-}"
+  IFS=':' read -r -a path_entries < <(printf '%s\n' "${PATH:-}")
   for path_entry in "${path_entries[@]}"; do
     [[ -z "$path_entry" ]] && continue
     # PATH may contain a literal ~/ prefix; expand that spelling deliberately.
