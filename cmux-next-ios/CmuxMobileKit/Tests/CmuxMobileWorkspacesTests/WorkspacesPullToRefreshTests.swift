@@ -87,22 +87,36 @@ import UIKit
         host.window.isHidden = true
     }
 
-    @Test func voiceOverRefreshOpensTheSlotThenClosesIt() async {
+    private func wheel(in root: UIView) -> ListRefreshIndicator? {
+        views(in: root, where: { $0.accessibilityIdentifier == "list.refresh" }).first as? ListRefreshIndicator
+    }
+
+    /// Aziz, 2026-12-03 ("there's always a weird loading spinner at the top", the rows shifting under
+    /// it): a refresh held a 60 pt slot open above the rows, moving every row down and back up. Now the
+    /// rows never move: the wheel turns over them, on its glass, `overlayCenter` under the field.
+    @Test func voiceOverRefreshTurnsOverTheRowsWithoutMovingThem() async throws {
         let gate = Gate()
         let host = host(refresh: { await gate.run() })
-        let top = host.view.contentInset.top
+        let inset = host.view.contentInset.top
+        let offset = host.view.contentOffset.y
         #expect(host.view.accessibilityScroll(.up))
-        await frames { gate.started == 1 && host.view.contentInset.top == top + ListPullToRefresh.slotHeight }
+        await frames { gate.started == 1 }
         #expect(gate.started == 1)
-        // The slot opened with the list held at its top: the wheel shows under the search field.
-        #expect(host.view.contentInset.top == top + ListPullToRefresh.slotHeight)
-        #expect(host.view.contentOffset.y == -host.view.adjustedContentInset.top)
+        #expect(host.view.contentInset.top == inset, "the refresh opened a slot above the rows")
+        #expect(host.view.contentOffset.y == offset, "the refresh moved the rows")
+        let spinning = try #require(wheel(in: host.view))
+        #expect(!spinning.isHidden)
+        #expect(spinning.showsChip)
+        #expect(spinning.layer.zPosition == ListRefreshIndicator.overRows, "the wheel is under the rows")
+        let fieldBottom = host.view.contentOffset.y + host.view.adjustedContentInset.top
+        #expect(abs(spinning.center.y - (fieldBottom + ListPullToRefresh.overlayCenter)) < 0.5)
         // A second request while one runs does not start another.
         _ = host.view.accessibilityScroll(.up)
         gate.finish()
-        await frames { host.view.contentInset.top == top }
-        #expect(host.view.contentInset.top == top)
-        #expect(host.view.contentOffset.y == -host.view.adjustedContentInset.top)
+        await frames { spinning.isHidden }
+        #expect(spinning.isHidden, "the wheel never went away")
+        #expect(host.view.contentInset.top == inset)
+        #expect(host.view.contentOffset.y == offset, "the rows moved when the refresh ended")
         #expect(gate.started == 1)
         host.window.isHidden = true
     }
@@ -115,7 +129,7 @@ import UIKit
         override var isDecelerating: Bool { coasting }
     }
 
-    /// A list under no bars (top inset 0) in a window, with every offset it is given recorded.
+    /// A list under no bars (top inset 0) in a window.
     private func fingerList(refresh: @escaping () async -> Void) -> (UIWindow, FingerScrollView, ListPullToRefresh) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let root = UIViewController()
@@ -128,92 +142,77 @@ import UIKit
         return (window, list, ListPullToRefresh(scrollView: list, action: refresh))
     }
 
-    private func wheel(_ list: UIScrollView) -> UIView? {
-        list.subviews.first { $0.accessibilityIdentifier == "list.refresh" }
-    }
-
-    @Test func aPullRefreshesOpensTheSlotWhenTheFingerLiftsAndClosesAtRest() async throws {
+    /// The pull is the native wheel's: in the gap above the rows, behind them, with no glass; past
+    /// 186 pt it starts turning where it is, with no jump.
+    @Test func thePullDrawsTheWheelInTheGapThenTurnsWhereItIs() async throws {
         let gate = Gate()
         let (window, list, refresh) = fingerList(refresh: { await gate.run() })
-        // The finger pulls past the refresh distance: the refresh starts, the inset stays (no rubber-band restart).
         list.fingerDown = true
-        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        list.contentOffset.y = -40
+        refresh.scrolled()
+        let pulled = try #require(wheel(in: list))
+        #expect(!pulled.isHidden)
+        #expect(pulled.center.y == -20, "the wheel is not centred in a short gap")
+        #expect(pulled.layer.zPosition == 0)
+        #expect(!pulled.showsChip)
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance - 1)
+        refresh.scrolled()
+        let before = pulled.center.y
+        #expect(before == list.contentOffset.y + ListPullToRefresh.overlayCenter, "a long pull's wheel is not under the field")
+        #expect(gate.started == 0)
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 1)
         refresh.scrolled()
         await frames { gate.started == 1 }
         #expect(gate.started == 1)
-        #expect(list.contentInset.top == 0)
-        // The finger lifts: the slot opens and the bounce ends at its top.
-        var target = list.contentOffset
-        refresh.willEndDragging(targetContentOffset: &target)
-        #expect(list.contentInset.top == ListPullToRefresh.slotHeight)
-        #expect(target.y == -ListPullToRefresh.slotHeight)
-        list.fingerDown = false
-        // Scrolled into the rows mid-refresh, the wheel stays in its slot, not behind the first row.
-        list.contentOffset.y = 300
-        refresh.scrolled()
-        let spinning = try #require(wheel(list))
-        #expect(!spinning.isHidden)
-        #expect(spinning.center.y == -ListPullToRefresh.slotHeight / 2)
-        // Back up and still springing when the refresh ends: nothing moves until the list rests.
-        list.coasting = true
-        list.contentOffset.y = -120
-        refresh.scrolled()
+        #expect(abs(pulled.center.y - before + 2) < 0.5, "the wheel jumped as the refresh started")
+        #expect(pulled.showsChip)
         gate.finish()
-        await frames { !refresh.isRefreshing }
-        #expect(!refresh.isRefreshing)
-        #expect(list.contentInset.top == ListPullToRefresh.slotHeight, "the slot closed while UIKit was still moving the list")
-        // At rest inside the slot (20 pt into it): the slot closes and the rows move with it, a little per frame.
-        // The test draws the frames at 120 Hz on a clock of its own: with the display link, a main
-        // thread busy with the bundle's other UI suites drew the whole slide in 2 frames (ios-fast
-        // 46538723418), and the count below measured the load, not the slide.
-        var clock: CFTimeInterval = 0
-        refresh.steppedClock = { clock }
-        list.coasting = false
-        list.contentOffset.y = -40
-        var offsets: [CGFloat] = []
-        let watch = list.observe(\.contentOffset, options: [.new]) { _, change in
-            if let y = change.newValue?.y { MainActor.assumeIsolated { offsets.append(y) } }
-        }
-        refresh.endedDecelerating()
-        #expect(refresh.isSliding, "the slot closed at once, with no slide")
-        for _ in 0..<1_000 where refresh.isSliding {
-            clock += 1.0 / 120
-            refresh.stepSlide()
-        }
-        watch.invalidate()
-        #expect(!refresh.isSliding, "the slide never ended")
-        #expect(list.contentInset.top == 0)
-        #expect(list.contentOffset.y == 0)
-        // The rows glide up with the slot over several frames, never back down (a jump would skip the
-        // slide; a fight with another animation would reverse it).
-        #expect(offsets.count >= 3, "the slot closed in \(offsets.count) frames")
-        #expect(zip([-40] + offsets, offsets).allSatisfy { $1 >= $0 - 0.01 }, "the rows moved back down: \(offsets)")
+        await frames { pulled.isHidden }
         window.isHidden = true
     }
 
-    @Test func aRefreshThatEndsUnderTheFingerClosesTheSlotWhenItLifts() async {
+    /// The finger lifts mid-refresh: the list springs back to its own top (no slot holds it down),
+    /// and the wheel stays put on screen while the rows slide up under it; scrolled into the rows it
+    /// stays under the field. The control never writes the list's inset or offset.
+    @Test func theRowsSpringBackUnderTheTurningWheel() async throws {
         let gate = Gate()
         let (window, list, refresh) = fingerList(refresh: { await gate.run() })
+        var written: [CGFloat] = []
+        var expected: [CGFloat] = []
+        let watch = list.observe(\.contentOffset, options: [.new]) { _, change in
+            if let y = change.newValue?.y { MainActor.assumeIsolated { written.append(y) } }
+        }
+        func move(to y: CGFloat) {
+            expected.append(y)
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
         list.fingerDown = true
-        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
-        refresh.scrolled()
+        move(to: -(ListPullToRefresh.triggerDistance + 10))
         await frames { gate.started == 1 }
         #expect(gate.started == 1)
-        var target = list.contentOffset
-        refresh.willEndDragging(targetContentOffset: &target)
-        #expect(list.contentInset.top == ListPullToRefresh.slotHeight)
-        // The finger takes the list again and holds it while the refresh ends: the inset stays under it.
-        list.contentOffset.y = -150
-        refresh.scrolled()
+        list.fingerDown = false
+        list.coasting = true
+        let spinning = try #require(wheel(in: list))
+        // UIKit's bounce, frame by frame, back to the list's own top.
+        for y in stride(from: -(ListPullToRefresh.triggerDistance + 10), through: 0, by: 14) {
+            move(to: y)
+            #expect(abs(spinning.center.y - (y + ListPullToRefresh.overlayCenter)) < 0.5, "the wheel moved on screen at \(y)")
+            #expect(!spinning.isHidden)
+            #expect(list.contentInset.top == 0, "a slot opened at \(y)")
+        }
+        list.coasting = false
+        // Scrolled into the rows mid-refresh: the wheel stays under the field, over the rows.
+        move(to: 300)
+        #expect(spinning.center.y == 300 + ListPullToRefresh.overlayCenter)
+        #expect(spinning.layer.zPosition == ListRefreshIndicator.overRows)
         gate.finish()
-        await frames { !refresh.isRefreshing }
+        await frames { spinning.isHidden }
         #expect(!refresh.isRefreshing)
-        #expect(list.contentInset.top == ListPullToRefresh.slotHeight)
-        // It lifts: the slot goes, and the bounce ends at the list's own top.
-        var lift = list.contentOffset
-        refresh.willEndDragging(targetContentOffset: &lift)
+        #expect(spinning.isHidden)
+        watch.invalidate()
         #expect(list.contentInset.top == 0)
-        #expect(lift.y == 0)
+        #expect(written == expected, "the control moved the list: \(written) for \(expected)")
         window.isHidden = true
     }
 

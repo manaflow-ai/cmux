@@ -495,6 +495,27 @@ exit 0
         need = gate.need_gb(IMAGES, "27")
         self.assertEqual(calls[first_reclaim], f"reclaim --pressure --apply --need {need + 100}")
 
+    def test_the_image_volume_is_counted_by_its_own_room_not_the_data_volumes_floor(self) -> None:
+        """hq mini-ops/ops/vm-image-volume.sh: the VM image cache has its own quota volume. A cache there needs the
+        image's size free on the volume, not the 100 GB floor of the data volume (Leo, 2026-12-04: "ok then")."""
+        volume = self.dir / "vol"
+        (volume / "cmux-macos-matrix").mkdir(parents=True)
+        self.free_kb.write_text(str(60 * 1024 * 1024))  # 60 GB left on the volume: under the 100 GB floor, over any image
+        run = self.run_gate(NIGHTLY_MATRIX_ROOT=str(volume / "cmux-macos-matrix"), NIGHTLY_MATRIX_IMAGE_VOLUME=str(volume))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", self.output)
+        self.assertFalse(any(c.startswith("reclaim ") for c in self.calls()), "the data volume's reclaimer is not asked")
+
+    def test_a_full_image_volume_is_refused_naming_the_volume(self) -> None:
+        volume = self.dir / "vol"
+        (volume / "cmux-macos-matrix").mkdir(parents=True)
+        self.free_kb.write_text(str(10 * 1024 * 1024))  # 10 GB left of the quota: no image fits
+        run = self.run_gate(NIGHTLY_MATRIX_ROOT=str(volume / "cmux-macos-matrix"), NIGHTLY_MATRIX_IMAGE_VOLUME=str(volume))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("VM image volume", run.stdout)
+        self.assertNotIn("tart pull", "\n".join(self.calls()))
+        self.assertFalse(any(c.startswith("reclaim ") for c in self.calls()))
+
     def test_a_host_with_room_asks_no_reclaimer(self) -> None:
         run = self.run_gate()
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

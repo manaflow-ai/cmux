@@ -275,6 +275,39 @@ class PendingCompileStatusWarns(unittest.TestCase):
         self.assertEqual(mbc.exit_code("reverted"), 1)
 
 
+# cmux#74123 (2026-12-04): merged 03:22:20Z with `cmux-next/compile` pending; it failed at 03:22:50Z (the NIGHTLY
+# Release compile broke). The pending-status warning alone followed nothing, so no page and no revert came.
+MERGED_74123 = "2026-12-04T03:22:20Z"
+PR_74123 = dict(PR, number=74123, merged_at=MERGED_74123, head={"sha": "b2d20accaf9", "ref": "cu-preview"})
+
+
+def swift_status(state, created, id_):
+    return {"context": "cmux-next/compile", "state": state, "created_at": created, "updated_at": created, "id": id_,
+            "target_url": "https://gh-events.cmux.com/compile-checks/v1/b2d20ac"}
+
+
+class SwiftReleaseCompileStatus(unittest.TestCase):
+    PENDING = swift_status("pending", "2026-12-04T03:16:44Z", 1)
+    RED = swift_status("failure", "2026-12-04T03:22:50Z", 2)
+
+    def drive(self, gh):
+        clock = Clock()
+        gh.clock = clock
+        return mbc.act(PR_74123, gh, wait_s=90 * 60, poll_s=60, now=clock.now, sleep=clock.sleep,
+                       log=lambda _: None)
+
+    def test_cmux_74123_a_swift_compile_red_30s_after_the_merge_is_paged(self):
+        gh = StatusGitHub([[]], [[self.PENDING], [self.PENDING, self.RED]], ack_after=0)
+        self.assertEqual(self.drive(gh), "acked")
+        self.assertIn("`cmux-next/compile`", gh.posted[0])
+
+    def test_a_swift_compile_green_after_the_merge_pages_nobody(self):
+        ok = swift_status("success", "2026-12-04T03:22:50Z", 2)
+        gh = StatusGitHub([[]], [[self.PENDING], [self.PENDING, ok]])
+        self.assertEqual(self.drive(gh), "late-green")
+        self.assertEqual((gh.posted, gh.reverts), ([], []))
+
+
 class Lane(unittest.TestCase):
     def test_owner_claim_and_branch(self):
         lane = mbc.lane_of("lane/capy-antigravity", [{"body": OWNER}])

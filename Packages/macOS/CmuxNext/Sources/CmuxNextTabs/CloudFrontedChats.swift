@@ -33,6 +33,9 @@ public final class CloudFrontedChats {
     @ObservationIgnored public var closeCloud: @MainActor (Front) -> Void = { _ in }
     /// Draws Mac tab `mac` again (its panes' `showSelected`) once Cloud tab `cloud`, the chat it showed, went.
     @ObservationIgnored public var reshow: @MainActor (_ mac: AgentTabKey, _ cloud: AgentTabKey) -> Void = { _, _ in }
+    /// Whether the Cloud chat of `front` can draw its own page now (``CloudFrontedChatAvailability/pageReady(connected:liveTabListLoaded:chatListed:)``
+    /// in the app); until it can, the Mac tab shows the machine's notice (paused, connecting) instead of a page made without the chat.
+    @ObservationIgnored public var chatReady: @MainActor (Front) -> Bool = { _ in true }
     /// Each fronted machine whose ended link connects again on its own (``CloudFrontedReconnect``), until it is up.
     @ObservationIgnored private var reconnects: [String: CloudFrontedReconnect] = [:]
     /// The clock the reconnects' backoff and quiet bound run on (a test's manual clock).
