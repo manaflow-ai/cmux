@@ -18,18 +18,21 @@ import {
   renderVega,
 } from "../../../pages/markdown/diagrams";
 import { useT } from "../i18n";
-import { useNearViewport } from "../useNearViewport";
+import { useViewportReach } from "../useNearViewport";
 import { postNative } from "../native";
 import { copyText } from "./clipboard";
 import { chartSpec } from "./chartSpec";
+import { chartBox } from "./chartBox";
 import { CodeBlock } from "./CodeBlock";
 import { Check, SaveTray } from "./icons";
+import { useUnsettledHeight } from "./unsettledHeights";
 const libraries = new DiagramLibraries((name) => new URL(`__lib/${name}.js`, document.baseURI).href);
 
 export function DiagramBlock({ lang, code, actions }: { lang: string; code: string; actions?: ReactNode }) {
   const t = useT();
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const near = useNearViewport(frame);
+  const reach = useViewportReach(frame);
+  const near = reach === "near";
   const chart = useRef<HTMLDivElement>(null);
   const [showCode, setShowCode] = useState(false);
   // Why the chart did not draw: the source's reason, or null when a renderer did not load.
@@ -41,6 +44,11 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   const label = language === "chart" ? "chart" : mode;
   const spec = useMemo(() => (language === "chart" ? (chartSpec(code) ?? code) : code), [language, code]);
   const reserve = useMemo(() => (mode === "mermaid" ? undefined : chartBox(spec)), [mode, spec]);
+  // Until it is drawn (or refused) a chart with no reserved box (a Mermaid diagram, a chart whose
+  // size its spec does not give) is not at its height: an opening chat waits for it
+  // (unsettledHeights.ts), while it is near enough to draw. One a screen or more away (or in a hidden
+  // pane) draws only once the reader comes near it, so nothing waits on it.
+  useUnsettledHeight(!reserve && reach !== "far" && !drawn && !failure && !showCode);
 
   useEffect(() => {
     const target = chart.current;
@@ -130,24 +138,4 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
       {(showCode || failure) && <CodeBlock code={code} lang={mode === "mermaid" ? "mermaid" : "json"} />}
     </div>
   );
-}
-
-/// The axes, labels and padding Vega draws around a spec's plot (px): the box a chart is drawn in is
-/// about its plot plus this, so the frame keeps that box from the first frame and the chart draws
-/// into it (the library loads and draws after the reply is on screen).
-const CHART_FRAME = { width: 56, height: 52 };
-
-/// The box a Vega or Vega-Lite spec with a fixed plot size draws in (its own width and height plus
-/// the axes'), or none for a spec that sizes itself (no numbers, "container", a source that is not JSON).
-export function chartBox(spec: string): { width: number; height: number } | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(spec);
-  } catch {
-    return undefined;
-  }
-  if (!parsed || typeof parsed !== "object") return undefined;
-  const { width, height } = parsed as { width?: unknown; height?: unknown };
-  if (typeof width !== "number" || typeof height !== "number" || !(width > 0) || !(height > 0)) return undefined;
-  return { width: Math.round(width + CHART_FRAME.width), height: Math.round(height + CHART_FRAME.height) };
 }

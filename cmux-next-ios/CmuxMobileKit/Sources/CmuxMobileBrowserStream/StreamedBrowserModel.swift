@@ -1,5 +1,6 @@
 import CmuxMobileTransport
 import enum CmuxMobileModel.UserFacingError
+import CoreGraphics
 import Foundation
 import Observation
 import os
@@ -101,11 +102,26 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var notice: String?
     /// The page's focused text field (`rb.text_input`): the keyboard rises for it.
     public private(set) var field: StreamedBrowserField?
+    /// The page's software keyboard shows (or is asked for). A Keyboard button sets it: the
+    /// page's own, or the one in the browser's bottom row with the horizontal tabs. The page
+    /// itself, its key bar's Hide Keyboard and a swipe down clear it.
+    public var keyboard = false
     /// The newest numbers for the overlay: frames per second, kbit/s,
     /// capture-to-decoded latency (median of the last second), decode time.
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// The page's color at its top edge, from the frames it shows (`BrowserVideoDecoder.topEdge`
+    /// fills the screen above the page with it, frame by frame); here only when it changes, for
+    /// the toolbar's own light or dark. Nil before the first picture.
+    public private(set) var topColor: CGColor?
+    /// The page drew a picture of its own (not held by a freeze). Until it does,
+    /// a tab opening with a frozen frame keeps that frame over the page
+    /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
+    public private(set) var showsPicture = false
+    /// The page holds the picture it showed (`freeze`).
+    @ObservationIgnored public private(set) var isFrozen = false
+    @ObservationIgnored private var closedForGood = false
     /// The page's open `<select>` popup (`rb.menu.show` of kind `select`): the page shows
     /// its options until the person picks or cancels, or the page closes it.
     public private(set) var selectMenu: OpenMenu?
@@ -254,6 +270,10 @@ public final class StreamedBrowserModel: BrowserTabState {
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
         }
+        decoder.topColorChanged = { [weak self] color in
+            let color = UncheckedColor(color)
+            Task { @MainActor in self?.topColor = color.value }
+        }
     }
 
     /// The page view's size changed (and on first layout): lays the page out
@@ -314,7 +334,11 @@ public final class StreamedBrowserModel: BrowserTabState {
         let before = visible
         appActive = active
         visibilityChanged(from: before)
+        if active, isFrozen { decoder.redrawLastPicture() }
     }
+
+    /// Closed (the tab went, or the directory reset with its link).
+    public var isClosed: Bool { closedForGood }
 
     /// Whether the page is on screen now (and laid out): what opens again on
     /// a new link (``StreamedBrowserDirectory/linkChanged()``).
@@ -334,6 +358,9 @@ public final class StreamedBrowserModel: BrowserTabState {
         guard visible != before else { return }
         connection?.setVisible(visible)
         if welcomed { send(wire.visibility(visible)) }
+        // Hidden (another tab shown, the workspace left): its card shows the
+        // page as it was last seen, not as it was when the grid last showed.
+        if !visible, showsPicture, !isFrozen { takeSnapshot() }
         updateWatch()
         // Shown again (on screen, app active) with its stream gone: open it.
         if visible { reconnect() }
@@ -353,6 +380,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     public func close() {
+        closedForGood = true
         connection?.close()
         connection = nil
         sink = nil
@@ -526,6 +554,7 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     private func note(_ shown: BrowserVideoDecoder.Shown) {
         if phase != .live { phase = .live }
+        if !shown.held, !showsPicture { showsPicture = true }
         reconnecting = false
         watchdog.pictureShown(at: .now)
         let instant = ContinuousClock.now
@@ -662,6 +691,46 @@ public final class StreamedBrowserModel: BrowserTabState {
         history = nil
         queuedHistory = nil
         send(wire.navigate(target.absoluteString))
+    }
+
+    /// Freezes the page on the picture it shows (true) or lets it play again
+    /// (false). A tab zooming to the grid, resting there as its card and growing
+    /// back stays one still frame, as Safari's tabs do, instead of a video or a
+    /// moving page inside a moving card. The stream keeps decoding meanwhile
+    /// (the stall watchdog hears it), and the card's snapshot is the held frame.
+    public func freeze(_ frozen: Bool) {
+        guard frozen != isFrozen else { return }
+        isFrozen = frozen
+        decoder.setFrozen(frozen) { [weak self] drewHeld in
+            // A picture that came while frozen is the page's own once drawn.
+            guard drewHeld else { return }
+            Task { @MainActor in if let self, !self.showsPicture { self.showsPicture = true } }
+        }
+        // After the freeze on the decode queue: the snapshot is the held picture.
+        if frozen { takeSnapshot() }
+    }
+
+    /// A still kept from an earlier model of this tab (the link dropped and the
+    /// directory made the model again): the card and the opening page show it
+    /// until the stream draws.
+    public func seed(snapshot still: CGImageBox?) {
+        if snapshot == nil { snapshot = still }
+    }
+
+    /// The tab's frozen frame (its card) stays over the page: it has one, the
+    /// page has drawn nothing of its own yet, and the page is opening. A page
+    /// waiting on the Mac or the person (Reopen, unavailable) shows its status.
+    public var coversWithSnapshot: Bool {
+        Self.coversWithSnapshot(showsPicture: showsPicture, hasSnapshot: snapshot != nil, phase: phase)
+    }
+
+    /// A pure rule of its inputs, callable off the main actor (tests).
+    nonisolated static func coversWithSnapshot(showsPicture: Bool, hasSnapshot: Bool, phase: Phase) -> Bool {
+        guard hasSnapshot, !showsPicture else { return false }
+        switch phase {
+        case .connecting, .live: return true
+        case .waiting, .unavailable: return false
+        }
     }
 
     public func takeSnapshot() {
@@ -1031,3 +1100,9 @@ enum LinkErrorText {
 }
 
 import VideoToolbox
+
+/// A `CGColor` handed from the decode queue to the main actor (it is immutable).
+private struct UncheckedColor: @unchecked Sendable {
+    let value: CGColor
+    init(_ value: CGColor) { self.value = value }
+}

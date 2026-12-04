@@ -2,6 +2,7 @@ public import AppKit
 public import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextSignposts
 
 /// Which page the palette opens on.
 public enum PaletteMode: Sendable, Hashable {
@@ -58,7 +59,14 @@ public final class PaletteController {
     public private(set) lazy var shortcutRecorder = PaletteShortcutRecorder(registry: registry, model: model)
     private var panel: PalettePanel?
     private weak var parentWindow: NSWindow?
+    /// The view the palette centers on instead of its whole window (a chat's own pane, so a split opening beside it
+    /// leaves the palette over that chat, not over the divider); nil centers on the window.
+    private weak var anchorView: NSView?
     private var presentationGeneration = 0
+    /// Until when the next lost keys step the palette aside instead of closing it (``stepAsideOnNextResign(within:)``).
+    private var stepAsideArmedUntil: TimeInterval?
+    /// When the palette stepped aside, while it is off screen with its pages kept (``isSteppedAside``).
+    private var steppedAside: TimeInterval?
 
     public init(
         registry: ActionRegistry,
@@ -91,6 +99,8 @@ public final class PaletteController {
     /// Returns false for a scope the graph does not have.
     @discardableResult
     public func show(scope: PaletteScopeID, query: String = "", relativeTo window: NSWindow? = nil) -> Bool {
+        endStepAside()
+        anchorView = nil
         configureScopes()
         guard model.navigation.graph.contains(scope) else { return false }
         markOpenStarted()
@@ -211,6 +221,8 @@ public final class PaletteController {
 
     /// Opens the palette over `window` (default: the key or main window).
     public func show(_ mode: PaletteMode = .commands, relativeTo window: NSWindow? = nil) {
+        endStepAside()
+        anchorView = nil
         configureScopes()
         markOpenStarted()
         captureContext()
@@ -220,8 +232,10 @@ public final class PaletteController {
     }
 
     /// Opens the palette on `page` (a keyboard, menu or CLI run of an action
-    /// the palette serves as a page).
-    public func show(page: PalettePageSpec, relativeTo window: NSWindow? = nil) {
+    /// the palette serves as a page), centered on `anchor` when given (a view in `window`), else on the window.
+    public func show(page: PalettePageSpec, relativeTo window: NSWindow? = nil, anchor: NSView? = nil) {
+        endStepAside()
+        anchorView = anchor
         configureScopes()
         markOpenStarted()
         captureContext()
@@ -238,6 +252,7 @@ public final class PaletteController {
     public func collectArguments(for id: ActionID, invocation: ActionInvocation, asking ask: ActionArgumentAsk? = nil,
                                  relativeTo window: NSWindow? = nil) {
         guard let descriptor = registry.descriptor(for: id) else { return }
+        endStepAside()
         // Without its arguments, an action that opens a scope opens it, as its palette row does.
         if ask == nil, invocation.arguments.isEmpty, let scope = scope(openedBy: id), show(scope: scope, relativeTo: window) { return }
         captureContext()
@@ -311,7 +326,7 @@ public final class PaletteController {
         }
         // The room (theme) of the window it opens over.
         (parent?.themeScope ?? .app).adopt(panel)
-        let size = PaletteLayout.windowSize
+        let size = PaletteLayout.windowSize(model.experiments)
         panel.setFrame(frame(for: parent, size: size), display: false)
         if let parent, panel.parent !== parent {
             panel.parent?.removeChildWindow(panel)
@@ -323,7 +338,12 @@ public final class PaletteController {
         contentView?.animateIn()
         if let onPresented {
             let presented = ContinuousClock.now
-            CATransaction.setMainCompletion {
+            // Timed at the frame commit that first shows the panel: right after Core Animation's commit observer
+            // (CommitBoundary), before the after-frame work of the open (warm-ups, deferred provider loads), which
+            // is not the open's cost. Not the turn's CATransaction completion: that waits for every animation added
+            // after it in the turn (the search field's spinner while a provider loads), so an open was reported
+            // hundreds of ms after its frame, or after a reader gave up on it.
+            CommitBoundary().after { _ in
                 let committed = ContinuousClock.now
                 onPresented(PaletteOpenTiming(
                     input: input, model: started.duration(to: modelDone), panel: modelDone.duration(to: panelDone),
@@ -337,6 +357,7 @@ public final class PaletteController {
     /// page it closed on (a refused command's notice).
     private func presentAgain() {
         guard !isVisible else { return }
+        steppedAside = nil
         model.didShowAgain()
         // Without a parent (opened while no window was key or main, as in a
         // no-activate run) `present` picks the key or main window again.
@@ -368,6 +389,8 @@ public final class PaletteController {
     /// elsewhere: that window keeps the keys (plans/cmux-next/input-spec.md,
     /// bug B5: re-keying the parent stole the click's window).
     private func hide(restoringKey: Bool) {
+        stepAsideArmedUntil = nil
+        endStepAside()
         guard isVisible, let panel else { return }
         isVisible = false
         registry.context.remove(.paletteOpen)
@@ -391,10 +414,73 @@ public final class PaletteController {
         }
     }
 
+    // MARK: Stepping aside
+
+    /// The longest the palette waits off screen. Its window's keys after that close it, as any hide does.
+    static let stepAsideLimit: TimeInterval = 30 * 60
+
+    /// Off screen with its pages, their state and their owner's session kept, until ``stepBackIfAside()``.
+    public var isSteppedAside: Bool { steppedAside != nil }
+
+    /// A page's pick that opens another window of the app for the person arms this (Connect to GitHub opens GitHub's
+    /// page in the sign-in panel, cmux#55104). The next time the palette loses the keys, within `seconds`, it steps
+    /// aside instead of closing. It leaves the screen as it is, and nothing is left, so the page's owner sees no
+    /// close. The app calls ``stepBackIfAside()`` when that window ends.
+    public func stepAsideOnNextResign(within seconds: TimeInterval = 5) {
+        stepAsideArmedUntil = ProcessInfo.processInfo.systemUptime + seconds
+    }
+
+    /// The panel lost the keys (internal for the step-aside tests).
+    func resignedKey() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let armed = stepAsideArmedUntil.map { now <= $0 } ?? false
+        stepAsideArmedUntil = nil
+        guard armed, isVisible, let panel, let parentWindow, parentWindow.isVisible else {
+            return hide(restoringKey: false)
+        }
+        isVisible = false
+        registry.context.remove(.paletteOpen)
+        onVisibilityChange?(false, parentWindow)
+        model.closeActionsMenu()
+        model.hover(nil)
+        presentationGeneration += 1
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        contentView?.resetAnimations()
+        steppedAside = now
+    }
+
+    /// The window the palette stepped aside for ended (the app's sign-in panel closed): after the frame that closes it
+    /// (so that window has given up the keys), the palette comes back on the page it stepped aside on, over its window,
+    /// with the page's rows as they are now. Past ``stepAsideLimit``, or with its window gone, it ends as a close.
+    public func stepBackIfAside() {
+        guard steppedAside != nil else { return }
+        scheduleAfterFrameCommit { [weak self] in self?.stepBack() }
+    }
+
+    func stepBack() {
+        guard let since = steppedAside else { return }
+        guard ProcessInfo.processInfo.systemUptime - since <= Self.stepAsideLimit, let parentWindow, parentWindow.isVisible else {
+            return endStepAside()
+        }
+        steppedAside = nil
+        present(relativeTo: parentWindow)
+        model.reload()
+    }
+
+    /// Ends a step-aside as a close: its pages are left, and their owner hears the cancel, as after ``hide()``.
+    private func endStepAside() {
+        guard steppedAside != nil else { return }
+        steppedAside = nil
+        shortcutRecorder.abandon()
+        model.shortcutRecorder = nil
+        model.didHide()
+    }
+
     private var contentView: PaletteContentView? { panel?.contentView as? PaletteContentView }
 
     private func makePanel() -> PalettePanel {
-        let panel = PalettePanel(size: PaletteLayout.windowSize)
+        let panel = PalettePanel(size: PaletteLayout.windowSize(model.experiments))
         let content = PaletteContentView(model: model)
         content.autoresizingMask = [.width, .height]
         content.onPreferredSizeChange = { [weak self, weak panel] size in
@@ -414,6 +500,8 @@ public final class PaletteController {
         panel.capturesKeyEquivalent = { [weak self] event in
             guard let model = self?.model else { return false }
             if PaletteKeyMap.isActionsKey(event) { return model.selectedItem != nil || model.actionsMenu != nil }
+            // Cmd-1 to Cmd-3 pick a scope bar segment, not the main menu's item, while the bar shows.
+            if model.experiments.look.showsScopeBar, PaletteKeyMap.scopeSegment(for: event) != nil { return true }
             guard PaletteKeyMap.isCloseItem(event) else { return false }
             return model.currentPageOwnsCloseKey || model.selectedItem?.closeCommand != nil
         }
@@ -421,20 +509,27 @@ public final class PaletteController {
         // window closes it like a click outside.
         panel.onKeyElsewhere = { [weak self] in self?.hide(restoringKey: false) }
         panel.onResignKey = { [weak self] in
-            // Clicking elsewhere closes the palette; the
-            // clicked window keeps the keys.
-            self?.hide(restoringKey: false)
+            // Clicking elsewhere closes the palette; the clicked window keeps the keys. A pick that
+            // opened the app's own window for the person steps it aside instead (``stepAsideOnNextResign(within:)``).
+            self?.resignedKey()
         }
         self.panel = panel
         return panel
     }
 
-    /// Top-centered over the parent window at about a sixth of its height,
-    /// clamped to the visible screen.
+    /// The anchor view moved or changed size while the palette is open (its pane's layout): the palette follows it.
+    public func anchorMoved() {
+        guard isVisible, anchorView != nil, let panel else { return }
+        let moved = frame(for: parentWindow, size: panel.frame.size)
+        if moved != panel.frame { panel.setFrame(moved, display: true) }
+    }
+
+    /// Top-centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, at about a
+    /// sixth of its height, clamped to the visible screen.
     private func frame(for parent: NSWindow?, size: CGSize) -> NSRect {
         let screen = parent?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
-        let anchor = parent?.frame ?? visible
+        let anchor = anchorRect(in: parent) ?? parent?.frame ?? visible
         var origin = NSPoint(
             x: anchor.midX - size.width / 2,
             y: anchor.maxY - anchor.height / 6 - size.height + PaletteLayout.shadowMargin
@@ -442,6 +537,13 @@ public final class PaletteController {
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
         return NSRect(origin: origin, size: size)
+    }
+
+    /// The anchor view's frame on screen while it is shown in `parent`, else nil.
+    private func anchorRect(in parent: NSWindow?) -> NSRect? {
+        guard let view = anchorView, let window = view.window, window === parent, !view.isHiddenOrHasHiddenAncestor,
+              view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 
     // MARK: Keys
@@ -452,9 +554,16 @@ public final class PaletteController {
     func handleKeyDown(_ event: NSEvent, in window: NSWindow? = nil) -> Bool {
         let window = window ?? event.window
         if model.shortcutRecorder != nil {
-            return shortcutRecorder.handle(PaletteShortcutRecorder.shortcut(for: event), keyCode: event.keyCode, event: event)
+            return shortcutRecorder.handle(PaletteShortcutRecorder.shortcut(for: event, qwerty: registry.matchesQwertyPositions), keyCode: event.keyCode, event: event)
         }
         if Self.inputMethodOwns(event, in: window) { return false }
+        // The v2 rail's categories (⌥↑ / ⌥↓), only while a rail shows.
+        if let step = PaletteRailView.step(for: event), model.moveRail(by: step) { return true }
+        // The v2 scope bar's segments (⌘1 All, ⌘2 This Workspace, ⌘3 Sessions), only while the bar shows.
+        if model.experiments.look.showsScopeBar, let segment = PaletteKeyMap.scopeSegment(for: event) {
+            model.chooseScopeSegment(segment)
+            return true
+        }
         let caret = Self.caret(in: window)
         guard let command = PaletteKeyMap.command(
             for: event,

@@ -5,16 +5,18 @@ import { AcpmuxApp, type InitialChat } from "./App";
 import { PaneBoundary } from "./PaneBoundary";
 import { AcpmuxDirectClient, nextFrame } from "./direct";
 import { commitInFrame } from "./frameCommit";
+import { watchKeys } from "./schedule/keyFrame";
 import { UiProvider } from "../../ui/UiProvider";
 import { nativePopupHost } from "../../ui/popupHost";
 import { installNativeMenu } from "../../ui/nativeMenu";
 import { postNative } from "./native";
 import { pageHostFlickerSend, startFlickerLog } from "./flickerLog";
-import { pageHostClient } from "./pageHost";
+import { pageHostClient } from "./pageHostClient";
 import { appPopupHost } from "../../pages/shared/pagePopupHost";
 import { installMessageMenuReporter } from "./conversation/messageMenu";
 import { installDragOut } from "./conversation/dragOut";
 import { installPageKey } from "./pageKey";
+import { installAppLanguage } from "../../pages/shared/appLanguage";
 import { installRevealSettle } from "../shared/pageReveal";
 import { setHarnessSymbolHost } from "../shared/harnessIcons";
 import { experimentArm } from "../../experiments/experiment";
@@ -23,6 +25,8 @@ import { reportHostGlass } from "../../ui/glass/hostGlass";
 import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
 import { reportChatSnapshot } from "./chatSnapshot/live";
+import { PaneViewContext } from "./paneViewStore";
+import { BrowserSignInGate } from "./browser/BrowserSignIn";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.
@@ -44,6 +48,8 @@ reportChatSnapshot(postNative);
 AcpmuxDirectClient.scheduleFrame = nextFrame;
 // The frame's snapshot commits before that frame paints (frameCommit.ts).
 AcpmuxDirectClient.commitInFrame = commitInFrame;
+// A key here, or in any other chat page of this renderer, keeps stream work out of its frame.
+watchKeys();
 document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
 // The native context menu learns which message is under the pointer (conversation/messageMenu.ts).
 installMessageMenuReporter(document);
@@ -69,6 +75,8 @@ setHarnessSymbolHost((name) =>
   ),
 );
 export function mountAcpmux(initialChat?: InitialChat): void {
+  // Settings > General > Language: the host switches the pane's strings live (appLanguage.ts).
+  installAppLanguage();
   const root = document.getElementById("root")!;
   // A menu with no room in the pane goes past the window's edge through the native host (cx-6k6cg):
   // the shared page host's popup ops, else the legacy bridge's.
@@ -91,11 +99,30 @@ export function mountAcpmux(initialChat?: InitialChat): void {
   // shared page host its batches are the `diag.flicker` op, on the old host the pane's own WebKit
   // handler takes them.
   startFlickerLog(window, pageHostClient() ? pageHostFlickerSend() : undefined);
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={popupHost}>
-      <PaneBoundary onRetry={() => window.location.reload()}>
-        <AcpmuxApp initialChat={initialChat} />
-      </PaneBoundary>
-    </UiProvider>,
-  );
+  // `?mounts=N` (dev host only, with `#sessions=`): N panes in this one document, each its own chat and pane view
+  // (paneViewStore.ts: its own header, tab row, notices and cards), so a bench can
+  // measure what a hidden chat costs as a view in a shared document (bench/chat-pages-memory.bench.ts SHARED=1).
+  const mounts = Math.max(1, Math.min(64, Number(new URLSearchParams(location.search).get("mounts")) || 1));
+  for (let index = 0; index < mounts; index += 1) {
+    let container = root;
+    if (mounts > 1) {
+      container = document.createElement("div");
+      container.dataset.paneMount = String(index);
+      root.append(container);
+    }
+    createRoot(container).render(
+      <PaneViewContext.Provider value={mounts > 1 ? `mount-${index}` : null}>
+        <UiProvider container={container} popupHost={popupHost}>
+          <PaneBoundary
+            onRetry={() => window.location.reload()}
+            onFailed={() => void postNative("pane.renderFailed").catch(() => undefined)}
+          >
+            <AcpmuxApp initialChat={initialChat} />
+          </PaneBoundary>
+          {/* An `/app/` browser tab with no device signs in here first (browser/host.ts marks the page). */}
+          {index === 0 && document.documentElement.dataset.cmuxBrowserPane !== undefined && <BrowserSignInGate />}
+        </UiProvider>
+      </PaneViewContext.Provider>,
+    );
+  }
 }

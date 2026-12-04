@@ -160,15 +160,6 @@ import Testing
         #expect(!KeyBarLauncher.ollama.pressesReturn)
     }
 
-    @Test func keysFadeAtThePinnedKeysOnlyOnceScrolled() {
-        let fade = KeyRowFade()
-        #expect(fade.leadingEdgeAlpha(scrolled: 0) == 1)
-        #expect(fade.leadingEdgeAlpha(scrolled: 12) == 0.5)
-        #expect(fade.leadingEdgeAlpha(scrolled: 200) == 0)
-        // Rubber-band past the start: still no fade.
-        #expect(fade.leadingEdgeAlpha(scrolled: -30) == 1)
-    }
-
     @Test func zoomStepsOnePointWithinTheSettingsRange() {
         let zoom = TerminalFontZoom(sizes: 9...24)
         #expect(zoom.step(12, larger: true) == 13)
@@ -281,5 +272,31 @@ import Testing
         #expect(rule.rate(distance: 48) == JoystickRepeat.fastestRate)
         #expect(rule.rate(distance: 200) == JoystickRepeat.fastestRate)
         #expect(JoystickRepeat.fastestRate <= 20)
+    }
+}
+
+/// The key row's leading fade, ported from classic's `AccessoryEdgeFadeTests`.
+@Suite struct KeyRowFadeTests {
+    @Test func opaqueAtRestAndInTheRubberBand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 0) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -4) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -30) == 1)
+    }
+
+    @Test func rampsWithTheFirstPointsOfScroll() {
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 6) - 0.75) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 8) - 2.0 / 3.0) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 12) - 0.5) < 0.0001)
+    }
+
+    @Test func fullOnceScrolledABand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 24) == 0)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 500) == 0)
+    }
+
+    @Test func bandNeverWiderThanTheScroller() {
+        #expect(KeyRowFade().bandWidth(viewportWidth: 240) == 24)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 10) == 10)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 0) == 0)
     }
 }

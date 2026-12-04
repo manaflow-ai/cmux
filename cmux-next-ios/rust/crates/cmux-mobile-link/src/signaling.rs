@@ -93,6 +93,12 @@ pub enum SignalPayload {
         /// older peers, which still send relay frames and their marker.
         #[serde(default, skip_serializing_if = "is_zero")]
         version: u32,
+        /// cmux's WebSocket relay (PROTOCOL.md "WebSocket relay"):
+        /// [`RELAY_READY`] when this side can join it, [`RELAY_NOW`] when it
+        /// joins at once (it has no other path); absent from older peers,
+        /// which never join.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
     },
     #[serde(rename = "wg-resp")]
     WgResp {
@@ -116,6 +122,10 @@ pub enum SignalPayload {
         /// older Macs.
         #[serde(default, skip_serializing_if = "is_zero")]
         version: u32,
+        /// As in `wg-init`: [`RELAY_READY`] or [`RELAY_NOW`]; absent from
+        /// older Macs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
     },
     /// A WireGuard side's new endpoints after a roam (or a new TURN
     /// allocation), the same announcement it sends inside the tunnel
@@ -131,6 +141,29 @@ pub enum SignalPayload {
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
     },
+    /// A Tailscale-only dial (PROTOCOL.md "Tailscale-only links"): the
+    /// phone's one-session token (32 bytes, hex) that the Mac checks on the
+    /// TCP connection's hello. Older Macs ignore it (an unknown kind).
+    #[serde(rename = "tailnet-init")]
+    TailnetInit {
+        token: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lanes: Vec<String>,
+    },
+    /// The Mac's answer to `tailnet-init`: `ip:port` of the one-session TCP
+    /// listener on each of its tailnet addresses.
+    #[serde(rename = "tailnet-resp")]
+    TailnetResp {
+        endpoints: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lanes: Vec<String>,
+    },
+    /// This side joined cmux's WebSocket relay for the session (PROTOCOL.md
+    /// "WebSocket relay"): its datagrams no longer reach the peer any other
+    /// way, so the peer joins too. Sent only to a peer that offered the
+    /// relay (`relay` in its `wg-init` / `wg-resp`).
+    #[serde(rename = "wg-relay")]
+    WgRelay {},
     #[serde(rename = "bye")]
     Bye {
         #[serde(default)]
@@ -150,6 +183,11 @@ pub struct SignalEnvelope {
     /// sender. Clients never set it (the backend overwrites it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_user_id: Option<String>,
+    /// Stamped by the backend on forwarded `wg-*` signals (API 0.17.0): this
+    /// device's own ticket for the session's WebSocket relay, which a relay
+    /// join presents (PROTOCOL.md "WebSocket relay"). Clients never set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_ticket: Option<String>,
 }
 
 /// One sealed reply the backend held for this Mac (PROTOCOL.md "Reply
@@ -207,6 +245,14 @@ pub enum SignalMessage {
         session_id: Option<String>,
     },
 }
+
+/// `relay` in `wg-init` / `wg-resp`: this side can join cmux's WebSocket
+/// relay (PROTOCOL.md "WebSocket relay") when nothing else reaches the peer.
+pub const RELAY_READY: &str = "ready";
+/// `relay`: this side joins the relay at once, since it has no other path
+/// (no plain UDP and no TURN allocation); the peer joins too, without
+/// waiting for its own paths to fail.
+pub const RELAY_NOW: &str = "now";
 
 /// The WireGuard protocol version this side speaks (`version` in `wg-init`
 /// and `wg-resp`, PROTOCOL.md):
@@ -339,7 +385,19 @@ struct Shared {
     /// session-less `bad_request` error frame instead of `pong`: that answer is the ping's, never a
     /// refusal of a dial in flight, so the reader swallows one such error per ping it sent.
     pings_unanswered: std::sync::atomic::AtomicU32,
+    /// When the last `link_stat` went out ([`SignalingClient::send_link_stat`]). A Worker older
+    /// than the frame answers it with a session-less `bad_request "unknown frame type"`, which
+    /// would fail every dial in flight on this socket: the reader swallows that answer within
+    /// [`LINK_STAT_ANSWER_WITHIN`] of a stat and stops sending stats on this socket.
+    link_stat_sent: Mutex<Option<std::time::Instant>>,
+    /// An older Worker refused `link_stat`: none is sent on this socket again.
+    link_stat_refused: std::sync::atomic::AtomicBool,
 }
+
+/// How long after a `link_stat` an older Worker's refusal of it is taken for its answer.
+pub const LINK_STAT_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+/// The message an older Worker refuses a frame type it does not know with.
+const UNKNOWN_FRAME_TYPE: &str = "unknown frame type";
 
 /// A connected signaling socket. Clone to share.
 #[derive(Clone)]
@@ -392,6 +450,43 @@ fn connect_error(error: tokio_tungstenite::tungstenite::Error) -> SignalingError
     }
 }
 
+/// The upgrade, on a TCP stream that left through the system's proxy for the
+/// service when the settings name one (`CONNECT`, PAC included), with TLS
+/// verified against the OS trust store ([`crate::egress`]): a network whose
+/// only way out is its proxy, or that inspects TLS with a company root,
+/// reaches the service as URLSession does.
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open_socket(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    egress: crate::egress::Egress,
+) -> Result<Socket, SignalingError> {
+    // Through the egress gate (docs/privacy.md) before any dial, proxy or direct.
+    let request = cmux_egress::ws::checked(request, "cmux_mobile_link::signaling").map_err(connect_error)?;
+    let uri = request.uri().clone();
+    let secure = uri.scheme_str() == Some("wss");
+    let host = uri.host().ok_or_else(|| SignalingError::BadUrl(uri.to_string()))?;
+    let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
+    let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+    // Direct, or through a proxy: `CONNECT` or SOCKS5 to the proxy.
+    let (tcp, via) = crate::egress::connect_tcp(&host, port, secure, &egress)
+        .await
+        .map_err(|error| SignalingError::Connect(error.to_string()))?;
+    if let crate::egress::Via::Proxy(hop) = via {
+        tracing::info!(%hop, host, "signaling through the proxy");
+    }
+    let connector = if secure {
+        let config = crate::egress::tls::client_config(&egress.trust).map_err(SignalingError::Connect)?;
+        tokio_tungstenite::Connector::Rustls(config)
+    } else {
+        tokio_tungstenite::Connector::Plain
+    };
+    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+        .await
+        .map(|(socket, _)| socket)
+        .map_err(connect_error)
+}
+
 impl SignalingClient {
     /// Connect with `Authorization: Bearer <token>` and no build space.
     pub async fn connect(
@@ -412,8 +507,23 @@ impl SignalingClient {
         device_id: &str,
         build_space: Option<&crate::build_space::BuildSpace>,
     ) -> Result<Self, SignalingError> {
+        Self::connect_via(base_url, token, team_id, device_id, build_space, &crate::egress::Egress::default())
+            .await
+    }
+
+    /// [`Self::connect_in`] leaving this device as `egress` says (tests: a
+    /// given proxy, given roots); the others follow the system's settings.
+    pub async fn connect_via(
+        base_url: &str,
+        token: &str,
+        team_id: &str,
+        device_id: &str,
+        build_space: Option<&crate::build_space::BuildSpace>,
+        egress: &crate::egress::Egress,
+    ) -> Result<Self, SignalingError> {
         crate::install_crypto_provider();
         let url = signal_url(base_url, team_id, device_id)?;
+        let egress = egress.clone();
         let mut request = url.into_client_request().map_err(|e| SignalingError::BadUrl(e.to_string()))?;
         request.headers_mut().insert(
             "authorization",
@@ -430,7 +540,8 @@ impl SignalingClient {
                     .map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
             );
         }
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.map_err(connect_error)?;
+        // Through the egress gate (docs/privacy.md), then the system's proxy and trust store.
+        let socket = open_socket(request, egress).await?;
         let (sink, mut source) = socket.split();
         let out = Arc::new(SendQueue::default());
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
@@ -447,6 +558,8 @@ impl SignalingClient {
             mailbox: mailbox_tx,
             closed: Mutex::new(None),
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
+            link_stat_sent: Mutex::new(None),
+            link_stat_refused: std::sync::atomic::AtomicBool::new(false),
         });
         let pinger = Arc::clone(&out);
         tokio::spawn(async move { out.write_out(sink).await });
@@ -635,6 +748,7 @@ impl SignalingClient {
             session_id: session_id.to_owned(),
             payload,
             from_user_id: None,
+            relay_ticket: None,
         });
         let text = serde_json::to_string(&message).expect("signal serializes");
         self.shared.out.push_signal(Signal::Text(text))
@@ -644,6 +758,22 @@ impl SignalingClient {
     pub fn send_mailbox_ack(&self, results: Vec<MailboxResult>) -> Result<(), SignalingError> {
         let text = serde_json::to_string(&SignalMessage::MailboxAck { results }).expect("ack serializes");
         self.shared.out.push_signal(Signal::Text(text))
+    }
+
+    /// Send one `link_stat` frame (PROTOCOL.md "Link stats"), already serialized. Refused (no
+    /// send) once this socket's Worker said it does not know the frame ([`Self::sends_link_stats`]).
+    pub fn send_link_stat(&self, text: String) -> Result<(), SignalingError> {
+        if !self.sends_link_stats() {
+            return Err(SignalingError::Closed);
+        }
+        *self.shared.link_stat_sent.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+        self.shared.out.push_signal(Signal::Text(text))
+    }
+
+    /// Whether this socket still sends `link_stat`: false once an older Worker refused one.
+    pub fn sends_link_stats(&self) -> bool {
+        !self.shared.link_stat_refused.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Close the socket. Sessions see `Disconnected`.
@@ -692,8 +822,31 @@ impl Shared {
         }
     }
 
+    /// Whether `text` is an older Worker's refusal of the `link_stat` this socket just sent: a
+    /// session-less `bad_request "unknown frame type"` within [`LINK_STAT_ANSWER_WITHIN`] of it.
+    /// It stops this socket's stats; it never reaches a dial (it would fail every dial in flight).
+    fn answers_link_stat(&self, text: &str) -> bool {
+        if !text.contains(UNKNOWN_FRAME_TYPE) {
+            return false;
+        }
+        let sent = *self.link_stat_sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if sent.is_none_or(|at| at.elapsed() >= LINK_STAT_ANSWER_WITHIN) {
+            return false;
+        }
+        match serde_json::from_str::<SignalMessage>(text) {
+            Ok(SignalMessage::Error { code, message, session_id: None })
+                if code == "bad_request" && message == UNKNOWN_FRAME_TYPE =>
+            {
+                self.link_stat_refused.store(true, std::sync::atomic::Ordering::Relaxed);
+                tracing::debug!("this Worker does not take link_stat; not sending it on this socket");
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn dispatch_text(&self, text: &str, incoming: &mpsc::UnboundedSender<IncomingSession>) {
-        if self.answers_app_ping(text) {
+        if self.answers_link_stat(text) || self.answers_app_ping(text) {
             return;
         }
         let message = match serde_json::from_str::<SignalMessage>(text) {
@@ -728,7 +881,9 @@ impl Shared {
                 }
                 if !matches!(
                     envelope.payload,
-                    SignalPayload::WebrtcOffer { .. } | SignalPayload::WgInit { .. }
+                    SignalPayload::WebrtcOffer { .. }
+                        | SignalPayload::WgInit { .. }
+                        | SignalPayload::TailnetInit { .. }
                 ) {
                     tracing::debug!(
                         session = envelope.session_id,
@@ -771,6 +926,8 @@ mod tests {
             mailbox,
             closed: Mutex::new(None),
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
+            link_stat_sent: Mutex::new(None),
+            link_stat_refused: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)
     }
@@ -801,6 +958,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_older_workers_refusal_of_link_stat_stops_stats_and_fails_no_dial() {
+        let (shared, mut events) = shared_for_test();
+        let (incoming, _in_rx) = mpsc::unbounded_channel();
+        let refusal = r#"{"type":"error","code":"bad_request","message":"unknown frame type"}"#;
+        // No stat sent: the same frame is a real session-less error.
+        shared.dispatch_text(refusal, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::Error { session_id: None, .. })));
+        assert!(!shared.link_stat_refused.load(std::sync::atomic::Ordering::Relaxed));
+        // A stat just went out: its refusal is swallowed and stops stats on this socket.
+        *shared.link_stat_sent.lock().unwrap() = Some(std::time::Instant::now());
+        // An outstanding app ping does not take the stat's refusal for its own answer.
+        shared.pings_unanswered.store(1, std::sync::atomic::Ordering::Relaxed);
+        shared.dispatch_text(refusal, &incoming);
+        assert!(events.try_recv().is_err());
+        assert!(shared.link_stat_refused.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(shared.pings_unanswered.load(std::sync::atomic::Ordering::Relaxed), 1);
+        // Another bad_request is not the stat's refusal.
+        shared.pings_unanswered.store(0, std::sync::atomic::Ordering::Relaxed);
+        shared.dispatch_text(
+            r#"{"type":"error","code":"bad_request","message":"to must be a deviceId"}"#,
+            &incoming,
+        );
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::Error { session_id: None, .. })));
+        // A refusal that names a session is never the stat's.
+        shared.dispatch_text(
+            r#"{"type":"error","code":"bad_request","message":"unknown frame type","sessionId":"s1"}"#,
+            &incoming,
+        );
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::Error { session_id: Some(_), .. })));
+    }
 
     #[test]
     fn mailbox_frames_match_the_contract() {
@@ -839,6 +1028,7 @@ mod tests {
                 sdp_m_line_index: Some(0),
             },
             from_user_id: None,
+            relay_ticket: None,
         });
         let json: serde_json::Value = serde_json::to_value(&offer).unwrap();
         assert_eq!(

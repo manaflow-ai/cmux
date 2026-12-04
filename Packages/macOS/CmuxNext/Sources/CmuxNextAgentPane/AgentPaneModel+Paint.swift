@@ -4,11 +4,20 @@ extension AgentPaneModel {
         if hasPainted { body() } else { paintWaiters.append(body) }
     }
 
+    /// Runs `body` once the page's handshake has completed: now if it has. Chains onto any prior waiter.
+    public func whenHandshaked(_ body: @escaping () -> Void) {
+        if hasHandshake { body(); return }
+        let previous = onHandshake
+        onHandshake = { [weak self] in
+            self?.onHandshake = nil
+            previous?()
+            body()
+        }
+    }
+
     func markPainted() {
         guard !hasPainted else { return }
         hasPainted = true
-        // The chat showed: its next pane opens with no busy mark (``AgentPaneSeenChats``).
-        if let sessionId { AgentPaneTailCache.shared.seen.noteShown(sessionId) }
         openWaits.paint(chat: sessionId != nil, fromKeptTail: paintedFromKeptTail)
         let waiters = paintWaiters
         paintWaiters = []

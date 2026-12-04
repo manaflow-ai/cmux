@@ -32,6 +32,16 @@ if [[ -n "$shared" ]]; then
   mv -f "$dir/bun.tmp" "$dir/bun"
 fi
 
+# The version-keyed store scripts/ci/toolchain-r2.sh keeps on this machine: a pinned bun seen once is never
+# downloaded from github.com again (cmux7s-mac-mini 11-26: setup-bun got a 403 there).
+store="${TOOLCHAIN_BUN_STORE:-$HOME/.cache/cmux-toolchains/bun}/$want/bun"
+if [[ ( ! -x "$dir/bun" || "$("$dir/bun" --version 2>/dev/null || true)" != "$want" ) \
+    && -x "$store" && "$("$store" --version 2>/dev/null || true)" == "$want" ]]; then
+  cp "$store" "$dir/bun.tmp"
+  mv -f "$dir/bun.tmp" "$dir/bun"
+  source="$store"
+fi
+
 if [[ ! -x "$dir/bun" || "$("$dir/bun" --version 2>/dev/null || true)" != "$want" ]]; then
   case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) platform=darwin-aarch64 ;;
@@ -44,8 +54,9 @@ if [[ ! -x "$dir/bun" || "$("$dir/bun" --version 2>/dev/null || true)" != "$want
   base="${CMUX_BUN_RELEASE_BASE:-https://github.com/oven-sh/bun/releases/download}/bun-v$want"
   work="$dir/download"
   mkdir -p "$work"
-  curl -fsSL --retry 3 -o "$work/bun-$platform.zip" "$base/bun-$platform.zip"
-  curl -fsSL --retry 3 -o "$work/SHASUMS256.txt" "$base/SHASUMS256.txt"
+  # --retry-max-time with --max-time bounds each download (Retry-After overrides any retry delay).
+  curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 --retry-max-time 120 -o "$work/bun-$platform.zip" "$base/bun-$platform.zip"
+  curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 --retry-max-time 120 -o "$work/SHASUMS256.txt" "$base/SHASUMS256.txt"
   expected="$(awk -v f="bun-$platform.zip" '$2 == f { print $1 }' "$work/SHASUMS256.txt")"
   actual="$(shasum -a 256 "$work/bun-$platform.zip" | awk '{ print $1 }')"
   if [[ -z "$expected" || "$expected" != "$actual" ]]; then
@@ -56,10 +67,17 @@ if [[ ! -x "$dir/bun" || "$("$dir/bun" --version 2>/dev/null || true)" != "$want
   mv -f "$work/bun-$platform/bun" "$dir/bun"
   rm -rf "$work"
   source="the bun-v$want release"
+  { mkdir -p "$(dirname "$store")" && cp "$dir/bun" "$store.tmp.$$" && mv -f "$store.tmp.$$" "$store"; } || true
 fi
 
 have="$("$dir/bun" --version)"
 [[ "$have" == "$want" ]] || { echo "error: the private bun is $have, not $want" >&2; exit 1; }
 ln -sf bun "$dir/bunx"
 echo "$dir" >> "$GITHUB_PATH"
+# A writable temp dir for every later bun in this job: bun otherwise exits "EACCES accessing temporary directory"
+# on a slot whose system temp dir it cannot write (Hetzner, runs 46053948772 and 46063462029).
+if [[ -z "${BUN_TMPDIR:-}" && -n "${GITHUB_ENV:-}" ]]; then
+  mkdir -p "$RUNNER_TEMP/bun-tmp"
+  echo "BUN_TMPDIR=$RUNNER_TEMP/bun-tmp" >> "$GITHUB_ENV"
+fi
 echo "bun $want for this job: $dir/bun (from $source)"

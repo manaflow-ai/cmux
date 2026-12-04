@@ -1,11 +1,9 @@
-// The helper's agent cursor as the preview card draws it (ComputerUsePreviewCard.tsx). The legacy
-// helper (cmux-cua, --cursor-shape cmux) draws each agent's cursor on screen as a small rounded kite:
-// a soft round tip at the pointer, two rounded wings, a back that curves in toward the tip and a white
-// rim, filled with the cmux gradient from the tip (#12c7f5, #2d8cff at 53%, #6c5cff). The path is the
-// helper's own (cmux-cua cursor-overlay shape.rs CMUX_CURSOR_SVG) scaled by 1.35, so it spans 17
-// points, as traced from the helper's cursor window (2026-10-28), with the wings at about (17, 6.3)
-// and (6.3, 17). The card draws it at the window's scale, so the preview shows the cursor as the app
-// does, never smaller than CURSOR_MIN_PX.
+// The helper's agent cursor as the preview card draws it (ComputerUsePreviewCard.tsx):
+// cmux NEXT Computer Use's logo without its midnight tile (computerUseTile.png, matching
+// cmux-computer-use's macOS overlay.rs and CmuxRemote's AgentCursorOverlay.swift), filled
+// with the logo's gradient (#62d8fb, #2691fc at 45%, #3060f6). The tip sits at (0, 0) in
+// the -1..18 viewBox. The card draws it at the window's scale, so the preview shows the
+// cursor as the app does, never smaller than CURSOR_MIN_PX.
 // The person's pointer is a second telepointer: a plain small arrow in a neutral tone with a "You"
 // label, at a fixed size so it never competes with the agent's cursor. Its arrow is Petal's
 // telepointer arrow (kiruna-labs/petal @ 7ac436a, web-harness/src/telepointerDisplay.ts,
@@ -15,14 +13,14 @@ export function AgentCursorArt() {
   return (
     <svg className="acpmux-cu-preview__arrow" viewBox="-1 -1 19 19" aria-hidden="true">
       <defs>
-        <linearGradient id="acpmux-cu-cursor-fill" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="17" y2="17">
-          <stop offset="0" stopColor="#12c7f5" />
-          <stop offset="0.53" stopColor="#2d8cff" />
-          <stop offset="1" stopColor="#6c5cff" />
+        <linearGradient id="acpmux-cu-cursor-fill" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="10.34" y2="13.38">
+          <stop offset="0" stopColor="#62d8fb" />
+          <stop offset="0.45" stopColor="#2691fc" />
+          <stop offset="1" stopColor="#3060f6" />
         </linearGradient>
       </defs>
       <path
-        d="M0.92 2.47 L4.9 13.2 Q6.3 17 7.16 13.04 L7.34 12.16 Q8.21 8.21 12.16 7.34 L13.04 7.16 Q17 6.3 13.2 4.9 L2.47 0.92 Q0 0 0.92 2.47 Z"
+        d="M-0.46 2.40 A2.16 2.16 0 0 1 2.40 -0.38 L15.54 5.25 A1.08 1.08 0 0 1 15.66 7.17 L10.17 10.41 A0.81 0.81 0 0 0 9.83 10.79 L8.15 14.83 A2.03 2.03 0 0 1 4.39 14.79 Z"
         fill="url(#acpmux-cu-cursor-fill)"
       />
     </svg>

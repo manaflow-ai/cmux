@@ -28,7 +28,7 @@ starts, no signal goes to one). So this proves the script's own logic (the model
 forms), NOT the app, NOT what a Mac's keys do, NOT what LaunchServices does, and NOT that the system's sampler can
 read the app or what its real report has.
 Run: python3 -I scripts/measure/tests/held-new-tab.test.py"""
-import argparse, contextlib, importlib.util, io, itertools, json, os, select, shutil, signal, subprocess, sys, tarfile, tempfile
+import argparse, contextlib, importlib.util, io, itertools, json, os, shutil, signal, subprocess, sys, tarfile, tempfile
 import unittest
 from unittest import mock
 
@@ -144,8 +144,11 @@ class World:
         if letter == "t":
             self.add("newtab")
             self.stale = 1 if self.faults.get("page_gets_the_keys_late") else 0
-            self.openings.append({"spare": len(self.openings) % 2 == 0, "cross_window": False, "refit": False,
-                                  "ms": 3.0 if len(self.openings) % 2 == 0 else 120.0 + len(self.openings)})
+            # `ready_opens_are_idle_pages`: an app whose record has `idle`, and each ready open took an idle page (the
+            # page of a new tab that the person did not use), so its `spare` is false. Else an app before that field.
+            ready, idle = len(self.openings) % 2 == 0, "ready_opens_are_idle_pages" in self.faults
+            self.openings.append({"spare": ready and not idle, **({"idle": ready} if idle else {}), "cross_window": False,
+                                  "refit": False, "ms": 3.0 if ready else 120.0 + len(self.openings)})
             return
         self.closes += 1
         tab = self.tabs[self.selected()]
@@ -215,6 +218,8 @@ class World:
             return {"base_s": self.base, "duration_ms": (at - self.base) * 1000 + 50}
         if method == "debug.new_tab":
             return {"openings": ["no record"] if self.faults.get("opens_are_no_records") else list(self.openings)}
+        if method == "debug.cef":  # the mode a run with letter cases launches in (CMUX_IN_TREE_PAGES=0)
+            return {"in_tree": self.faults.get("in_tree", "off")}
         return {}
 
     # The take of a row, as the child process of the signpost recorder makes it: the keys, then the 2 files.
@@ -436,11 +441,11 @@ class Sampler:
 
 
 def first_line(world):
-    """`select.select` for `take()`: the sampler's first line is there to read at once. With the fault
-    `sampler_says_nothing` no line comes in the wait. The fake app keeps the wait's bound."""
-    def wait(readers, writers, others, timeout=None):
+    """`_readable` for `take()` (its wait through poll(), #41473): the sampler's first line is there to read at once.
+    With the fault `sampler_says_nothing` no line comes in the wait. The fake app keeps the wait's bound."""
+    def wait(fds, timeout=None):
         world.first_line_bound = timeout
-        return ([] if world.faults.get("sampler_says_nothing") else list(readers)), [], []
+        return [] if world.faults.get("sampler_says_nothing") else list(fds)
     return wait
 
 
@@ -553,7 +558,7 @@ class Case(unittest.TestCase):
                 stack.enter_context(mock.patch.object(M, name, fake))
             # No signal goes to a process: the fake app keeps each kill of a process group.
             stack.enter_context(mock.patch.object(M.os, "killpg", lambda group, sent: world.kills.append((group, sent))))
-            stack.enter_context(mock.patch.object(select, "select", first_line(world)))
+            stack.enter_context(mock.patch.object(M, "_readable", first_line(world)))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             yield
 
@@ -1077,10 +1082,20 @@ class Rows(Case):
         report = self.rows(World())
         hold = next(row for row in report["rows"] if row["scenario"] == "hold")
         # `hold` made 4 tabs after the 4 of `mixed`: the opens 4 to 7 of the fake app (2 from the ready page, 2 not).
-        self.assertEqual((hold["opens"]["warm"], hold["opens"]["cold"]), (2, 2))
+        self.assertEqual((hold["opens"]["warm"], hold["opens"]["cold"], hold["opens"]["idle"]), (2, 2, 0))
         self.assertEqual(hold["opens"].get("main_ms"),
                          {"warm": {"n": 2, "p50": 3.0, "p95": 3.0, "p99": 3.0, "max": 3.0, "sum": 6.0},
                           "cold": {"n": 2, "p50": 127.0, "p95": 127.0, "p99": 127.0, "max": 127.0, "sum": 252.0}})
+
+    def test_an_open_that_took_an_idle_page_is_a_warm_one(self):
+        # The app's record says `spare` false and `idle` true for an open that took the page of a new tab that the
+        # person did not use: no page was made for it, so the row counts it as `warm`, and `idle` says how many.
+        report = self.rows(World(ready_opens_are_idle_pages=True))
+        hold = next(row for row in report["rows"] if row["scenario"] == "hold")
+        self.assertEqual((hold["opens"]["warm"], hold["opens"]["cold"]), (2, 2))  # first: a row that reads `spare` only says (0, 4)
+        self.assertEqual(hold["opens"].get("idle"), 2)
+        self.assertEqual(hold["opens"]["main_ms"]["warm"], {"n": 2, "p50": 3.0, "p95": 3.0, "p99": 3.0, "max": 3.0, "sum": 6.0})
+        self.assertEqual(hold["opens"]["main_ms"]["cold"]["n"], 2)
 
     def test_a_slow_key_says_its_wait_and_its_commit_time(self):
         world = World()
@@ -1139,6 +1154,12 @@ class Rows(Case):
         self.assertEqual(calls, [(world.rpc, 2, 5.0, len(world.openings))])
         self.assertGreater(len(world.openings), 0)
         self.assertEqual(len(report["rows"]), 4)  # the rows are the rows of a run with no letter case
+
+    def test_an_app_in_tree_runs_no_letter_case(self):
+        # The cases key the page's own window, which an app with in-tree pages on has not: they are not run.
+        report, calls = self.letters(World(in_tree="on"), letter_cases=2)
+        self.assertEqual((calls, report["in_tree"]), ([], {"in_tree_requested": "off", "in_tree": "on"}))
+        self.assertIn("in_tree='on'", report["letter_cases"]["not_run"])
 
     def test_no_letter_case_with_no_option(self):
         report, calls = self.letters(World())

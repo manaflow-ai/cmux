@@ -58,10 +58,10 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
         channel = output
         activity = ComputerUseActivityReporter(write: { line in _ = output.write(line) })
         let owner = PreviewOwner()
-        previews = PreviewStreams(frame: { window, jpeg in
-            owner.services?.currentEngine?.previewFrame(window: window, jpeg: jpeg)
-        }, closed: { window in
-            owner.services?.currentEngine?.previewClosed(window: window)
+        previews = PreviewStreams(frame: { window, generation, jpeg in
+            owner.services?.currentEngine?.previewFrame(window: window, generation: generation, jpeg: jpeg)
+        }, closed: { window, generation in
+            owner.services?.currentEngine?.previewClosed(window: window, generation: generation)
         })
         owner.services = self
     }
@@ -126,9 +126,12 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
                 if let id { channel.write(RemoteWire.failure(id: id, code: "worker_unavailable", message: "the engine is not running")) }
                 return
             }
-            if let (action, app) = edit.engineArguments, !engine.edit(action: action, appID: app) {
-                if let id { channel.write(RemoteWire.failure(id: id, code: "bad_request", message: "the engine refused \(action)")) }
-                return
+            if let (action, app) = edit.engineArguments {
+                guard engine.edit(action: action, appID: app) else {
+                    if let id { channel.write(RemoteWire.failure(id: id, code: "bad_request", message: "the engine refused \(action)")) }
+                    return
+                }
+                if action == "revoke_sessions" { activity.clear() }
             }
             if let id { channel.write(RemoteWire.answer(id: id, result: engine.savedApprovals())) }
         case .session(let id, let control):

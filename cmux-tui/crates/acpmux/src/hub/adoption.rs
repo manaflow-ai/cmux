@@ -13,6 +13,27 @@ use crate::adopt::{AdoptRequest, IfLive};
 use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
 
+/// A temporary load failure is not evidence that a conversation is gone. Keep its id
+/// so the next explicit retry can load it, instead of creating a replacement conversation.
+/// ACP adapters may carry the provider's cause in data.details under "Internal error".
+pub(super) fn unavailable_resume(error: &RpcError) -> Option<RpcError> {
+    let detail = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("details").or_else(|| data.get("message")))
+        .and_then(Value::as_str)
+        .filter(|detail| !detail.is_empty());
+    let cause = match detail {
+        Some(detail) if detail != error.message => format!("{}: {detail}", error.message),
+        _ => error.message.clone(),
+    };
+    super::turn_errors::transient_cause(&cause)?;
+    let mut error = error.clone();
+    error.message =
+        format!("Could not resume the conversation: {cause}. Retry when the service is available.");
+    Some(error)
+}
+
 /// What adopting resolved to before a session is created.
 pub(super) enum Adoption {
     /// A session already adopted this id; `session/new` returns it.
@@ -154,9 +175,7 @@ impl Hub {
         // This acpmux's own Claude Code session runs the chat: it opens, as for an adopt of
         // the id it records (one chat, one session).
         if let Some(existing) = own
-            .and_then(|own| {
-                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&own).cloned()
-            })
+            .and_then(|own| self.session_get(&own))
             .filter(|s| session_store(&stores, &s.meta()).is_some_and(|f| f == "claude"))
         {
             return Ok(Adoption::Existing(existing));
@@ -199,7 +218,9 @@ impl Hub {
         super::titles::keep_adopted_title(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()),
         );
-        if session.meta().agent_session_id.as_deref() == Some(adopt.agent_session_id.as_str()) {
+        if session.read_meta(|m| m.agent_session_id.clone()).as_deref()
+            == Some(adopt.agent_session_id.as_str())
+        {
             return Ok(());
         }
         // Another Codex still writing the thread (classic cmux's terminal, a bare `codex` the
@@ -499,9 +520,67 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl Hub {
+    /// An adopted Claude Code chat shows its past before its harness starts: the newest turns are
+    /// read from the transcript alone ([`Hub::replay_adopted`]) and Claude Code's resume replays
+    /// nothing, so a client that reads the chat while `claude` starts already has its rows. A
+    /// start that fails removes the session, and these records with it. `early` is the adopt and
+    /// its transcript, None for a fork. Codex replays after its load
+    /// ([`Hub::replay_adopted_own`]): a harness that sends its own history then keeps it.
+    pub(super) async fn show_adopted_early(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        early: Option<(&AdoptRequest, &PathBuf)>,
+        (shown, kind): (Option<&AdoptShown>, crate::config::HarnessKind),
+    ) -> bool {
+        // Claude Code itself only (`claude-stdio`): another agent on Claude's store keeps the
+        // replay after its load, which leaves out a history that agent sent.
+        let claude = family == "claude" && kind == crate::config::HarnessKind::ClaudeStdio;
+        let Some((adopt, file)) = early.filter(|_| claude) else { return false };
+        // A transcript that gave no turn shows nothing: nobody is told, and the start replays it.
+        if !self.replay_adopted(session, family, file.clone()).await {
+            return false;
+        }
+        // The creating connection learns the session's id here (`_acpmux/adopt_shown`): its
+        // `session/new` answers only once the harness runs, and the chat reads from now on.
+        if let Some(shown) = shown {
+            shown.tell(json!({
+                "sessionId": session.id,
+                "harness": family,
+                "agentSessionId": adopt.agent_session_id,
+            }));
+        }
+        true
+    }
+
+    /// The adopted chat shows its past once its harness resumed it: Claude Code's resume replays
+    /// nothing, and a Codex session/load's history is logged as `.replay` records no client shows,
+    /// so both replay their own transcript (OpenCode's store is a database: not replayed). A
+    /// Claude Code chat shown early ([`Hub::show_adopted_early`], `shown_early`) has its past
+    /// already and is not replayed again: [`Hub::replay_adopted`]'s own check reads messages
+    /// only, and a past of tool calls alone has none.
+    pub(super) async fn replay_adopted_own(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: Option<PathBuf>,
+        shown_early: bool,
+    ) {
+        if let (false, true, Some(file)) = (shown_early, matches!(family, "claude" | "codex"), file)
+        {
+            self.replay_adopted(session, family, file).await;
+        }
+    }
+
     /// Appends the adopted conversation's past turns (`adopt_replay::read`) as this session's
     /// history, unless the session already shows some (a harness that sent history after its load).
-    pub(super) async fn replay_adopted(&self, session: &Arc<Session>, family: &str, file: PathBuf) {
+    /// True when it wrote turns.
+    pub(super) async fn replay_adopted(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: PathBuf,
+    ) -> bool {
         // Stops at the first message; no other record is parsed.
         let mut has_history = false;
         let _ = self.store.scan_kinds(
@@ -513,7 +592,7 @@ impl Hub {
             },
         );
         if has_history {
-            return;
+            return false;
         }
         let fam = family.to_owned();
         // A Claude Code transcript is read from its end, one page (`adopt_replay_page.rs`): it can
@@ -535,9 +614,9 @@ impl Hub {
             }
         })
         .await;
-        let Ok((turns, before, mark)) = read else { return };
+        let Ok((turns, before, mark)) = read else { return false };
         if turns.is_empty() {
-            return;
+            return false;
         }
         // Older turns stay in the transcript: `before` is where the next older page ends.
         if before > 0 && mark.is_some() {
@@ -564,7 +643,7 @@ impl Hub {
             m.turn_count += turns.len() as u64;
         }
         self.save_meta(session);
-        let agent_sid = session.meta().agent_session_id.unwrap_or_default();
+        let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
         for (i, turn) in turns.iter().enumerate() {
             let ids = (format!("adopted-{i}"), format!("adopted-prompt-{i}"));
             // Each record keeps the transcript's time, so a fork through it cuts Claude's
@@ -582,19 +661,46 @@ impl Hub {
                 }
             }
         }
+        true
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "adoption_page_tests.rs"]
 mod page_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "adoption_profile_tests.rs"]
 mod profile_tests;
 
+#[cfg(all(test, acpmux_tests_hub))]
+mod unavailable_resume_tests {
+    use super::*;
+
+    #[test]
+    fn temporary_load_errors_keep_the_provider_cause() {
+        for cause in ["Selected model is at capacity.", "connection reset by peer"] {
+            let original =
+                RpcError::new(-32603, "Internal error").with_data(json!({"details": cause}));
+            let explained = unavailable_resume(&original).unwrap();
+            assert!(explained.message.contains(cause));
+            assert_eq!(explained.code, original.code);
+            assert_eq!(explained.data, original.data);
+        }
+    }
+
+    #[test]
+    fn missing_conversation_and_auth_errors_keep_their_existing_handling() {
+        for cause in ["no rollout found for session", "401 authentication_failed"] {
+            let error =
+                RpcError::new(-32603, "Internal error").with_data(json!({"details": cause}));
+            assert!(unavailable_resume(&error).is_none(), "{cause}");
+        }
+    }
+}
+
 // The tests name Unix paths of another machine.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
     use std::process::Command;

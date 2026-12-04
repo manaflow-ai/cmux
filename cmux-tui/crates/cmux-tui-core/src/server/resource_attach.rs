@@ -7,10 +7,7 @@ use super::AttachWorkerCommit;
 use super::MarkedClientAttach;
 use super::MessageWriter;
 use super::OutboundStream;
-use super::RESOURCE_STREAMS_PER_CLIENT_CAPACITY;
-use super::RESOURCE_STREAMS_SERVER_CAPACITY;
-use super::RESOURCE_WAITS_PER_CLIENT_CAPACITY;
-use super::RESOURCE_WAITS_SERVER_CAPACITY;
+use super::RESOURCE_WORKER_STACK_BYTES;
 use super::RenderClientState;
 use super::RenderService;
 use super::ResourceStreamInstallError;
@@ -58,6 +55,9 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+
+#[path = "app_terminal_attach.rs"]
+pub(crate) mod app_terminal_attach;
 
 pub(super) struct ResourceSurfaceAttachStart {
     pub(super) stream_id: StreamPublicId,
@@ -114,19 +114,7 @@ fn resource_stream_install_error(
             "resource stream id is already open on this connection",
             "stream_id_in_use",
             "client",
-            RESOURCE_STREAMS_PER_CLIENT_CAPACITY,
-        ),
-        ResourceStreamInstallError::ClientCapacity => (
-            "resource stream capacity exceeded for this connection",
-            "resource_stream_capacity",
-            "client",
-            RESOURCE_STREAMS_PER_CLIENT_CAPACITY,
-        ),
-        ResourceStreamInstallError::ServerCapacity => (
-            "resource stream capacity exceeded for this server",
-            "resource_stream_capacity",
-            "server",
-            RESOURCE_STREAMS_SERVER_CAPACITY,
+            1,
         ),
     };
     ResourceError::operation_failed(
@@ -155,18 +143,6 @@ pub(super) fn resource_wait_install_error(
             "client",
             1,
         ),
-        ResourceWaitInstallError::ClientCapacity => (
-            "terminal wait capacity exceeded for this connection",
-            "terminal_wait_capacity",
-            "client",
-            RESOURCE_WAITS_PER_CLIENT_CAPACITY,
-        ),
-        ResourceWaitInstallError::ServerCapacity => (
-            "terminal wait capacity exceeded for this server",
-            "terminal_wait_capacity",
-            "server",
-            RESOURCE_WAITS_SERVER_CAPACITY,
-        ),
     };
     ResourceError::operation_failed(
         operation,
@@ -182,7 +158,7 @@ pub(super) fn register_resource_outbound(
     outbound: &OutboundStream,
     operation: &'static str,
 ) -> Result<(Arc<AtomicBool>, ResourceWorkerPermit), ResourceError> {
-    match mux.control_clients.install_resource_stream(client, stream_id, outbound.clone()) {
+    match mux.control_clients().install_resource_stream(client, stream_id, outbound.clone()) {
         Ok(installed) => Ok(installed),
         Err(error) => {
             outbound.close();
@@ -247,7 +223,7 @@ fn prepare_resource_surface_attach(
 }
 
 pub(super) fn cleanup_resource_stream(mux: &Mux, client: u64, stream_id: &StreamPublicId) {
-    let _ = mux.control_clients.take_resource_stream(client, stream_id);
+    let _ = mux.control_clients().take_resource_stream(client, stream_id);
 }
 
 pub(super) fn cleanup_resource_attach(mux: &Mux, client: u64, start: &ResourceSurfaceAttachStart) {
@@ -281,7 +257,7 @@ pub(super) fn prepare_terminal_resource_attach(
     if read_only {
         let marked_read_only = match marked.lease.as_deref() {
             Some(lease) => mux
-                .control_clients
+                .control_clients()
                 .mark_view_lease_read_only(client, surface.id, lease)
                 .map_err(|error| error.to_string()),
             None => Err("resource attach minted no lease".to_owned()),
@@ -314,7 +290,7 @@ pub(super) fn prepare_terminal_resource_attach(
     ))
 }
 
-fn terminal_resource_snapshot(
+pub(super) fn terminal_resource_snapshot(
     render_service: &RenderService,
     terminal_id: &TerminalPublicId,
     frame: &SurfaceRenderFrame,
@@ -332,7 +308,7 @@ fn terminal_resource_snapshot(
     })
 }
 
-fn terminal_resource_patch(
+pub(super) fn terminal_resource_patch(
     terminal_id: &TerminalPublicId,
     state: &mut RenderClientState,
     frame: &SurfaceRenderFrame,
@@ -351,7 +327,11 @@ fn terminal_resource_patch(
     })
 }
 
-fn terminal_resource_scroll(terminal_id: &TerminalPublicId, offset: u64, at_bottom: bool) -> Value {
+pub(super) fn terminal_resource_scroll(
+    terminal_id: &TerminalPublicId,
+    offset: u64,
+    at_bottom: bool,
+) -> Value {
     json!({
         "kind":"scroll",
         "terminal_id":terminal_id,
@@ -407,7 +387,7 @@ fn finish_resource_surface_attach(
         let end = resource_stream_end(&start.stream_id, reason, None, None, None);
         let _ = writer.send_terminal(&end, &start.outbound);
     }
-    mux.control_clients.finish_resource_stream(client, &start.stream_id, start.outbound.id);
+    mux.control_clients().finish_resource_stream(client, &start.stream_id, start.outbound.id);
     detach_committed_attach(mux, client, start.surface, start.outbound.id);
 }
 
@@ -426,8 +406,10 @@ pub(super) fn start_terminal_resource_attach(
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
-    let spawn =
-        std::thread::Builder::new().name("mux-resource-terminal-attach".into()).spawn(move || {
+    let spawn = std::thread::Builder::new()
+        .name("mux-resource-terminal-attach".into())
+        .stack_size(RESOURCE_WORKER_STACK_BYTES)
+        .spawn(move || {
             if worker_committed.recv().is_err() {
                 return;
             }
@@ -654,8 +636,10 @@ pub(super) fn start_browser_resource_attach(
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
-    let spawn =
-        std::thread::Builder::new().name("mux-resource-browser-attach".into()).spawn(move || {
+    let spawn = std::thread::Builder::new()
+        .name("mux-resource-browser-attach".into())
+        .stack_size(RESOURCE_WORKER_STACK_BYTES)
+        .spawn(move || {
             if worker_committed.recv().is_err() {
                 return;
             }
@@ -838,8 +822,10 @@ pub(super) fn start_sidebar_resource_attach(
     let outbound = start.outbound.clone();
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
-    let spawn =
-        std::thread::Builder::new().name("mux-resource-sidebar-attach".into()).spawn(move || {
+    let spawn = std::thread::Builder::new()
+        .name("mux-resource-sidebar-attach".into())
+        .stack_size(RESOURCE_WORKER_STACK_BYTES)
+        .spawn(move || {
             let mut sequence = 0u64;
             if !send_resource_uncursored_stream_item(
                 &worker_writer,
@@ -848,7 +834,7 @@ pub(super) fn start_sidebar_resource_attach(
                 sequence,
                 sidebar_attach_snapshot(&start.attachment),
             ) {
-                worker_mux.control_clients.finish_resource_stream(
+                worker_mux.control_clients().finish_resource_stream(
                     client,
                     &start.stream_id,
                     start.outbound.id,
@@ -898,7 +884,7 @@ pub(super) fn start_sidebar_resource_attach(
                 let end = resource_stream_end(&start.stream_id, "closed", None, None, None);
                 let _ = worker_writer.send_terminal(&end, &start.outbound);
             }
-            worker_mux.control_clients.finish_resource_stream(
+            worker_mux.control_clients().finish_resource_stream(
                 client,
                 &start.stream_id,
                 start.outbound.id,

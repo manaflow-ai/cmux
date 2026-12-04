@@ -62,6 +62,57 @@ struct AgentPaneCloudStartTests {
         #expect(!model.transport.replacements.beginSandbox())
     }
 
+    /// Whether a local `session/new` in `folder` passes the pane's folder check with no gesture.
+    private static func localStartPasses(_ model: AgentPaneModel, in folder: String) async -> Bool {
+        let transport = model.transport
+        let scope = AcpmuxPathPolicy.Scope(roots: transport.roots(), gestureRoots: transport.gestureRoots(),
+                                           fillCwd: transport.primaryRoot(), agentHome: transport.agentHome(),
+                                           home: transport.homeFolder, granted: transport.addedRoots)
+        let frame = #"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"\#(folder)","mcpServers":[]}}"#
+        if case .success(let checked) = await AcpmuxPathPolicy.check(frame, scope: scope) { return checked.gestureRootsUsed.isEmpty }
+        return false
+    }
+
+    /// cmux#66911: a Cloud send of a folder outside the pane's roots that the App runs here first (a
+    /// hybrid start's `run_on_this_mac`, cmux#55922) has the page start the chat on this Mac in that
+    /// folder, with the Send's gesture already spent on `cloud.startChat`. Before, that `session/new`
+    /// was refused: "Couldn't start Codex: This folder is outside the folders this pane may use."
+    @Test(arguments: [true, false])
+    func aCloudSendRunHereMakesItsFolderOneThePaneMayUse(runsHere: Bool) async throws {
+        let (root, folder) = try Self.project()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let elsewhere = try Self.project()
+        defer { try? FileManager.default.removeItem(atPath: elsewhere.root) }
+        let model = AgentPaneModel(host: NoHost())
+        model.transport.homeFolder = "/nonexistent-home-\(UUID().uuidString)"
+        model.transport.roots = { [elsewhere.root] }
+        model.onCloudStartChat = { _ in
+            runsHere ? AgentPaneReply.failure(code: "run_on_this_mac", message: "run_on_this_mac")
+                : AgentPaneReply.failure(code: "cloud_start_failed", message: "No machine")
+        }
+        let canonical = try #require(Self.canonical(folder))
+        #expect(await Self.localStartPasses(model, in: canonical) == false, "before the send the folder is no root")
+        model.transport.gestures.record()
+        let reply = await model.respond(to: Self.start(Self.good.merging(["cwd": folder]) { $1 }))
+        #expect(Self.code(reply) == (runsHere ? "run_on_this_mac" : "cloud_start_failed"))
+        #expect(!model.transport.gestures.isAvailable, "the Send's gesture went to cloud.startChat")
+        // Run here: the chat's start in the send's folder passes without a gesture. Any other failure
+        // grants nothing: the send went nowhere, and the person's next send picks again.
+        #expect(await Self.localStartPasses(model, in: canonical) == runsHere)
+        #expect(model.transport.addedRoots == (runsHere ? [canonical] : []))
+    }
+
+    @Test func aCloudOnlyGeminiPickKeepsItsModelForCloudStart() throws {
+        let params = Self.good.merging(["harness": "gemini", "model": "gemini-3.1-pro-preview"]) { $1 }
+        let ordinary = try #require(AgentPaneCloudStart(params: params))
+        let cloudOnly = try #require(AgentPaneCloudStart(params: params.merging(["cloudOnly": true]) { $1 }))
+        #expect(ordinary.allowsHybridStart)
+        #expect(!cloudOnly.allowsHybridStart)
+        let seed = cloudOnly.seed(cwd: "/home/cmux/paint")
+        #expect(seed.harness == "gemini")
+        #expect(seed.model == "gemini-3.1-pro-preview")
+    }
+
     private static func code(_ reply: [String: Any]) -> String? { (reply["error"] as? [String: Any])?["code"] as? String }
 
     private static let cancel = AgentPaneRequest(body: ["method": "cloud.signInCancel"])
@@ -281,6 +332,17 @@ struct AgentPaneCloudStartTests {
         let unnamed = try #require(AgentPaneCloudStart(params: ["task": "t", "key": UUID().uuidString]))
         #expect(unnamed.seed(cwd: "/w").model == nil)
         #expect(unnamed.seed(cwd: "/w").harness == nil)
+    }
+
+    @Test func onlyAnAutoStartSeedsItsKeyEvenWhenAnExplicitRetryReusesThePromptAndKey() async throws {
+        var params = Self.good
+        let explicit = try #require(AgentPaneCloudStart(params: params))
+        #expect(explicit.seed(cwd: nil).autoCloudStartKey == nil)
+        params["autoPlaced"] = true
+        let auto = try #require(AgentPaneCloudStart(params: params))
+        let source = AgentPaneSeedSource(auto.seed(cwd: nil))
+        #expect(await source.take()?.autoCloudStartKey == explicit.key)
+        #expect(await source.take()?.autoCloudStartKey == nil)
     }
 
     /// What the sending tab's composer held while the start ran (its unsent text) is the started chat's

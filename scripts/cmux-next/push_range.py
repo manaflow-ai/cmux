@@ -156,6 +156,11 @@ def _git(repo: Path, *args: str) -> tuple[int, str]:
     # A hook runs with git's GIT_INDEX_FILE / GIT_WORK_TREE for the pushing checkout: never let them reach a
     # read of another tree.
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    # Every read here is of refs and commits. In a worktree of a blobless mirror, a ref whose commit the mirror lacks
+    # made git lazy-fetch that commit's whole history (noop negotiation, GBs), and the push sat in the hook for
+    # 526 to 1436 s (hq handbook blobless-mirror-hangs-in-a-lazy-fetch-of-history, 2026-11-18). With lazy fetch
+    # off such a ref reads as absent, which every caller already handles. A full clone ignores the variable.
+    env["GIT_NO_LAZY_FETCH"] = "1"
     result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env)
     return result.returncode, result.stdout.strip()
 
@@ -651,8 +656,10 @@ if os.fork() == 0:
         null = os.open(os.devnull, os.O_RDWR)
         os.dup2(null, 1)
         os.dup2(null, 2)
+        stdin_poll = select.poll()  # poll(), not select.select(): an fd at or above 1024 is refused there
+        stdin_poll.register(0, select.POLLIN)
         while time.monotonic() < deadline:
-            if select.select([0], [], [], min(deadline - time.monotonic(), 0.2))[0] and not os.read(0, 1):
+            if stdin_poll.poll(max(0.0, min(deadline - time.monotonic(), 0.2)) * 1000) and not os.read(0, 1):
                 break
             try:
                 os.killpg(fetch.pid, 0)

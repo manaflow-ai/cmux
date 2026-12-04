@@ -79,6 +79,35 @@ extension PaneLayoutCommitTests {
         #expect(hosts[Self.left]?.showsLateGround == false, "the ground stays after the surface reported")
     }
 
+    /// A held key (10 layout changes in a row, one each frame tick: zooms and splits) with a producer that never
+    /// reports: the wait is the screen's, not each change's, so a change that comes while another waits gets only the
+    /// ticks left.
+    /// A frame shows a new layout by the tick after ``ScreenContentView/commitBound``, never later.
+    @Test func aBurstOfChangesCannotPushItsFrameOutWithoutEnd() throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let style = harness.root.context.style
+        let old = Rest(harness.model.screens, in: screen, style: style)
+        let left = try #require(harness.provider.surface(Self.left))
+
+        var shownAt: Int?
+        for tick in 1...10 {
+            // A zoom, then a split of the zoomed pane's place, and so on: each resizes the waiting pane again.
+            harness.model.apply(screens: tick.isMultiple(of: 2) ? Self.pairSplit(.vertical) : Self.pairZoomed)
+            harness.root.syncWithModel()
+            _ = harness.root.advanceFrame(PaneMotionBench.frameBudget)
+            if shownAt == nil, !old.isShown(by: Self.shown(screen)) { shownAt = tick }
+        }
+        let bound = ScreenContentView.commitBound
+        #expect(left.asks.count >= bound + 1,
+                "set-up: the producer did not hear each change of the burst: \(left.asks.count)")
+        let shown = try #require(shownAt, "10 changes in a row kept the old layout on screen for 10 ticks")
+        #expect(shown <= bound + 1,
+                "a burst pushed the frame to tick \(shown), past the bound (\(bound) ticks) and the tick that shows it")
+    }
+
     /// A pane that shows its ground for a late producer, whose producer then goes (its view hides): the next change
     /// that resizes the pane asks no producer and waits for none, and the pane shows its content again with that
     /// change. The ground never stays for a producer that is no longer there.

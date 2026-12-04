@@ -87,6 +87,12 @@ public final class AgentSessionDirectory {
         return stores[Self.key(id: id, macID: macID)]
     }
 
+    /// `store` is the tab's chat from now on (a tab this phone opened before its Mac made it).
+    public func adopt(_ store: AgentChatStore, id: String, macID: String = "") {
+        stores[Self.key(id: id, macID: macID)] = store
+        generation += 1
+    }
+
     /// Forgets the tab's store; the next `store(for:)` builds one from
     /// `makeSource` again (the tab's session changed on the Mac).
     public func invalidate(id: String, macID: String = "") {
@@ -132,12 +138,39 @@ public struct AgentChatDestinationView: View {
         self.destination = destination
     }
 
+    /// The tab and workspace last found, kept while the tab is missing from a reconnect's partial resync.
+    private final class Remembered {
+        var found: (workspace: Workspace, tab: WorkspaceTab)?
+        /// What to show: the tab found now (kept), else the one last found unless it closed.
+        func shown(_ now: (workspace: Workspace, tab: WorkspaceTab)?, closed: Bool) -> (workspace: Workspace, tab: WorkspaceTab)? {
+            if let now { found = now; return now }
+            return closed ? nil : found
+        }
+    }
+    @State private var remembered = Remembered()
+    @Environment(\.dismiss) private var dismiss
+    /// The tab stayed missing on a connected Mac past the grace: it closed.
+    @State private var confirmedClosed = false
+
+    private var current: (workspace: Workspace, tab: WorkspaceTab)? {
+        guard let workspace = appStore.workspaces.first(where: { $0.id == destination.workspaceID }),
+              let tab = workspace.tabs.first(where: { $0.id == destination.tabID }) else { return nil }
+        return (workspace, tab)
+    }
+
     public var body: some View {
-        if let workspace = appStore.workspaces.first(where: { $0.id == destination.workspaceID }),
-           let tab = workspace.tabs.first(where: { $0.id == destination.tabID }) {
-            let mac = appStore.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
-            AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: workspace, tab: tab, macName: mac))
-                .onAppear { appStore.noteOpened(tabID: tab.id, in: workspace.id) }
+        let found = current
+        if let shown = remembered.shown(found, closed: confirmedClosed) {
+            let mac = appStore.teams.flatMap(\.macs).first { $0.id == shown.workspace.macID }?.name ?? "Mac"
+            AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: shown.workspace, tab: shown.tab, macName: mac))
+                .onAppear { appStore.noteOpened(tabID: shown.tab.id, in: shown.workspace.id) }
+                .task(id: found == nil ? (linkUp(shown.workspace.macID) ? 2 : 1) : 0) {
+                    // A reconnect can list the workspace without the tab for a few seconds: the chat
+                    // stays, and goes back only once the tab stays missing on a connected Mac.
+                    guard found == nil, linkUp(shown.workspace.macID) else { return }
+                    try? await Task.sleep(for: .seconds(10))
+                    if !Task.isCancelled, current == nil, linkUp(shown.workspace.macID) { confirmedClosed = true }
+                }
         } else if isLoading {
             // The workspaces are still on their way (a cold open from a notification): the
             // chat loads, it is not "closed".
@@ -145,8 +178,16 @@ public struct AgentChatDestinationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChat.destination.loading")
         } else {
-            ContentUnavailableView("Tab closed", systemImage: "sparkle", description: Text("This agent tab is no longer open."))
+            // The tab closed on the Mac: its chat goes, as the Mac's tab does. No "closed" card in its
+            // place (Aziz, 2026-12-03: "I never want to see it or anything that looks similar to it").
+            Color.clear
+                .accessibilityIdentifier("agentChat.destination.closed")
+                .onAppear { dismiss() }
         }
+    }
+
+    private func linkUp(_ macID: String) -> Bool {
+        appStore.macConnection[macID].map { $0 == .connected } ?? true
     }
 
     /// The tab may still come: the team's data or a Mac's list is loading (or showing last-known

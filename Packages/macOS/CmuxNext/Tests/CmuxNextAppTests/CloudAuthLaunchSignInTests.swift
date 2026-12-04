@@ -33,7 +33,7 @@ struct CloudAuthLaunchSignInTests {
         let staging = resolve("com.cmuxterm.app.debug.mytag", debug: true)
         let ambient = CloudAuth.launchSignIn(configuration: staging, environment: [:], home: "/h")
         #expect(ambient.signIn == .init(devAuth: true, autoLogin: true, replacesSession: false))
-        #expect(ambient.paths == ["/h/.config/cmux/dev-account", "/h/.secrets/cmuxterm-dev.env", "/h/.secrets/cmux.env"])
+        #expect(ambient.paths == ["/h/.config/cmux-next/dev-account", "/h/.secrets/cmuxterm-dev.env", "/h/.secrets/cmux.env"])
         let dev = resolve("com.cmuxterm.app.debug.next", debug: false)
         #expect(CloudAuth.launchSignIn(configuration: dev, environment: file, home: "/h").paths == [file["CMUX_AUTH_CREDENTIALS_FILE"]])
         // A file that is not this user's 0600 regular file is never read for its account.
@@ -41,6 +41,46 @@ struct CloudAuthLaunchSignInTests {
                                           paths: ["/dev/null"], environment: ["CMUX_AUTH_CREDENTIALS_FILE": "/dev/null"], home: "/h")
         #expect(login?.credentials == nil)
         #expect(login?.allowsEnvironmentAutoLogin == false)
+    }
+
+    /// A 0600 credentials file with a session and no password hands the launch that session (Rust's `LaunchSession`).
+    @Test func anExplicitFileCanCarryASessionInsteadOfAPassword() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("launch-session-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("agent.env").path
+        let text = "CMUX_DEV_AUTH_PROFILE=agent\nCMUX_UITEST_STACK_REFRESH_TOKEN=r1\nCMUX_UITEST_STACK_ACCESS_TOKEN=a1\n"
+        #expect(FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]))
+        let login = CloudAuth.launchLogin(.init(devAuth: false, autoLogin: true, replacesSession: true),
+                                          paths: [path], environment: ["CMUX_AUTH_CREDENTIALS_FILE": path], home: "/h")
+        #expect(login?.credentials == nil)
+        #expect(login?.session?.refreshToken == "r1")
+        #expect(login?.session?.accessToken == "a1")
+        #expect(login?.replaceSession == false)
+        #expect(login?.allowsEnvironmentAutoLogin == false)
+        // Readable by others: never read.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        let open = CloudAuth.launchLogin(.init(devAuth: false, autoLogin: true, replacesSession: true),
+                                         paths: [path], environment: ["CMUX_AUTH_CREDENTIALS_FILE": path], home: "/h")
+        #expect(open?.session == nil)
+    }
+
+    /// The launch's store adopts the session before any read when it holds none; a stored session is kept.
+    @Test func theLaunchStoreAdoptsTheSessionOnlyWhenEmpty() async {
+        let empty = MemoryStackTokenStore()
+        let seeded = CloudAuth.launchSessionStore(empty, session: .init(accessToken: nil, refreshToken: "r1"))
+        #expect(await seeded.getStoredRefreshToken() == "r1")
+        #expect(await seeded.getStoredAccessToken() == nil)
+
+        let stored = MemoryStackTokenStore()
+        await stored.setTokens(accessToken: "a0", refreshToken: "r0")
+        let kept = CloudAuth.launchSessionStore(stored, session: .init(accessToken: "a1", refreshToken: "r1"))
+        #expect(await kept.getStoredRefreshToken() == "r0")
+
+        let fresh = CloudAuth.launchSessionStore(MemoryStackTokenStore(), session: .init(accessToken: "a1", refreshToken: "r1"))
+        #expect(await fresh.getStoredAccessToken() == "a1")
+        #expect(CloudAuth.launchSessionStore(empty, session: nil) as? MemoryStackTokenStore === empty)
+        #expect(CloudAuth.launchSessionStore(empty, session: .init(accessToken: "a1", refreshToken: "")) as? MemoryStackTokenStore === empty)
     }
 
     /// The memory-only caches keep what was set for the life of the process, and never touch the app's defaults.

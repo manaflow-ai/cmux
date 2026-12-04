@@ -39,7 +39,8 @@ app="$work/cmux Files (dev).app"
 [[ -d "$app" ]] || { echo "error: $zip has no cmux Files (dev).app" >&2; exit 1; }
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "$bundle_id" ]] ||
   { echo "error: unexpected bundle id" >&2; exit 1; }
-codesign --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$app"
+# codesign-retry.sh: with --timestamp, Apple's timestamp service fails for a moment now and then.
+"$SCRIPT_DIR/../codesign-retry.sh" --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$app"
 team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 [[ "$team" == "$team_id" ]] || { echo "error: signed by team '$team', expected $team_id" >&2; exit 1; }
 requirement="identifier \"$bundle_id\" and anchor apple generic and certificate leaf[subject.OU] = \"$team_id\""

@@ -1,5 +1,4 @@
 public import CMUXAuthCore
-public import CmuxInstallAuthCore
 import CryptoKit
 public import Foundation
 import os
@@ -71,6 +70,12 @@ public actor MacInstallIdentity {
     public nonisolated static func team(ofToken token: String) -> String? {
         struct Claims: Decodable { var team: String? }
         return CloudStartCore().call("cloud_identity_token", ["token": token], as: Claims.self)?.team
+    }
+
+    /// The backend team of ``installToken()`` (``team(ofToken:)``): the install's own team, where the app makes its Cloud
+    /// machines. Nil when there is no token or it names no team.
+    public func installTeam() async -> String? {
+        (try? await installToken()).flatMap(Self.team(ofToken:))
     }
 
     /// A valid install token for the signed-in user. A misconfigured dev build gets none (``CMUXBuildSpaceError``):

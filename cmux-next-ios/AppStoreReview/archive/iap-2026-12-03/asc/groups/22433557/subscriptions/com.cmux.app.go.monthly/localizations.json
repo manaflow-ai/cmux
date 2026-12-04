@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "type": "subscriptionLocalizations",
+      "id": "d48152d4-f7a1-48ba-92c5-ee9d70348efd",
+      "attributes": {
+        "name": "cmux Go",
+        "locale": "ja",
+        "description": "クラウドVM 1台、月40 VM時間",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/d48152d4-f7a1-48ba-92c5-ee9d70348efd"
+      }
+    },
+    {
+      "type": "subscriptionLocalizations",
+      "id": "59a71334-4b3c-4e9a-a81c-e5796758d99f",
+      "attributes": {
+        "name": "cmux Go",
+        "locale": "en-US",
+        "description": "1 Cloud VM with 40 VM-hours a month",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/59a71334-4b3c-4e9a-a81c-e5796758d99f"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6818445194/subscriptionLocalizations?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 2,
+      "limit": 200
+    }
+  }
+}

@@ -4,18 +4,24 @@ import Foundation
 /// A terminal tab whose session on the Mac does not exist yet (the link or
 /// the workspace tree is still coming). It shows nothing but the connecting
 /// placeholder and drops input; the tab's host is replaced by the live
-/// session once there is one.
+/// session once there is one. A tab this phone opened before its Mac made it
+/// (`buffersInput`) keeps what is typed instead, for the live session.
 @MainActor
 public final class PendingTerminalSession: TerminalSession {
     public let programName: String
     public let macName: String?
     public var isAlternateScreen: Bool { false }
     public var connectionState: TerminalConnectionState { .connecting(mac: macName) }
+    /// Keeps input for the live session (a tab opened here before its Mac made it).
+    public let buffersInput: Bool
+    /// What was typed while waiting (`buffersInput`), in order.
+    public private(set) var buffered = Data()
 
     /// `programName`: the tab's title; a folder title (the daemon's shell
     /// tabs) or none reads "terminal", as the live session does.
-    public init(macName: String?, programName: String = "terminal") {
+    public init(macName: String?, programName: String = "terminal", buffersInput: Bool = false) {
         self.macName = macName
+        self.buffersInput = buffersInput
         let isFolder = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty
         self.programName = isFolder ? "terminal" : programName
     }
@@ -24,19 +30,28 @@ public final class PendingTerminalSession: TerminalSession {
         handler(.connection(connectionState))
     }
 
-    /// Nothing to send to: there is no terminal yet.
-    public func send(_ bytes: Data) {}
+    /// Nothing to send to yet: dropped, or kept for the live session (`buffersInput`).
+    public func send(_ bytes: Data) {
+        if buffersInput { buffered.append(bytes) }
+    }
+
+    /// Hands over what was typed while waiting, once.
+    public func takeBuffered() -> Data {
+        defer { buffered = Data() }
+        return buffered
+    }
     public func resize(columns: Int, rows: Int) {}
     public func stop() {}
 }
 
 /// Picks a terminal tab's session and artifact source. A live session always
-/// wins; without one the tab is honest about connecting. The scripted mock is
-/// only compiled into DEBUG (and Demo) builds and only used when the developer
-/// turned mock data on.
+/// wins; without one the tab is honest about connecting. The scripted shell is
+/// used only when the caller asks for demo content: DEBUG mock mode, or the App
+/// Review demo account (server-flagged, in every build).
 @MainActor
 public enum TerminalSessionChoice {
-    /// Whether this build carries mock content at all (false in Production).
+    /// Whether this build has the developer mock mode (DEBUG only). The review demo
+    /// account's shell does not depend on it.
     public nonisolated static var mockCompiledIn: Bool {
         #if DEBUG
         true
@@ -46,25 +61,32 @@ public enum TerminalSessionChoice {
     }
 
     /// `live`: the Mac's session for the tab, when it exists. `mockDataEnabled`:
-    /// Settings → Developer → Mock (or a mock launch); ignored outside DEBUG.
+    /// demo content (Settings → Developer → Mock or a mock launch in DEBUG; the
+    /// review demo account in any build).
     public static func session(
         live: (any TerminalSession)?,
         mockDataEnabled: Bool,
+        reviewDemo: Bool = false,
         macName: String?,
-        programName: String
+        programName: String,
+        buffersInput: Bool = false
     ) -> any TerminalSession {
         if let live { return live }
-        #if DEBUG
+        // The review demo account: the terminal opens on its last commands, ready for typing.
+        if reviewDemo { return MockTerminalSession(instantIntro: true) }
         if mockDataEnabled {
+            #if DEBUG
             // A Codex-like inline TUI streaming history (reproduction harness).
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex") { return FakeCodexSession() }
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex-idle") { return FakeCodexSession(idleRedraw: true) }
             // `-cmux-mobile-term-no-intro`: the prompt at once, no scripted commands (LaunchTTIUITests types into it).
             let intro = !ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-no-intro")
             return MockTerminalSession(playsIntro: intro, roundTrip: .milliseconds(Self.mockRoundTripMilliseconds))
+            #else
+            return MockTerminalSession(instantIntro: true)
+            #endif
         }
-        #endif
-        return PendingTerminalSession(macName: macName, programName: programName)
+        return PendingTerminalSession(macName: macName, programName: programName, buffersInput: buffersInput)
     }
 
     #if DEBUG
@@ -76,12 +98,10 @@ public enum TerminalSessionChoice {
     }
     #endif
 
-    /// Files and Links for a tab with no live source: the mock files only in
-    /// mock mode, else an empty source that says the Mac is not connected.
+    /// Files and Links for a tab with no live source: the sample files with demo
+    /// content, else an empty source that says the Mac is not connected.
     public static func fallbackArtifactSource(mockDataEnabled: Bool) -> any ArtifactSource {
-        #if DEBUG
         if mockDataEnabled { return MockArtifactSource() }
-        #endif
         return UnavailableArtifactSource()
     }
 }

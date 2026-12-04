@@ -483,8 +483,7 @@ async fn a_carried_turn_after_a_carried_turn_has_its_own_cap() {
     // The second carry: its turn follows the carried turn before it (`run_carried`).
     let (_b, _two) = steer_in(&hub, &id, "p-2", "TWO").await;
     gates.open(2, "end");
-    let turns = started(&hub, &id, 3).await;
-    let third = turns[2]["turnId"].clone();
+    started(&hub, &id, 3).await;
     // An agent's message, queued under the cap: the timer sends the notice at the cap. A plain
     // send would go into the inbox (`hub/inbox.rs`); a supersede-keyed one still queues.
     let mut q = connect(&hub).await;
@@ -494,6 +493,12 @@ async fn a_carried_turn_after_a_carried_turn_has_its_own_cap() {
     let _held = q.send(method::SESSION_PROMPT, queued).await;
     let accepted = q.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-lane").await;
     assert_eq!(accepted["queued"], true, "{accepted}");
+    // The turn the message queued behind, read now: on a loaded runner a steer can start a turn
+    // of its own first (as `a_steer_claude_reads_after_end_turn_starts_a_new_turn` shows), so the
+    // third turn_started record is not always the turn running here (CI run 46297576926 named
+    // a later turn than it).
+    let third = info(&mut c, &id).await["turn"]["turnId"].clone();
+    assert!(third.is_string(), "a turn runs while the message waits: {third}");
     let notices = || {
         let events = hub.events(&id, 0, 10_000).unwrap();
         events

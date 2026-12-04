@@ -32,6 +32,17 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail};
 use serde_json::{Value, json};
 
+/// The daemon's host wiring (`run_server`): agent-share audit rows go to the
+/// host's own audit log (config.rs), then the remote-host service, then
+/// `cmux live auto` watches again the checkouts this socket's daemon watched.
+pub(crate) fn configure_daemon(mux: &std::sync::Arc<cmux_tui_core::Mux>, socket_path: &Path) {
+    if let Ok(dir) = config::dir() {
+        cmux_tui_core::remote_host::set_agent_share_audit_dir(dir);
+    }
+    mux.configure_remote_host(socket_path);
+    cmux_tui_core::live_auto::resume(mux, socket_path);
+}
+
 const USAGE: &str = "usage: cmux host enable [--owner LOGIN] [--session NAME] [--port N] [--no-service] [--no-spawn] [--json]
        cmux host disable [--json]
        cmux host status [--json] [--remote]
@@ -418,6 +429,9 @@ fn enable_report(flags: &Flags) -> anyhow::Result<Value> {
     let mut notes = Vec::new();
     let with_service = !flags.has("no-service");
     if with_service {
+        if cfg!(target_os = "linux") {
+            notes.push(service::enable_linger());
+        }
         match service::install(&exe) {
             Ok(what) => notes.push(format!("service: {what}")),
             Err(e) => notes.push(format!(
@@ -431,12 +445,6 @@ fn enable_report(flags: &Flags) -> anyhow::Result<Value> {
     // A running `serve` keeps its old port and session; replace it.
     notes.push(service::restart(&exe, with_service)?);
     uninstalled?;
-    if cfg!(target_os = "linux") && !flags.has("no-service") {
-        notes.push(
-            "headless machine: run `loginctl enable-linger $USER` once so hosting survives logout"
-                .to_owned(),
-        );
-    }
     Ok(status_value(&config, Some(&status), &notes))
 }
 
