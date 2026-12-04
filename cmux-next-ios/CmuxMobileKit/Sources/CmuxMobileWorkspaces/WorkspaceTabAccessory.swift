@@ -36,6 +36,10 @@ struct WorkspaceTabAccessory: View {
                 source.terminal.accessory(for: tab, in: workspace, context: TerminalTabContext(
                     safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
                     isZoomGestureActive: context.isZoomGestureActive, reportScroll: { context.reportScroll(fingerDelta: $0) }))
+            case .browser where context.showsTabStrip:
+                // Horizontal tabs: the tabs fill the top bar, so the page's address sits at the
+                // bottom, where an agent tab has its composer (Aziz, 2026-11-24).
+                BrowserBottomSearchField(tab: source.kitTab(tab, in: workspace)) { context.beginAddressEditing() }
             case .browser:
                 EmptyView()
             case .simulator:

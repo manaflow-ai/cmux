@@ -7,6 +7,7 @@
 extension SettingsFeatureRows {
     /// Registered feature rows, in the order they draw within their section.
     static let catalog: [SettingsFeatureRows] = [
+        .horizontalTabs,
         .devSwitches,
     ]
 }

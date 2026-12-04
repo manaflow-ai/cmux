@@ -25,6 +25,8 @@ struct WorkspaceTabPage: View {
             ScreenSharingTabPage(source: source, context: context)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
+                // A tab opened here that its Mac refused: why, and Try Again (+NewTabNow).
+                .overlay { if tab.isProvisional { NewTabNowFailure(source: source, tabID: tab.id) } }
                 .onAppear {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)

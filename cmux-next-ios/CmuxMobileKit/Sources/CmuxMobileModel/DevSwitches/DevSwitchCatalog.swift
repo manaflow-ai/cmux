@@ -12,6 +12,7 @@ extension DevSwitches {
         .tabsHistory,
         .tabsLiveNeighbors,
         .tabsNewTabMenu,
+        .tabsNewTabNow,
         .billingEnabled,
     ]
 }

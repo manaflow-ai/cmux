@@ -70,6 +70,10 @@ struct WorkspaceTabCard: View {
                              bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
             case .terminal:
                 source.terminal.card(for: tab, in: workspace)
+                    // The page's own insets: a card laid out for the bottom bar (62 pt on top) put the
+                    // terminal's text 60 pt too high under the top bar, and the paged strip's swipe
+                    // shows the neighbor's card at full size before its live page takes over.
+                    .environment(\.workspaceTabCardInsets, insets)
             case .browser:
                 if let model = source.nativeBrowser(tab) {
                     BrowserCard(model: model, insets: insets)
