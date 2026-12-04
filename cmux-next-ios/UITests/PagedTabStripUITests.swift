@@ -103,9 +103,9 @@ final class PagedTabStripUITests: XCTestCase {
         assertActive(app, "t-strip-greeting", "a fling pages exactly one chip")
 
         // A tap on a neighbor chip: the strip and the page slide to it.
-        let zsh = app.buttons["tabs.strip.chip.t-strip-zsh"]
+        let zsh = chip(app, "t-strip-zsh")
         // Partly under the strip's trailing fade: tap its visible leading edge, as a person would.
-        if zsh.waitForExistence(timeout: 5), let at = liveFrame("t-strip-zsh", active: "t-strip-greeting") {
+        if zsh.waitForExistence(timeout: 5), let at = liveFrame(app, "t-strip-zsh") {
             // Where it is now (its own frame can trail the row on iOS 27.2), partly under the strip's
             // trailing fade: tap its visible leading edge, as a person would.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.minX + at.width * 0.2, dy: at.midY)).tap()
@@ -145,7 +145,7 @@ final class PagedTabStripUITests: XCTestCase {
         report(app, "\(a)-long")
 
         // The active chip opens the page menu.
-        let active = app.buttons["tabs.strip.chip.t-strip-long"]
+        let active = chip(app, "t-strip-long")
         if active.isHittable { active.tap() }
         pause(1.0)
         shot(app, "\(a)-08-active-chip-menu")
@@ -273,7 +273,7 @@ final class PagedTabStripUITests: XCTestCase {
         // The Mac opens a tab in the second pane (before the active chip): it grows in, and the
         // active chip stays in the middle.
         live(app, "add", a, "24-mac-opened-tab-before-active")
-        XCTAssertTrue(app.buttons["tabs.strip.chip.t-strip-live-1"].waitForExistence(timeout: 3), "the Mac's new tab has a chip")
+        XCTAssertTrue(chip(app, "t-strip-live-1").waitForExistence(timeout: 3), "the Mac's new tab has a chip")
         assertActive(app, "t-strip-tests", "the active tab stays active")
         assertCentered(app, "t-strip-tests")
         assertRun(app, containing: ["t-strip-solo", "t-strip-live-1", "t-strip-tests"], "the new tab is the second pane's last")
@@ -292,7 +292,7 @@ final class PagedTabStripUITests: XCTestCase {
         // The Mac closes both: they fade and the row closes up.
         live(app, "close", a, "27-mac-closed-first-pane-tab")
         live(app, "close", a, "28-mac-closed-second-pane-tab")
-        XCTAssertFalse(app.buttons["tabs.strip.chip.t-strip-live-1"].exists, "the closed tab's chip is gone")
+        XCTAssertFalse(chip(app, "t-strip-live-1").exists, "the closed tab's chip is gone")
         assertCentered(app, "t-strip-tests")
         XCTAssertEqual(rowCount(strip), 10, "back to nine tabs: \(strip.value ?? "-")")
 
@@ -344,11 +344,11 @@ final class PagedTabStripUITests: XCTestCase {
 
     /// Taps chip `id` where it shows, its visible part (it may sit partly under the strip's fade).
     private func tapChip(_ app: XCUIApplication, _ id: String) {
-        let chip = app.buttons["tabs.strip.chip.\(id)"]
-        guard chip.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
-        let f = chip.frame
+        let element = chip(app, id)
+        guard element.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
+        let f = liveFrame(app, id) ?? element.frame
         let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
-        print("CMUX_STRIP_TAPCHIP \(id) frame=\(f)")
+        print("CMUX_STRIP_TAPCHIP \(id) live=\(f) own=\(element.frame)")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
     }
 
@@ -396,8 +396,18 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     private func chipIDs(_ app: XCUIApplication) -> [String] {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
-            .map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
+        chips(app, "tabs.strip.chip.").map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
+    }
+
+    /// Chip `id`, whatever its element type: the active chip carries its tab's menu, and iOS 27.2
+    /// can type it a pop-up button where a query for buttons fails its snapshot.
+    private func chip(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "tabs.strip.chip.\(id)").firstMatch
+    }
+
+    /// The strip's chips drawn now whose identifiers start with `prefix`, in the row's order.
+    private func chips(_ app: XCUIApplication, _ prefix: String) -> [XCUIElement] {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex
     }
 
     /// How many chips the row has (New Tab included), from the strip's value ("... centered 3 of
@@ -409,50 +419,53 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     private func activeID(_ app: XCUIApplication) -> String? {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
-            .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+        chips(app, "tabs.strip.chip.").first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
     }
 
     private func assertActive(_ app: XCUIApplication, _ id: String, _ message: String) {
         XCTAssertEqual(activeID(app), id, message)
     }
 
-    /// The active chip is in the middle of the screen. At first rest, by its frame (within a point);
-    /// after the row moved, by the strip's own report that it rests centered on that chip: iOS 27.2
-    /// leaves the other chips' accessibility frames where the row first rested.
+    /// The active chip is in the middle of the screen: by the strip's own report that it rests
+    /// centered on that chip, and at the first rest by its frame too (within a point). iOS 27.2 can
+    /// leave the chips' accessibility frames where the row rested before (`liveFrame`).
     private func assertCentered(_ app: XCUIApplication, _ id: String) {
-        let chip = app.buttons["tabs.strip.chip.\(id)"]
-        guard chip.exists else { return XCTFail("chip \(id) missing") }
-        XCTAssertTrue(chip.isSelected, "\(id) is the active chip")
+        let element = chip(app, id)
+        guard element.exists else { return XCTFail("chip \(id) missing") }
+        XCTAssertTrue(element.isSelected, "\(id) is the active chip")
         let strip = app.descendants(matching: .any)["tabs.strip"]
         let deadline = Date().addingTimeInterval(2)
         while !(strip.value as? String ?? "").contains("centered"), Date() < deadline { pause(0.2) }
         let value = strip.value as? String ?? "-"
         XCTAssertTrue(value.contains("centered"), "\(id) centered: \(value)")
-        if restFrames.isEmpty {
-            XCTAssertEqual(chip.frame.midX, app.frame.midX, accuracy: 1, "\(id) centered: \(chip.frame)")
-            for c in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.'")).allElementsBoundByIndex {
-                restFrames[c.identifier] = c.frame
-            }
-            restCenter = chip.frame.midX
+        if !checkedFirstRest {
+            checkedFirstRest = true
+            XCTAssertEqual(element.frame.midX, app.frame.midX, accuracy: 1, "\(id) centered: \(element.frame)")
         }
     }
 
-    /// Every chip's frame at the first rest (the first chip centered) and that chip's center.
-    private var restFrames: [String: CGRect] = [:]
-    private var restCenter: CGFloat = 0
+    private var checkedFirstRest = false
 
-    /// Where chip `id` is on screen now, the row resting centered on `active`: the rest frames
-    /// shifted by how far `active` was from the middle.
-    private func liveFrame(_ id: String, active: String) -> CGRect? {
-        guard let f = restFrames["tabs.strip.chip.\(id)"], let a = restFrames["tabs.strip.chip.\(active)"] else { return nil }
-        return f.offsetBy(dx: restCenter - a.midX, dy: 0)
+    /// Where chip `id` is on screen now, the row resting with its active chip in the middle. iOS
+    /// 27.2 can leave the chips' accessibility frames where the row rested before, all of them by
+    /// the same amount: a chip is as far from the middle as its frame is from the active chip's.
+    private func liveFrame(_ app: XCUIApplication, _ id: String) -> CGRect? {
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        let deadline = Date().addingTimeInterval(2)
+        while !(strip.value as? String ?? "").contains("centered"), Date() < deadline { pause(0.2) }
+        guard (strip.value as? String ?? "").contains("centered") else { return nil }
+        var frame: CGRect?, active: CGRect?
+        for c in chips(app, "tabs.strip.chip.") {
+            if c.identifier == "tabs.strip.chip.\(id)" { frame = c.frame }
+            if c.isSelected { active = c.frame }
+        }
+        guard let frame, let active else { return nil }
+        return frame.offsetBy(dx: app.frame.midX - active.midX, dy: 0)
     }
 
     /// Every chip's frame, for the report's measurements.
     private func report(_ app: XCUIApplication, _ label: String) {
-        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.'")).allElementsBoundByIndex
-        let frames = chips.map { "\($0.identifier)=\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width))x\(Int($0.frame.height))\($0.isSelected ? "*" : "")" }
+        let frames = chips(app, "tabs.strip.").map { "\($0.identifier)=\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width))x\(Int($0.frame.height))\($0.isSelected ? "*" : "")" }
         let back = app.buttons["Back"].firstMatch
         print("CMUX_STRIP \(label) screen=\(Int(app.frame.width)) back=\(back.exists ? "\(back.frame)" : "none") \(frames.joined(separator: " "))")
     }
