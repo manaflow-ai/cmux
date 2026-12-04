@@ -124,6 +124,7 @@ struct ChatFollowChaseTests {
         meter.add(time: 0, motion: .none, offset: 2893)
         meter.add(time: 0.016, motion: .jump, offset: 2893)
         meter.add(time: 0.033, motion: .jump, offset: 3557)
+        meter.add(time: 0.05, motion: .none, offset: 3557)
         #expect(meter.jumps == 1)
         #expect(meter.snaps == 1)
         #expect(meter.jumpLargest == 664)
@@ -141,6 +142,7 @@ struct ChatFollowChaseTests {
             y = chase.step(from: y, toward: 874, dt: Self.frame)
             meter.add(time: Double(index) * Self.frame, motion: .jump, offset: y)
         }
+        meter.add(time: 62 * Self.frame, motion: .none, offset: y)
         #expect(meter.jumps == 1)
         #expect(meter.snaps == 0, "\(meter.log)")
         #expect(meter.jumpFrames == 61)
@@ -154,5 +156,38 @@ struct ChatFollowChaseTests {
         #expect(meter.followFrames == 2)
         #expect(meter.followLargest == 144)
         #expect(meter.snaps == 1)
+    }
+
+    @Test func theMeterPassesAJumpDrawnAtUnevenFrames() {
+        // The after-pro trace (17 Pro simulator, 2026-12-04): the chase's steps as a loaded main
+        // thread drew them, 33 and 17 ms frames by turns. Animated, not a snap.
+        var meter = ChatFollowStepMeter()
+        meter.add(time: 0, motion: .none, offset: 1130)
+        meter.add(time: 0.09, motion: .jump, offset: 2532.67)
+        var y: CGFloat = 2532.67
+        for (index, step) in [137.33, 120, 156.33, 67.67, 111, 44, 69, 26.33, 39.67, 14.67, 22, 8, 6.33, 5.33, 4.34, 6, 2.33].enumerated() {
+            y += step
+            meter.add(time: 0.1 + Double(index) * 0.025, motion: .jump, offset: y)
+        }
+        meter.add(time: 0.6, motion: .none, offset: y)
+        #expect(meter.jumps == 1)
+        #expect(abs(meter.jumpLargest - 156.33) < 0.01)
+        #expect(meter.snaps == 0, "\(meter.log)")
+    }
+
+    @Test func theMeterJudgesAFollowByItsTwoFrameMean() {
+        // A late frame drew two chase steps at once (52 then 62 pt): the rise's speed, not a snap.
+        var meter = ChatFollowStepMeter()
+        var y: CGFloat = 2787
+        meter.add(time: 0, motion: .follow, offset: y)
+        for (index, step) in [4.34, 52.33, 62, 24.33].enumerated() {
+            y += step
+            meter.add(time: Double(index + 1) * 0.025, motion: .follow, offset: y)
+        }
+        #expect(meter.snaps == 0, "\(meter.log)")
+        // A row landing in one frame among still ones still snaps (I58).
+        meter.add(time: 0.2, motion: .follow, offset: y)
+        meter.add(time: 0.22, motion: .follow, offset: y + 136)
+        #expect(meter.snaps == 1, "\(meter.log)")
     }
 }

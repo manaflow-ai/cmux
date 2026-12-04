@@ -156,18 +156,30 @@ public enum ChatFollowMotion: String, Sendable {
     case jump
 }
 
-/// Measures the transcript's own motion (`ChatFollowMotion`) frame by frame (DEBUG trace, UI tests):
-/// a follow or a jump that moves the rows by more than `snap` in one frame snapped.
+/// Measures the transcript's own motion (`ChatFollowMotion`) frame by frame (DEBUG trace, UI tests).
 ///
-/// A jump's first frame is not judged: a long jump cuts to one screen short of the newest row by
-/// design (the list draws the pages it skips as it lands), and chases the last screen.
+/// The rows' position is read where the reader sees them move: the content's y at the composer's top
+/// edge (`ChatBottomPin.contentY`) when a composer shows, so the keyboard carrying the content with
+/// the composer is not counted as the follow's own motion.
+///
+/// - A jump snapped when one frame moved it more than `jumpSnap` and more than `jumpShare` of the
+///   whole jump: the old jump landed in one or two frames; the chase spreads it over tens. Its first
+///   frame is not judged (a long jump cuts to one screen short of the newest row by design, and the
+///   source reports the frames before the cut is drawn as `.none`). It is judged when it ends.
+/// - A follow frame snapped when it moved more than `snap`, measured as the mean of it and the frame
+///   before: a main thread late for a frame draws two chase steps in the next one (a loaded
+///   simulator alternates 33 and 17 ms frames), where a snap moves the rows in one frame among still
+///   ones (I58's 20 to 144 pt steps).
 public struct ChatFollowStepMeter: Sendable {
-    /// The most a follow frame may move the rows, in points: a 20 pt line rises under 4 pt a 60 Hz
-    /// frame, and a 144 pt block under 26 pt.
+    /// The most a follow may move the rows over a frame (the mean of two frames), in points: a 20 pt
+    /// line rises under 4 pt a 60 Hz frame, and a 144 pt block under 26 pt.
     public static let snap: CGFloat = 60
-    /// The most a jump frame may move them: the jump's spring moves a screen (874 pt) at most about
-    /// 84 pt in a 60 Hz frame, where a snap moves all of it.
+    /// The most a jump frame may move them, in points: the jump's spring moves a screen (874 pt) at
+    /// most about 84 pt in a 60 Hz frame, where a snap moves all of it.
     public static let jumpSnap: CGFloat = 140
+    /// The most of a jump's travel one frame may take: the chase's largest 60 Hz frame takes about a
+    /// tenth of it (a fifth when frames take 33 ms).
+    public static let jumpShare: CGFloat = 0.4
 
     /// Jump to bottom runs seen.
     public private(set) var jumps = 0
@@ -175,26 +187,36 @@ public struct ChatFollowStepMeter: Sendable {
     public private(set) var jumpFrames = 0
     /// The largest step of the latest jump, its first frame aside.
     public private(set) var jumpLargest: CGFloat = 0
+    /// The latest jump's travel, its first frame aside.
+    public private(set) var jumpTravel: CGFloat = 0
     /// Follow frames judged, and the largest step among them.
     public private(set) var followFrames = 0
     public private(set) var followLargest: CGFloat = 0
-    /// Frames, follow or jump, that moved more than `snap`.
+    /// Frames, follow or jump, that snapped.
     public private(set) var snaps = 0
     /// The latest snaps, `time:step`.
     public private(set) var log: [String] = []
     private var last: (motion: ChatFollowMotion, offset: CGFloat)?
+    private var lastFollowStep: CGFloat?
+    private var jumpLargestAt: Double = 0
 
     public init() {}
 
-    /// One drawn frame: the transcript's motion this frame and its offset as drawn.
+    /// One drawn frame: the transcript's motion this frame and where its rows are drawn (the content's
+    /// y at the composer's top edge, or the offset when no composer shows).
     public mutating func add(time: Double, motion: ChatFollowMotion, offset: CGFloat) {
         defer { last = (motion, offset) }
-        guard motion != .none else { return }
+        if motion != .jump, last?.motion == .jump { judgeJump() }
+        guard motion != .none else {
+            lastFollowStep = nil
+            return
+        }
         let previous = last
         if motion == .jump, previous?.motion != .jump {
             jumps += 1
             jumpFrames = 1
             jumpLargest = 0
+            jumpTravel = 0
             return
         }
         guard let previous else { return }
@@ -202,18 +224,33 @@ public struct ChatFollowStepMeter: Sendable {
         switch motion {
         case .jump:
             jumpFrames += 1
-            jumpLargest = max(jumpLargest, step)
+            jumpTravel += step
+            if step > jumpLargest {
+                jumpLargest = step
+                jumpLargestAt = time
+            }
         case .follow:
             guard previous.motion != .none else { return }
             followFrames += 1
             followLargest = max(followLargest, step)
+            let judged = lastFollowStep.map { min(step, (step + $0) / 2) } ?? step
+            lastFollowStep = step
+            if judged > Self.snap { note(time: time, kind: "f", step: step) }
         case .none:
             return
         }
-        if step > (motion == .jump ? Self.jumpSnap : Self.snap) {
-            snaps += 1
-            log.append("\((time * 100).rounded() / 100):\(motion == .jump ? "j" : "f")\(Int(step.rounded()))")
-            if log.count > 8 { log.removeFirst(log.count - 8) }
-        }
+    }
+
+    /// The latest jump, judged once it ended.
+    private mutating func judgeJump() {
+        defer { jumpTravel = 0 }
+        guard jumpTravel > 0, jumpLargest > Self.jumpSnap, jumpLargest > jumpTravel * Self.jumpShare else { return }
+        note(time: jumpLargestAt, kind: "j", step: jumpLargest)
+    }
+
+    private mutating func note(time: Double, kind: String, step: CGFloat) {
+        snaps += 1
+        log.append("\((time * 100).rounded() / 100):\(kind)\(Int(step.rounded()))")
+        if log.count > 8 { log.removeFirst(log.count - 8) }
     }
 }
