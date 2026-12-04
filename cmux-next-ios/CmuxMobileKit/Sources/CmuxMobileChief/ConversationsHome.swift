@@ -110,7 +110,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
         case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
-        case .connecting: return .connecting(to: mac, identity: homeMacID)
+        // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
+        case .connecting: return .reconnecting(to: mac, identity: homeMacID)
         }
     }
 
@@ -333,31 +334,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.chief.creating")
                 .transition(.opacity)
-            } else if !searching, let card = sources.offCard {
-                // The Cloud Chief's brain is off: say so and offer Turn On (a Chief that
-                // never answers would otherwise sit silent on a phone with no Mac).
-                VStack(spacing: 8) {
-                    ChiefOffCardView(card, name: primaryName) {
-                        guard case let .turnOn(chief)? = sources.cloudAction else { return }
-                        Task { await sources.turnOn(chief) }
-                    }
-                    if sources.cloudChiefs.count > 1 {
-                        ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
-                            Text("Other Chiefs")
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .buttonStyle(.cmuxPressFillTinted)
-                        .disabled(sources.isChanging)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: card)
-            } else if !searching, let status = sources.cloudStatus {
-                // The Cloud Chief could not take the pin: say why.
+            } else if !searching, let status = sources.homeNote {
+                // No Cloud Chief to pin, and something to do about it (``ChiefSources/homeNote``:
+                // never a brain that is off or a look that failed).
                 VStack(spacing: 6) {
                     Text(status)
                         .font(.footnote)
@@ -873,8 +852,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let team = store.activeTeam
         return HomeRecipientSnapshot(
             chiefs: HomeNewMessageDirectory.withLines(list.mainFirst(chiefs) { $0.conversation }.map(\.entry)), team: [], agentTabs: tabs,
-            teamName: inviteToTeam == nil ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
-            canCreateChief: newChiefAction != nil, canInvite: true,
+            // People (a teammate, an address, an invite) are messaged through the Cloud: none on the
+            // iPhone for now (CloudGate), so New Message addresses the Mac's Chiefs and agent chats only.
+            teamName: inviteToTeam == nil || !CloudGate.enabled ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
+            canCreateChief: newChiefAction != nil, canInvite: CloudGate.enabled,
             openCloudChiefAgent: sources.cloudChief?.id
         )
     }
@@ -896,19 +877,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         namingChief = true
     }
 
-    /// Under the Cloud status: make a chief, turn its brain on, or open another one.
+    /// Under the Cloud note: make a chief, or open another one.
     @ViewBuilder private var cloudActions: some View {
         HStack(spacing: 12) {
-            switch sources.cloudAction {
-            case .create:
+            if sources.cloudAction == .create {
                 Button("Create Cloud Chief", action: startNewChief)
                     .accessibilityIdentifier("home.chief.create")
-            case .retry:
-                Button("Try Again") { sources.refresh() }
-                    .accessibilityIdentifier("home.chief.retry")
-            case .turnOn, nil:
-                // Turn On is the off card's (``ChiefOffCardView``), above.
-                EmptyView()
             }
             if sources.cloudChiefs.count > 1 {
                 ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
@@ -1068,8 +1042,11 @@ struct CallChiefItem: View {
     let chief: ChiefSession
 
     var body: some View {
-        Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
-            .accessibilityIdentifier("home.chief.call")
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no menu item.
+        if UnfinishedFeature.chiefCalls.isEnabled() {
+            Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
+                .accessibilityIdentifier("home.chief.call")
+        }
     }
 }
 

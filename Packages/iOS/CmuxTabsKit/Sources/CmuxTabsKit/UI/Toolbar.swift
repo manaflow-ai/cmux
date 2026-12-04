@@ -186,7 +186,10 @@ struct TabsToolbar: View {
     }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
-    private var pageControls: PageHistoryControls { PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing) }
+    private var pageControls: PageHistoryControls {
+        PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing,
+                            accessoryOwnsHistory: strip != nil && theme.metrics.barEdge == .top)
+    }
     /// The ← → capsule's width beside Back (`split`), gap included.
     private static let splitGap: CGFloat = 6
     private var backExtra: CGFloat? {
@@ -237,8 +240,11 @@ struct TabsToolbar: View {
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
-                                  if features.contains(.addressEditing) { onBeginEditing() } else if features.contains(.pageMenu) { onMenu() }
-                              }, newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
+                                  // The tab's menu, never the address field: a web page's address
+                                  // is edited from its own search field (Aziz, 2026-12-03).
+                                  if features.contains(.pageMenu) { onMenu() }
+                              }, activeMenu: features.contains(.pageMenu) ? strip.tabMenu : { [] },
+                              newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
                               onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
                     .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
@@ -847,6 +853,9 @@ struct ToolbarStrip {
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
+    /// The active tab's menu (its page menu: rename, pin, move, close and the kind's own rows),
+    /// built when the chip opens it.
+    var tabMenu: () -> [[TabsKitMenuItem]] = { [] }
 }
 
 extension ToolbarLayout {
@@ -864,9 +873,12 @@ struct GlassContentButtonStyle: ButtonStyle {
 }
 
 /// Safari's page-menu glyph: three left-aligned rounded lines, the last
-/// one shorter (16.3 x 12.3 pt, 1.8 pt strokes).
-struct PageMenuGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
+/// one shorter (16.3 x 12.3 pt, 1.8 pt strokes). Public for a page's own address row (the
+/// strip's bottom row), which draws the bar's capsule.
+public struct PageMenuGlyph: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
         let t: CGFloat = 1.8
         let pitch = (rect.height - t) / 2
         var p = Path()
