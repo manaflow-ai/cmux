@@ -139,6 +139,8 @@ function quickSections(
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
+/// Rows the picker's order never moves: the agent's Default and models the person can't pick.
+const fixedChoice = (choice: ModelChoice) => !!choice.unavailable || !!choice.defaultChoice || isDefaultChoice(choice);
 
 /// A harness's models, each once: curated top models, else each family's newest (`latest`), then
 /// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
@@ -189,12 +191,9 @@ function sectionsFor(
   });
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
   // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
-  const { shown: latest, more: older } = newestFirstInPlaces(
-    curated.latest,
-    curated.older,
-    choiceName,
-    (choice) => !!choice.unavailable,
-  );
+  const { shown: latest, more: older } = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
+    fixed: fixedChoice,
+  });
   const sections = { latest, older };
   choiceCache.set(entry, { lang, sections });
   return sections;
@@ -212,7 +211,7 @@ function shownSections(
   if (!runs) return sections;
   return {
     // The running older model joins its line's places, newest first (modelRank.ts).
-    latest: [...newestFirst([...sections.latest, runs], choiceName)],
+    latest: [...newestFirst([...sections.latest, runs], choiceName, undefined, fixedChoice)],
     older: sections.older.filter((choice) => choice !== runs),
   };
 }

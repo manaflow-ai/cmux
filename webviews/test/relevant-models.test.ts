@@ -41,6 +41,37 @@ test("the harness's menu orders its lines; within a line the bigger version goes
   expect(ids(relevantModelSections(catalog, ["fable-5-9", "fable-5-10"]).shown)).toEqual(["fable-5-10", "fable-5-9"]);
 });
 
+test("only a strictly bigger version of the same line takes a menu row; the running model stays", () => {
+  const catalog = [
+    { id: "sonnet-4", name: "Sonnet 4" },
+    { id: "fable-latest", name: "Claude Fable Latest" },
+    { id: "gpt-4o", name: "GPT-4o" },
+    { id: "opus-wide", name: "Opus 5.5 · 1M context" },
+    { id: "fable-5-1", name: "Fable 5.1" },
+    { id: "sonnet-4-20250514", name: "Sonnet 4 2025-05-14" },
+    { id: "claude-fable-5-2", name: "Claude Fable 5.2" },
+    { id: "gpt-4", name: "GPT-4" },
+    { id: "opus-5-6", name: "Opus 5.6" },
+    { id: "fable-5-2", name: "Fable 5.2" },
+  ];
+  const top = ["sonnet-4", "fable-latest", "gpt-4o", "opus-wide", "fable-5-1"];
+  // A dated snapshot, a numbered release beside an alias, an older number beside GPT-4o, and another
+  // detail never take a row; Fable 5.2 takes Fable 5.1's.
+  expect(ids(relevantModelSections(catalog, top).shown)).toEqual([
+    "sonnet-4",
+    "fable-latest",
+    "gpt-4o",
+    "opus-wide",
+    "fable-5-2",
+  ]);
+  // The chat runs Fable 5.1: it keeps its row, after the bigger version.
+  expect(ids(relevantModelSections(catalog, top, "fable-5-1").shown)).toEqual([
+    ...top.slice(0, 4),
+    "fable-5-2",
+    "fable-5-1",
+  ]);
+});
+
 test("a bigger version the person can't pick never takes the menu's row", () => {
   const catalog = [
     { id: "fable-5-2", name: "Fable 5.2", unavailable: "Not on your plan" },

@@ -5,6 +5,7 @@
 // report falls back to its newest available model per family. Provider duplicates have already been
 // grouped. Current/recent selections never promote rows.
 import currentFamilies from "../../../../web/data/model-catalog/current-families.json";
+import { isDefaultChoice } from "./defaultChoice";
 import { newestFirstInPlaces } from "./modelRank";
 
 type Model = {
@@ -142,10 +143,14 @@ export function relevantModelSections<T extends Model>(
     );
     for (const model of ordered) chosen.add(model);
   }
+  const isRunning = (model: T) =>
+    !!running && (model.offers ?? [model]).some((offer) => offer.id === running || offer.release === running);
   return newestFirstInPlaces(
     [...chosen],
     models.filter((model) => !chosen.has(model)),
     (model) => model.name,
-    (model) => !available(model),
+    // The running model keeps its row (folding never hides the live choice); the agent's Default and
+    // models the person can't pick never move.
+    { fixed: (model) => !available(model) || isDefaultChoice(model), keep: isRunning },
   );
 }

@@ -211,19 +211,53 @@ export function newestFirstBySection<T>(
   return changed ? out : rows;
 }
 
-/// A harness's list and its folded rest (More models) ordered as one list by `newestFirst`, then cut
-/// at the same count: a line's bigger version takes the place the harness gave the line, so the menu
-/// that names Fable 5.1 while 5.2 is folded shows 5.2 there and folds 5.1. A `fixed` row (one the
-/// person can't pick here) keeps its place, so a newer version nobody can run never takes a row.
+/// A harness's list (`shown`) and its folded rest (`more`, More models), each with its lines newest
+/// first; then a row of `more` takes a shown row's place only with a strictly bigger version of the
+/// same line and the same detail ("· 1M context"): the menu that names Fable 5.1 while 5.2 is folded
+/// shows 5.2 there and folds 5.1. A date alone, or a row with no version (an alias, "Latest",
+/// "GPT-4o"), never takes or loses a row across the cut. `fixed` rows (the agent's Default, a row the
+/// person can't pick) never move; a `keep` row (the running model) that loses its place stays shown,
+/// right after the row that took it.
 export function newestFirstInPlaces<T>(
   shown: readonly T[],
   more: readonly T[],
   nameOf: (row: T) => string,
-  fixed?: (row: T) => boolean,
+  options: { fixed?: (row: T) => boolean; keep?: (row: T) => boolean } = {},
 ): { shown: T[]; more: T[] } {
-  const all = [...shown, ...more];
-  const ordered = newestFirst(all, nameOf, undefined, fixed);
-  return ordered === all
-    ? { shown: [...shown], more: [...more] }
-    : { shown: ordered.slice(0, shown.length), more: ordered.slice(shown.length) };
+  const fixed = (row: T) => options.fixed?.(row) ?? false;
+  const top = [...newestFirst(shown, nameOf, undefined, fixed)];
+  let rest = [...newestFirst(more, nameOf, undefined, fixed)];
+  const detail = (row: T) => nameOf(row).split(" · ")[1] ?? "";
+  let moved = false;
+  for (let at = 0; at < top.length; at += 1) {
+    const row = top[at]!;
+    const key = versionKey(nameOf(row));
+    if (fixed(row) || key.version.length === 0) continue;
+    let best = -1;
+    rest.forEach((candidate, index) => {
+      const other = versionKey(nameOf(candidate));
+      if (fixed(candidate) || other.line !== key.line || detail(candidate) !== detail(row)) return;
+      if (!biggerVersion(other.version, key.version)) return;
+      if (best < 0 || compareVersions(other, versionKey(nameOf(rest[best]!))) < 0) best = index;
+    });
+    if (best < 0) continue;
+    top[at] = rest[best]!;
+    moved = true;
+    if (options.keep?.(row)) {
+      rest.splice(best, 1);
+      top.splice(at + 1, 0, row);
+      at += 1;
+    } else rest[best] = row;
+  }
+  if (moved) rest = [...newestFirst(rest, nameOf, undefined, fixed)];
+  return { shown: top, more: rest };
+}
+
+/// Whether version `a` is strictly bigger than `b`, number by number (5.10 above 5.9, 5.1 above 5).
+function biggerVersion(a: readonly number[], b: readonly number[]): boolean {
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? -1) - (b[index] ?? -1);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
 }
