@@ -22,8 +22,8 @@ import Testing
 /// - The window title is set once per switch; the page never leaves the window; each pane shows the same tab after.
 @MainActor @Suite(.serialized)
 struct WorkspaceSwitchWorkTests {
-    static let small = 200
-    static let large = 1_200
+    nonisolated static let small = 200
+    nonisolated static let large = 1_200
 
     /// A page whose one view counts its window moves: a hidden workspace keeps its views in the window.
     final class Page: InternalPageProvider {
