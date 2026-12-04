@@ -228,6 +228,9 @@ final class AppReviewGateUITests: XCTestCase {
             let text = consent.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
             XCTAssertTrue(text.contains("Anthropic") && text.contains("OpenAI"),
                           "the AI sharing question must name the providers (5.1.2(i)); it says: \(text)")
+            // v1 shows no Cloud anywhere: the question must not send the reviewer looking for one.
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("cloud"),
+                           "the AI sharing question must not name cmux Cloud (hidden in v1); it says: \(text)")
             capture("chief-01b-ai-consent", app)
             let agree = consent.buttons["Agree and Send"]
             XCTAssertTrue(agree.exists, "the AI sharing question must offer Agree and Send; buttons: \(consent.buttons.allElementsBoundByIndex.map(\.label))")
