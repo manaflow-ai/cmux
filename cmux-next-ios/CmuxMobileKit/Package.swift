@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "CmuxMobileShell", targets: ["CmuxMobileShell"]),
         .library(name: "CmuxMobileModel", targets: ["CmuxMobileModel"]),
         .library(name: "CmuxMobileDesign", targets: ["CmuxMobileDesign"]),
+        .library(name: "CmuxMobileListKit", targets: ["CmuxMobileListKit"]),
         .library(name: "CmuxMobileTransport", targets: ["CmuxMobileTransport"]),
         .library(name: "CmuxMobileMarkdown", targets: ["CmuxMobileMarkdown"]),
         .library(name: "CmuxMobileDiff", targets: ["CmuxMobileDiff"]),
@@ -68,7 +69,10 @@ let package = Package(
         .package(path: "../../Packages/Shared/CmuxTheme"),
     ],
     targets: [
-        .target(name: "CmuxMobileDesign", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxTheme", package: "CmuxTheme")], resources: [.process("Resources")]),
+        // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
+        // and read-ahead sizing. Foundation only; it draws nothing.
+        .target(name: "CmuxMobileListKit"),
+        .target(name: "CmuxMobileDesign", dependencies: ["CmuxMobileListKit", .product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxTheme", package: "CmuxTheme")], resources: [.process("Resources")]),
         // Push payloads, notification buttons, the App Group outbox and chat
         // snapshots: Foundation and UserNotifications only, so the notification
         // extensions link it without the app's modules (verify/rich-push.md).
@@ -253,6 +257,7 @@ let package = Package(
                 .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
             ]
         ),
+        .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [
             "CmuxMobileVoice", "CmuxMobileChief", "CmuxMobileModel",
