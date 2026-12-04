@@ -232,9 +232,13 @@ class Phone:
         self.simctl, self.udid, self.bundle_id, self.env, self.log = simctl, udid, bundle_id, phone_env, phone_log
 
     def launch(self, appearance="light"):
+        """Relaunches the app on Workspaces. `-cmuxMobile.setupComplete YES` pins setup as done (the UI tests'
+        argument): the sign-in made the account's preferences live, which hold no setup flag yet, so a plain
+        relaunch opened setup's first page and the list never showed (step 510d75d6, 2026-12-04)."""
         since = time.monotonic()
         subprocess.run(self.simctl + ["terminate", self.udid, self.bundle_id], capture_output=True)
         subprocess.run(self.simctl + ["launch", self.udid, self.bundle_id, "-cmux-mobile-no-restore",
+                                      "-cmuxMobile.setupComplete", "YES",
                                       "-cmux-mobile-tab", "workspaces", "-cmuxMobile.settings.appearance", appearance],
                        env=self.env, check=True, capture_output=True)
         self.log.wait_at(re.compile(r"live data on"), 60, since=since)
