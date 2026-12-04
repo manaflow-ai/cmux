@@ -1224,6 +1224,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::DebugCall { .. }
         | AppCommand::Screenshot { .. }
         | AppCommand::Right { .. }
+        | AppCommand::PasskeyWait { .. }
         | AppCommand::Renderers { .. }
         | AppCommand::RendererProfile { .. }
         | AppCommand::ChatPerf { .. }
@@ -1244,9 +1245,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Phone { .. }
         | AppCommand::WebCas(_)
         | AppCommand::PerfDoctor(_)
-        | AppCommand::Version => {
-            panic!("expected a call")
-        }
+        | AppCommand::Version => panic!("expected a call"),
     };
     assert_eq!(timeout(&["settings", "set", "a.b", "1", "--confirm"]), None);
     assert_eq!(timeout(&["settings", "reset", "a.b", "--confirm"]), None);
@@ -2155,12 +2154,36 @@ fn a_slow_request_waits_for_a_live_app_while_identify_and_dialog_list_complete()
 
 /// #32724, under artificial CPU starvation (four spinning threads per core): a request whose
 /// answer comes long after its read window is answered, not failed, while the app answers `ping`.
+///
+/// The starvation is this test's alone: it runs again in a child process of its own
+/// ([`STARVED_CHILD`]), which on Linux keeps itself to two CPUs ([`starve_only_this_process`]) and
+/// spins four threads on each. It spun four threads per core of the host inside the shared test
+/// process until 2026-12-03, and on a 192-core runner its 768 spinners starved the tests that ran
+/// beside it: the CLI suites at 32 threads failed 11 times in 5 runs on 6 timing tests
+/// (`a_slow_live_app_still_names_the_chat_target` 4 of 5), each an app judged gone because its
+/// `PONG` came late.
 #[test]
 fn a_request_is_answered_not_failed_under_cpu_starvation() {
     use std::sync::atomic::{AtomicBool, Ordering};
+    if std::env::var_os(STARVED_CHILD).is_none() {
+        let path = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
+        let name = format!("{path}::a_request_is_answered_not_failed_under_cpu_starvation");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--nocapture", "--test-threads", "1"])
+            .env(STARVED_CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "the starved child did not pass its one test:\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let cores = starve_only_this_process();
     let (socket, _dir) = concurrent_fake_app(Duration::from_millis(1200));
     let stop = std::sync::Arc::new(AtomicBool::new(false));
-    let cores = std::thread::available_parallelism().map_or(4, |count| count.get());
     let spinners: Vec<_> = (0..cores * 4)
         .map(|_| {
             let stop = stop.clone();
@@ -2183,6 +2206,34 @@ fn a_request_is_answered_not_failed_under_cpu_starvation() {
 
     assert_eq!(slow.unwrap().unwrap()["method"], "slow.get");
     assert_eq!(identify.unwrap().unwrap()["method"], "system.identify");
+}
+
+/// Set in the child process [`a_request_is_answered_not_failed_under_cpu_starvation`] starves.
+const STARVED_CHILD: &str = "CMUX_CLI_STARVED_CHILD";
+
+/// The CPUs this thread, and every thread it starts after, may run on: two of the ones it has on
+/// Linux, so four spinners per CPU starve this process and not the host; every one elsewhere (no
+/// affinity call), which the child process still keeps away from the other tests' process.
+fn starve_only_this_process() -> usize {
+    #[cfg(target_os = "linux")]
+    // SAFETY: a zeroed cpu_set_t is an empty set; the calls read and write only `set`, for this thread (0).
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+            let allowed: Vec<usize> =
+                (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &set)).collect();
+            if allowed.len() > 2 {
+                let mut two: libc::cpu_set_t = std::mem::zeroed();
+                for &cpu in &allowed[..2] {
+                    libc::CPU_SET(cpu, &mut two);
+                }
+                if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &two) == 0 {
+                    return 2;
+                }
+            }
+        }
+    }
+    std::thread::available_parallelism().map_or(4, |count| count.get())
 }
 
 /// An app that does not answer `ping` either is gone or wedged: the read still ends at its window.

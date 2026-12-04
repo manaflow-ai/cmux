@@ -359,6 +359,9 @@ public final class LiveCoordinator {
         // Events past the Feed's window wait on disk while the app runs, not in memory.
         feedStore.useSpill(.inCaches("feed", scope: userID))
         feedStore.replaceAll(archive.load())
+        // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
+        // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.
+        feedStore.derivedScheduler = NextDisplayFrame.schedule
         feedStore.onItemsChange = { [weak self] items in
             self?.scheduleFeedSave(archive)
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
@@ -839,7 +842,7 @@ public final class LiveCoordinator {
         focusedMacID = macID
         appearance.focus(macID: macID)
         if let macID { lastShown[macID] = instants.now() }
-        pairingState = focused.pairingState
+        publishPairing()
         chiefFollowsFocus()
         ChiefComputer.shared.macChanged()
         phaseChanged(focused)
@@ -893,6 +896,7 @@ public final class LiveCoordinator {
         for id in showingMacs ?? Set(sessions.keys) { lastShown[id] = now }
         showingMacs = macIDs
         applyLinks()
+        askAgainOnOpen(macIDs)
     }
 
     /// The session for `mac`, made on first use with its own link.

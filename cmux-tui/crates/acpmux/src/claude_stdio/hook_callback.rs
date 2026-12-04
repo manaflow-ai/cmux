@@ -75,7 +75,11 @@ pub(super) fn add_tool_hooks(request: &mut Value) {
     let mcp = crate::bg_hook::mcp_matcher();
     let matcher = format!("Bash|{mcp}");
     #[cfg(not(unix))]
-    let pre_matcher = format!("{matcher}|{}", crate::model_router::SUBAGENT_TOOLS.join("|"));
+    let pre_matcher = format!(
+        "{matcher}|{}|{}",
+        crate::model_router::SUBAGENT_TOOLS.join("|"),
+        crate::bg_hook::TASK_STOP_TOOL
+    );
     for (event, tools) in [
         // Unix already registers a repo-sync callback for every tool. Its successful
         // reply carries the plugin decision too, for the same Bash/MCP matcher.
@@ -126,6 +130,7 @@ impl Translator {
                     let tool = input["tool_name"].as_str().unwrap_or("");
                     let tool_callback = input["hook_event_name"] == "PreToolUse"
                         && (tool == "Bash"
+                            || tool == crate::bg_hook::TASK_STOP_TOOL
                             || crate::bg_hook::MCP_CALLS.contains(&tool)
                             || crate::model_router::SUBAGENT_TOOLS.contains(&tool));
                     output = plugin_answer(tool_callback, home, &session, &input).await;
@@ -190,7 +195,9 @@ async fn plugin_answer(
     // or subagent call to finish, so answer without copying it or waking a worker.
     if tool_callback
         && (input["agent_id"].is_string()
-            || input["hook_event_name"] == "PreToolUse" && input["tool_name"] == "Bash"
+            || input["hook_event_name"] == "PreToolUse"
+                && (input["tool_name"] == "Bash"
+                    || input["tool_name"] == crate::bg_hook::TASK_STOP_TOOL)
             || crate::model_router::starts_subagent(input))
         && let Some(home) = home
     {
