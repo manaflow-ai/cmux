@@ -1393,12 +1393,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if let hold = best ?? cut { passHold = (hold.id, hold.minY - drawnOffset) }
     }
 
+    /// One device pixel in points.
+    private var pixel: CGFloat { 1 / max(1, collectionView.traitCollection.displayScale) }
+
     private func holdAcrossPass() {
         guard let hold = passHold else { return }
         passHold = nil
         guard let indexPath = dataSource.indexPath(for: hold.id), let cell = collectionView.cellForItem(at: indexPath) else { return }
         let delta = (cell.frame.minY - collectionView.contentOffset.y) - hold.top
-        if abs(delta) > 0.25 { correctOffset(by: delta) }
+        // The hold reads drawn cell frames, the layout places rows at fractions of a point: a pixel's
+        // difference between the two is rounding, and correcting it moved the row a pixel the other
+        // way (stress run 47335945181, down-medium-sections mid-fling: `L+124.3,c+0.3`, 0.83 pt with
+        // the fling's own pixel snap).
+        if abs(delta) > pixel + 0.01 { correctOffset(by: delta) }
     }
 
     /// Each layout pass: a short `.up` list sits at the bottom; an `.up` list that follows its newest
@@ -1755,9 +1762,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // UIKit's (once per set: a callback nested in the same set is all UIKit's).
                 let person = request.serial == countedRequest ? 0 : request.y - request.from
                 countedRequest = request.serial
-                ledger.explain(person)
-                note(kind, person)
-                if abs(delta - person) > 0.01 { note("K", delta - person) }
+                // UIKit puts the step on the pixel grid: within a pixel of what was asked, that is the
+                // step itself (stress run 47335945181: `d-38.5,K+0.2`, the 0.2 counted as a shift).
+                let step = abs(delta - person) <= pixel + 0.01 ? delta : person
+                ledger.explain(step)
+                note(kind, step)
+                if abs(delta - step) > 0.01 { note("K", delta - step) }
             } else {
                 ledger.explain(delta)
                 note(kind, delta)
