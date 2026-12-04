@@ -423,14 +423,25 @@ fn a_flagged_column_that_breaks_the_encoding_is_refused() {
     assert_eq!(wire.send_to(handle.0).ok, 1, "a column pane that is not listed");
 }
 
-/// Every topology of the recorded focus corpus, sent through the C topology with every column
-/// at `reserved = 0`, gives the state byte for byte that the decoded JSON topology gives.
+/// The recorded focus corpus (tests/focus/corpus.json), every topology sent through the C topology
+/// with every column at `reserved = 0` (what the app sends today) and every other event sent as
+/// it is: each step's state is the one the corpus recorded (compared as focus_rules.rs's replay
+/// does), and the same as the JSON topology's path gives.
 #[test]
-fn reserved_zero_everywhere_gives_the_same_state_as_before() {
+fn reserved_zero_everywhere_gives_the_recorded_states() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/focus/corpus.json");
     let corpus: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // The recorder wrote sets (browser focus mode) in hash order.
+    let normalize = |mut state: Value| {
+        if let Some(Value::Array(tabs)) = state.get_mut("browserFocusMode") {
+            tabs.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        }
+        state
+    };
     let mut checked = 0;
     for sequence in corpus["sequences"].as_array().unwrap() {
+        let seed = &sequence["seed"];
+        let mut expected = sequence["initial"].as_object().unwrap().clone();
         let initial = serde_json::to_vec(&sequence["initial"]).unwrap();
         let (c_path, rust_path) = (Handle::new(), Handle::new());
         for handle in [&c_path, &rust_path] {
@@ -439,18 +450,43 @@ fn reserved_zero_everywhere_gives_the_same_state_as_before() {
                 0
             );
         }
-        for step in sequence["steps"].as_array().unwrap() {
-            let Some(topology) = step["event"].get("topology") else { continue };
-            let topology: Topology = serde_json::from_value(topology["_0"].clone()).unwrap();
-            assert_eq!(Wire::of(&topology).send_to(c_path.0).ok, 1);
-            unsafe { &mut *rust_path.0 }.set_topology(topology);
+        for (index, step) in sequence["steps"].as_array().unwrap().iter().enumerate() {
+            let event = &step["event"];
+            match event.get("topology") {
+                Some(topology) => {
+                    let topology: Topology =
+                        serde_json::from_value(topology["_0"].clone()).unwrap();
+                    assert_eq!(Wire::of(&topology).send_to(c_path.0).ok, 1);
+                    unsafe { &mut *rust_path.0 }.set_topology(topology);
+                    checked += 1;
+                }
+                None => {
+                    let decoded = serde_json::from_value(event.clone()).unwrap();
+                    for handle in [&c_path, &rust_path] {
+                        unsafe { &mut *handle.0 }.send(&decoded);
+                    }
+                }
+            }
+            for (key, value) in step["state"].as_object().unwrap() {
+                match value {
+                    Value::Null => {
+                        expected.remove(key);
+                    }
+                    Value::String(marker) if marker == "=event" => {
+                        expected.insert(key.clone(), event["topology"]["_0"].clone());
+                    }
+                    _ => {
+                        expected.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            let got = c_path.state().export();
             assert_eq!(
-                c_path.state().export().to_string(),
-                rust_path.state().export().to_string(),
-                "seed {}",
-                sequence["seed"]
+                normalize(got.clone()),
+                normalize(Value::Object(expected.clone())),
+                "seed {seed} step {index}: the C path's state after {event}"
             );
-            checked += 1;
+            assert_eq!(got, rust_path.state().export(), "seed {seed} step {index}: C and JSON");
         }
     }
     assert!(checked >= 300, "only {checked} topologies");
