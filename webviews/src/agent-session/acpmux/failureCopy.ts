@@ -62,8 +62,9 @@ const NEEDS_MAC = /needs the Mac to sign in: open cmux/i;
 const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usage) cap/i;
 /// acpmux runs in a macOS login that ended (a log out or a WindowServer crash): its agents cannot read
 /// the keychain or the user's preferences, so Claude says "Not logged in" and Codex "Failed to
-/// synchronize managed preferences". acpmux types it `daemon.login_session_ended`; these are its words
-/// for an older path. A sign-in, a Retry or another model fails the same way: only a new acpmux helps.
+/// synchronize managed preferences". acpmux types a failed turn `daemon.login_session_ended`; an unstarted
+/// turn and a cold start carry no code, only these words, so keep them in step with the daemon's
+/// message (`recovery.rs`). A sign-in, a Retry or another model fails the same way: only a new acpmux helps.
 const LOGIN_ENDED = /runs in a macOS login that ended/i;
 /// The chat's own API-key account has no credit: Anthropic's "credit balance is too low", OpenAI's `insufficient_quota` and `billing_hard_limit_reached`, a gateway's "insufficient credits". Waiting does not help, and OpenAI sends a 429, so this goes before the rate check (saysRateLimited).
 const NO_CREDIT =

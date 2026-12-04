@@ -8,13 +8,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "فقد {harness} الوصول إلى تسجيلات الدخول على جهاز Mac بعد تسجيل خروج أو تعطّل الشاشة. أغلق cmux وأعد فتحه، ثم أرسل رسالتك مرة أخرى."
+            "value" : "فقد {harness} الوصول إلى تسجيلات الدخول على جهاز Mac بعد تسجيل خروج أو تعطّل الشاشة. أنهِ cmux وأعد فتحه، ثم أرسل رسالتك مرة أخرى."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} je izgubio pristup prijavama na vašem Macu nakon odjave ili pada ekrana. Zatvorite i ponovo otvorite cmux, pa ponovo pošaljite poruku."
+            "value" : "{harness} je izgubio pristup prijavama na vašem Macu nakon odjave ili pada ekrana. Izađite iz cmuxa i ponovo ga otvorite, pa ponovo pošaljite poruku."
           }
         },
         "da" : {
@@ -38,7 +38,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} perdió el acceso a los inicios de sesión de tu Mac tras un cierre de sesión o un fallo de la pantalla. Cierra y vuelve a abrir cmux, y envía tu mensaje de nuevo."
+            "value" : "{harness} perdió el acceso a los inicios de sesión de tu Mac tras un cierre de sesión o un fallo de la pantalla. Sal de cmux y vuelve a abrirlo, y envía tu mensaje de nuevo."
           }
         },
         "fr" : {
@@ -50,7 +50,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} non può più usare gli accessi del tuo Mac dopo un logout o un crash dello schermo. Chiudi e riapri cmux, poi invia di nuovo il messaggio."
+            "value" : "{harness} non può più usare gli accessi del tuo Mac dopo un logout o un crash dello schermo. Esci da cmux e riaprilo, poi invia di nuovo il messaggio."
           }
         },
         "ja" : {
@@ -62,7 +62,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} បានបាត់បង់សិទ្ធិប្រើការចូលគណនីនៅលើ Mac របស់អ្នក បន្ទាប់ពីការចេញពីគណនី ឬការគាំងអេក្រង់។ សូមបិទ ហើយបើក cmux ឡើងវិញ រួចផ្ញើសាររបស់អ្នកម្តងទៀត។"
+            "value" : "{harness} បានបាត់បង់សិទ្ធិប្រើការចូលគណនីនៅលើ Mac របស់អ្នក បន្ទាប់ពីការចេញពីគណនី ឬការគាំងអេក្រង់។ សូមចាកចេញពី cmux ហើយបើកវាឡើងវិញ រួចផ្ញើសាររបស់អ្នកម្តងទៀត។"
           }
         },
         "ko" : {
@@ -80,25 +80,25 @@
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} utracił dostęp do logowań na Twoim Macu po wylogowaniu lub awarii ekranu. Zamknij i ponownie otwórz cmux, a potem wyślij wiadomość jeszcze raz."
+            "value" : "{harness} utracił dostęp do logowań na Twoim Macu po wylogowaniu lub awarii ekranu. Zakończ cmux i otwórz go ponownie, a potem wyślij wiadomość jeszcze raz."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} perdeu o acesso aos logins do seu Mac após um logout ou uma falha da tela. Feche e abra o cmux de novo, depois envie sua mensagem outra vez."
+            "value" : "{harness} perdeu o acesso aos logins do seu Mac após um logout ou uma falha da tela. Encerre o cmux e abra-o de novo, depois envie sua mensagem outra vez."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} потерял доступ к входам в аккаунты на вашем Mac после выхода из системы или сбоя экрана. Закройте и снова откройте cmux, затем отправьте сообщение ещё раз."
+            "value" : "{harness} потерял доступ к входам в аккаунты на вашем Mac после выхода из системы или сбоя экрана. Завершите cmux и снова откройте его, затем отправьте сообщение ещё раз."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} เข้าถึงการลงชื่อเข้าใช้บน Mac ของคุณไม่ได้แล้วหลังจากออกจากระบบหรือหน้าจอขัดข้อง ปิดแล้วเปิด cmux ใหม่ จากนั้นส่งข้อความอีกครั้ง"
+            "value" : "{harness} เข้าถึงการลงชื่อเข้าใช้บน Mac ของคุณไม่ได้แล้วหลังจากออกจากระบบหรือหน้าจอขัดข้อง ออกจาก cmux แล้วเปิดใหม่ จากนั้นส่งข้อความอีกครั้ง"
           }
         },
         "tr" : {
@@ -110,7 +110,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{harness} втратив доступ до входів в облікові записи на вашому Mac після виходу з системи або збою екрана. Закрийте й знову відкрийте cmux, потім надішліть повідомлення ще раз."
+            "value" : "{harness} втратив доступ до входів в облікові записи на вашому Mac після виходу з системи або збою екрана. Завершіть cmux і знову відкрийте його, потім надішліть повідомлення ще раз."
           }
         },
         "vi" : {
