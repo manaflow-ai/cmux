@@ -589,7 +589,7 @@ pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
 pub use auto_resume::reset_hint::retry_after_ms;
-pub use bg_tasks::{BgScope, bg_owner_words};
+pub use bg_tasks::{BgListFilter, BgScope, bg_owner_words};
 pub use cloud_offload::HistoryOffloadRequest;
 pub(crate) use cold_archive::COLD_CHANGED;
 pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};

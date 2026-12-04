@@ -126,6 +126,24 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
     @State private var pulling = false
 
+    /// The list note spun for ``HomeListNote/stallAfter`` with no list: Home says it couldn't load.
+    @State private var listNoteStalled = false
+    /// Retries from that state: each starts the wait over.
+    @State private var listNoteAttempt = 0
+
+    /// What the stall wait restarts on: the note starts or stops spinning, another Mac, a Retry.
+    private struct ListNoteWait: Hashable {
+        let spins: Bool
+        let macID: String?
+        let attempt: Int
+    }
+
+    /// Retry on the stalled note: spins again and waits again, as the list is read again.
+    private func retryStalledList() {
+        listNoteAttempt += 1
+        Task { await retryHome() }
+    }
+
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
     private func retryHome() async {
@@ -416,6 +434,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             } else if !showsHomeProblem {
                 // Rows that exist but are still loading never show as an empty list.
                 switch listNote(searching: searching) {
+                case let note where listNoteStalled && note.spins:
+                    // Spun for ``HomeListNote/stallAfter``: it couldn't load, and Retry (I37).
+                    stalledListNote(note)
                 case .connecting:
                     loadingNote(String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
                                 identifier: "home.note.connecting")
@@ -494,6 +515,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         .onChange(of: connectionStatus == nil) { _, live in
             if live { autoRetriedFor = nil }
+        }
+        // A list note that spins for ``HomeListNote/stallAfter`` turns into the Couldn't-load
+        // empty state with Retry (I37); a list that comes, or a Retry, starts the wait over.
+        .task(id: ListNoteWait(spins: listNote(searching: false).spins, macID: homeMacID, attempt: listNoteAttempt)) {
+            listNoteStalled = false
+            guard listNote(searching: false).spins else { return }
+            try? await Task.sleep(for: HomeListNote.stallAfter)
+            guard !Task.isCancelled else { return }
+            listNoteStalled = true
         }
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
@@ -695,6 +725,25 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
                           macsMayExist: store.activeTeam == nil || !macs.isEmpty,
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
+    }
+
+    /// The list note after ``HomeListNote/stallAfter``: the Couldn't-load empty state, with Retry.
+    @ViewBuilder private func stalledListNote(_ note: HomeListNote) -> some View {
+        if let empty = note.stalled(macName: macTag) {
+            // retry-prompt-ok: Aziz's I37 decision (2026-12-03): after the bound, the Couldn't-load state offers Retry;
+            // the link still redials on its own underneath it.
+            EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
+                       primaryTitle: "Retry", isPrimaryLoading: homeRetries > 0,
+                       primary: { retryStalledList() })
+                // Close under the Chief rows, where the note spun: with the full list of Chiefs
+                // above, the problem state's 80 pt put Retry under the tab bar.
+                .padding(.top, 24)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(theme.colors.bg.color)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("home.note.stalled")
+        }
     }
 
     /// A note with progress: the list is loading.
