@@ -48,6 +48,8 @@ extension NotificationTarget {
                 ?? tab { $0.linkIDs?.harnessSession == session && knownHarness($0.harness) == nil }
             return running.map { .workspace(id: $0.0.id, tabID: $0.1.id) }
         case .group(_, let id):
+            // A cloud group: no Cloud on the iPhone for now (CloudGate), so it names nothing here.
+            guard CloudGate.enabled else { return nil }
             guard let id else { return .workspaces }
             return workspace(id).map { .workspace(id: $0.id, tabID: nil) }
         case .conversation(let conversationID, _):
@@ -122,7 +124,7 @@ extension ShellModel {
     /// way), or the live link is not attached yet. An idle Mac nothing dials is
     /// not waited for.
     private var macsStillLoading: Bool {
-        guard !mockMode else { return false }
+        guard !mockMode, !reviewDemo else { return false }
         if live == nil, auth.isSignedIn { return true }
         return (store.activeTeam?.macs ?? []).contains { mac in
             switch store.macDataPhase(mac.id) {

@@ -14,6 +14,10 @@ extension DaemonStore {
         index.workspacesByID[id]
     }
 
+    /// The ids ``workspace(indexedID:)`` answers, without reading ``workspaces``: for a pass that asks which of
+    /// several stores lists each of many ids (`WindowManager.reconcileMembership`) and builds one set instead.
+    public var indexedWorkspaceIDs: Dictionary<String, WorkspaceModel>.Keys { index.workspacesByID.keys }
+
     /// The workspace whose public id is `id`, in O(1) from the index. It reads `workspaces` first,
     /// so a tracked caller (a wait for a reopened workspace) still hears a workspace come or go.
     public func workspace(resourceID id: ResourceID) -> WorkspaceModel? {

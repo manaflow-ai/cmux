@@ -161,6 +161,17 @@
 #             base=SHA           the commit before the highlight (with before)
 #           The artifact whats-new-clips.zip holds only the clips folder; the
 #           media workflow's iphone-clips job fetches it.
+#   ux-parity ui=SUITE base=SHA   (through the fleet controller: shots ux-parity=SUITE base=SHA)
+#           The UX parity gate (rule 8 of cmux-next-ios/docs/infinite-lists.md; how to add a list:
+#           cmux-next-ios/verify/ux-parity/README.md): `test ui=SUITE config=demo slim` with Reduce
+#           Motion on and the status bar at 9:41, then the same UI test products run again against
+#           the app built at SHA (the shipped look; like listperf's base=, nothing grafted: the
+#           .xctestrun's target app is pointed at the base app), on the same simulator, the app
+#           uninstalled before each run. scripts/ci/ios_ux_parity.py pairs the two runs' stills
+#           (uistate~~GROUP~~STATE~~LOOK) and writes ux-parity/ (REPORT.md: the pass/fail table,
+#           verdict.json, STATE-LOOK-before/after/diff.png). The step fails when a state differs in
+#           more than 1% of its pixels (channel tolerance 16, status bar masked) or either side
+#           missed it. The base's attachments are in ui-base-attachments/.
 #   theme-relaunch [N]   (through the fleet controller: shots theme-relaunch=N, the same step)
 #           build, plus the cached Mac theme across relaunch (R&D card rc-3586df8c): mock data,
 #           setup marked complete, no Mac. One launch with no theme ever applied (the stock
@@ -248,6 +259,10 @@
 #                          ws-heavy-live feed-live ws-2000 (the first two: a
 #                          busy Mac on the real live path, ListStressSettings
 #                          CMUX_MOBILE_LIST_FLOOD)
+#                          ws-heavy-live-ls ws-500-live8-ls (those cases with the
+#                          Workspaces list's live structure on, DEV
+#                          workspaces.liveStructure: no reorder held while
+#                          scrolling, every structure change animated)
 #                          coord-sim (a heavy coordinator chat from coord-sim
 #                          streaming at 10x while it scrolls; its attach ms and
 #                          memory lines are in listperf/<run>.jsonl)
@@ -376,6 +391,40 @@ if [[ $# -gt 1 ]]; then
 fi
 if [[ ( "$mode" == release-build || "$mode" == ui-build ) && ( -n "$sim_device" || $reduce_motion -eq 1 ) ]]; then
   echo "cmux-next-ios-sim.sh: $mode boots no simulator; it takes no device= or reducemotion=" >&2; exit 2
+fi
+# ux-parity (MODE above), also through the shots form until the controller lists it:
+# `shots ux-parity=SUITE base=SHA` is `ux-parity ui=SUITE base=SHA`. It becomes a `test ui=SUITE config=demo
+# slim` (Demo: the base app's configuration, build_base_app) with parity_base set, Reduce Motion on (no shimmer
+# or transition mid-flight in a still) and the status bar overridden.
+parity_base=""
+if [[ ( "$mode" == shots || "$mode" == ux-parity ) && $# -eq 3 ]]; then
+  parity_suite="" parity_sha=""
+  for word in "${@:2}"; do
+    case "$mode:$word" in
+      shots:ux-parity=*) parity_suite="${word#ux-parity=}" ;;
+      ux-parity:ui=*) parity_suite="${word#ui=}" ;;
+      *:base=*) parity_sha="${word#base=}" ;;
+    esac
+  done
+  if [[ "$mode" == ux-parity || -n "$parity_suite" ]]; then
+    [[ "$parity_suite" =~ ^[A-Za-z0-9_]+$ && "$parity_suite" != *ColdUITests && "$parity_suite" != *ColdLiveUITests ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants ui=SUITE (one warm CmuxMobileAppUITests suite, not a cold one), got '$parity_suite'" >&2; exit 2; }
+    [[ "$parity_sha" =~ ^[0-9a-f]{40}$ ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants base=SHA (40 hex: the shipped look), got '$parity_sha'" >&2; exit 2; }
+    # Parity stills are compared only on a standard iPhone (Aziz, 2026-12-03: never an iPad, never a
+    # foldable or dual-screen variant): iPhone 17 Pro unless device= names another standard iPhone.
+    case "${sim_device:-iPhone,17,Pro}" in
+      "iPhone,17,Pro"|"iPhone 17 Pro"|"iPhone-17-Pro"|"iPhone,17,Pro,Max"|"iPhone 17 Pro Max"|"iPhone-17-Pro-Max"|\
+      "iPhone,16e"|"iPhone 16e"|"iPhone-16e"|"iPhone-SE-3rd-generation") sim_device="${sim_device:-iPhone,17,Pro}" ;;
+      *) echo "cmux-next-ios-sim.sh: ux-parity runs only on a standard iPhone (iPhone 17 Pro, 17 Pro Max, 16e, SE), got device=$sim_device" >&2; exit 2 ;;
+    esac
+    parity_base="$parity_sha"
+    reduce_motion=1
+    set -- test "ui=$parity_suite" config=demo slim
+    mode=test
+  fi
+elif [[ "$mode" == ux-parity ]]; then
+  echo "cmux-next-ios-sim.sh: ux-parity takes ui=SUITE and base=SHA" >&2; exit 2
 fi
 # handoff through the fleet controller's shots form: the controller's MODE list (hq
 # build-fleet/cmd/controller/ios_next_sim_step.go iosNextSimModes) does not name handoff yet, and
@@ -519,7 +568,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
   for sel in "${@:2}"; do
     case "$sel" in
       only=?*)
-        IFS=',' read -r -a items <<< "${sel#only=}"
+        IFS=',' read -r -a items < <(printf '%s\n' "${sel#only=}")
         for item in "${items[@]}"; do
           [[ "$item" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+){0,2}$ ]] ||
             { echo "cmux-next-ios-sim.sh: only= wants TARGET/SUITE names, got '$item'" >&2; exit 2; }
@@ -532,7 +581,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
         done ;;
       ui=?*)
-        IFS=',' read -r -a items <<< "${sel#ui=}"
+        IFS=',' read -r -a items < <(printf '%s\n' "${sel#ui=}")
         for item in "${items[@]}"; do
           item="${item#CmuxMobileAppUITests/}"
           [[ "$item" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] ||
@@ -628,6 +677,8 @@ listperf_table=(
   "events-burst       inspector   LIST_COUNT=500 LIST_STREAM=1"
   "events-filter      inspector   LIST_COUNT=500 LIST_LIVE_HZ=20 LIST_FILTER=tool_call"
   "ws-heavy-live   workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400"
+  "ws-heavy-live-ls  workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400 LIST_LIVE_STRUCTURE=1"
+  "ws-500-live8-ls   workspaces  LIST_COUNT=500 LIST_LIVE_HZ=8 LIST_LIVE_STRUCTURE=1"
   "feed-live       feed        LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 FEED_STRESS=320 LIST_PASSES=2 LIST_SPEED=2400"
   "ws-2000         workspaces  LIST_COUNT=2000 LIST_PASSES=1"
   "ws-10000        workspaces  LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
@@ -645,7 +696,7 @@ if [[ "$mode" == listperf ]]; then
         listperf_reps="${sel#reps=}"
         [[ "$listperf_reps" =~ ^[1-5]$ ]] || { echo "cmux-next-ios-sim.sh: reps= wants 1 to 5, got '$listperf_reps'" >&2; exit 2; } ;;
       cases=?*)
-        IFS=',' read -r -a listperf_cases <<< "${sel#cases=}"
+        IFS=',' read -r -a listperf_cases < <(printf '%s\n' "${sel#cases=}")
         for item in "${listperf_cases[@]}"; do
           printf '%s\n' "${listperf_table[@]}" | awk '{ print $1 }' | grep -qxF -- "$item" ||
             { echo "cmux-next-ios-sim.sh: no listperf case '$item'" >&2; exit 2; }
@@ -694,7 +745,7 @@ if [[ "$mode" == energy ]]; then
         [[ "$energy_seconds" =~ ^[0-9]+$ && "$energy_seconds" -ge 10 && "$energy_seconds" -le 1800 ]] ||
           { echo "cmux-next-ios-sim.sh: seconds= wants 10 to 1800, got '$energy_seconds'" >&2; exit 2; } ;;
       cases=?*)
-        IFS=',' read -r -a energy_cases <<< "${sel#cases=}"
+        IFS=',' read -r -a energy_cases < <(printf '%s\n' "${sel#cases=}")
         for item in "${energy_cases[@]}"; do
           printf '%s\n' "${energy_table[@]}" | awk '{ print $1 }' | grep -qxF -- "$item" ||
             { echo "cmux-next-ios-sim.sh: no energy case '$item'" >&2; exit 2; }
@@ -712,7 +763,7 @@ if [[ "$mode" == clips ]]; then
         clip_id="${sel#id=}"
         [[ "$clip_id" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]] || { echo "cmux-next-ios-sim.sh: id= wants a highlight id, got '$clip_id'" >&2; exit 2; } ;;
       roles=after|roles=before|roles=after,before)
-        IFS=',' read -r -a clip_roles <<< "${sel#roles=}" ;;
+        IFS=',' read -r -a clip_roles < <(printf '%s\n' "${sel#roles=}") ;;
       base=*)
         listperf_base="${sel#base=}"
         [[ "$listperf_base" =~ ^[0-9a-f]{40}$ ]] || { echo "cmux-next-ios-sim.sh: base= wants a 40-character commit SHA, got '$listperf_base'" >&2; exit 2; } ;;
@@ -811,10 +862,21 @@ fi
 xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
+enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
+simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
 cleanup() {
-  local result=$?
+  local result=$? enospc_line="" enospc_said=0
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
+  # The full-disk watch's verdict (ios_sim_enospc.py), asked before anything here frees space: the simulator set this
+  # removes can be the space that ran out, and a scan after it found a disk with room (review of cmux#74521: the step
+  # the watch stopped exited 143, not 75). 28: it stopped the step for a full disk (it outlives the stop and answers
+  # this kill with 28); 27: a volume was nearly full at some read; else 0.
+  if [[ -n "${enospc_watch:-}" ]]; then
+    kill "$enospc_watch" 2>/dev/null || true
+    wait "$enospc_watch" 2>/dev/null || enospc_said=$?
+  fi
+  local enospc_low=""; [[ "$enospc_said" != 27 ]] || enospc_low=1
   if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
     note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
     if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
@@ -880,6 +942,23 @@ cleanup() {
       (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip) || result=1
     fi
   fi
+  # A full disk is the host's, never the change's verdict (2026-12-04: on cmux10s-mac-mini a UI test's app install found
+  # no space and xcodebuild retried it for 3490 s with no test run). A failed step exits 75, the no-verdict exit the
+  # SwiftPM fetch uses, when the full-disk watch stopped it (28 above), or when its own logs or its last simctl install
+  # say the disk is full (ios_sim_enospc.py FULL_DISK: "No space left on device", NSPOSIXErrorDomain code 28, the
+  # installer's "not enough storage") while a volume was nearly full (27 above, or now). The controller reads 75 as no
+  # verdict, and this line's "No space left on device" as the host's disk_full class (build-fleet's fleet_alerts.go
+  # infraSignatures): host evidence toward holding the host. Guard: tests/test_ios_sim_enospc.py.
+  if [[ "$result" -ne 0 && "$enospc_said" == 28 ]]; then
+    enospc_line="the full-disk watch stopped the step (its ios_sim_enospc line above)"
+  elif [[ "$result" -ne 0 && -n "${work:-}" && -d "${work:-}" ]]; then
+    enospc_line="$(printf '%s\n' "${simctl_install_err:-}" | python3 -I scripts/ci/ios_sim_enospc.py scan \
+      ${enospc_low:+--low} --volume "${HOME:-/}" - "$work" 2>/dev/null)" || enospc_line=""
+  fi
+  if [[ -n "$enospc_line" ]]; then
+    note "- host fault: the disk is full (No space left on device): $enospc_line. No verdict (exit 75): run it again on a host with room" || true
+    result=75
+  fi
   # try: a host that could not set up (exit 3) is no verdict on the head. cmux-next-ios-try-ahead.yml hands the
   # verdict to the controller (report_check.go), which posts 69 as neutral and 3 as failure, and the picker
   # (try.sh list) would then call a head that builds "failed".
@@ -891,12 +970,21 @@ cleanup() {
     python3 -I scripts/ci/cmux_next_screen_sharing_proof.py --finalize-cleanup --status "$result" --sims "$sims" --out "$out" || result=1
     exit "$result"
   fi
+  # An EXIT trap's return does not change the script's exit status; the full-disk verdict must be the step's.
+  [[ -z "$enospc_line" ]] || exit 75
   return "$result"
 }
 trap cleanup EXIT
 # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
 trap 'exit 143' TERM
 trap 'exit 130' INT
+# The full-disk watch (cleanup above): every 5 s it reads the run's own logs ($work/*.log) and the free space of $work's
+# volume and of $HOME's (the default simulator device set's), and at a full-disk line while a volume is nearly full (or
+# two reads under 64 MiB free) stops the step's processes and the step (SIGTERM: exit 143, which cleanup makes 75), so
+# a retry loop on a full disk (an xcodebuild app install, 3490 s) ends in seconds. It lives until cleanup asks for its
+# verdict, or the step ends.
+python3 -I scripts/ci/ios_sim_enospc.py watch --dir "$work" --volume "${HOME:-/}" --pid $$ &
+enospc_watch=$!
 
 # sim_create NAME DEVICE_TYPE RUNTIME [SET]: every simulator this step makes, printed as its UDID and
 # shut down. On a build fleet worker that offers it, $CMUX_CI_SIM_CREATE (hq
@@ -984,6 +1072,31 @@ sim_boot_reduce_motion() {
   note "- reduce motion ($2 simulator): on, ReduceMotionEnabled read back in the simulator: $value"
 }
 
+# sim_prime_appearance UDID [LOOK] [SET]: two real `simctl ui` changes, so XCUIDevice.shared.appearance works.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-appearance.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-appearance.sh"
+# sim_skip_keyboard_intro UDID [SET]: marks the keyboard's slide-to-type card as shown, so it never covers keys.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-keyboard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-keyboard.sh"
+# sim_boot_appearance UDID WHAT: boots a default-set simulator (unless booted) and primes its appearance, ending
+# light (a new iPhone's look), before any UI test: without it a test's `XCUIDevice.shared.appearance = .dark`
+# reads back dark while the app and every screenshot stay light (lib/ios-sim-appearance.sh). Lasts across reboots.
+sim_boot_appearance() {
+  local value
+  xcrun simctl boot "$1" >/dev/null 2>&1 || true
+  xcrun simctl bootstatus "$1" -b >/dev/null
+  if value="$(sim_prime_appearance "$1" light)"; then
+    note "- appearance ($2 simulator): primed for XCUIDevice.appearance, simctl reads $value"
+  else
+    note "- appearance ($2 simulator): WARNING: the prime did not take (simctl reads '$value'); a test's XCUIDevice.appearance may not change the screen"
+  fi
+  if value="$(sim_skip_keyboard_intro "$1")"; then
+    note "- keyboard ($2 simulator): slide-to-type intro marked shown, $sim_keyboard_intro_key reads $value"
+  else
+    note "- keyboard ($2 simulator): WARNING: $sim_keyboard_intro_key reads '$value'; the \"Speed up your typing\" card may cover the keyboard"
+  fi
+}
+
 # xcodegen: a pinned release, checksum-verified, in a temp dir of this step's
 # own, never the host's (aws-m4pro-2 has none, and the fleet's AWS Macs are not
 # provisioned by hand). Bump the version and the zip's sha256 together.
@@ -1011,7 +1124,7 @@ if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
   if [[ "$appstore" == 1 ]]; then phone_class=(--phone-class appstore-6.9); fi
   sim_choice="$(xcrun simctl list -j runtimes devicetypes |
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
-  read -r runtime device_type device_name <<< "$sim_choice"
+  read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
   # App Review's 13-inch iPad (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
   case "$device_name" in
@@ -1047,7 +1160,7 @@ sim_display() {  # UDID [SET]
     if err="$(xcrun simctl ${2:+--set "$2"} io "$1" screenshot "$probe.png" 2>&1 >/dev/null)"; then
       : >"$cache"
     else
-      display="$(sed -n 's/^ *--display=\([0-9][0-9]*\) .*(primary).*/\1/p' <<<"$err" | head -n 1)"
+      display="$(sed -n 's/^ *--display=\([0-9][0-9]*\) .*(primary).*/\1/p' < <(printf '%s\n' "$err") | head -n 1)"
       [[ -z "$display" ]] || printf -- '--display=%s' "$display" >"$cache"
     fi
     rm -f "$probe" "$probe.png"
@@ -1060,6 +1173,14 @@ simctl() {
     display="$(sim_display "$2" "$sims")"
     xcrun simctl --set "$sims" io "$2" "$3" ${display:+"$display"} "${@:4}"
     return
+  fi
+  if [[ "${1-}" == install ]]; then
+    # Its stderr is kept for cleanup's full-disk scan ("App installation failed" for storage), in memory: a file in
+    # $work could not be written on the full disk it is there to name.
+    local status=0
+    simctl_install_err="$(xcrun simctl --set "$sims" "$@" 2>&1 >/dev/null)" || status=$?
+    [[ -z "$simctl_install_err" ]] || printf '%s\n' "$simctl_install_err" >&2
+    return "$status"
   fi
   xcrun simctl --set "$sims" "$@"
 }
@@ -1451,6 +1572,12 @@ build_base_app() {
     git cat-file -e "$listperf_base:$f" 2>/dev/null ||
       { echo "error: base $listperf_base has no $f (graft the rig onto the base first)" >&2; exit 2; }
   done
+  # A step killed before its EXIT trap ran (a cancel's SIGKILL) leaves base-src registered after the next
+  # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
+  # registered worktree" (aws-m4pro-9 step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
+  # registration, and anything left at the path, before adding it again.
+  git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+  git worktree prune >/dev/null 2>&1 || true
   git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
@@ -1494,6 +1621,13 @@ elif [[ "$mode" == clips && -n "$listperf_base" ]]; then
     tail -40 "$work/base-app.log" || true
     note "- before: no app at $listperf_base: $(tail -n 1 "$work/base-app.log")"
   fi
+elif [[ -n "$parity_base" ]]; then
+  # ux-parity: the shipped app, built as the head's UI-test app is (Demo, the same conditions, Sign in with Apple).
+  listperf_base="$parity_base"
+  build_settings+=(CMUX_MOBILE_APPLE_SIGN_IN=YES)
+  compile_open "ux-parity base app"
+  build_base_app
+  compile_close
 fi
 
 # --- Simulator --------------------------------------------------------------
@@ -2098,12 +2232,19 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # tolerates a booted device.
   ui_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   recorder=""
-  if [[ $ui_video -eq 1 || $ui_profile -eq 1 ]]; then
-    # Booted first so the recording covers the whole run; the test run uses the booted device.
+  # Booted here, before any UI test, so the recording covers the whole run and XCUIDevice.appearance works
+  # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
+  sim_boot_appearance "$ui_udid" "UI test"
+  [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
+  if [[ -n "$parity_base" ]]; then
+    # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
+    # hold an earlier step's app).
     xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
     xcrun simctl bootstatus "$ui_udid" -b >/dev/null
+    xcrun simctl status_bar "$ui_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+      --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
+    xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
   fi
-  [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
   ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
     -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
@@ -2195,6 +2336,29 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
       ui_cold_tests plain
     fi
   fi
+  if [[ -n "$parity_base" ]]; then
+    # ux-parity's base run: the same UI test products, their target app pointed at the base app, on this
+    # iPhone with the head's app (and its data) removed first.
+    parity_status=0
+    # The newest: a kept DerivedData can still hold an older SDK's .xctestrun.
+    parity_xctestrun="$(ls -t "$dd_root/dd-ui/Build/Products/"*iphonesimulator*.xctestrun 2>/dev/null | head -n 1 || true)"
+    if [[ $ui_status -ne 0 ]]; then
+      note "- ux-parity: the head's UI run exited $ui_status; no base run"
+      parity_status=1
+    elif [[ -z "$parity_xctestrun" || -z "$base_app" ]] ||
+      ! python3 -I scripts/ci/ios_ux_parity.py retarget "$parity_xctestrun" "$work/parity-base.xctestrun" "$base_app"; then
+      note "- ux-parity: could not point the UI test products at the base app (xctestrun '${parity_xctestrun:-none}')"
+      parity_status=1
+    else
+      xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
+      parity_t0=$SECONDS
+      xcodebuild test-without-building -xctestrun "$work/parity-base.xctestrun" -destination "id=$ui_udid,arch=arm64" \
+        -quiet -resultBundlePath "$work/ui-base.xcresult" "${ui_suites[@]}" >"$work/ui-base-test.log" 2>&1
+      parity_base_exit=$?
+      note "- ux-parity base run (${parity_base:0:12}): exit $parity_base_exit, $((SECONDS - parity_t0)) s"
+      [[ $parity_base_exit -eq 0 ]] || parity_status=1
+    fi
+  fi
   ui_seconds=$((SECONDS - ui_t0))
   if [[ -n "$recorder" ]]; then
     # recordVideo finishes the file on SIGINT.
@@ -2239,6 +2403,25 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
   grep -h "^FAILED:" -A3 "$out/ui-tests-failures.txt" 2>/dev/null || true
   # Bash 3.2 treats an empty array as unset under nounset (warm-only or cold-only).
   note "- UI tests ${ui_suites[*]-} ${ui_cold[*]-}: exit $ui_status, $(cat "$out/ui-tests-counts.txt" 2>/dev/null || echo "no result bundle"), xcodebuild $ui_action $ui_seconds s, $((SECONDS - t0)) s in all"
+  if [[ -n "$parity_base" && -d "$work/ui-base.xcresult" ]]; then
+    keep_test_logs "$work/ui-base-test.log" "$work/ui-base.xcresult" ui-base
+    set +e
+    python3 -I scripts/ci/ios_ux_parity.py --base "$out/ui-base-attachments" --head "$out/ui-attachments" \
+      --out "$out/ux-parity" --base-ref "$parity_base" --head-ref "$(git rev-parse HEAD)" >"$work/ux-parity.log" 2>&1
+    parity_compare=$?
+    set -e
+    cat "$work/ux-parity.log"
+    note ""
+    if [[ -s "$out/ux-parity/REPORT.md" ]]; then
+      while IFS= read -r line; do note "$line"; done <"$out/ux-parity/REPORT.md"
+    else
+      note "- ux-parity: no report ($(tail -n 1 "$work/ux-parity.log"))"
+    fi
+    [[ $parity_compare -eq 0 ]] || parity_status=1
+  elif [[ -n "$parity_base" ]]; then
+    note "- ux-parity: FAIL, the base run left no result bundle"
+    parity_status=1
+  fi
   # Launch marks (LaunchTTIUITests): every LAUNCHTTI line, and per flow and phase the p50 of each span.
   if ! python3 -I scripts/ci/ios_launch_samples.py "$out" --cold-runs "${ui_cold_runs:-10}" \
     --suites ${ui_suites[@]+"${ui_suites[@]}"} ${ui_cold[@]+"${ui_cold[@]}"}; then
@@ -2447,7 +2630,7 @@ if [[ "$mode" == shots ]]; then
   for scene in "${scenes[@]}"; do
     name="${scene%%=*}"
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$scene" == *=?* ]] || { note "- skipped scene '$scene': want name=WORD,WORD,..."; continue; }
-    IFS=',' read -r -a words <<< "${scene#*=}"
+    IFS=',' read -r -a words < <(printf '%s\n' "${scene#*=}")
     envs=(SIMCTL_CHILD_CMUX_MOBILE_MOCK_AUTH=1)
     args=()
     wait_s="${CMUX_NEXT_IOS_SHOT_WAIT:-5}"
@@ -2582,7 +2765,7 @@ if [[ "$mode" == listperf ]]; then
   for rep in $(seq 1 "$listperf_reps"); do
     for case_name in "${listperf_cases[@]}"; do
       line="$(printf '%s\n' "${listperf_table[@]}" | awk -v c="$case_name" '$1 == c')"
-      read -r _label screen settings <<< "$line"
+      read -r _label screen settings < <(printf '%s\n' "$line")
       for side in "${sides[@]}"; do
         run="$side-$case_name-r$rep"
         side_app="$app"
@@ -2726,7 +2909,7 @@ if [[ "$mode" == energy ]]; then
   for rep in $(seq 1 "$energy_reps"); do
     for case_name in "${energy_cases[@]}"; do
       line="$(printf '%s\n' "${energy_table[@]}" | awk -v c="$case_name" '$1 == c')"
-      read -r _label screen phase case_seconds settings <<< "$line"
+      read -r _label screen phase case_seconds settings < <(printf '%s\n' "$line")
       [[ "$case_seconds" != "-" ]] || case_seconds="$energy_seconds"
       # The rig's frames log says when its screen is ready: `holding SCREEN` once a still
       # (LIST_PASSES=0: idle, stream, background) has opened and settled, `list-stress SCREEN scroll=`
@@ -2930,5 +3113,6 @@ if [[ "${pair_status:-0}" -ne 0 ]]; then exit "$pair_status"; fi
 if [[ "${listperf_status:-0}" -ne 0 ]]; then exit "$listperf_status"; fi
 if [[ "${energy_status:-0}" -ne 0 ]]; then exit "$energy_status"; fi
 if [[ "${clip_status:-0}" -ne 0 ]]; then exit "$clip_status"; fi
+if [[ "${parity_status:-0}" -ne 0 ]]; then exit "$parity_status"; fi
 
 if [[ "${perf_status:-0}" -ne 0 ]]; then exit "$perf_status"; fi

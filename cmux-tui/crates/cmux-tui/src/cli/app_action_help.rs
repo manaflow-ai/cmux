@@ -103,7 +103,19 @@ pub(crate) fn verb_help(scope: &str, verb: &str) -> Option<String> {
         action.get("cli").and_then(Value::as_str) == Some("offered")
             && action.get("cli_name").and_then(Value::as_str) == Some(name.as_str())
     })?;
-    let mut usage = format!("cmux {name}");
+    let usage = usage_line(&format!("cmux {name}"), action);
+    let title = action.get("title").and_then(Value::as_str).unwrap_or_default();
+    let title = title.trim_end_matches(['…', '.']);
+    let about = if title.is_empty() { String::new() } else { format!("{title}.\n\n") };
+    Some(format!(
+        "usage: {usage}\n\n{about}The cmux app runs this. Every argument: `cmux action describe \"{name}\" --json` (with the app running)\n"
+    ))
+}
+
+/// `head` and the action's arguments from the catalog, required ones bare and optional ones in
+/// brackets: `cmux apps install --app <value> [--deploy <value>]`.
+fn usage_line(head: &str, action: &Value) -> String {
+    let mut usage = head.to_owned();
     for arg in action.get("args").and_then(Value::as_array).into_iter().flatten() {
         let Some(arg_name) = arg.get("name").and_then(Value::as_str) else { continue };
         let value = match arg.get("kind").and_then(Value::as_str).unwrap_or("string") {
@@ -133,12 +145,27 @@ pub(crate) fn verb_help(scope: &str, verb: &str) -> Option<String> {
             usage.push_str(&format!(" [{flag}]"));
         }
     }
-    let title = action.get("title").and_then(Value::as_str).unwrap_or_default();
-    let title = title.trim_end_matches(['…', '.']);
-    let about = if title.is_empty() { String::new() } else { format!("{title}.\n\n") };
-    Some(format!(
-        "usage: {usage}\n\n{about}The cmux app runs this. Every argument: `cmux action describe \"{name}\" --json` (with the app running)\n"
-    ))
+    usage
+}
+
+/// The usage of the catalog action `action` (its id or CLI name), for a refusal: `usage: cmux
+/// apps install --app <value> [--deploy <value>]` for an offered verb, `usage: cmux action run
+/// <id> ...` for the others, and where its arguments are listed when the catalog lacks it.
+pub(super) fn usage_hint(action: &str) -> String {
+    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
+    let found = doc.get("actions").and_then(Value::as_array).into_iter().flatten().find(|row| {
+        row.get("id").and_then(Value::as_str) == Some(action)
+            || row.get("cli_name").and_then(Value::as_str) == Some(action)
+    });
+    let Some(row) = found else {
+        return format!("`cmux action describe \"{action}\" --json` lists its arguments");
+    };
+    let offered = row.get("cli").and_then(Value::as_str) == Some("offered");
+    let head = match (offered, row.get("cli_name").and_then(Value::as_str)) {
+        (true, Some(name)) => format!("cmux {name}"),
+        _ => format!("cmux action run {}", row.get("id").and_then(Value::as_str).unwrap_or(action)),
+    };
+    format!("usage: {}", usage_line(&head, row))
 }
 
 /// `text` with the APP ACTIONS section of `scope` after it, when it has one.

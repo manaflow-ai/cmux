@@ -35,7 +35,7 @@ public enum BrowserCookieImportChoice: Sendable, Equatable {
 }
 
 // The cookie import card over the bottom of the page
-// (BrowserCookieImportCard, a React page in native glass). The host decides when to offer it; the chrome
+// (BrowserCookieImportCard, native on the window toasts' glass). The host decides when to offer it; the chrome
 // keeps at most one and closes it on any answer.
 extension BrowserChromeView {
     /// Shows `offer` at the bottom of the page, replacing an offer already
@@ -63,18 +63,12 @@ extension BrowserChromeView {
             if let card { self?.remove(card) }
             onChoice(choice)
         }
-        // It shows once its page measured its lines, at their height: never empty, never growing.
-        card.onReady = { [weak self, weak card] in
-            guard let self, let card, !card.isDismissing else { return }
-            pageOverlays.startTakingClicks(card)
-            syncPageOverlays()
-            Motion.overlays.animate(.fadeIn, in: card) { card.animator().alphaValue = 1 }
-        }
         card.onResize = { [weak self] in self?.syncPageOverlays() }
-        // Until then it is clear and every click goes to the page under it.
-        pageOverlays.add(card, lift: aboveToast ? Self.toastClearance : 0, passesThroughClicks: true)
+        // Native, it knows its height when made: it fades in at once at that height, never empty, never growing.
+        pageOverlays.add(card, lift: aboveToast ? Self.toastClearance : 0)
         card.alphaValue = 0
         syncPageOverlays()
+        Motion.overlays.animate(.fadeIn, in: card) { card.animator().alphaValue = 1 }
         needsLayout = true
     }
 

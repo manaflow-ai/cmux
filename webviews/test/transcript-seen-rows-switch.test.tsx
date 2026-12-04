@@ -80,11 +80,17 @@ test("a chat switch reports only the new chat's rows, and a row a reply appends 
         />,
       ),
     );
+  // The rows on screen are told in the commit that draws them, or at most a frame after it (the anchored list
+  // tells them once a frame, so a scroll that renders nothing still tells them).
+  const frame = () =>
+    act(async () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve())));
   try {
     await draw("a", chat("a", 20));
+    await frame();
     expect(seen.some((each) => each.session === "a")).toBe(true);
 
     await draw("b", chat("b", 20));
+    await frame();
     const forB = seen.filter((each) => each.session === "b");
     expect(forB.length).toBeGreaterThan(0);
     expect(forB.flatMap((each) => each.ids).filter((id) => /(^|-)a-/.test(id))).toEqual([]);
@@ -92,7 +98,17 @@ test("a chat switch reports only the new chat's rows, and a row a reply appends 
     const grown = [...chat("b", 20), row("b-user-20", "user", "One more question")];
     seen.length = 0;
     await draw("b", grown);
+    await frame();
     expect(seen.flatMap((each) => each.ids)).toContain("b-user-20");
+
+    // A switch in the frame of the last chat's commit, before anything of that commit could be told late.
+    seen.length = 0;
+    await draw("a", chat("a", 20));
+    await draw("b", grown);
+    await frame();
+    const late = seen.filter((each) => each.session === "b");
+    expect(late.length).toBeGreaterThan(0);
+    expect(late.flatMap((each) => each.ids).filter((id) => /(^|-)a-/.test(id))).toEqual([]);
   } finally {
     await act(async () => root.unmount());
     host.remove();

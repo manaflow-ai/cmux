@@ -98,16 +98,12 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
-    /// The title pill's subtitle once an outage lasted
-    /// `QuietStatusGate.threshold` (nil: attached). A few words in place of
-    /// the working directory: the page itself gets no status row.
-    public var pillSubtitle: String? {
+    /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
+    /// quiet line's spinner shows only then.
+    public var isReaching: Bool {
         switch self {
-        case .connecting: return "Connecting…"
-        case .reattaching: return "Reattaching…"
-        case .offline: return "Mac offline"
-        case .failed: return "Can't connect"
-        case .attached: return nil
+        case .connecting, .reattaching: true
+        case .offline, .failed, .attached: false
         }
     }
 
