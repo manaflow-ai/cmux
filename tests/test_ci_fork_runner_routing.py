@@ -1671,7 +1671,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """pull_request_target and comment events run fork-started jobs with trusted tokens."""
         roots = outsider_triggered_workflows()
         self.assertIn(WORKFLOWS / "cla.yml", roots)
-        self.assertIn(WORKFLOWS / "claude.yml", roots)
         errors: list[str] = []
         for path in fork_exercised_workflows(roots):
             errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))

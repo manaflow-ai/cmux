@@ -2,7 +2,6 @@
 """red-autofix: one autofix path for every red on the base branches and in the nightly.
 
     red_autofix.py triage --run ID [--repo-dir DIR] --out report.json     what broke, which merge, what to do
-    red_autofix.py prompt --report report.json --out prompt.txt           the fixer's brief
     red_autofix.py open --report report.json --kind fix|revert ...        push the branch, open the pull request
     red_autofix.py verify --report report.json --repo-dir DIR             the red's own check on a candidate tree
     red_autofix.py land --report report.json --kind fix|revert --pr N --sha SHA   merge the first green, close the other
@@ -10,7 +9,8 @@
 Leo, 2026-11-25, after the NEXT nightly was red for 5 h on three breaks nothing fixed: "what about autofix? and faster
 autofixes". And 2026-11-22: "if the fix is clear i think you guys should be able to unilaterally push commits
 directly." The rule (cmuxterm-hq docs/handbook/base-red-nobody-is-handed.md): a deterministic red on the base or the
-nightly gets, within minutes and unasked, either the fixer's patch or the revert of its first red commit.
+nightly gets, within minutes and unasked, either its own regenerated files or the revert of its first red commit.
+No language model is called (Lawrence, 2026-12-03: "no LLM ever gets called (including evals etc) in CI/CD at ALL").
 
 .github/workflows/red-autofix.yml runs this on the completion of every watched workflow (workflow_run, which GitHub
 fires only from the default branch's copy, for runs on any branch) when the run failed on main, feat-cmux-next or
@@ -26,8 +26,6 @@ triage   reads the failed run's jobs and failed-step logs.
                 commits that touched those files' directories are suspects and the revert waits.
          none:  the branch's newest run of this workflow is already green, or a pull request for this red exists
                 (open, merged or closed: a person who closed one said no).
-prompt   the fixer's brief: the errors, the range, the culprit's diff. The fixer (a Claude run that may only read and
-         edit files) makes the smallest mechanical fix-forward.
 open     commits the fix (at most MAX_FILES files and MAX_LINES lines) or the culprit's revert on the target's tip
          and opens its pull request with the App token, so its CI runs. A revert's branch is revert/pr-N, the name the
          post-merge batch and fixit-handoff use, so the three never open two.
@@ -637,45 +635,6 @@ def revert_branch(culprit: dict) -> str:
     return f"revert/pr-{culprit['pr']}" if culprit.get("pr") else f"revert/red-{culprit['sha'][:12]}"
 
 
-# ---------------------------------------------------------------- the fixer's brief
-
-
-def prompt(report: dict, repo_dir: Path) -> str:
-    culprit = report.get("culprit") or {}
-    diff = ""
-    if culprit:
-        diff = git("show", "--stat", "--patch", "--format=%H %s%n%an", "-m", "--first-parent", culprit["sha"],
-                   cwd=repo_dir, check=False)[:24000]
-    commits = "\n".join(f"- {c['sha'][:12]} {c['subject']} ({', '.join(c['files'][:8])})"
-                        for c in report.get("commits", [])[-30:])
-    jobs = "\n\n".join(f"### {j['name']} / step {j['step'] or '?'}\n```\n" + "\n".join(j["excerpt"]) + "\n```"
-                       for j in report["jobs"])
-    return f"""You are fixing a red on {report['branch']} of {report['repo']}: the workflow "{report['workflow']}"
-({report['workflow_path']}) failed at {report['red']}. The working tree is {report['target']}'s current tip.
-
-The failed jobs and their errors:
-
-{jobs}
-
-Files the red names: {', '.join(report['paths']) or '(none)'}
-Commits since the last green run ({(report.get('good') or 'unknown')[:12]}):
-{commits or '(unknown range)'}
-
-The likely culprit ({'confirmed' if report['confirmed'] else 'suspected'}):
-```
-{diff or '(not named)'}
-```
-
-Make the smallest fix-forward that makes this check green again on the tip, the way the culprit's author would have
-if the check had run before the merge: a missing field or argument, a renamed symbol, a type, a lint or format fix,
-a design token, a dependency line, a stale generated file. Read the files first; the tip may already differ from the
-log. Rules: do not delete or skip tests, do not disable, loosen or weaken a check, do not add ignores or `any` or
-`#[allow]`, do not revert the culprit (a revert runs beside you), touch at most {MAX_FILES} files and {MAX_LINES}
-lines, and touch nothing unrelated to these errors. If the right fix is not mechanical (a design decision, a
-behaviour change, or you cannot see the cause), change nothing and answer mechanical=false.
-Answer with mechanical (true when you made the fix) and a one-paragraph summary of what you changed and why."""
-
-
 # ---------------------------------------------------------------- opening and landing
 
 
@@ -1182,12 +1141,6 @@ def cmd_triage(args) -> int:
     return 0
 
 
-def cmd_prompt(args) -> int:
-    report = json.loads(Path(args.report).read_text())
-    Path(args.out).write_text(prompt(report, Path(args.repo_dir).resolve()))
-    return 0
-
-
 def cmd_open(args) -> int:
     report_path = Path(args.report)
     report = json.loads(report_path.read_text())
@@ -1229,67 +1182,6 @@ def cmd_diff(args) -> int:
             return 1
     Path(args.out).write_bytes(done.stdout)
     write_outputs({"changed": "true" if done.stdout.strip() else "false"})
-    return 0
-
-
-# A harness that ran out of quota or credit, or lost its login, says so in its answer or on stderr. The fixer then
-# tries the next credential or harness; when every one of them is out, the run fails instead of passing as green.
-LIMIT_RE = re.compile(
-    r"hit your (?:\w+[ -])?limit|usage limit|rate[ _-]?limit|limit reached|credit balance is too low|out of extra usage"
-    r"|quota|resets \w+ \d+|insufficient_quota|overloaded", re.I)
-AUTH_RE = re.compile(r"invalid api key|oauth token|not logged in|please run /login|authentication|unauthori[sz]ed",
-                     re.I)
-
-
-def fixer_result(harness: str, answer: str, err: str, exit_code: int) -> dict:
-    """What one fixer attempt came to: status ok (a schema answer, mechanical or not), limited (quota, credit or
-    login: try the next credential) or failed (anything else: also try the next); with mechanical, summary and why."""
-    data: dict = {}
-    text = answer.strip()
-    if text:
-        try:
-            data = json.loads(text)
-        except ValueError:
-            data = {}
-    if not isinstance(data, dict):
-        data = {}
-    out: dict = {}
-    why = ""
-    if harness == "claude":
-        result = data.get("result")
-        if data.get("is_error") or data.get("subtype", "success") != "success" or not data:
-            why = str(result or "")
-        else:
-            out = data.get("structured_output") or {}
-            if not out:
-                try:
-                    out = json.loads(result or "{}")
-                except (TypeError, ValueError):
-                    out = {}
-    else:  # codex: --output-last-message holds the schema answer itself
-        out = data
-    if not isinstance(out, dict) or "mechanical" not in out:
-        out = {}
-    tail = " ".join(f"{why} {err[-1500:]}".split())
-    if out and not why:
-        status = "ok"
-    elif LIMIT_RE.search(tail) or AUTH_RE.search(tail):
-        status = "limited"
-    else:
-        status = "failed"
-    if status != "ok" and not why:
-        why = f"exit {exit_code}, no answer" + (f": {tail[-300:]}" if tail else "")
-    return {"status": status, "mechanical": "true" if out.get("mechanical") is True else "false",
-            "summary": " ".join(str(out.get("summary") or "").split())[:400], "why": " ".join(why.split())[:300]}
-
-
-def cmd_fixer_result(args) -> int:
-    answer = Path(args.answer).read_text(errors="replace") if Path(args.answer).exists() else ""
-    err = Path(args.err).read_text(errors="replace") if Path(args.err).exists() else ""
-    got = fixer_result(args.harness, answer, err, args.exit)
-    write_outputs(got)
-    say(f"red-autofix: fixer {args.harness} ({args.credential}): {got['status']}"
-        + (f": {got['why']}" if got["why"] else ""))
     return 0
 
 
@@ -1398,15 +1290,14 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--replay", action="store_true", help="read an old red as if it had just failed (a demo)")
     for s in (t,):
         s.add_argument("--repo", default=repo)
-    for name in ("prompt", "open", "verify", "land", "comment", "regen"):
+    for name in ("open", "verify", "land", "comment", "regen"):
         s = sub.add_parser(name)
         s.add_argument("--report", required=True)
     d = sub.add_parser("diff", help="the fixer tree's change against REPO_DIR's HEAD, as a binary patch")
     d.add_argument("--tree", required=True)
     d.add_argument("--out", required=True)
-    for s in (t, d, sub.choices["prompt"], sub.choices["open"], sub.choices["verify"], sub.choices["regen"]):
+    for s in (t, d, sub.choices["open"], sub.choices["verify"], sub.choices["regen"]):
         s.add_argument("--repo-dir", default=".")
-    sub.choices["prompt"].add_argument("--out", required=True)
     sub.choices["regen"].add_argument("--files", required=True, help="the downloaded regen artifact")
     sub.choices["regen"].add_argument("--patch-out", default="", help="write the applied change here as a patch")
     o = sub.choices["open"]
@@ -1426,19 +1317,12 @@ def main(argv: list[str] | None = None) -> int:
     la.add_argument("--base", default="", help="the target tip the candidate was verified on")
     la.add_argument("--pushed-at", default="")
     la.add_argument("--verified-at", default="")
-    f = sub.add_parser("fixer-result", help="one fixer attempt's outcome: ok, limited or failed")
-    f.add_argument("--harness", choices=["claude", "codex"], required=True)
-    f.add_argument("--credential", default="")
-    f.add_argument("--answer", required=True)
-    f.add_argument("--err", required=True)
-    f.add_argument("--exit", type=int, default=0)
     c = sub.choices["comment"]
     c.add_argument("--fix", default="")
     c.add_argument("--revert", default="")
     args = p.parse_args(argv)
-    return {"triage": cmd_triage, "prompt": cmd_prompt, "open": cmd_open, "verify": cmd_verify, "land": cmd_land,
-            "comment": cmd_comment, "regen": cmd_regen, "diff": cmd_diff,
-            "fixer-result": cmd_fixer_result}[args.cmd](args)
+    return {"triage": cmd_triage, "open": cmd_open, "verify": cmd_verify, "land": cmd_land,
+            "comment": cmd_comment, "regen": cmd_regen, "diff": cmd_diff}[args.cmd](args)
 
 
 if __name__ == "__main__":
