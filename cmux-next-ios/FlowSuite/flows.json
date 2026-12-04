@@ -547,6 +547,18 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
+    },
+    {
+      "id": "workspaces-list-keeps-its-top",
+      "title": "At its top, the Workspaces list stays at its top while the search drawer shows and tucks (menus, alerts, toasts), and opens at its top at every text size",
+      "source": ["regression:28"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspacesListTopTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PullDownSearch.swift"
+      ]
     }
   ]
 }
