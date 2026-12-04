@@ -130,7 +130,7 @@ const REASON_CHARS: usize = 300;
 pub(super) fn head_only_reason(error: &anyhow::Error) -> String {
     let text = format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(REASON_CHARS) {
-        Some((cut, _)) => format!("{}...", &text[..cut]),
+        Some((cut, _)) => format!("{}...", text.get(..cut).unwrap_or(&text)),
         None => text,
     }
 }

@@ -211,7 +211,7 @@ struct CloudMove {
         progress.enter(.folder) // the toast names a step from here on, not just its headline
         // No folder walk: the push projects it (seed_cli.rs project_first); the old preflight listed all of it for nothing (15.7 s, 2026-12-03).
         try place.advance(session, "machine")
-        let machine = try await self.machine(invocation, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
+        let machine = try await self.machine(invocation, folder: folder.root, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
         services.cloud.chatMoves.reach(tab: tab.id, machine: machine.machineID) // its sidebar row goes there now
         let name = machine.machine.title, again = CloudMoveRetries.Retry.move(machineID: machine.machineID)
         place.target(session, to: name)
@@ -222,8 +222,9 @@ struct CloudMove {
               let localSocket = await services.daemon.connection?.endpoint?.socketPath else {
             throw Failure(message: CloudMoveStrings.notConnected(name), retry: again)
         }
-        // Only the person's move updates the machine first: their "Update Machine", or their move that
-        // found the machine too old (``updatingFirst(_:_:)``).
+        let owner = await Self.ownerAnswer(machine) // first, the machine's refusal before any update, copy or freeze (Leo's 40+ s, 2026-12-03)
+        if let refusal = await cli.refusalBeforeMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, vmKind: owner.vmKind) { throw Failure(message: CloudMoveStrings.moveFailed(refusal)) }
+        // Only the person's move updates the machine first: their "Update Machine", or a too-old machine (``updatingFirst(_:_:)``).
         if CloudMachineUpdate.requested(invocation) {
             // The chat's card says the move (``perform``): then no update toast, and any toast up goes.
             let carded = services.cloud.moveAsks.hasCard(tab.id)
@@ -239,7 +240,6 @@ struct CloudMove {
         let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID, CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0, policyOff: carry.3) }()
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress)
         try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
-        let owner = await Self.ownerAnswer(machine)
         let credentials = services.agentTabs.cloudCredentials
         let credential: CloudAgentCredential?
         do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }
@@ -350,9 +350,9 @@ struct CloudMove {
         return (chats + tabs).lazy.compactMap(\.cwd).first { $0.hasPrefix("/") }
     }
 
-    /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`).
-    /// `progress` says which it reaches.
-    func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
+    /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`)
+    /// and named after the chat's repo or `folder`. `progress` says which it reaches.
+    func machine(_ invocation: ActionInvocation, except: String? = nil, folder: String? = nil, progress: CloudMoveProgress? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
         let machines = services.machines
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
@@ -369,7 +369,7 @@ struct CloudMove {
         let created: CloudMachineSession
         do {
             created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, askedBy: invocation.callerAgentSession,
-                                                             request: CloudChatPick.request(sizedFor: await pick()))
+                                                             folder: folder, request: CloudChatPick.request(sizedFor: await pick()))
         } catch let error where !(error is CancellationError || error is CloudMachineCap.RunHere || error is Failure) {
             // This chat's own VM did not start: say so with its cause when known, never as a shared pool with none free.
             var upgrade = false

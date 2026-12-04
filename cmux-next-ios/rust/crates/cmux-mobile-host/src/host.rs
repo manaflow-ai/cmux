@@ -677,7 +677,27 @@ async fn answer_session(
     if let Some(cmux_mobile_link::media::MediaLane::Out(video)) = connected.link.media() {
         peer.video = Some(video);
     }
-    tracing::info!(session_id, ?kind, ?path, phone = peer.device_id, video = peer.video.is_some(), timings = %timeline.summary(), "link up");
+    let report =
+        connected.link.report(connected.transport, path, *connected.peer.borrow(), *connected.route.borrow());
+    tracing::info!(
+        session_id,
+        ?kind,
+        ?path,
+        label = report.path.as_str(),
+        local = report.candidates.local.map(|kind| kind.as_str()),
+        remote = report.candidates.remote.map(|kind| kind.as_str()),
+        phone = peer.device_id,
+        video = peer.video.is_some(),
+        timings = %timeline.summary(),
+        "link up"
+    );
+    // `cmux-mobile-host links` reads this phone's line until the link ends.
+    let _board = crate::link_board::register(
+        &crate::config::default_state_dir(),
+        &session_id,
+        &peer.device_id,
+        &connected,
+    );
     control::emit(&Event::PhoneUp {
         session_id: session_id.clone(),
         phone_device_id: peer.device_id.clone(),
@@ -685,13 +705,15 @@ async fn answer_session(
         path: control::path_name(path).into(),
     });
     let mut paths = connected.path.clone();
+    let path_peer = connected.peer.clone();
     let path_session = session_id.clone();
     let path_watch = tokio::spawn(async move {
         while paths.changed().await.is_ok() {
             let path = *paths.borrow_and_update();
             // A WireGuard link can move between direct, TURN and TURN over
             // TLS after link up (roams, a direct path found again); this says when.
-            tracing::info!(session_id = path_session, ?path, "link path changed");
+            let label = cmux_mobile_link::link_report::path_label(path, *path_peer.borrow());
+            tracing::info!(session_id = path_session, ?path, label = label.as_str(), "link path changed");
             control::emit(&Event::PhonePath {
                 session_id: path_session.clone(),
                 path: control::path_name(path).into(),
