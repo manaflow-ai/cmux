@@ -402,6 +402,27 @@ Verified, 2026-12-02, local driver, no cmux app launched:
 - Page: `cloudV2Moves.test.ts` (7 pass). The call sites in `App.tsx` and `pane/useTurnActions.ts` were not run in
   an app.
 
+## Terminal and Browser of a chat
+
+The chat header's Terminal and Browser act on the chat's machine, as the current Cloud's do.
+
+- **Terminal.** The bridge names the command in `_meta["cmux.cloud"].terminal`; the page runs it in a terminal tab
+  (`tab.open`). It is the bridge's own executable with the `term` verb (`main.ts` hands a verb to `cli.ts`), so a
+  compiled bridge needs nothing on `PATH`. Signed in by command, the line carries the URL and that command. Given a
+  fixed token, the bridge writes a launcher only this user can read (`<state>/term`, mode 700) and the tab runs that
+  path: the token is never typed or shown. With no machine yet the page says the chat is not connected and opens
+  nothing: a shell here would be the wrong computer.
+- **Browser.** A browser tab on this computer whose localhost is the machine's, the app's Cloud browser. The bridge
+  runs the proxy the app's Cloud browser store already speaks to (`apps/cmux-bridge/src/browser.ts`: `CONNECT` with a
+  mutual HMAC proof, loopback destinations only) and tunnels each connection to the port on the machine through the
+  control plane (`net` `connect`). `_meta["cmux.cloud"].browser` names it (`machine`, `host`, `port`, `username`,
+  `password`); the page hands it to the app as `tab.open {kind: "browser", machine}`, and the app binds the tab to
+  that machine (`RemoteLocalhostService.setProxyMachine`): loopback pages go to the machine, every other page loads
+  from this computer in the person's profile, and the tab wears the cloud mark. The app side needs a build with
+  `AgentPaneOpenTabMachine`; an older app ignores `machine` and would open a plain tab, so the page sends it only
+  to a `cloud-v2` chat. Unlike the current Cloud's machine browser, pages that are not loopback do not load from the
+  machine's network.
+
 ## Folders
 
 A chat started in a folder on this computer gets that folder on the machine as its working folder, as v1's

@@ -134,7 +134,7 @@ async function term(f: Record<string, string | true>) {
   });
 }
 
-async function main(argv: string[]) {
+export async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
   const f = flags(rest);
   const dir = typeof f.dir === "string" ? resolve(f.dir) : harnessDir();

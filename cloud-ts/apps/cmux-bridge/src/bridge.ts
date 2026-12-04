@@ -19,6 +19,7 @@ import type {
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
 import { type AccountAuth, accountAuth } from "./auth.ts";
+import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -152,6 +153,10 @@ export class Bridge {
   private elicitation = false;
   /** Moves, GitHub, host calls and the start's Cloud options (extras.ts). */
   private readonly extras: Extras;
+  /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
+  private readonly browser: BrowserProxy;
+  private browserPort: number | undefined;
+  private readonly browserAsked = new Set<string>();
 
   constructor(
     private readonly peer: RpcPeer,
@@ -160,6 +165,7 @@ export class Bridge {
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team };
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
+    this.browser = new BrowserProxy(streamDial(opts), (line) => this.log(line));
     this.store = new SessionStore(o.statePath);
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
@@ -386,9 +392,33 @@ export class Bridge {
         stage: s.stage ?? null,
         status: s.thread?.status ?? null,
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        browser: this.browserRoute(s),
         ...this.extras.meta(s as ExtSession),
       },
     };
+  }
+
+  /**
+   * The route of the chat's Cloud browser (browser.ts): the proxy on this computer that reaches the machine's
+   * localhost, for the app's Cloud browser tab. None until the thread has a machine; the first ask starts the
+   * proxy and announces the chat again once it listens.
+   */
+  private browserRoute(s: Session): (BrowserRoute & { machine: string }) | null {
+    const machine = s.thread?.machineId;
+    if (!machine) return null;
+    const known = this.browser.known(machine, this.browserPort);
+    if (known) return { ...known, machine };
+    if (!this.browserAsked.has(machine)) {
+      this.browserAsked.add(machine);
+      void this.browser.route(machine).then(
+        (route) => {
+          this.browserPort = route.port;
+          this.announce(s);
+        },
+        (e) => this.log(`browser: no proxy: ${(e as Error).message}`),
+      );
+    }
+    return null;
   }
 
   /** Tells cmux where the chat's thread is (its start stage, status, machine): the start card and the chat's chrome read it. */
