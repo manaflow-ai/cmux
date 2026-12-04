@@ -185,6 +185,35 @@ def bring_back(cli: str, env: dict, session: str, out: Path, tag: str) -> str:
     return "brought back" if code == 0 and not chat_machine(cli, env, session) else f"still on {on} (exit {code})"
 
 
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, tag: str) -> str:
+    """A new chat here, in `folder`, its first turn waited for: its session, or "" after three tries."""
+    session, so, se = "", "", ""
+    for attempt in range(1, 4):
+        words = ["chat", "--on", "here", "--cwd", folder, "--name", f"move-latency-{tag}-{attempt}", "--mode",
+                 "bypassPermissions", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s", "--json"]
+        if receipt.get("harness"):
+            words += ["--harness", receipt["harness"]]
+        t0 = time.monotonic()
+        code, so, se = run(cli, env, words, SEND_S + 60)
+        (out / f"start-{tag}-{attempt}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
+        ans = body_of(parsed(so))
+        session = ans.get("session_id") or ans.get("chat") or ""
+        if not session and code != 0:
+            det = (error_of(so) or error_of(se)).get("details")
+            if isinstance(det, dict):
+                session = det.get("session_id") or ""
+        receipt.setdefault("start", {"attempt": attempt, "exit": code, "ms": round((time.monotonic() - t0) * 1000),
+                                     "turn_ms": ans.get("turn_ms")})
+        if session:
+            return session
+        if "no harnesses configured" in (so + se):
+            receipt["harness"] = "chief"
+            print("CML start: no Claude/Codex on this Mac; the chat runs on Chief", flush=True)
+        time.sleep(3)
+    print(f"CML FAIL start: no chat here ({(so or se)[-300:]})")
+    return ""
+
+
 def one_move(cli: str, env: dict, sock: str, session: str, to: str, out: Path, tag: str, machine: str | None) -> dict:
     """One move and the first reply after it: the row with total_ms and phases."""
     direction = "to_cloud" if to != "here" else "to_local"
@@ -315,31 +344,8 @@ def main() -> int:
         print(f"CML FAIL sign-in: {note}")
         return finish(receipt, out, 3 if note.startswith("no token-store-path") else 1)
     # The chat: one here, in the folder, its first turn waited for.
-    session = ""
-    for attempt in range(1, 4):
-        words = ["chat", "--on", "here", "--cwd", args.folder, "--name", f"move-latency-{attempt}", "--mode",
-                 "bypassPermissions", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s", "--json"]
-        if receipt.get("harness"):
-            words += ["--harness", receipt["harness"]]
-        t0 = time.monotonic()
-        code, so, se = run(cli, env, words, SEND_S + 60)
-        (out / f"start-{attempt}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
-        ans = body_of(parsed(so))
-        session = ans.get("session_id") or ans.get("chat") or ""
-        if not session and code != 0:
-            det = (error_of(so) or error_of(se)).get("details")
-            if isinstance(det, dict):
-                session = det.get("session_id") or ""
-        receipt["start"] = {"attempt": attempt, "exit": code, "ms": round((time.monotonic() - t0) * 1000),
-                            "turn_ms": ans.get("turn_ms")}
-        if session:
-            break
-        if "no harnesses configured" in (so + se):
-            receipt["harness"] = "chief"
-            print("CML start: no Claude/Codex on this Mac; the chat runs on Chief", flush=True)
-        time.sleep(3)
+    session = start_chat(cli, env, args.folder, out, receipt, "1")
     if not session:
-        print(f"CML FAIL start: no chat here ({(so or se)[-300:]})")
         return finish(receipt, out, 1)
     receipt["session"] = session
     print(f"CML chat {session} started here in {receipt['start']['ms']} ms", flush=True)
@@ -400,6 +406,14 @@ def main() -> int:
                     # refuses move.already_cloud (2026-12-03: 3 of 4 rounds lost that way).
                     row["recovered"] = bring_back(cli, env, session, out, f"{n:02d}-r")
                     print(f"CML recover {n:02d}: {row['recovered']}", flush=True)
+                    # A chat that stayed on the machine would fail every later round at its move ("already runs
+                    # on Cloud machine"): the next round starts from a new chat here, so one failure fails one round.
+                    if row["recovered"] not in ("here", "brought back"):
+                        fresh = start_chat(cli, env, args.folder, out, receipt, f"{n + 1:02d}")
+                        if fresh:
+                            receipt.setdefault("restarts", []).append({"round": n, "left": session, "new": fresh})
+                            session = fresh
+                            print(f"CML reset {n:02d}: next round on new chat {fresh}", flush=True)
                     break
             (out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
             if failed >= 4:
