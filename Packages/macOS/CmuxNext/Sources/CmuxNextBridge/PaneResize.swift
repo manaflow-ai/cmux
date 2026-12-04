@@ -14,8 +14,9 @@ public import CmuxNextLayout
 ///   its neighbor.
 /// - A free edge, with no pane across it (a lone strip column's open end, an overlay dock's inner edge), moves out on
 ///   its own key and follows the arrow from the window's edge: Ctrl-Shift-H narrows a lone column, as before.
-/// - A docked side dock is the pane across the strip's end, and a top or bottom dock across the strip's top or bottom:
-///   the column beside it shrinks it.
+/// - A docked side dock is the pane across a lone column's end, and a top or bottom dock across the strip's top or
+///   bottom: the column beside it shrinks it. Beside more columns the strip's end is a wall (a dock's width would
+///   rescale every column, as strip widths are shares of the strip).
 /// - An edge at its limit refuses the press: no other edge moves instead.
 /// History: 2026-11-08 every key grew (L, J) or shrank (H, K) the pane, so H on the right pane of a split moved its
 /// divider right; 2026-11-11 to 2026-12-03 a split's divider and a row edge followed the arrow and a strip column grew on
@@ -94,8 +95,8 @@ public nonisolated enum PaneResize {
         let strip = parts.scrolling
         let index = strip.firstIndex { $0.id == column.id }
         // A screen whose only column is a dock shows it full width whatever its width (`DockStripGeometry.docks`): no
-        // press moves it.
-        if let index, strip.count == 1, strip[index].dock != nil { return .stops }
+        // horizontal press moves it (its rows still do).
+        if axis == .horizontal, let index, strip.count == 1, strip[index].dock != nil { return .stops }
         // Rows (rows-v1) read as stacked splits: the row edge on that side, when there is a row across it.
         if axis == .vertical, column.hasRows, column.dock?.edge.isBand != true,
            let row = column.rows.firstIndex(where: { $0.root.contains(pane) }),
@@ -121,12 +122,15 @@ public nonisolated enum PaneResize {
             let (left, right) = side == .right ? (strip[index], strip[neighbor]) : (strip[neighbor], strip[index])
             return trade(left, right, by: out, in: layout, strip: strip, shown: shown).map(Edge.moves) ?? .stops
         }
-        // The strip's end: a docked side dock across it shrinks.
+        guard strip.count == 1 else { return .wall }
+        // A lone column narrower than the strip has nothing across its right end: it widens into the empty area.
+        if side == .right, width(of: column, by: step, parts: parts, shown: shown) != nil { return .free(column) }
+        // A lone column's end at a docked side dock: the dock shrinks. (Beside more columns, the dock's width would
+        // rescale every column, as strip widths are shares of the strip: there the strip's end is a wall.)
         if let dock = side == .right ? parts.right : parts.left, dock.dock?.mode == .docked {
             return width(of: dock, by: -step, parts: parts, shown: shown).map(Edge.moves) ?? .stops
         }
-        // A lone column's right end has nothing across it.
-        return strip.count == 1 && side == .right ? .free(column) : .wall
+        return side == .right ? .free(column) : .wall
     }
 
     /// The divider between neighbor strip columns `left` and `right` moved right by `delta`: `left` takes what `right`
@@ -139,8 +143,9 @@ public nonisolated enum PaneResize {
         if let widths = shown.trade(left, right, by: delta, in: layout) {
             return .columnTrade(left.id, widths.left, right.id, widths.right)
         }
+        // Only where the window shows the last column: narrowing one past the window's edge moves nothing.
         let range = ColumnWidthPreset.widthRange
-        guard delta > 0, right.id == strip.last?.id,
+        guard delta > 0, right.id == strip.last?.id, shown.shows(right.id),
               stepped(left.width, by: delta, within: range, shown: shown.width(of: left)) == nil else { return nil }
         return stepped(right.width, by: -delta, within: range, shown: shown.width(of: right)).map { .columnWidth(right.id, $0) }
     }
@@ -151,9 +156,8 @@ public nonisolated enum PaneResize {
         let range = ColumnWidthPreset.widthRange
         let limit: ClosedRange<Double>?
         if column.dock?.edge.isBand == true, parts.top?.id == column.id || parts.bottom?.id == column.id {
-            // A band's extent is its height, inside the width range.
-            let extent = min(max(column.width + delta, range.lowerBound), range.upperBound)
-            return extent == column.width ? nil : .columnWidth(column.id, extent)
+            // A band's extent is its height, inside the heights it shows.
+            limit = shown?.bandHeight(of: column)
         } else if parts.left?.id == column.id || parts.right?.id == column.id {
             limit = shown?.dockWidth(of: column)
         } else {

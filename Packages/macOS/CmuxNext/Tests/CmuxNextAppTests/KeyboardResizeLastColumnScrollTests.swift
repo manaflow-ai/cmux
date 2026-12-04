@@ -40,6 +40,18 @@ struct KeyboardResizeLastColumnScrollTests {
         #expect(abs(after.maxX - before.maxX) <= 0.5, "the last column left the window's edge: \(before.maxX) -> \(after.maxX)")
     }
 
+    /// With the camera on the full-width column (the last column past the window's edge), Ctrl-Shift-L on it is refused:
+    /// narrowing a column the window does not show would change the layout and move nothing on screen.
+    @Test func rightOnTheFullWidthColumnIsRefusedWhenTheLastColumnIsOffScreen() throws {
+        let rig = Rig(KeyboardResizeArrowDirectionTests.columns([1, 2.0 / 3]), focus: "p0")
+        defer { rig.window.closeAfterTest() }
+        let before = try rig.shown(), edge = try rig.screen.bounds.maxX
+        try #require(try #require(before["p1"]).minX >= edge - 0.5, "SETUP: the last column shows: \(before)")
+        #expect(!rig.press("p0", .right), "Ctrl-Shift-L narrowed a column past the window's edge")
+        #expect(try rig.shown() == before)
+        #expect(rig.ended.isEmpty, "the refused press sent \(rig.ended)")
+    }
+
     /// Ctrl-Shift-H on the last column grows it across its left edge, and Ctrl-Shift-L on the full-width column puts it
     /// back where it was.
     @Test func leftGrowsTheLastColumnAndRightOnItsNeighborPutsItBack() throws {

@@ -44,11 +44,13 @@ pane of a split in a column widens the column, and the split's left pane stays w
 | Right pane of a split, split screen | divider left | grows across its left edge (wall) | refused |
 | Right pane of a split in a strip column with a column after it | divider left | column trade: the column grows, the split's left pane keeps its width | column fills the height: refused |
 | Left pane of a split in a middle strip column | column trade: the column grows left, the right pane keeps its width | divider right | same |
-| Lone strip column narrower than the window | narrows (free edge follows the arrow) | widens (free edge) | refused |
+| Lone strip column narrower than the window | narrows (free edge follows the arrow); beside a left docked dock, the dock shrinks | widens into the empty area (free edge), beside a docked dock too | refused |
 | Lone strip column at full width | narrows (its free right edge follows the arrow) | refused; the right pane of a split in it grows across its left edge | refused |
 | First / last strip column | grows across its right / left edge (trade) | same | refused |
-| Column beside a docked side dock | the dock shrinks (dock on the left) | the dock shrinks (dock on the right); a lone full-width column grows across the dock's edge | refused |
-| Side dock | grows (inner edge or wall) | grows | refused |
+| Lone column beside a docked side dock | the dock shrinks (dock on the left) | the dock shrinks (dock on the right, once the column fills the strip); the other key grows the column across the dock's edge too | refused |
+| First / last of several strip columns beside a docked side dock | the strip's end is a wall: the column grows across its other edge (a dock width change would rescale every strip column, as their widths are shares of the strip) | same | refused |
+| Docked side dock | grows (inner edge, or wall then inner edge) | grows | refused (rows in a lone side dock still move) |
+| Overlay side dock | its inner edge is free: the inner key grows it, the outer key (wall) narrows it | same | refused |
 | Top / bottom dock | refused | refused | grows (inner edge or wall) |
 | Row (rows-v1) | horizontal rule of its column | same | the row edge on the arrow's side moves out; the first row's K and the last row's J grow the row across its other edge |
 
@@ -62,6 +64,12 @@ Notes and limits:
 - A strip column whose width change moves the camera (it narrows on its own beside a full-width column) keeps its
   split ratios: which of its edges a person sees move depends on the camera.
 - In a row-major orientation a side dock's top and bottom edges are walls.
+- A scrolling row stack (rows-v1 heights above 1000 permille) sizes the upper row of an edge alone (the Rust row rule):
+  K on a lower row shrinks the row above it, and the focused row slides up without growing. A trade there needs the
+  rule to trade in scrolling stacks too (a Rust change, not in this one).
+- A press steps from the size the screen shows and stops at the size it can show: a top or bottom dock inside its
+  panes' minimum and its share of the window (`ShownResizeRange.bandHeight`), a side dock inside `dockWidth`, a last
+  column narrowing on its own only where the window shows it (`ShownResizeRange.shows`).
 
 Tests: `KeyboardResizeGrowShrinkTests` (one row per container case: the edge on the key's side moves out, the opposite
 side stays, only the panes across the edge get smaller), `KeyboardResizeSplitDividerTests`, the

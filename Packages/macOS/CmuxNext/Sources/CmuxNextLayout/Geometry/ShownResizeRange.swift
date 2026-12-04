@@ -96,6 +96,28 @@ public nonisolated struct ShownResizeRange {
                                   minimumWidth: column.minimumSize(style: style).width).map { $0.lower...$0.upper }
     }
 
+    /// The height fractions of a top or bottom dock the screen shows as different heights (`DockStripGeometry.place`):
+    /// from its panes' minimum to its share of the window (`maxBandShare`, `maxBandShareBoth` with two bands). Nil for a
+    /// column that is not a placed band.
+    public func bandHeight(of column: LayoutColumn) -> ClosedRange<Double>? {
+        guard geometry.dock.contains(where: { $0.column == column.id && $0.dock.edge.isBand }) else { return nil }
+        let height = geometry.viewport.height, gap = style.stripGap
+        let share = geometry.dock.filter { $0.dock.edge.isBand }.count > 1 ? DockStripGeometry.maxBandShareBoth : DockStripGeometry.maxBandShare
+        let lower = ColumnStripGeometry.fraction(forPixelWidth: column.minimumSize(style: style).height, viewportWidth: height, gap: gap)
+        let upper = ColumnStripGeometry.fraction(forPixelWidth: max(1, height * share), viewportWidth: height, gap: gap)
+        return lower <= upper ? lower...upper : nil
+    }
+
+    /// Whether the window shows part of strip column `id` with the strip's camera at rest (``stripOffset``): the part of
+    /// the strip a trade keeps its divider in. True when the camera is unknown.
+    public func shows(_ id: ColumnID) -> Bool {
+        guard let offset = stripOffset, let frame = geometry.columns[id] else { return true }
+        let strip = geometry.stripWidth
+        let leading = max(0, geometry.uncoveredMinX - geometry.stripMinX)
+        let trailing = max(0, geometry.stripMinX + strip - geometry.uncoveredMaxX)
+        return frame.maxX > offset + leading + 0.5 && frame.minX < offset + strip - trailing - 0.5
+    }
+
     /// Every row height of `column` after a keyboard press moves the row edge next to `pane`'s row by `delta`
     /// (a share of the column's height; down is positive): the edge below that row, or above it for the last row.
     /// The press trades whole permille between the two rows (or, in a scrolling stack, sizes the upper row alone),
@@ -159,6 +181,7 @@ public nonisolated struct ShownResizeRange {
                 let lower = max(SplitRatio.range.lowerBound, Double(start.minimumA / available))
                 let upper = min(SplitRatio.range.upperBound, 1 - Double(start.minimumB / available))
                 if lower <= upper { next = min(max(next, lower), upper) }
+                next = min(max(next, SplitRatio.range.lowerBound), SplitRatio.range.upperBound)
                 if abs(next - ratio) > 1e-9 { kept.append(.ratio(id, next)) }
             }
             let first = SplitGeometry.firstExtent(ratio: next, available: available, minimumA: start.minimumA,

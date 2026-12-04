@@ -50,7 +50,7 @@ struct PaneContentPolicyBench {
             }
         }
         for press in 0..<presses {
-            #expect(PaneResize.press("p2", press.isMultiple(of: 2) ? .right : .left, model: rig.model, view: rig.root))
+            #expect(PaneResize.press(press.isMultiple(of: 2) ? "p2" : "p3", press.isMultiple(of: 2) ? .right : .left, model: rig.model, view: rig.root))
             rig.root.syncWithModel()
             frames(into: &keys)
         }

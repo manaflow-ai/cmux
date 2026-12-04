@@ -21,9 +21,9 @@ import Testing
 /// film after #38125.
 ///
 /// p1 | p2, each a full-screen program (the alternate screen, a ring on its edges) that redraws its ring at each grid
-/// its PTY gets, 3 ms after the send (``AnnouncingTerminalIO``). A held key: Ctrl-Shift-L, L, H on p2 two frames apart,
-/// the last to its landing; and a divider drag. The keys move p2's divider in the arrow's direction (0193eeb02b7), so L
-/// shrinks p2 and H grows it. Each frame waits (at most 2 s) for its sizes to show.
+/// its PTY gets, 3 ms after the send (``AnnouncingTerminalIO``). A held key: Ctrl-Shift-L, L on p1, H on p2 two frames
+/// apart, the last to its landing; and a divider drag. Each key grows its pane across the divider (pane keys, "One
+/// edge"), so L shrinks p2 and H grows it. Each frame waits (at most 2 s) for its sizes to show.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
                   .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
 struct TerminalResizeProgramHoldTests {
@@ -36,7 +36,8 @@ struct TerminalResizeProgramHoldTests {
         var steps = 0
         let presses: [LayoutDirection] = [.right, .right, .left]
         for (index, direction) in presses.enumerated() {
-            try #require(PaneResize.press("p2", direction, model: screen.model, view: screen.root), "Ctrl-Shift-\(direction) on p2 moved nothing")
+            let pane: LayoutPaneID = direction == .right ? "p1" : "p2"
+            try #require(PaneResize.press(pane, direction, model: screen.model, view: screen.root), "Ctrl-Shift-\(direction) on \(pane) moved nothing")
             let last = index == presses.count - 1
             var moving = true, stepped = 0
             while moving, stepped < (last ? 240 : 2) {
