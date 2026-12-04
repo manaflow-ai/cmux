@@ -57,6 +57,13 @@ public struct TabsKitTheme: Sendable {
         /// Safari's default is the bottom; an app whose bottom belongs to a composer
         /// puts it at the top, where it never hides behind the keyboard.
         public var barEdge: TabsKitBarEdge = .bottom
+        /// With a top bar, where the rest of the chrome sits: the page's Thumb Dock (‹ ›) and the
+        /// grid's New, tab count and Done. `.bottom` (the default) keeps Safari's thumb row at the
+        /// bottom edge. `.top` makes one toolbar at the top: the dock rests one row under the bar,
+        /// lined up with Back, and the grid's New and Done join its top row as the trailing group
+        /// (Done, touched and held, closes all tabs, as Safari's does), with the count left to the
+        /// host's title. A bottom bar ignores it.
+        public var controlsEdge: TabsKitBarEdge = .bottom
         /// What the top bar's middle shows: Safari's address capsule, or the paged strip of the
         /// active tab's pane's tabs (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
         /// Tabs stay as they are in both.
@@ -177,6 +184,12 @@ public enum TabsKitBarEdge: Sendable, Equatable {
     case bottom
     /// Under the status bar; a page's accessory (a composer) owns the bottom edge.
     case top
+}
+
+extension TabsKitTheme.Metrics {
+    /// The grid's New and Done sit in its top row and the page's dock under the top bar
+    /// (`barEdge` and `controlsEdge` both `.top`).
+    var controlsAtTop: Bool { barEdge == .top && controlsEdge == .top }
 }
 
 /// A quick slide for the paged strip: one gesture that jumps to any tab of the pane, the last
