@@ -70,3 +70,19 @@ fn a_continuation_names_the_error_it_continues_after() {
         "{timed}"
     );
 }
+
+#[test]
+fn a_background_budget_429_is_not_called_the_accounts_limit() {
+    // lane promoted-fix-73713-remaining-move-cells, 2026-12-04: six parked turns.
+    let err = "API Error: Request rejected (429) · Background budget spent: the pool's forecast \
+               budget for background work is used up until the people's reserve is safe (not an \
+               upstream overload); retry after 300s";
+    assert!(crate::turn_errors::is_background_budget_error(err));
+    let text = super::super::continue_text_at(err, "rate_limit", None, 0);
+    assert!(text.contains("budget for background work"), "{text}");
+    assert!(!text.contains("account's rate limit"), "{text}");
+    let plain = super::super::continue_text_at("429", "rate_limit", None, 0);
+    assert!(plain.contains("the account's rate limit"), "{plain}");
+    assert!(!crate::turn_errors::is_background_budget_error("429 rate limit"));
+    assert!(crate::hub::rate_hold::park_line("x", 6, None, true).contains("background budget"));
+}
