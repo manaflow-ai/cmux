@@ -8,7 +8,8 @@ import XCTest
 ///
 /// Everything here must reach the same pixels on any implementation of the list that looks the same:
 /// - the list rig's 60 seeded rows (`CMUX_MOBILE_LIST_SCREEN=workspaces`), no live ticks, no passes;
-/// - scrolls are held drags of fixed lengths (no fling) except `after-fling`, one fast swipe;
+/// - scrolls are held drags of fixed lengths (no fling) except `after-fling`, fast swipes that
+///   run into the list's end (where a single fling stops is not repeatable on a loaded simulator);
 /// - the Mac's changes come from the rig's signals (`RigSignal`: bump, remove, mac-offline), which
 ///   the shipped app already listens for, so the base needs nothing grafted;
 /// - the step turns Reduce Motion on, so no shimmer or transition is mid-flight in a still.
@@ -76,10 +77,15 @@ final class WorkspacesParityUITests: UIStateCaptureCase {
             Scene(group: g, id: "middle", args: list, env: Self.rig(), settle: 1) { app in
                 C.steps([{ Self.rows(app) }, { Self.rest(app) }, { Self.middle(app) }])
             },
-            // One fast swipe from the top, then the deceleration ends.
+            // Fast swipes from the top until the flings run into the end of the 60 rows: where a single
+            // fling stops depends on how the simulator delivers the touches under load, the end does not.
+            // What a paged list shows at its end after a fling (an edge spinner, placeholders) is in it.
             Scene(group: g, id: "after-fling", args: list, env: Self.rig(), settle: 1) { app in
                 C.steps([{ Self.rows(app) }, { Self.rest(app) }, {
-                    Self.listView(app).swipeUp(velocity: .fast)
+                    for _ in 0..<4 {
+                        Self.listView(app).swipeUp(velocity: .fast)
+                        C.pause(0.4)
+                    }
                     C.pause(3)
                     return Self.rest(app)
                 }])

@@ -403,8 +403,8 @@ if [[ ( "$mode" == shots || "$mode" == ux-parity ) && $# -eq 3 ]]; then
     esac
   done
   if [[ "$mode" == ux-parity || -n "$parity_suite" ]]; then
-    [[ "$parity_suite" =~ ^[A-Za-z0-9_]+$ ]] ||
-      { echo "cmux-next-ios-sim.sh: ux-parity wants ui=SUITE (one CmuxMobileAppUITests suite), got '$parity_suite'" >&2; exit 2; }
+    [[ "$parity_suite" =~ ^[A-Za-z0-9_]+$ && "$parity_suite" != *ColdUITests && "$parity_suite" != *ColdLiveUITests ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants ui=SUITE (one warm CmuxMobileAppUITests suite, not a cold one), got '$parity_suite'" >&2; exit 2; }
     [[ "$parity_sha" =~ ^[0-9a-f]{40}$ ]] ||
       { echo "cmux-next-ios-sim.sh: ux-parity wants base=SHA (40 hex: the shipped look), got '$parity_sha'" >&2; exit 2; }
     parity_base="$parity_sha"
@@ -2259,7 +2259,8 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     # ux-parity's base run: the same UI test products, their target app pointed at the base app, on this
     # iPhone with the head's app (and its data) removed first.
     parity_status=0
-    parity_xctestrun="$(find "$dd_root/dd-ui/Build/Products" -maxdepth 1 -name '*iphonesimulator*.xctestrun' | head -n 1)"
+    # The newest: a kept DerivedData can still hold an older SDK's .xctestrun.
+    parity_xctestrun="$(ls -t "$dd_root/dd-ui/Build/Products/"*iphonesimulator*.xctestrun 2>/dev/null | head -n 1)"
     if [[ $ui_status -ne 0 ]]; then
       note "- ux-parity: the head's UI run exited $ui_status; no base run"
       parity_status=1

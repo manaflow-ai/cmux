@@ -139,6 +139,12 @@ class ParityTests(unittest.TestCase):
         code, _, _ = self.run_parity(base, head, "--max-ratio", "0", "--mask", "3,9,1,5")
         self.assertEqual(code, 0)
 
+    def test_overlapping_masks_count_once(self):
+        spans = parity.mask_spans(30, 90, 3.0, 2, [(0, 0, 5, 1), (3, 0, 2, 1), (8, 20, 1, 1)])
+        self.assertEqual(spans[0], [(0, 30)])  # the status bar row covers the rects inside it
+        self.assertEqual(spans[60], [(24, 27)])
+        self.assertEqual(parity.mask_spans(30, 60, 3.0, 0, [(0, 3, 2, 1), (1, 3, 2, 1)])[9], [(0, 9)])
+
     def test_a_missed_or_missing_state_fails(self):
         head_missed = {"uimiss~~g~~empty~~light~~no the empty state": screen(), name("top"): screen()}
         code, verdict, _ = self.run_parity({name("empty"): screen(), name("top"): screen()}, head_missed)
@@ -181,9 +187,12 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(parity.main(["retarget", str(tmp / "in.xctestrun"), str(tmp / "out.xctestrun"), str(base_app)]), 0)
         target = plistlib.loads((tmp / "out.xctestrun").read_bytes())["TestConfigurations"][0]["TestTargets"][0]
         self.assertEqual(target["UITargetAppPath"], str(base_app))
-        self.assertEqual(target["DependentProductPaths"], [str(base_app), f"{base_app}/PlugIns/N.appex",
-                                                           "__TESTROOT__/Demo-iphonesimulator/CmuxMobileAppUITests-Runner.app"])
-        self.assertEqual(target["TestHostPath"], "__TESTROOT__/Demo-iphonesimulator/CmuxMobileAppUITests-Runner.app")
+        # The runner stays the original's: __TESTROOT__ is the folder of the .xctestrun xcodebuild reads, and the
+        # retargeted copy may live elsewhere, so it is resolved against the original's folder.
+        runner = f"{tmp.resolve()}/Demo-iphonesimulator/CmuxMobileAppUITests-Runner.app"
+        self.assertEqual(target["DependentProductPaths"], [str(base_app), f"{base_app}/PlugIns/N.appex", runner])
+        self.assertEqual(target["TestHostPath"], runner)
+        self.assertNotIn("__TESTROOT__", (tmp / "out.xctestrun").read_text(errors="replace"))
         (tmp / "none.xctestrun").write_bytes(plistlib.dumps({"TestConfigurations": []}))
         self.assertEqual(parity.main(["retarget", str(tmp / "none.xctestrun"), str(tmp / "x"), str(base_app)]), 1)
 

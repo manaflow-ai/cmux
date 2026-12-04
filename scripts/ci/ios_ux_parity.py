@@ -104,9 +104,12 @@ def groups_in(directory: Path) -> set[str]:
 
 def retarget(xctestrun: Path, out: Path, app: Path) -> int:
     """Write `xctestrun` to `out` with its UI tests' target app (every path naming CmuxMobileApp.app under
-    __TESTROOT__) pointed at `app`: the same test runner drives another build of the app."""
+    __TESTROOT__) pointed at `app`: the same test runner drives another build of the app. xcodebuild reads
+    __TESTROOT__ as the folder holding the .xctestrun, so every other __TESTROOT__ path (the test runner, its
+    bundle) is made absolute against the original's folder: `out` may live anywhere."""
     import plistlib
     data = plistlib.loads(xctestrun.read_bytes())
+    root = str(xctestrun.resolve().parent)
     replaced = 0
 
     def walk(node):
@@ -120,6 +123,7 @@ def retarget(xctestrun: Path, out: Path, app: Path) -> int:
             if sep and (rest == "" or rest.startswith("/")):
                 replaced += 1
                 return str(app) + rest
+            return root + node[len("__TESTROOT__"):]
         return node
 
     data = walk(data)
@@ -158,7 +162,17 @@ def mask_spans(width: int, height: int, scale: float, top_pt: float,
         for row in range(y0, y1):
             if x1 > x0:
                 spans[row].append((x0, x1))
-    return spans
+    # Overlapping masks (the status bar and a rect) count once.
+    merged: list[list[tuple[int, int]]] = []
+    for row_spans in spans:
+        out: list[tuple[int, int]] = []
+        for a, b in sorted(row_spans):
+            if out and a <= out[-1][1]:
+                out[-1] = (out[-1][0], max(out[-1][1], b))
+            else:
+                out.append((a, b))
+        merged.append(out)
+    return merged
 
 
 def masked(x: int, spans: list[tuple[int, int]]) -> bool:

@@ -19,6 +19,14 @@ controller lists the mode. The head ref must contain the suite and this tooling;
 same UI test runner drives both builds, pointed at the base app through the `.xctestrun`). For a PR whose branch
 predates the gate, merge the gate's commit into it on a throwaway branch.
 
+How old a base can be: the base app must answer the suite the same way the head does. For Workspaces that
+means the list rig (`CMUX_MOBILE_LIST_SCREEN`, `_COUNT`, `_SIGNALS`, `_BUMP_ID`, `_REMOVE_ID` and the
+`bump`, `remove`, `mac-offline` signals), the demo drivers `retry-first-launch` and `retry-workspaces`, and
+the identifiers `workspaces.list`, `workspace.row.ID`, `workspaces.empty.all`, `workspaces.loading` and
+`workspaces.retry`. A base without one shows up as a missed state (`uimiss`), which fails the state rather
+than passing it; pick a newer base, never a fixture that only the head has. The suite runs with Reduce Motion
+on and only one UI suite per step; cold-launch suites (`*ColdUITests`) are refused, since they reinstall the app.
+
 `evidence.zip` holds `ux-parity/`:
 
 - `REPORT.md`: the pass/fail table, one row per state and look (light, dark), with the changed pixels, their
