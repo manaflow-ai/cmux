@@ -853,7 +853,18 @@ fn prepare(mux: &Mux, client: u64, verb: Verb) -> Result<Prepared, Failure> {
             }
             let host = transfers.host().ok_or(Refusal::Unavailable)?;
             host_gate(mux, client, vm_word(&vm_kind))?;
-            let (guard, cwd) = guard_for(&host, &cwd)?;
+            let (mut guard, cwd) = guard_for(&host, &cwd)?;
+            // The person's own move onto their own Cloud VM (the Cloud API answered `vmKind:
+            // "owner"` for them, as a chat they start there): the chat runs at the VM boundary,
+            // with no bwrap, as that start does. Under bwrap every turn failed, since its writable
+            // folder must be local and the move's projected one is `fuse.cmux` (acpmux
+            // `transfer_guard.rs` `vm_boundary`, which honours it only on a machine that takes it).
+            if host.cloud
+                && agent_session_start::callers_own_cloud_vm(mux, &vm_kind)
+                && let Some(map) = guard.as_object_mut()
+            {
+                map.insert("vmBoundary".into(), json!(true));
+            }
             // Before acpmux makes a receive, so a refused one leaves nothing
             // there (calls racing past this overshoot by at most MAX_CALLS).
             if AgentTransfers::full(&mut lock(&transfers.receives), MAX_RECEIVES, |r| r.touched) {

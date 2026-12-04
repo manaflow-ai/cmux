@@ -219,6 +219,15 @@ impl Hub {
         self.import_placing(bundle, name, plain, the_chat, hold).await
     }
 
+    /// Whether a moved chat lands at the VM boundary: its guard says so (the owner's move to their
+    /// own Cloud VM) and this machine takes the boundary. An unguarded import never does.
+    pub(super) fn moved_to_vm_boundary(
+        guard: Option<&super::transfer_guard::Guard>,
+        takes_boundary: bool,
+    ) -> bool {
+        takes_boundary && guard.is_some_and(|g| g.vm_boundary)
+    }
+
     /// [`Self::import_into`] with its `(live, guarded, replace_durable, defer_finalize, staged)`.
     /// `the_chat`: the bundle is the chat itself (Auto mode's Cloud copy, `auto_import.rs`), so
     /// an agent file here that holds other bytes is replaced (`native::restore_replacing`).
@@ -251,8 +260,13 @@ impl Hub {
         meta.fork_parent_verified = Some(false);
         // A store comes from this machine's chat index, never from a bundle.
         meta.chat_store = None;
-        // Nor the VM boundary: only a caller's peer link asks for it (`vm_boundary.rs`).
-        meta.vm_boundary = false;
+        // Nor the VM boundary from the bundle: only a caller's peer link asks for it
+        // (`vm_boundary.rs`), or the guard of the person's move to their own Cloud VM, which this
+        // machine's cmux daemon builds (`transfer_guard.rs` `vm_boundary`). Without it a moved
+        // chat ran under bwrap there, whose writable folder must be local: the move's projected
+        // folder (`fuse.cmux`) failed every turn's sandbox canary.
+        meta.vm_boundary =
+            Self::moved_to_vm_boundary(guarded.map(|g| g.guard), self.takes_vm_boundary().await);
         // Nor a wait on its harness at every start (`SessionMeta::wait_start`): only a local
         // creator that is no agent's, lane's or remote connection gets that (`server/requests.rs`
         // `asks_to_wait_on_its_harness`); a bundle's own flag would hand it to any importer.
