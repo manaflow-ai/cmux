@@ -1,4 +1,7 @@
 import CmuxConversationUI
+#if DEBUG
+import CmuxMobileAgentChat
+#endif
 import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
@@ -91,6 +94,8 @@ struct CmuxMobileApp: App {
                 BrowserPlacementDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if AgentChatGalleryRoot.isRequested {
+                AgentChatGalleryRoot()
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {

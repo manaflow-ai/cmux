@@ -54,46 +54,10 @@ public struct DevSwitch: Sendable, Hashable, Identifiable {
 /// The catalog of known switches and the operations every entry point shares.
 public enum DevSwitches {
     /// The catalog: what Settings > Developer > Switches lists and `switch.sh list` prints.
-    /// Adding a switch is one entry here (name, title, default, then value: label pairs);
+    /// Adding a switch is its own `DevSwitches/DevSwitch+<Name>.swift` file and one line in
+    /// `DevSwitches/DevSwitchCatalog.swift` (name, title, default, then value: label pairs);
     /// feature code reads `devswitch.<name>` on its own.
-    public static let all: [DevSwitch] = [
-        // Where a web tab's page back and forward live (CmuxTabsKit `TabsKitHistoryStyle`; the Thumb Dock ships).
-        DevSwitch("tabs.history", title: "Tab History", default: "dock", [
-            "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
-        ]),
-        // Neighbor tabs stay live while sliding between tabs, or show snapshots.
-        DevSwitch("tabs.liveNeighbors", title: "Live Neighbor Tabs", default: "on", [
-            "on": "On", "off": "Off (snapshots)",
-        ]),
-        // The new-tab chip opens a menu, or the old chip that stops at the last tab.
-        DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
-            "on": "Chip menu", "off": "Old chip (stops at last tab)",
-        ]),
-        // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
-        DevSwitch("billing.enabled", title: "Billing", default: "off", [
-            "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
-        ]),
-        // The spinners (CmuxSpinner): one style for every role, or Per role (each `ui.spinner.<role>`
-        // below). Applies live to every SwiftUI spinner on screen; a UIKit one reads it when it starts.
-        DevSwitch("ui.spinner", title: "Spinner (all roles)", default: "auto", [
-            "auto": "Per role", "spokes": "Spokes", "dots": "Dots", "arc": "Arc", "chevron": "Chevron (cmux)",
-            "classic": "Classic (before)",
-        ]),
-        // Each role's style (CmuxSpinner `CmuxSpinnerRole`: its cases, and each default is the role's
-        // `standard`).
-        spinnerRole("page", title: "Spinner: page loading", default: "spokes"),
-        spinnerRole("inline", title: "Spinner: inline", default: "spokes"),
-        spinnerRole("button", title: "Spinner: button", default: "arc"),
-        spinnerRole("thinking", title: "Spinner: agent thinking", default: "dots"),
-        spinnerRole("connecting", title: "Spinner: connecting", default: "arc"),
-    ]
-
-    /// One spinner role's switch, `ui.spinner.<role>`.
-    private static func spinnerRole(_ role: String, title: String, default value: String) -> DevSwitch {
-        DevSwitch("ui.spinner.\(role)", title: title, default: value, [
-            "spokes": "Spokes", "dots": "Dots", "arc": "Arc", "chevron": "Chevron (cmux)", "classic": "Classic (before)",
-        ])
-    }
+    public static let all: [DevSwitch] = catalog
 
     public static let keyPrefix = "devswitch."
 
