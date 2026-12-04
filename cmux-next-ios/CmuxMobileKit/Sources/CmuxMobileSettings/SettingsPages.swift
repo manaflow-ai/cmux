@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -285,7 +286,7 @@ struct TeamPage: View {
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
@@ -501,8 +502,8 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Transport: the path each connected Mac's link rides now (``LinkReportSection``), and how
+/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
 struct TransportPage: View {
     let settings: SettingsStore
     let store: AppStore
@@ -524,8 +525,11 @@ struct TransportPage: View {
     var body: some View {
         @Bindable var settings = settings
         List {
+            // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
+            LinkReportSection(store: store)
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
@@ -634,6 +638,8 @@ struct TransportPage: View {
             #endif
         }
         .settingsPage("Transport")
+        // The link reports the Connection section shows, read once a second only while this page shows.
+        .task { await store.followLinkReports() }
         .task(id: settings.transport) {
             // The Tailscale app connects and disconnects outside cmux: keep the row current.
             guard settings.transport == .tailscale else { return }
@@ -798,7 +804,7 @@ struct Acknowledgement: Sendable {
         self.url = URL(string: url)!
     }
 
-    static let groups: [Group] = [
+    static var groups: [Group] { [
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
@@ -822,11 +828,11 @@ struct Acknowledgement: Sendable {
             Acknowledgement("swift-asn1", "Apache 2.0", "Used by swift-crypto", "https://github.com/apple/swift-asn1"),
         ]),
         Group(title: "Rendering", items: [
-            Acknowledgement("marked", "MIT", "Markdown in the Feed", "https://github.com/markedjs/marked"),
+            Acknowledgement("marked", "MIT", FeedGate.isEnabled() ? LocalizedStringResource("Markdown in the Feed") : LocalizedStringResource("Markdown"), "https://github.com/markedjs/marked"),
             Acknowledgement("Temml", "MIT", "Math", "https://github.com/ronkok/Temml"),
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
             Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ]
+    ] }
 }
 #endif

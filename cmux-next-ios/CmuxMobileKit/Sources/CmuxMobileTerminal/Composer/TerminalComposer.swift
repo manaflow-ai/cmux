@@ -3,7 +3,6 @@ import AVFoundation
 import CmuxMobileDesign
 import CmuxMobileRealtime
 import CmuxMobileTransport
-import CmuxSpinner
 import PhotosUI
 import QuickLookThumbnailing
 import SwiftUI
@@ -35,8 +34,15 @@ struct TerminalComposer: View {
                 // The connection's one quiet line, after 10 s of an outage; the
                 // page keeps its last frame meanwhile (no pill over it).
                 HStack(spacing: 6) {
+                    if model.connectionState.isReaching {
+                        TerminalReachingSpinner()
+                    }
                     Text(verbatim: line)
-                    if let retry = model.reconnect {
+                    if model.shellEnded, let restart = model.restartShell {
+                        Text(verbatim: "·").accessibilityHidden(true)
+                        RetryButton(LocalizedStringKey(TerminalModel.restartShellTitle), style: .inline, action: restart)
+                            .accessibilityIdentifier("terminal.restartShell")
+                    } else if !model.shellEnded, let retry = model.reconnect {
                         Text(verbatim: "·").accessibilityHidden(true)
                         RetryButton(style: .inline, action: retry)
                             .accessibilityIdentifier("terminal.retry")
@@ -92,8 +98,8 @@ struct TerminalComposer: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .animation(.smooth(duration: 0.3).unlessReduceMotion, value: model.attachments.count)
         .onChange(of: model.composerText) { _, _ in model.composerEdited() }
-        .photosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
-                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .lazyPhotosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
+                          matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
@@ -134,7 +140,7 @@ struct TerminalComposer: View {
         } label: {
             ComposerCircleLabel(systemImage: "paperclip")
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFill)
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
@@ -152,7 +158,7 @@ struct TerminalComposer: View {
                                 tint: active ? Color.cmuxMobileAccent : nil)
                 .symbolEffect(.variableColor.iterative, isActive: active)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFill)
         .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
         .accessibilityIdentifier("terminal.composer.voice")
     }
@@ -188,18 +194,7 @@ struct TerminalComposer: View {
         // rounded shape clips the cut lines at the corners too.
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        // Liquid Glass with a hairline border (Aziz, 2026-11-23: "someone also
-        // changed the composer bar input field and + button to not have a
-        // border and not look as glassy anymore, undo that"). Clear glass, not
-        // regular: regular glass changes its material with the shape's size,
-        // so the field turned a lighter gray once a draft passed three lines;
-        // clear glass looks the same at every height.
-        .glassEffect(.clear.interactive(), in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
-                .strokeBorder(ComposerChrome.border, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
+        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
     }
 
     private var sendButton: some View {
@@ -210,7 +205,14 @@ struct TerminalComposer: View {
         } label: {
             ZStack {
                 if model.isUploading {
-                    CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.small)
+                    // The system's activity indicator, in the ink that reads on the fill (Aziz
+                    // 2026-12-04: "the send button's loading state should also use a native
+                    // spinner"); the circle keeps its size, so nothing moves while it sends.
+                    // placeholder-ok: a send in flight, which nothing cached can stand in for.
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(Color.cmuxMobileOnAccent)
+                        .accessibilityHidden(true)
                 } else {
                     Image(systemName: failed ? "exclamationmark" : "arrow.up")
                         .font(.system(size: 15, weight: .bold))
@@ -219,15 +221,16 @@ struct TerminalComposer: View {
                 }
             }
             .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
-            // ↑ (send) is the primary action: glass tinted with the
-            // monochrome accent, never blue (design/ios.md); empty, plain glass.
-            // Empty (disabled): plain glass that does not react to a touch.
-            .glassEffect(failed ? .regular.tint(.red).interactive()
-                         : canSend || model.isUploading ? .regular.tint(Color.cmuxMobileAccent).interactive()
-                         : .regular, in: .circle)
+            // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
+            // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
+            // send button should not be liquid glass, just a normal material"); the field's glass
+            // around it stays. Empty (disabled): the plain fill of a control with nothing to do.
+            .cmuxMobilePressBackground(failed ? Color.red
+                                       : canSend || model.isUploading ? Color.cmuxMobileAccent
+                                       : Color.cmuxMobileFill, in: .circle)
             .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFillInLabel)
         .disabled(model.isUploading || !canSend)
         .contextMenu {
             Button("Send without Return", systemImage: "arrow.up.to.line") {
@@ -354,18 +357,9 @@ struct ComposerCircleLabel: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(foreground)
             .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
-            // A Liquid Glass circle ringed like the field; on, the glass
-            // takes the accent.
             .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
-            .overlay { Circle().strokeBorder(tint == nil ? ComposerChrome.border : .clear, lineWidth: 1).allowsHitTesting(false) }
             .contentShape(.circle)
     }
-}
-
-/// The composer's chrome around its glass.
-enum ComposerChrome {
-    /// The field's and the attach circle's hairline, over their glass.
-    static let border = Color.primary.opacity(0.22)
 }
 
 extension View {

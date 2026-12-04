@@ -117,7 +117,7 @@ final class FeedArrivalShiftUITests: XCTestCase {
         if which == .restJustBelowTop { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_PLACE"] = "12" }
         if which == .restAfterFling { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] = "tail" }
         if which == .creepingFinger { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] = "touch" }
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
         _ = feedChipsAfterSetup(app)
