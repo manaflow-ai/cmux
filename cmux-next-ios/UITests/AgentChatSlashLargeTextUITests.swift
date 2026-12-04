@@ -9,8 +9,8 @@ import XCTest
 /// Run it on the small phone, where the old code hangs: `cmux-next-ios-sim.sh test
 /// ui=AgentChatSlashLargeTextUITests device=iPhone,16e video`. On a taller phone the stack fits and
 /// the old code passes too. It drives the DEBUG agent chat gallery's `composer-focused` state (the
-/// shipping composer, a mock agent, the field focused and empty), types "/" as a person would,
-/// and picks a command from the list, in light and in dark.
+/// shipping composer, a mock agent, an empty draft): it taps the "Reply…" capsule, types "/" as a
+/// person would, and picks a command from the list, in light and in dark.
 final class AgentChatSlashLargeTextUITests: XCTestCase {
     /// The app's main-thread stall stacks (MainStallWatchdog: a main thread that has not run a
     /// turn for 2 s), on the host. The hang meter: the test fails on any stall.
@@ -54,6 +54,13 @@ final class AgentChatSlashLargeTextUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.composer-focused"].waitForExistence(timeout: 30),
                       "the gallery's focused composer never became ready")
+        // A chat with turns shows the composer as the "Reply…" capsule until it is tapped (an
+        // empty draft does not expand it): tap it, as a person does, to get the field and keyboard.
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) {
+            let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+            XCTAssertTrue(capsule.waitForExistence(timeout: 10), "no composer capsule to tap")
+            capsule.tap()
+        }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the composer never took the keyboard")
         dismissKeyboardIntro(app)
         let field = app.textViews.firstMatch
