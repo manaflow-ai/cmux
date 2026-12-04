@@ -33,8 +33,11 @@ async fn codex_s_browser_sign_in_writes_codex_s_own_auth_json() {
     assert!(redirect.starts_with("http://localhost:") && redirect.ends_with("/auth/callback"));
     let port: u16 =
         redirect["http://localhost:".len()..].trim_end_matches("/auth/callback").parse().unwrap();
-    // agent_login's automatic page: this link and that port.
-    assert_eq!(crate::agent_login::parse::auto_url(&flow.url), Some((flow.url.clone(), port)));
+    // agent_login's automatic page: this link (on OpenAI's issuer; the fake serves plain http on
+    // 127.0.0.1) and that port.
+    let on_openai = flow.url.replacen(&s.fake.base, "https://auth.openai.com", 1);
+    assert!(on_openai.starts_with("https://auth.openai.com/oauth/authorize?"), "{}", flow.url);
+    assert_eq!(crate::agent_login::parse::auto_url(&on_openai), Some((on_openai.clone(), port)));
 
     let home = s._root.path().join("codex-home");
     let finish = tokio::spawn({
