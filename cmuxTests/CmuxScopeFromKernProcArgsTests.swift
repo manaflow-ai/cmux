@@ -10,6 +10,7 @@ import Testing
 /// The census reads a process's cmux scope from its raw `KERN_PROCARGS2` bytes
 /// while decoding only `CMUX_*` entries. It must give the same answer as
 /// decoding the whole argv and environment first.
+@Suite(.serialized)
 struct CmuxScopeFromKernProcArgsTests {
     private static let workspace = "11111111-1111-1111-1111-111111111111"
     private static let tab = "22222222-2222-2222-2222-222222222222"
