@@ -72,6 +72,8 @@ public final class BackdropLiveView: NSView {
     private lazy var signals = BackdropPlaybackSignals { [weak self] signal in self?.signalled(signal) }
     private var coverage = BackdropCoverage()
     private let coverageTimer = DemandTimer(owner: "backdrop-live-coverage")
+    private var coverageGeneration: UInt64 = 0
+    private var coverageTask: Task<Void, Never>?
     /// GPU seconds and frames drawn since shown (`debug.themes`, the wallpaper-cost bench).
     private(set) var gpuSeconds: Double = 0
     private(set) var framesDrawn = 0
@@ -539,7 +541,7 @@ public final class BackdropLiveView: NSView {
             stopCoverage()
             return
         // A window brought to the front shows: run now; the next samples rest it again if needed.
-        case .raised: coverage.reset()
+        case .raised: resetCoverage()
         case .changed: break
         }
         update()
@@ -547,31 +549,68 @@ public final class BackdropLiveView: NSView {
 
     // MARK: Coverage (as BackdropVideoView)
 
+    private var isVisibleForCoverage: Bool {
+        guard let window, !isHidden, !window.isMiniaturized, !NSApp.isHidden else { return false }
+        return visibleOverride ?? window.occlusionState.contains(.visible)
+    }
+
     /// Samples how much of the window other windows hide, and asks the scheduler again when the rest flips.
     public func sampleCoverage() {
-        guard let window else { return }
-        let above = windowsAboveOverride?() ?? BackdropCoverage.windows(above: window.windowNumber)
+        guard let window, isVisibleForCoverage else { return }
+        let frame = BackdropVideoView.screenFrame(window.frame)
+        let descendants = BackdropVideoView.descendants(of: window)
+        if let windowsAboveOverride {
+            applyCoverage(BackdropCoverage.covered(frame, by: windowsAboveOverride(), ignoring: descendants))
+            return
+        }
+        let windowNumber = window.windowNumber
+        guard windowNumber > 0 else {
+            applyCoverage(0)
+            return
+        }
+        coverageGeneration &+= 1
+        let generation = coverageGeneration
+        coverageTask?.cancel()
+        // task-owner: one off-main coverage sample per view; stopCoverage, raise or a newer sample cancels it
+        coverageTask = Task(priority: .utility) { [weak self] in
+            let fraction = await BackdropVideoView.measureCoverage(windowNumber: windowNumber, screenFrame: frame, descendants: descendants)
+            guard !Task.isCancelled, let self, self.coverageGeneration == generation else { return }
+            self.coverageTask = nil
+            guard self.isVisibleForCoverage else { return self.stopCoverage() }
+            self.applyCoverage(fraction)
+            if self.link != nil || self.decision.hold_reason == HoldReason.covered { self.startCoverage() }
+        }
+    }
+
+    private func applyCoverage(_ fraction: Double) {
         let resting = coverage.resting
-        coverage.sample(BackdropCoverage.covered(BackdropVideoView.screenFrame(window.frame), by: above,
-                                                 ignoring: BackdropVideoView.descendants(of: window)))
+        coverage.sample(fraction)
         if coverage.resting != resting { update() }
     }
 
     private func startCoverage() {
-        guard !coverageTimer.isScheduled else { return }
+        guard !coverageTimer.isScheduled, coverageTask == nil else { return }
         coverageTimer.schedule(after: .seconds(BackdropCoverage.interval)) { @MainActor [weak self] in
             self?.coverageFired()
         }
     }
 
     private func coverageFired() {
+        guard isVisibleForCoverage, link != nil || decision.hold_reason == HoldReason.covered else { return stopCoverage() }
         sampleCoverage()
-        if link != nil || decision.hold_reason == HoldReason.covered { startCoverage() }
+        if coverageTask == nil, link != nil || decision.hold_reason == HoldReason.covered { startCoverage() }
+    }
+
+    private func resetCoverage() {
+        coverageGeneration &+= 1
+        coverageTask?.cancel()
+        coverageTask = nil
+        coverage.reset()
     }
 
     private func stopCoverage() {
         coverageTimer.cancel()
-        coverage.reset()
+        resetCoverage()
     }
 
     // MARK: State (debug.themes, the wallpaper-cost bench)

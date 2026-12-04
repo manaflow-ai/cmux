@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextCompat
+import CmuxNextWakeups
 import UniformTypeIdentifiers
 
 /// The context menu's Copy Image, Save Image As… and Quick Look on an image in an agent chat (the
@@ -71,31 +73,51 @@ extension AgentPaneImageCopies {
     /// chose (an older file there is replaced: the panel asked); a failed write beeps (the panel
     /// only offers folders the person can write, so this is a full disk or a vanished volume).
     /// `allowed` is checked again when the panel answers (a path menu's: the chat is still local).
-    @MainActor static func askToSave(_ file: URL, name: String, allowed: @escaping @MainActor () -> Bool = { true }) {
+    @MainActor static func askToSave(_ file: URL, name: String, allowed: @escaping @MainActor () -> Bool = { true },
+                                     work: BackgroundWork? = nil) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.begin { response in
             guard response == .OK, allowed(), let destination = panel.url else { return }
-            do {
-                let files = FileManager.default
-                if files.fileExists(atPath: destination.path) {
-                    _ = try files.replaceItemAt(destination, withItemAt: try stagedCopy(of: file, beside: destination))
-                } else {
-                    try files.copyItem(at: file, to: destination)
-                }
-            } catch {
-                NSSound.beep()
+            // task-owner: one user-requested Save As copy off the main actor; beeps on failure and ends
+            Task {
+                let saved = await copySavedFile(file, to: destination, work: work)
+                if !saved { NSSound.beep() }
             }
         }
     }
 
+    @concurrent private nonisolated static func copySavedFile(_ file: URL, to destination: URL, work: BackgroundWork?) async -> Bool {
+        if let work {
+            return (try? await work.run(.userBlocking, mayBlock: .files, shutdown: .blockShutdown) {
+                try copySavedFileSync(file, to: destination)
+            }) != nil
+        }
+        return (try? copySavedFileSync(file, to: destination)) != nil
+    }
+
+    private nonisolated static func copySavedFileSync(_ file: URL, to destination: URL) throws {
+        let files = FileManager.checked
+        if files.fileExists(atPath: destination.path) {
+            let staged = try stagedCopy(of: file, beside: destination)
+            do {
+                _ = try files.replaceItemAt(destination, withItemAt: staged)
+            } catch {
+                try? files.removeItem(at: staged)
+                throw error
+            }
+        } else {
+            try files.copyItem(at: file, to: destination)
+        }
+    }
+
     /// A copy of `file` in `destination`'s folder, for an atomic replace.
-    private static func stagedCopy(of file: URL, beside destination: URL) throws -> URL {
+    private nonisolated static func stagedCopy(of file: URL, beside destination: URL) throws -> URL {
         let staged = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
-        try FileManager.default.copyItem(at: file, to: staged)
+        try FileManager.checked.copyItem(at: file, to: staged)
         return staged
     }
 }

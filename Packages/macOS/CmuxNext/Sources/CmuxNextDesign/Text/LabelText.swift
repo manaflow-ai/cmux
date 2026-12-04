@@ -143,10 +143,13 @@ enum LabelText {
         measuring.truncatesLastVisibleLine = false
         // An empty label is one empty line of its font.
         let shown = text.length > 0 ? text : emptyLine(font: font)
-        // A field measures the lines it shows: its first `lines` lines, laid out as if unlimited
-        // (a limited container sets the rest of the text on its last line).
+        // A field measures the lines it shows: its first `lines` lines, laid out with one extra line
+        // (`shownLines + 1`) so line `shownLines` is not stuffed with the rest of the text and
+        // `NSMaxRange(glyphs) < NSMaxRange(range)` still detects overflow without laying out
+        // unbounded discarded lines.
         let shownLines = measuring.wraps && measuring.lines > 0 ? measuring.lines : Int.max
-        if measuring.wraps { measuring.lines = 0 }
+        if measuring.wraps { measuring.lines = shownLines < Int.max ? shownLines + 1 : 0 }
+        defer { lineHeights.fonts = nil }
         let range = lay(paragraphed(shown, shape: measuring), shape: measuring, width: width.map { $0 + padding * 2 }, height: nil)
         guard range.length > 0 else { return Metrics(size: .zero, firstBaseline: 0, lastBaselineFromBottom: 0) }
         var used = CGRect.null
@@ -212,6 +215,7 @@ enum LabelText {
     /// `context`. As a field draws them, text of more than one line clips to the text's area (the
     /// padding stays clear) and a single line to the box.
     static func draw(_ text: NSAttributedString, shape: Shape, in size: NSSize, context: CGContext) {
+        defer { lineHeights.fonts = nil }
         let laid = paragraphed(text, shape: shape)
         var range = lay(laid, shape: shape, width: size.width, height: layoutHeight(shape, size: size))
         guard range.length > 0 else { return }
@@ -267,6 +271,7 @@ enum LabelText {
 
 
     /// Lays `text` out in the shared stack and returns the glyphs that fit.
+    /// Callers must clear `lineHeights.fonts = nil` in a `defer` once done reading line metrics.
     private static func lay(_ text: NSAttributedString, shape: Shape, width: CGFloat?, height: CGFloat?) -> NSRange {
         let manager = Self.manager // wires the storage, the manager and the container on first use
         configure(container, shape: shape, width: width, height: height)

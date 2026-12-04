@@ -83,6 +83,22 @@ import CmuxNextWakeups
     public var onSightChange: (@MainActor (_ sight: AgentPaneSight) -> Void)?
     /// What ``onSightChange`` was last told; nil before the first report.
     private var reportedSight: AgentPaneSight?
+    /// Cache `isHidden` / `streamHidden` when driven by `AgentPaneVisibilityProbe` (`init(view:)`),
+    /// invalidated on discrete visibility events (`visibilityChanged()`, `reportSight()`, `stop()`).
+    private var cachesVisibility = false
+    private var cachedSight: AgentPaneSight?
+    /// Whether `fallback` currently holds a live `waitingForFrame` deadline (mirrors `FrameScheduler.armStall`).
+    private var frameFallbackArmed = false
+    /// Whether a display tick arrived since the current `waitingForFrame` deadline was scheduled.
+    private var tickedSinceFallbackArmed = false
+    /// When the current `waitingForFrame` wait began (`now()` scale).
+    private var frameWaitStartedAt: TimeInterval = -.infinity
+    /// Monotonic token so a late `missedFrame()` from a superseded timer is ignored.
+    private var frameFallbackGeneration: UInt64 = 0
+    private static let fallbackDelaySeconds: TimeInterval = Double(fallbackDelay.components.seconds)
+        + Double(fallbackDelay.components.attoseconds) / 1e18
+    /// Half a millisecond of slack: a timer that fires on its deadline is not early by float rounding.
+    private static let fallbackSlack: TimeInterval = 0.0005
 
     public init(frames: any AgentPaneFrameTicks, fallback: any AgentPaneFallbackDeadline,
                 now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -106,6 +122,7 @@ import CmuxNextWakeups
         self.init(frames: AgentPaneWindowFrames(view: view), fallback: AgentPaneDemandDeadline(),
                   isHidden: { [weak view] in view.map(Self.nobodySees) ?? true },
                   streamHidden: { [weak view] in view.map(Self.pageHidden) ?? true })
+        cachesVisibility = true
         let probe = AgentPaneVisibilityProbe(frame: .zero)
         probe.onChange = { [weak self] in self?.visibilityChanged() }
         view.addSubview(probe)
@@ -170,7 +187,7 @@ import CmuxNextWakeups
         // A reply cuts a running hidden wait short.
         if answers, waitingWhileHidden {
             waitingWhileHidden = false
-            fallback.cancel()
+            cancelFallback()
         }
         guard !inFlight, !waitingForFrame, !waitingForInterval, !nextTurnScheduled, !waitingWhileHidden else { return }
         call()
@@ -178,11 +195,9 @@ import CmuxNextWakeups
 
     public func delivered() {
         inFlight = false
-        guard pending else {
-            loadedBefore = false
-            return
-        }
-        let since = now() - lastCall + 1e-6 // a microsecond of rounding is a full frame
+        guard pending else { loadedBefore = false; if frameFallbackArmed { cancelFallback() }; return }
+        let current = now()
+        let since = current - lastCall + 1e-6 // a microsecond of rounding is a full frame
         let loaded = since < Self.frameInterval
         let sustained = loaded && loadedBefore
         loadedBefore = loaded
@@ -190,13 +205,13 @@ import CmuxNextWakeups
             scheduleNextTurn()
         } else if linkStalled {
             waitingForInterval = true
-            fallback.schedule(after: .nanoseconds(Int64((Self.frameInterval - since) * 1e9))) { [weak self] in self?.intervalPassed() }
+            scheduleFallback(after: .nanoseconds(Int64((Self.frameInterval - since) * 1e9))) { [weak self] in self?.intervalPassed() }
         } else if since >= Self.frameInterval {
             call()
         } else {
             waitingForFrame = true
             frames.activate()
-            fallback.schedule(after: Self.fallbackDelay) { [weak self] in self?.missedFrame() }
+            armFrameFallback(at: current)
         }
     }
 
@@ -213,14 +228,14 @@ import CmuxNextWakeups
         urgent = false
         answers = false
         loadedBefore = false
-        fallback.cancel()
+        cancelFallback()
         frames.deactivate()
     }
 
     /// The pacer's state for `debug.agent_pane pacer`: a pane whose page stopped hearing acpmux
     /// shows here whether its frames are held, in flight or waiting.
     public var debugState: [String: Bool] {
-        ["held": held, "inFlight": inFlight, "pending": pending, "urgent": urgent, "hidden": isHidden(),
+        ["held": held, "inFlight": inFlight, "pending": pending, "urgent": urgent, "hidden": currentUnseen(),
          "waitingForFrame": waitingForFrame, "waitingForInterval": waitingForInterval,
          "waitingWhileHidden": waitingWhileHidden, "linkStalled": linkStalled, "nextTurnScheduled": nextTurnScheduled]
     }
@@ -228,42 +243,84 @@ import CmuxNextWakeups
     /// Stops pacing (the pane closed).
     public func stop() {
         reset()
+        cachedSight = nil
         probe?.removeFromSuperview()
         probe = nil
     }
 
     /// Tells ``onSightChange`` how much of the pane anyone can see now, when that changed.
     public func reportSight() {
-        let sight = AgentPaneSight(unseen: isHidden(), hidden: streamHidden())
-        guard sight != reportedSight else { return }
-        reportedSight = sight
-        onSightChange?(sight)
+        _ = refreshSight()
     }
 
     /// The pane may have come into sight: frames held while it was hidden go now.
     func visibilityChanged() {
-        reportSight()
-        guard held || waitingWhileHidden, !isHidden() else { return }
+        let sight = refreshSight()
+        guard held || waitingWhileHidden, !sight.unseen else { return }
         held = false
         if waitingWhileHidden {
             waitingWhileHidden = false
-            fallback.cancel()
+            cancelFallback()
         }
         call()
+    }
+
+    @discardableResult
+    private func refreshSight() -> AgentPaneSight {
+        let sight = AgentPaneSight(unseen: isHidden(), hidden: streamHidden())
+        if cachesVisibility { cachedSight = sight }
+        if sight != reportedSight {
+            reportedSight = sight
+            onSightChange?(sight)
+        }
+        return sight
+    }
+
+    private func currentUnseen() -> Bool {
+        guard cachesVisibility else { return isHidden() }
+        if let cachedSight { return cachedSight.unseen }
+        let sight = AgentPaneSight(unseen: isHidden(), hidden: streamHidden())
+        cachedSight = sight
+        return sight.unseen
+    }
+
+    private func cancelFallback() {
+        frameFallbackArmed = false
+        tickedSinceFallbackArmed = false
+        frameFallbackGeneration &+= 1
+        fallback.cancel()
+    }
+
+    private func scheduleFallback(after delay: Duration, _ action: @escaping @MainActor @Sendable () -> Void) {
+        frameFallbackArmed = false
+        tickedSinceFallbackArmed = false
+        frameFallbackGeneration &+= 1
+        fallback.schedule(after: delay, action)
+    }
+
+    private func armFrameFallback(at current: TimeInterval) {
+        frameWaitStartedAt = current
+        guard !frameFallbackArmed else { return }
+        frameFallbackArmed = true
+        tickedSinceFallbackArmed = false
+        frameFallbackGeneration &+= 1
+        let generation = frameFallbackGeneration
+        fallback.schedule(after: Self.fallbackDelay) { [weak self] in self?.missedFrame(generation: generation) }
     }
 
     private func call() {
         guard let flush, pending else { return }
         // Every path here has the deadline free: none of the waits that use it is on.
-        if isHidden() {
+        if currentUnseen() {
             guard urgent else {
                 held = true
+                if frameFallbackArmed { cancelFallback() }
                 return
             }
             let wait = Self.hiddenInterval - (now() - lastCall)
             if wait > 0.001, !answers {
                 waitingWhileHidden = true
-                fallback.schedule(after: .nanoseconds(Int64(wait * 1e9))) { [weak self] in self?.hiddenIntervalPassed() }
+                scheduleFallback(after: .nanoseconds(Int64(wait * 1e9))) { [weak self] in self?.hiddenIntervalPassed() }
                 return
             }
         }
@@ -282,6 +339,8 @@ import CmuxNextWakeups
             pending = true
             urgent = result.moreWaits
             if !inFlight { scheduleNextTurn() }
+        } else if !inFlight, frameFallbackArmed {
+            cancelFallback()
         }
     }
 
@@ -289,16 +348,17 @@ import CmuxNextWakeups
         linkStalled = false
         if waitingForInterval {
             waitingForInterval = false
-            fallback.cancel()
+            cancelFallback()
             frames.deactivate()
             return call()
         }
         guard waitingForFrame else {
+            if frameFallbackArmed { cancelFallback() }
             frames.deactivate()
             return
         }
         waitingForFrame = false
-        fallback.cancel()
+        if frameFallbackArmed { tickedSinceFallbackArmed = true }
         call()
     }
 
@@ -314,8 +374,23 @@ import CmuxNextWakeups
         call()
     }
 
-    private func missedFrame() {
+    private func missedFrame(generation: UInt64) {
+        guard frameFallbackArmed, frameFallbackGeneration == generation else { return }
+        frameFallbackArmed = false
+        let tickedSince = tickedSinceFallbackArmed
+        tickedSinceFallbackArmed = false
         guard waitingForFrame else { return }
+        if tickedSince {
+            let elapsed = now() - frameWaitStartedAt
+            let remaining = min(Self.fallbackDelaySeconds - elapsed, Self.fallbackDelaySeconds)
+            if remaining > Self.fallbackSlack {
+                frameFallbackArmed = true
+                frameFallbackGeneration &+= 1
+                let next = frameFallbackGeneration
+                fallback.schedule(after: .nanoseconds(Int64(remaining * 1e9))) { [weak self] in self?.missedFrame(generation: next) }
+                return
+            }
+        }
         waitingForFrame = false
         linkStalled = true
         call()

@@ -373,8 +373,8 @@ public final class DiffPageProvider: PageProvider {
             throw PageError(code: "remoteFileUnavailable", message: "The remote file is no longer in this diff")
         }
         guard file["patch_truncated"]?.boolValue != true, let patch = file["patch"]?.stringValue,
-              let sides = Self.remoteSides(patch, status: file["status"]?.stringValue ?? "modified",
-                                            contextLimit: Self.remoteFullFileContextLines) else {
+              let sides = await Self.remoteSides(patch, status: file["status"]?.stringValue ?? "modified",
+                                                 contextLimit: Self.remoteFullFileContextLines) else {
             return ["type": "fileContents", "value": ["tooLarge": true]]
         }
         var value: [String: JSONValue] = [:]
@@ -403,7 +403,7 @@ public final class DiffPageProvider: PageProvider {
             && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
 
-    private static func remoteSides(_ patch: String, status: String, contextLimit: Int) -> (old: String?, new: String?)? {
+    @concurrent nonisolated private static func remoteSides(_ patch: String, status: String, contextLimit: Int) async -> (old: String?, new: String?)? {
         guard patch.contains("@@") else { return nil }
         var old = "", new = ""
         var inHunk = false
@@ -450,7 +450,7 @@ public final class DiffPageProvider: PageProvider {
     }
 
     /// The counts in a `@@ -a,b +c,d @@` header; nil when it has no two ranges (a remote patch is untrusted).
-    static func hunkCounts(_ header: String) -> (old: Int, new: Int)? {
+    nonisolated static func hunkCounts(_ header: String) -> (old: Int, new: Int)? {
         guard let start = header.index(header.startIndex, offsetBy: 3, limitedBy: header.endIndex),
               let end = header[start...].range(of: " @@") else { return nil }
         let ranges = header[start..<end.lowerBound]
@@ -461,7 +461,7 @@ public final class DiffPageProvider: PageProvider {
         return (old, new)
     }
 
-    private static func hunkCount(_ range: Substring, prefix: Character) -> Int? {
+    nonisolated private static func hunkCount(_ range: Substring, prefix: Character) -> Int? {
         guard range.first == prefix else { return nil }
         let value = range.dropFirst().split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
         guard let start = Int(value[0]), start >= 0 else { return nil }

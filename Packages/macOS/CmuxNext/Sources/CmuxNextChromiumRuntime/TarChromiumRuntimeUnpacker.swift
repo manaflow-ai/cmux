@@ -1,3 +1,4 @@
+import Dispatch
 public import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -27,34 +28,44 @@ public struct TarChromiumRuntimeUnpacker: ChromiumRuntimeUnpacking {
         _ = try await run(["-xf", archive.path, "-C", directory.path, "--no-same-owner"])
     }
 
-    private func run(_ arguments: [String]) async throws(ChromiumRuntimeInstallError) -> String {
-        let process = Process()
-        process.executableURL = tool
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
-        let descriptor = pipe.fileHandleForReading.fileDescriptor
-        // Drain the pipe beside the process, keyed by the raw descriptor, so a
-        // long listing cannot fill the pipe and stall tar.
-        let reader = Task.detached { readAll(descriptor) }
-        let status: Int32
-        do {
-            status = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32, any Error>) in
-                process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-                do { try process.run() } catch {
-                    process.terminationHandler = nil
-                    continuation.resume(throwing: error)
+    @concurrent private func run(_ arguments: [String]) async throws(ChromiumRuntimeInstallError) -> String {
+        let tool = tool
+        let (exits, exited) = AsyncStream.makeStream(of: Int32.self, bufferingPolicy: .bufferingNewest(1))
+        let readResult: Result<Data, ChromiumRuntimeInstallError> = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = tool
+                process.arguments = arguments
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = pipe
+                process.standardInput = FileHandle.nullDevice
+                process.terminationHandler = { finished in
+                    exited.yield(finished.terminationStatus)
+                    exited.finish()
                 }
+                do {
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    exited.finish()
+                    try? pipe.fileHandleForWriting.close()
+                    try? pipe.fileHandleForReading.close()
+                    continuation.resume(returning: .failure(.unpack(error.localizedDescription)))
+                    return
+                }
+                try? pipe.fileHandleForWriting.close()
+                // Drain the pipe on this dispatch thread, so a long listing cannot fill
+                // the pipe and stall tar or hold a Swift cooperative pool thread.
+                let data = readAll(pipe.fileHandleForReading.fileDescriptor)
+                try? pipe.fileHandleForReading.close()
+                continuation.resume(returning: .success(data))
             }
-        } catch {
-            try? pipe.fileHandleForWriting.close()
-            reader.cancel()
-            throw .unpack(error.localizedDescription)
         }
-        try? pipe.fileHandleForWriting.close()
-        let output = String(decoding: await reader.value, as: UTF8.self)
+        let data = try readResult.get()
+        var status: Int32 = -1
+        for await code in exits { status = code }
+        let output = String(decoding: data, as: UTF8.self)
         guard status == 0 else { throw .unpack(output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return output
     }

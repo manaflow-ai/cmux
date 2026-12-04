@@ -15,7 +15,10 @@ public final class SidebarMirror {
     /// `view`, `drag_begin`, `project`, and `project_main` for those made on the main thread), for `debug.sidebar_rows`: a drag adds one
     /// `drag_begin` and one `intent`, nothing per mouse-move.
     public private(set) static var calls: [String: Int] = [:]
-    /// Held for each FFI call: the Rust mirror is `&mut` per call, and `projection` runs off the main actor.
+    /// Held for each FFI call: the Rust mirror (`cmux-layout-reducer-ffi`) takes `&mut Mirror` per call,
+    /// `cmux_sidebar_mirror_project` mutates `self.rows` (read by `cmux_sidebar_mirror_drag_begin`), and no
+    /// clone/snapshot FFI exists yet (`Mirror::new()` also generates a random local-id prefix). `projection`
+    /// runs off the main actor; JSON encode/decode and model conversion all stay outside this lock.
     private nonisolated let gate = OSAllocatedUnfairLock()
 
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
@@ -188,7 +191,7 @@ public final class SidebarMirror {
     /// the same items). Throws the reducer's refusal.
     @discardableResult
     public func apply(intent: SidebarMirrorIntent) throws -> Data? {
-        guard let request = try? JSONEncoder().encode(intent), let reply = applyIntent(raw: request) else {
+        guard let request = intent.encodedRequest(), let reply = applyIntent(raw: request) else {
             throw Refusal(code: "unavailable")
         }
         guard reply.ok else { throw Refusal(code: reply.refusal ?? "unavailable") }
@@ -272,8 +275,34 @@ public final class SidebarMirror {
 /// inverse ops the daemon returned (undo, redo).
 public nonisolated struct SidebarMirrorIntent: Hashable, Sendable, Encodable {
     /// The ops as JSON (an array).
-    public var ops: Data
+    public var ops: Data {
+        didSet { structuredOp = nil }
+    }
     public var idempotencyKey: String
+    /// Kept for typed factories (`move`, `pin`, `unpin`) until `ops` is mutated so `encode(to:)` avoids
+    /// decoding `ops` back into `AnyJSONValue`.
+    private var structuredOp: Op?
+
+    init(ops: Data, idempotencyKey: String) {
+        self.ops = ops
+        self.idempotencyKey = idempotencyKey
+        self.structuredOp = nil
+    }
+
+    private init(ops: Data, idempotencyKey: String, structuredOp: Op?) {
+        self.ops = ops
+        self.idempotencyKey = idempotencyKey
+        self.structuredOp = structuredOp
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ops == rhs.ops && lhs.idempotencyKey == rhs.idempotencyKey
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(ops)
+        hasher.combine(idempotencyKey)
+    }
 
     public static func move(_ items: [String], to target: SidebarDocTarget, key: String) -> SidebarMirrorIntent {
         op(Op(op: "move", items: items, to: target), key: key)
@@ -285,10 +314,10 @@ public nonisolated struct SidebarMirrorIntent: Hashable, Sendable, Encodable {
     public static func apply(_ ops: Data, key: String) -> SidebarMirrorIntent { SidebarMirrorIntent(ops: ops, idempotencyKey: key) }
 
     private static func op(_ op: Op, key: String) -> SidebarMirrorIntent {
-        SidebarMirrorIntent(ops: (try? JSONEncoder().encode([op])) ?? Data("[]".utf8), idempotencyKey: key)
+        SidebarMirrorIntent(ops: (try? JSONEncoder().encode([op])) ?? Data("[]".utf8), idempotencyKey: key, structuredOp: op)
     }
 
-    private struct Op: Encodable {
+    private struct Op: Encodable, Sendable {
         var op: String
         var items: [String]
         var to: SidebarDocTarget?
@@ -299,9 +328,57 @@ public nonisolated struct SidebarMirrorIntent: Hashable, Sendable, Encodable {
         case idempotencyKey = "idempotency_key"
     }
 
+    /// Builds `{"idempotency_key":...,"ops":...}` by splicing the pre-encoded `ops` JSON array bytes directly,
+    /// avoiding a `JSONDecoder` -> `AnyJSONValue` -> `JSONEncoder` round-trip on the main actor.
+    func encodedRequest() -> Data? {
+        guard structuredOp != nil else { return try? JSONEncoder().encode(self) }
+        let isWhitespace = { (byte: UInt8) in byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D }
+        guard let start = ops.firstIndex(where: { !isWhitespace($0) }),
+              let end = ops.lastIndex(where: { !isWhitespace($0) }),
+              ops[start] == UInt8(ascii: "["), ops[end] == UInt8(ascii: "]") else { return nil }
+        let slice = ops[start...end]
+        var data = Data()
+        data.reserveCapacity(27 + idempotencyKey.utf8.count + slice.count)
+        data.append(contentsOf: #"{"idempotency_key":"#.utf8)
+        Self.appendJSONString(idempotencyKey, to: &data)
+        data.append(contentsOf: #","ops":"#.utf8)
+        data.append(slice)
+        data.append(UInt8(ascii: "}"))
+        return data
+    }
+
+    private static func appendJSONString(_ value: String, to data: inout Data) {
+        data.append(UInt8(ascii: "\""))
+        for byte in value.utf8 {
+            switch byte {
+            case UInt8(ascii: "\""): data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "\"")])
+            case UInt8(ascii: "\\"): data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "\\")])
+            case 0x08: data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "b")])
+            case 0x09: data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "t")])
+            case 0x0A: data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "n")])
+            case 0x0C: data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "f")])
+            case 0x0D: data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "r")])
+            case 0x00..<0x20:
+                data.append(contentsOf: [UInt8(ascii: "\\"), UInt8(ascii: "u"), UInt8(ascii: "0"), UInt8(ascii: "0"),
+                                         hexDigit(byte >> 4), hexDigit(byte & 0x0F)])
+            default:
+                data.append(byte)
+            }
+        }
+        data.append(UInt8(ascii: "\""))
+    }
+
+    private static func hexDigit(_ nibble: UInt8) -> UInt8 {
+        nibble < 10 ? UInt8(ascii: "0") + nibble : UInt8(ascii: "a") + (nibble - 10)
+    }
+
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(try JSONDecoder().decode(SidebarDocWire.AnyJSONValue.self, from: ops), forKey: .ops)
+        if let structuredOp {
+            try c.encode([structuredOp], forKey: .ops)
+        } else {
+            try c.encode(try JSONDecoder().decode(SidebarDocWire.AnyJSONValue.self, from: ops), forKey: .ops)
+        }
         try c.encode(idempotencyKey, forKey: .idempotencyKey)
     }
 }

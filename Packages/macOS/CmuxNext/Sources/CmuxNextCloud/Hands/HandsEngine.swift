@@ -1,5 +1,6 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
+import CmuxNextWakeups
 import Darwin
 public import Foundation
 
@@ -28,10 +29,12 @@ final class HandsEngine {
     private var waiting: [UInt64: CheckedContinuation<Result<Data, Refusal>, Never>] = [:]
     private var nextID: UInt64 = 0
     /// The most stdout lines that wait for the main actor.
-    private static let lineBuffer = 4096
+    private nonisolated static let lineBuffer = 4096
     private var reader: Task<Void, Never>?
     /// Writes off the main thread: a child that stalls never blocks it.
     private let writes = DispatchQueue(label: "cmux.cloud.hands.stdin", qos: .userInitiated)
+    /// Spawns and stops the child off the main thread, in call order.
+    private let launcher = ProcessLauncher(label: "cmux.cloud.hands.launch", priority: .userBlocking)
 
     /// Each event line but `reply` (`token`, `hands`, `pending`, `settled`, `log`).
     var onEvent: ((_ event: String, _ object: [String: Any]) -> Void)?
@@ -53,7 +56,7 @@ final class HandsEngine {
     }
 
     /// One `call`: its `value` as JSON bytes, decoded as `Reply`.
-    func call<Reply: Decodable>(_ op: String, _ params: [String: Any] = [:], as: Reply.Type = Reply.self) async throws -> Reply {
+    func call<Reply: Decodable & Sendable>(_ op: String, _ params: [String: Any] = [:], as: Reply.Type = Reply.self) async throws -> Reply {
         nextID += 1
         let id = nextID
         var command = params
@@ -64,31 +67,52 @@ final class HandsEngine {
         }
         switch answer {
         case let .success(data):
-            do { return try JSONDecoder().decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
+            do { return try await Self.decodeReply(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
         case let .failure(refusal):
             throw refusal
         }
     }
 
+    private nonisolated struct Spawned: Sendable {
+        let process: Process
+        let input: FileHandle
+        let lines: AsyncStream<String>
+    }
+
+    private nonisolated enum ParsedLine {
+        case event(String, [String: Any])
+        case reply(id: UInt64, Result<Data, Refusal>)
+    }
+
+    @concurrent nonisolated private static func decodeReply<Reply: Decodable & Sendable>(_ type: Reply.Type, from data: Data) async throws -> Reply {
+        try JSONDecoder().decode(type, from: data)
+    }
+
     private func launch() {
         guard !launching, process == nil else { return }
         launching = true
+        let launcher = launcher
         // task-owner: HandsEngine.launch: one start of the child; it ends when the child runs or cannot.
         Task { [weak self] in
             let binary = await self?.cli.resolve()
-            guard let self else { return }
-            self.launching = false
-            guard let binary, (try? self.run(binary)) != nil else {
-                self.ended()
+            guard let binary, let spawned = try? await Self.spawn(binary, launcher: launcher) else {
+                self?.launching = false
+                self?.ended()
                 return
             }
+            guard let self else {
+                launcher.terminate(spawned.process)
+                return
+            }
+            self.launching = false
+            self.attach(spawned)
             let lines = self.outbox
             self.outbox = []
             if let input = self.input { self.writes.async { for line in lines { try? input.write(contentsOf: line) } } }
         }
     }
 
-    private func run(_ binary: URL) throws {
+    @concurrent nonisolated private static func spawn(_ binary: URL, launcher: ProcessLauncher) async throws -> Spawned {
         let process = Process()
         process.executableURL = binary
         process.arguments = ["cloud", "hands"]
@@ -127,8 +151,7 @@ final class HandsEngine {
         let output = stdout.fileHandleForReading
         process.terminationHandler = { _ in ChildOutputEnds.closeAfterExit(reading: [output]) { continuation.finish() } }
         do {
-            OpenDescriptors.noteBudgetSoon(launching: process)  // every child launch: a leak shows in the log as it passes the bound
-            try process.run()
+            try await launcher.launched(process)
         } catch {
             process.terminationHandler = nil
             ChildOutputEnds.closeNow(reading: [output, reader], writing: [stdout.fileHandleForWriting, writer])
@@ -136,34 +159,52 @@ final class HandsEngine {
             throw error
         }
         try? reader.close()
-        (self.process, input) = (process, writer)
+        return Spawned(process: process, input: writer, lines: lines)
+    }
+
+    private func attach(_ spawned: Spawned) {
+        (self.process, input) = (spawned.process, spawned.input)
+        let owned = spawned.process
         // task-owner: HandsEngine.run: reads the child's stdout until it ends (the child exited).
         self.reader = Task { [weak self] in
-            for await line in lines { self?.handle(line) }
-            self?.ended()
+            for await line in spawned.lines {
+                guard let parsed = await Self.parseLine(line) else { continue }
+                guard let self, self.process === owned else { return }
+                self.handle(parsed)
+            }
+            guard let self, self.process === owned else { return }
+            self.ended()
         }
     }
 
-    private func handle(_ line: String) {
+    @concurrent nonisolated private static func parseLine(_ line: String) async -> sending ParsedLine? {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-              let event = object["event"] as? String else { return }
+              let event = object["event"] as? String else { return nil }
         if event != "reply" {
-            onEvent?(event, object)
-            return
+            return .event(event, object)
         }
-        guard let id = (object["id"] as? NSNumber)?.uint64Value, let waiter = waiting.removeValue(forKey: id) else { return }
+        guard let id = (object["id"] as? NSNumber)?.uint64Value else { return nil }
         if object["ok"] as? Bool == true {
             let value = object["value"] ?? NSNull()
-            waiter.resume(returning: .success((try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("null".utf8)))
-        } else {
-            let error = object["error"] as? [String: Any] ?? [:]
-            waiter.resume(returning: .failure(Refusal(kind: error["kind"] as? String ?? "transport", status: error["status"] as? Int,
-                                                      code: error["code"] as? String, message: error["message"] as? String ?? "")))
+            let payload = (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("null".utf8)
+            return .reply(id: id, .success(payload))
+        }
+        let error = object["error"] as? [String: Any] ?? [:]
+        return .reply(id: id, .failure(Refusal(kind: error["kind"] as? String ?? "transport", status: error["status"] as? Int,
+                                               code: error["code"] as? String, message: error["message"] as? String ?? "")))
+    }
+
+    private func handle(_ parsed: ParsedLine) {
+        switch parsed {
+        case let .event(event, object):
+            onEvent?(event, object)
+        case let .reply(id, result):
+            waiting.removeValue(forKey: id)?.resume(returning: result)
         }
     }
 
     private func ended() {
-        if let process, process.isRunning { process.terminate() }
+        if let process { launcher.terminate(process) }
         (process, input, reader, outbox) = (nil, nil, nil, [])
         let failed = waiting
         waiting = [:]

@@ -1,3 +1,5 @@
+import CmuxNextCompat
+import CmuxNextWakeups
 public import Foundation
 
 extension CEFEngine {
@@ -14,14 +16,24 @@ extension CEFEngine {
     public func clearBrowsingData(_ profile: BrowserProfileID, cookies: Bool, cache: Bool, since: Date?,
                                   liveTabs: [CEFTab]) async throws {
         let directory = CEFRuntime.shared.storage.cachePath(for: profile)
-        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        let work = BackgroundWork(label: "com.cmuxterm.next.cef.browsing-data")
+        let exists = (try? await work.run(.userVisible, mayBlock: .files) {
+            FileManager.checked.fileExists(atPath: directory.path)
+        }) ?? false
+        guard exists else { return }
         if cache {
             // The profile's own store: a remote-localhost tab has a derived one (`machineStore`).
             if let tab = liveTabs.first(where: { $0.profileID == profile && $0.machineStore == nil }) {
                 // A tab that cannot answer (not started, closing) leaves the cache; cookies still clear.
                 _ = try? await tab.devTools(method: "Network.clearBrowserCache", params: [:])
             } else if !hasOpened(profile) {
-                Self.removeCaches(in: directory, since: since)
+                // Rename aside before Chromium starts below for cookies; delete recursively in the background.
+                let aside = await Self.moveCachesAside(in: directory, since: since, work: work)
+                if !aside.isEmpty {
+                    work.post(.bestEffort, mayBlock: .files) {
+                        for url in aside { try? FileManager.checked.removeItem(at: url) }
+                    }
+                }
             }
         }
         guard cookies else { return }
@@ -42,29 +54,42 @@ extension CEFEngine {
     /// The name of a directory moved aside for its delete starts with this.
     static let movedAsidePrefix = ".cleared-"
 
-    /// Moves the caches aside here (before Chromium can open the profile)
+    /// Moves the caches aside on `work`'s `.files` lane (before Chromium can open the profile)
     /// and deletes them off the main thread: they can hold many files.
     /// `since` is the range's start (nil: all time). A directory that an
     /// earlier clear moved aside and did not delete (a quit, a failure)
     /// goes with them. Call it only for a profile Chromium has not opened.
-    /// Returns that delete, for a test to wait for; nil when nothing moved.
+    /// Returns the background task, for a test to wait for.
     @discardableResult
-    static func removeCaches(in directory: URL, since: Date?) -> Task<Void, Never>? {
-        let manager = FileManager.default
-        // main-actor-ok: one listing of one profile directory, not recursive, at a person's own
-        // clear action. It runs here with the renames below, before Chromium can open the profile.
-        var aside = ((try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix(movedAsidePrefix) }
-        for name in cacheDirectories + (since == nil ? [cacheStorageDirectory] : []) {
-            let from = directory.appending(path: name)
-            let to = directory.appending(path: movedAsidePrefix + UUID().uuidString)
-            if (try? manager.moveItem(at: from, to: to)) != nil { aside.append(to) }
+    static func removeCaches(
+        in directory: URL,
+        since: Date?,
+        work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.cef.browsing-data")
+    ) -> Task<Void, Never>? {
+        // task-owner: one-shot rename and delete of moved-aside cache directories on the files lane
+        Task {
+            let aside = await moveCachesAside(in: directory, since: since, work: work)
+            guard !aside.isEmpty else { return }
+            _ = try? await work.run(.bestEffort, mayBlock: .files) {
+                for url in aside { try? FileManager.checked.removeItem(at: url) }
+            }
         }
-        guard !aside.isEmpty else { return nil }
-        // task-owner: one-shot delete of moved-aside cache directories
-        return Task.detached(priority: .utility) {
-            for url in aside { try? FileManager.default.removeItem(at: url) }
-        }
+    }
+
+    private static func moveCachesAside(in directory: URL, since: Date?, work: BackgroundWork) async -> [URL] {
+        let prefix = movedAsidePrefix
+        let targets = cacheDirectories + (since == nil ? [cacheStorageDirectory] : [])
+        return (try? await work.run(.userVisible, mayBlock: .files) {
+            let manager = FileManager.default
+            var aside = ((try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.lastPathComponent.hasPrefix(prefix) }
+            for name in targets {
+                let from = directory.appending(path: name)
+                let to = directory.appending(path: prefix + UUID().uuidString)
+                if (try? manager.moveItem(at: from, to: to)) != nil { aside.append(to) }
+            }
+            return aside
+        }) ?? []
     }
 
     /// Microseconds between 1601-01-01 (Chromium's epoch) and 1970-01-01.

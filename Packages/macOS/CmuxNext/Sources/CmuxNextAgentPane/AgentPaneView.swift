@@ -282,12 +282,10 @@ public final class AgentPaneView: NSView {
             model.mediaOrigin = AgentPaneMediaGrants.pageOrigin
             webView = page.webKitView
             inputReadiness = page.inputReadiness
-            dictation = AgentPaneDictation(send: { [weak provider] update in
-                if let event = AgentPageEvent.dictation(update), provider?.publish(event) == false {
-                    // The page host reports bounded replay backpressure; reconnecting the acpmux
-                    // transport resyncs the chat while the provider's replay state restores chrome.
-                    if let connection = model.transport.connection { model.transport.close(connection: connection) }
-                }
+            dictation = AgentPaneDictation(provider: provider, onBackpressure: {
+                // The page host reports bounded replay backpressure; reconnecting the acpmux
+                // transport resyncs the chat while the provider's replay state restores chrome.
+                if let connection = model.transport.connection { model.transport.close(connection: connection) }
             })
         } else {
             let configuration = WKWebViewConfiguration()
@@ -377,7 +375,7 @@ public final class AgentPaneView: NSView {
         CheckedKVC.set("drawsBackground", to: false, on: webView); webView.underPageBackgroundColor = .clear
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
-        model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
+        model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window, work: self?.model.replyLinks.copyWork) ?? false }
         model.onChooseFiles = { [weak self] in
             guard let self, let openPanel else { return [] }
             return await AgentPaneFilePicker(openPanel: openPanel).pick(window: window)

@@ -85,8 +85,7 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
         case .pty, .remoteTerminal:
             guard let connection = services.machines.daemon(forTab: tab).connection,
                   let screen = try? await connection.request(ReadScreenRequest(surface: tab.surface), timeout: .seconds(2)) else { return out }
-            let lines = screen.text.components(separatedBy: "\n").map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
-            out.lines = Array(lines.filter { !$0.isEmpty }.suffix(Self.maxLines))
+            out.lines = await Self.tailLines(screen.text)
             out.monospaced = true
             fallthrough  // the pane's cached live picture too, with PanePictures on
         default:
@@ -151,6 +150,19 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
 
     /// `path` with the home folder as `~`.
     nonisolated static func abbreviated(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
+
+    /// Last `maxLines` non-empty lines with trailing whitespace stripped, scanned from the end off-main.
+    @concurrent nonisolated private static func tailLines(_ text: String) async -> [String] {
+        var lines: [String] = [], end = text.endIndex
+        while lines.count < maxLines, end > text.startIndex {
+            let nl = text[..<end].lastIndex(where: { $0 == "\n" || $0 == "\r\n" })
+            var line = text[(nl.map { text.index(after: $0) } ?? text.startIndex)..<end]
+            while let last = line.last, last.isWhitespace { line.removeLast() }
+            if !line.isEmpty { lines.append(String(line)) }
+            end = nl ?? text.startIndex
+        }
+        return lines.reversed()
+    }
 
     /// A file's first non-empty lines (or a folder's first names); nil when it is gone.
     nonisolated static func firstLines(_ path: String, folder: Bool) -> [String]? {

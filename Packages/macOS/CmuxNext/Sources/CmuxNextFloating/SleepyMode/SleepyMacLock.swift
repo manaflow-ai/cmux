@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 
@@ -7,21 +8,25 @@ import Foundation
 public struct SleepyMacLock {
     public static let cgSession = "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession"
 
-    /// The lock's child spawns off the main thread (a fork can take hundreds of ms); a person waits for it.
+    /// The lock's executable check and child spawn run off the main thread (a fork can take hundreds of ms); a person waits for it.
+    private let work = BackgroundWork(label: "com.cmuxterm.next.sleepy-lock.work")
     private let launcher = ProcessLauncher(label: "com.cmuxterm.next.sleepy-lock", priority: .userBlocking)
 
     public init() {}
 
     public func lock() {
-        // main-actor-ok: only builds the Process; ProcessLauncher spawns it off the main thread
-        let process = Process()
-        if FileManager.default.isExecutableFile(atPath: Self.cgSession) {
-            process.executableURL = URL(fileURLWithPath: Self.cgSession)
-            process.arguments = ["-suspend"]
-        } else {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-            process.arguments = ["displaysleepnow"]
+        let cgSession = Self.cgSession
+        let launcher = launcher
+        work.post(.userBlocking, mayBlock: .system) {
+            let process = Process()
+            if FileManager.checked.isExecutableFile(atPath: cgSession) {
+                process.executableURL = URL(fileURLWithPath: cgSession)
+                process.arguments = ["-suspend"]
+            } else {
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+                process.arguments = ["displaysleepnow"]
+            }
+            launcher.launch(process)
         }
-        launcher.launch(process)
     }
 }

@@ -165,29 +165,103 @@ public final class StatusIndicatorAppearance {
             (workspace, NSWorkspace.screensDidWakeNotification), (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
         ]
         resyncObservers = moments.map { center, name in
-            MainActorObservation(name, center: center) { [weak self] in self?.resync() }
+            MainActorObservation(name, center: center,
+                                 read: { name == NSWindow.didBecomeMainNotification ? ($0.object as? NSWindow) : nil }) { [weak self] window in
+                self?.resync(window: window)
+            }
         }
     }
 
-    /// A resync ran in this main run loop turn: the turn's other moments are the same moment.
-    private var resyncedThisTurn = false
+    /// Tracks what already resynced in this main run loop turn so overlapping activation notices
+    /// (`didBecomeActive`, `didBecomeMain`) never resync the same window twice.
+    private var resyncedAllThisTurn = false
+    private var resyncedWindowsThisTurn: Set<ObjectIdentifier> = []
+    private var resyncedNonViewThisTurn = false
+    private var resyncResetScheduled = false
+    /// Monotonic counter incremented on each executed resync pass, so hidden indicators that
+    /// temporarily unregistered can tell on unhide whether they missed a resync.
+    private(set) var resyncEpoch: UInt64 = 0
     private let endOfTurn: @MainActor (_ block: @escaping @MainActor () -> Void) -> Void
 
     /// Tells every client to check its indicator again (`statusIndicatorResync`), once per main run loop turn: one
     /// Cmd-Tab posts both `didBecomeActive` and `didBecomeMain`, and each walked every indicator of the session (HOT
     /// PATH AUDIT frames, cmd-tab). The first moment of a turn runs at once, so nothing waits.
     public func resync() { // perf-hot: 0.5ms cmd-tab (every app activation; once per turn)
-        guard !resyncedThisTurn else { return }
-        resyncedThisTurn = true
-        endOfTurn { [weak self] in self?.resyncedThisTurn = false }
+        resync(window: nil)
+    }
+
+    /// Runs one resync pass for all clients (`targetWindow == nil`) or scoped to `targetWindow`
+    /// (`NSWindow.didBecomeMainNotification` with an `NSWindow` object), querying
+    /// `window.occlusionState` at most once per distinct window across the pass.
+    func resync(window targetWindow: NSWindow?) {
+        guard !resyncedAllThisTurn else { return }
+        let targetID = targetWindow.map(ObjectIdentifier.init)
+        if let targetID, resyncedWindowsThisTurn.contains(targetID) { return }
+        if !resyncResetScheduled {
+            resyncResetScheduled = true
+            endOfTurn { [weak self] in
+                self?.resyncedAllThisTurn = false
+                self?.resyncedWindowsThisTurn.removeAll(keepingCapacity: true)
+                self?.resyncedNonViewThisTurn = false
+                self?.resyncResetScheduled = false
+            }
+        }
+        let alreadyResyncedWindows = resyncedWindowsThisTurn
+        let alreadyResyncedNonView = resyncedNonViewThisTurn
+        if let targetID {
+            resyncedWindowsThisTurn.insert(targetID)
+        } else {
+            resyncedAllThisTurn = true
+        }
+        resyncEpoch &+= 1
+        var windowVisibility: [ObjectIdentifier: Bool] = [:]
+        func isVisible(_ window: NSWindow) -> Bool {
+            let id = ObjectIdentifier(window)
+            if let cached = windowVisibility[id] { return cached }
+            let visible = window.occlusionState.contains(.visible)
+            windowVisibility[id] = visible
+            return visible
+        }
+        var ranNonView = false
         for case let client as any StatusIndicatorConfigClient in clients.allObjects {
+            if let view = client as? StatusIndicatorView {
+                let viewWindow = view.window
+                if let targetWindow {
+                    guard viewWindow === targetWindow else { continue }
+                } else if let viewWindow, alreadyResyncedWindows.contains(ObjectIdentifier(viewWindow)) {
+                    continue
+                }
+                guard let viewWindow, !view.isHidden, !view.isHiddenOrHasHiddenAncestor else {
+                    view.markOwesResync()
+                    continue
+                }
+                view.resync(windowVisible: isVisible(viewWindow))
+                continue
+            }
+            if let view = client as? NSView {
+                if let targetWindow {
+                    guard view.window === targetWindow else { continue }
+                } else if let viewWindow = view.window, alreadyResyncedWindows.contains(ObjectIdentifier(viewWindow)) {
+                    continue
+                }
+                client.statusIndicatorResync()
+                continue
+            }
+            guard !alreadyResyncedNonView else { continue }
+            ranNonView = true
             client.statusIndicatorResync()
         }
+        if ranNonView { resyncedNonViewThisTurn = true }
     }
 
     /// Adds `client`; it is told about every later change (weakly held).
     public func register(_ client: any StatusIndicatorConfigClient) {
         clients.add(client)
+    }
+
+    /// Removes `client` until it registers again (e.g. while unmounted or parked under a hidden ancestor).
+    public func unregister(_ client: any StatusIndicatorConfigClient) {
+        clients.remove(client)
     }
 
     /// Settings previews and commits publish to mounted indicators in the same main-actor turn.

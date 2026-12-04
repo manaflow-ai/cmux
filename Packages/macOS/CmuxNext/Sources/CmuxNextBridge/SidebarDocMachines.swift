@@ -101,7 +101,7 @@ public struct SidebarDocMachines {
                 _ = (store.version, store.isActive)
                 return ObservationTrigger(liveRefs())
             }) {
-                await store.showOffMain(live: live.value, connectedRemotes: connectedRemotes())
+                await store.showOffMain(live: live.value, connectedRemotes: connectedRemotes(), attempts: 1)
                 shown(store.shown?.layout)
             }
         }

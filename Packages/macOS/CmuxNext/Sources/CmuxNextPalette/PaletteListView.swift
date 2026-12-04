@@ -117,32 +117,85 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         table.tile()
     }
 
-    /// Shows `rows` in the rows the table has, when they keep the shape of `shown` (a header where a header was, a
-    /// result where a result was, so every height stays): each row view and cell the table holds is configured again
-    /// with its new row, as a reused one is, and rows past the old end are inserted or removed. False when the shape
-    /// changed (the caller reloads). A reload took every row out of the table and made each one again, with its first
-    /// layout: every palette open (its first frame, then the full list after it) paid that for rows it already showed.
+    /// Largest combined removal + insertion count handled incrementally before falling back to `reloadData()`.
+    private static let incrementalChangeLimit = 200
+
+    /// Shows `rows` in the rows the table already holds, reusing existing header and item views in
+    /// place instead of a full `reloadData()`: a matching prefix updates with no structural edits,
+    /// and when section headers shift, appear, or disappear in the suffix, only mismatched headers
+    /// and the net item-count delta are removed/inserted in one `beginUpdates()`/`endUpdates()` batch
+    /// so every surviving row keeps its kind and height. False when empty, out of sync, or above
+    /// ``incrementalChangeLimit`` (the caller reloads).
     private func updateInPlace(from shown: [DisplayRow]) -> Bool {
-        let kept = min(shown.count, rows.count)
-        guard kept > 0, table.numberOfRows == shown.count,
-              (0..<kept).allSatisfy({ shown[$0].isHeader == rows[$0].isHeader }) else { return false }
-        if rows.count > shown.count {
-            table.insertRows(at: IndexSet(integersIn: shown.count..<rows.count), withAnimation: [])
-        } else if rows.count < shown.count {
-            table.removeRows(at: IndexSet(integersIn: rows.count..<shown.count), withAnimation: [])
+        guard !shown.isEmpty, !rows.isEmpty, table.numberOfRows == shown.count else { return false }
+        let minCount = min(shown.count, rows.count)
+        var commonPrefix = 0
+        while commonPrefix < minCount, shown[commonPrefix].isHeader == rows[commonPrefix].isHeader {
+            commonPrefix += 1
         }
+
+        var removals = IndexSet()
+        var insertions = IndexSet()
+        var oldItems: [Int] = []
+        var newItems: [Int] = []
+
+        if commonPrefix < shown.count {
+            for index in commonPrefix..<shown.count {
+                if shown[index].isHeader {
+                    removals.insert(index)
+                } else {
+                    oldItems.append(index)
+                }
+            }
+        }
+        if commonPrefix < rows.count {
+            for index in commonPrefix..<rows.count {
+                if rows[index].isHeader {
+                    insertions.insert(index)
+                } else {
+                    newItems.append(index)
+                }
+            }
+        }
+
+        let keptItems = min(oldItems.count, newItems.count)
+        if oldItems.count > keptItems {
+            for index in oldItems[keptItems...] { removals.insert(index) }
+        } else if newItems.count > keptItems {
+            for index in newItems[keptItems...] { insertions.insert(index) }
+        }
+
+        guard removals.count + insertions.count <= Self.incrementalChangeLimit else { return false }
+
+        var oldIndexByNewRow = [Int](repeating: -1, count: rows.count)
+        for index in 0..<commonPrefix {
+            oldIndexByNewRow[index] = index
+        }
+        for offset in 0..<keptItems {
+            oldIndexByNewRow[newItems[offset]] = oldItems[offset]
+        }
+
+        if !removals.isEmpty || !insertions.isEmpty {
+            table.beginUpdates()
+            if !removals.isEmpty { table.removeRows(at: removals, withAnimation: []) }
+            if !insertions.isEmpty { table.insertRows(at: insertions, withAnimation: []) }
+            table.endUpdates()
+        }
+
         var stale = IndexSet()
         table.enumerateAvailableRowViews { rowView, row in
-            // Rows past the kept ones were just inserted (made for their rows); -1 is a row view leaving.
-            guard (0..<kept).contains(row) else { return }
+            // Rows with `oldRow == -1` were just inserted (made directly for their rows); -1 row is leaving.
+            guard rows.indices.contains(row) else { return }
+            let oldRow = oldIndexByNewRow[row]
+            guard oldRow >= 0 else { return }
             if let rowView = rowView as? PaletteTableRowView {
                 // Another row in this place: a hover fade asked for the old one is dropped, as on reuse.
-                if shown[row].key != rows[row].key { rowView.dropPendingFade() }
+                if shown[oldRow].key != rows[row].key { rowView.dropPendingFade() }
                 style(rowView, row: row)
             }
             if !fill(table.view(atColumn: 0, row: row, makeIfNecessary: false), row: row) { stale.insert(row) }
         }
-        // A cell of another kind than its row's (none expected while the shape holds) is asked for again.
+        // A cell of another kind than its row's (none expected while surviving rows keep their kind) is asked for again.
         if !stale.isEmpty { table.reloadData(forRowIndexes: stale, columnIndexes: IndexSet(integer: 0)) }
         return true
     }

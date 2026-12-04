@@ -147,8 +147,17 @@ extension PaletteController {
     /// Cmd-P and Cmd-Shift-P; nil without a go-to source.
     func goToRows() -> (@MainActor (String) -> [PaletteItem])? {
         guard sources.goTo != nil else { return nil }
-        let rows = GoToPaletteRows()
-        return { [weak self] query in rows.items(query, source: self?.sources.goTo) }
+        let resolver = GoToPaletteResolver()
+        return { [weak self] query in
+            guard let self else { return [] }
+            let state = self.model.current
+            let stateGeneration = state?.generation
+            return resolver.items(query, source: self.sources.goTo) { [weak self, weak state] in
+                guard let self, let state, self.model.current === state,
+                      state.generation == stateGeneration, state.query == query else { return }
+                self.model.search(state)
+            }
+        }
     }
 
     public func tabsPage() -> PalettePageSpec? {

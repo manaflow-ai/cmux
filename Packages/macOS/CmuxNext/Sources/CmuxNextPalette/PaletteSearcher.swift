@@ -103,6 +103,14 @@ public actor PaletteSearcher {
                     sectionNames: nil)
     }
 
+    /// Parses section filter tokens (`in:`, `kind:`, `is:`) using this actor's persistent ranker
+    /// handle, off the main actor. Returns nil when cancelled, the ranker did not load, or parsing failed.
+    public func filter(query: String, sectionNames: [[String]]) -> PaletteQueryFilter? {
+        defer { endCall() }
+        guard !Task.isCancelled, let bridge else { return nil }
+        return try? bridge.filter(query: query, sectionNames: sectionNames)
+    }
+
     /// Ranks the empty query of `entries` (installed in the bridge once per `version`) off the
     /// main actor. Nil when the caller was cancelled before its turn: a newer request for the same
     /// rows superseded it, so it ranks nothing.

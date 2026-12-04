@@ -15,17 +15,14 @@ import CmuxNextSettings
 /// "right" | "full" with optional `screen` (index or "last"). `window`
 /// selects a cmux window id. `order`: "position_size" (default, Rectangle)
 /// or "size_position".
-enum DebugAXFrame {
+nonisolated enum DebugAXFrame {
     struct Target: Sendable {
         var frame: CGRect
         var windowID: String
         var pid: pid_t
-        /// What the app reports as its AX focused and main window, and the
-        /// AX windows it lists (role/subrole), before the calls.
-        var report: [String: JSONValue] = [:]
     }
 
-    static func run(_ params: [String: JSONValue], services: AppServices) async -> JSONValue {
+    @concurrent static func run(_ params: [String: JSONValue], services: AppServices) async -> JSONValue {
         guard let (target, frames) = await MainActor.run(body: { plan(params, services: services) }) else {
             return .object(["error": .string("no window or no frames")])
         }
@@ -47,16 +44,15 @@ enum DebugAXFrame {
         for frame in frames {
             let calls: [(String, CGRect)] = sizeFirst ? [("size", frame), ("position", frame)] : [("position", frame), ("size", frame)]
             for (attribute, value) in calls {
-                let error = set(element, attribute: attribute, frame: value)
+                let errorCode = set(element, attribute: attribute, frame: value).rawValue
                 // The AX request ran on the main thread before it returned.
                 let immediate = await MainActor.run { sample(services, windowID: target.windowID) }
-                // Then whatever the main actor had queued behind it (layout,
-                // notifications posted with a run-loop delay).
+                // Then whatever the main actor had queued behind it (layout, notifications with a run-loop delay).
                 await MainActor.run {}
                 let settled = await MainActor.run { sample(services, windowID: target.windowID) }
                 if !(immediate.problems.isEmpty && settled.problems.isEmpty) { allInSync = false }
                 steps.append(.object([
-                    "set": .string(attribute), "value": rect(value), "ax_error": .number(Double(error.rawValue)),
+                    "set": .string(attribute), "value": rect(value), "ax_error": .number(Double(errorCode)),
                     "window_frame": rect(immediate.windowFrame),
                     "immediate": .array(immediate.problems.map(JSONValue.string)),
                     "settled": .array(settled.problems.map(JSONValue.string)),

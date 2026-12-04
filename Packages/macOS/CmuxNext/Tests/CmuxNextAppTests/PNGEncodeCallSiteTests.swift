@@ -23,7 +23,6 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextAgentPane/HarnessSymbolImages.swift": "SF Symbol, encoded once and cached",
         "CmuxNextMobileHost/PairingQRCode.swift": "one QR code when pairing opens",
         "CmuxNextNotifications/StatusNotificationImage.swift": "small status glyph, cached by key",
-        "CmuxNextSidebar/Views/GroupEditor/GroupEditorSession.swift": "32 pt icon on an explicit user pick",
         "CmuxNextDesign/Text/LabelParityProbe.swift": "debug probe, never in a user flow",
         "CmuxNextApp/Control/DebugAgentPane.swift": "debug control command",
         "CmuxNextApp/Focus/DebugPaletteCapture.swift": "debug capture command",

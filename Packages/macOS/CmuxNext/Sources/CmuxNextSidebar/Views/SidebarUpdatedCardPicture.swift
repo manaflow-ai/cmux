@@ -53,8 +53,7 @@ struct SidebarUpdatedCardPicture {
 
     /// Keeps `image` as the picture of `key`.
     func save(_ image: CGImage, for key: Key) {
-        // main-actor-ok(NSBitmapImageRep): one PNG of the card (tens of KB) once per settled look per run, from an AppKit image rep.
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        guard let png = image.unfilteredPNGData() else { return }
         defaults.set(["key": key.text, "png": png], forKey: Self.defaultsKey)
     }
 }

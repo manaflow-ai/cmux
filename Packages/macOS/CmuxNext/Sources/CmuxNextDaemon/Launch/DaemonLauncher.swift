@@ -1,6 +1,7 @@
+public import CmuxNextCompat
+import CmuxNextWakeups
 public import Foundation
 import os
-public import CmuxNextCompat
 
 /// Locates the bundled cmux-tui binary and runs `cmux-tui --session <S>
 /// --json server ensure`, which returns a running owner or spawns a detached
@@ -392,9 +393,8 @@ public struct DaemonLauncher: Sendable {
     /// which spawns one with the provider's environment. The app's provider
     /// (`appEnvironment`) never waits for the login shell.
     public func ensure() async throws -> EnsureResult {
-        if let stateDirectory = configuration.stateDirectory {
-            try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+        if let dir = configuration.stateDirectory {
+            try await BackgroundWork(label: "com.cmuxterm.next.work.daemon-launch").run(.userBlocking, mayBlock: .files) { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
         }
         // A NEXT app launch is authoritative for backend selection. Skip the
         // status fast path so `server ensure` can replace a daemon left alive

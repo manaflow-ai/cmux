@@ -43,6 +43,8 @@ public final class BackdropVideoView: NSView {
     public var onSightChange: (@MainActor (_ closing: Bool) -> Void)?
     private var coverage = BackdropCoverage()
     private let coverageTimer = DemandTimer(owner: "backdrop-video-coverage")
+    private var coverageGeneration: UInt64 = 0
+    private var coverageTask: Task<Void, Never>?
 
     public init(frame frameRect: NSRect, players: BackdropVideoPlayers = .shared) {
         self.players = players
@@ -200,12 +202,50 @@ public final class BackdropVideoView: NSView {
         players.setPlaying(wantsPlayback, seen: canBeSeen, url, viewer: ObjectIdentifier(self))
     }
 
+    /// Whether the view's window is currently visible enough to justify coverage sampling.
+    private var isVisibleForCoverage: Bool {
+        guard let window, !isHidden else { return false }
+        return visibleOverride ?? (window.occlusionState.contains(.visible) && !window.isMiniaturized && !NSApp.isHidden)
+    }
+
     /// Samples how much of the window other windows hide, and rests or resumes the video on it.
     public func sampleCoverage() {
-        guard let window else { return }
-        let above = windowsAboveOverride?() ?? BackdropCoverage.windows(above: window.windowNumber)
+        guard let window, isVisibleForCoverage else { return }
+        let frame = Self.screenFrame(window.frame)
+        let descendants = Self.descendants(of: window)
+        if let windowsAboveOverride {
+            applyCoverage(BackdropCoverage.covered(frame, by: windowsAboveOverride(), ignoring: descendants))
+            return
+        }
+        let windowNumber = window.windowNumber
+        guard windowNumber > 0 else {
+            applyCoverage(0)
+            return
+        }
+        coverageGeneration &+= 1
+        let generation = coverageGeneration
+        coverageTask?.cancel()
+        // task-owner: one off-main coverage sample per view; stopCoverage, raise or a newer sample cancels it
+        coverageTask = Task(priority: .utility) { [weak self] in
+            let fraction = await Self.measureCoverage(windowNumber: windowNumber, screenFrame: frame, descendants: descendants)
+            guard !Task.isCancelled, let self, self.coverageGeneration == generation else { return }
+            self.coverageTask = nil
+            guard self.isVisibleForCoverage else { return self.stopCoverage() }
+            self.applyCoverage(fraction)
+            if self.seen, self.url != nil, self.playerLayer.player != nil { self.startCoverage() }
+        }
+    }
+
+    /// Queries WindowServer and computes the covered fraction off the main actor.
+    @concurrent
+    nonisolated static func measureCoverage(windowNumber: Int, screenFrame: CGRect, descendants: Set<Int>) async -> Double {
+        let above = BackdropCoverage.windows(above: windowNumber)
+        return BackdropCoverage.covered(screenFrame, by: above, ignoring: descendants)
+    }
+
+    private func applyCoverage(_ fraction: Double) {
         let resting = coverage.resting
-        coverage.sample(BackdropCoverage.covered(Self.screenFrame(window.frame), by: above, ignoring: Self.descendants(of: window)))
+        coverage.sample(fraction)
         if coverage.resting != resting { update() }
     }
 
@@ -228,7 +268,7 @@ public final class BackdropVideoView: NSView {
     }
 
     private func startCoverage() {
-        guard !coverageTimer.isScheduled else { return }
+        guard !coverageTimer.isScheduled, coverageTask == nil else { return }
         scheduleCoverage()
     }
 
@@ -240,14 +280,23 @@ public final class BackdropVideoView: NSView {
 
     /// One sample a deadline, then the next deadline while the video is still seen.
     private func coverageFired() {
+        guard seen, url != nil, playerLayer.player != nil else { return stopCoverage() }
         sampleCoverage()
-        if seen, url != nil, playerLayer.player != nil { scheduleCoverage() }
+        if coverageTask == nil, seen, url != nil, playerLayer.player != nil { scheduleCoverage() }
+    }
+
+    /// Cancels any in-flight sample and clears stale coverage state.
+    private func resetCoverage() {
+        coverageGeneration &+= 1
+        coverageTask?.cancel()
+        coverageTask = nil
+        coverage.reset()
     }
 
     /// Stops sampling; coverage seen before the window was hidden or closed is stale.
     private func stopCoverage() {
         coverageTimer.cancel()
-        coverage.reset()
+        resetCoverage()
     }
 
     private func signalled(_ signal: BackdropPlaybackSignals.Signal) {
@@ -257,7 +306,7 @@ public final class BackdropVideoView: NSView {
             detach()
             return onSightChange?(true) ?? ()
         // A window brought to the front shows: play now; the next samples rest it again if needed.
-        case .raised: coverage.reset()
+        case .raised: resetCoverage()
         case .changed: break
         }
         update()

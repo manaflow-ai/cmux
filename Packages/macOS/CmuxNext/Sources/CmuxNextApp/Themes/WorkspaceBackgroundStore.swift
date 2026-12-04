@@ -80,25 +80,8 @@ final class WorkspaceBackgroundStore {
 
     private func save() {
         guard let url, !keepsFile else { return }
-        guard isLoaded else {
-            saveAfterLoad = true
-            return
-        }
-        let data = try? JSONEncoder().encode(backgrounds)
-        let empty = backgrounds.isEmpty
-        let previous = lastWrite, logger = logger
-        lastWrite = Task.detached(priority: .utility) {
-            await previous?.value
-            do {
-                if let data, !empty {
-                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try data.write(to: url, options: .atomic)
-                } else if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
-                }
-            } catch {
-                logger.error("workspace backgrounds write failed: \(String(describing: error), privacy: .public)")
-            }
-        }
+        guard isLoaded else { saveAfterLoad = true; return }
+        let snapshot = backgrounds, previous = lastWrite, logger = logger
+        lastWrite = Task.detached(priority: .utility) { await previous?.value; TerminalThemeStore.write(snapshot, to: url, label: "workspace backgrounds", logger: logger) }
     }
 }

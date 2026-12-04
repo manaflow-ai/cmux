@@ -24,12 +24,11 @@ extension ChiefComputerControlClient {
         guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else {
             return .refused(String(localized: "cloud.chiefComputer.invalid", defaultValue: "Name the Chief's computer (chief:<id>) and one of its ops.", table: "HostedChief", bundle: .localizedModule))
         }
-        // main-actor-ok: one tool call's args (an op's point, keys, a line of text or a URL).
-        let args = invocation["args"]?.stringValue.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let body = args.merging(["op": op]) { _, new in new }
+        let rawArgs = invocation["args"]?.stringValue
         return .applied(result: {
             do {
-                let value = try await act(agent: key, body)
+                let data = try await Self.actRequestData(op: op, rawArgs: rawArgs)
+                let value = try await requestEncoded("POST", key, "computer/act", data: data)
                 return .success(value.compactMapValues(Self.resultValue))
             } catch let failure as Failure {
                 return .failure(ActionWorkFailure(code: failure.code ?? "computer.unreachable", reason: failure.errorDescription ?? ""))
@@ -37,6 +36,14 @@ extension ChiefComputerControlClient {
                 return .failure(ActionWorkFailure(log: String(describing: error)))
             }
         })
+    }
+
+    /// Parses optional `--args` JSON, merges `op`, and serializes the request body off the main actor.
+    @concurrent nonisolated private static func actRequestData(op: String, rawArgs: String?) async throws -> Data {
+        let args = rawArgs.flatMap { $0.data(using: .utf8) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let body = args.merging(["op": op]) { _, new in new }
+        return try JSONSerialization.data(withJSONObject: body)
     }
 
     /// A JSON value as a result field; nil for what JSON does not carry.

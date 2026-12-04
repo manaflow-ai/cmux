@@ -41,20 +41,49 @@ extension PaletteModel {
         let query = state.query
         state.answeredQuery = query
         state.cancelAnswerTasks()
-        // A search filter (`in:tabs`, `-in:chats`) keeps or drops a contribution's section as the ranker
-        // does the ranked ones, and the contribution is asked for the words without the filter.
+        // A search filter (`in:tabs`, `-in:chats`, `kind:`, `is:`) keeps or drops a contribution's section
+        // as the ranker does the ranked ones, and the contribution is asked for the words without the filter.
+        // Every filter operator in `cmux-palette-ranker` (`filter.rs`) contains `:`, so queries without one
+        // skip the ranker call completely; queries with one reuse the persistent `PaletteSearcher` handle off main.
         let names = page.filtersBySection ? state.filterSectionNames(page) : []
-        let filter = names.isEmpty ? nil : try? PaletteRankerBridge().filter(query: query, sectionNames: names)
+        let contributions = page.contributedAnswers
+        if names.isEmpty || !query.contains(":") {
+            startContributionTasks(state, contributions: contributions, query: query, names: names, filter: nil)
+            return
+        }
+        for contribution in contributions {
+            let section = contribution.section
+            if contribution.leads { state.leadingAnswers.insert(section.id) }
+            state.awaitedAnswers.insert(section.id)
+        }
+        let searcher = searcher
+        // task-owner: the page state's answerTasks; cancelled by the next query or when the page is left
+        state.answerTasks.append(Task { [weak self, weak state] in
+            let filter = await searcher.filter(query: query, sectionNames: names)
+            guard !Task.isCancelled, let self, let state, state.answeredQuery == query else { return }
+            self.startContributionTasks(state, contributions: contributions, query: query, names: names, filter: filter)
+            self.scheduleRedelivery(state)
+        })
+    }
+
+    private func startContributionTasks(
+        _ state: PageState,
+        contributions: [PaletteContributedAnswers],
+        query: String,
+        names: [[String]],
+        filter: PaletteQueryFilter?
+    ) {
         let asked = filter.flatMap { $0.applied ? $0.rest : nil } ?? query
         let empty = asked.allSatisfy(\.isWhitespace)
         let words = asked.split(whereSeparator: \.isWhitespace).map(String.init)
-        for contribution in page.contributedAnswers {
+        for contribution in contributions {
             let section = contribution.section
             if contribution.leads { state.leadingAnswers.insert(section.id) }
             let filteredOut = filter.map { filter in
                 names.firstIndex { $0.last == section.id }.map { !filter.allows($0) } ?? false
             } ?? false
             guard (!empty || contribution.leads), !filteredOut else {
+                state.awaitedAnswers.remove(section.id)
                 state.answerSections[section.id] = nil
                 state.answerQueries[section.id] = nil
                 continue

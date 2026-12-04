@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Darwin
 import Foundation
 
@@ -86,30 +87,49 @@ extension AgentPaneModel {
     /// same spelling is not its file. It answers `{remote: true}`, so the card says where the file
     /// is instead of showing nothing. The read runs off the main actor, so the guard runs again
     /// after it: a chat that turned remote while it ran gets none of this Mac's lines.
+    private nonisolated struct PreviewCheck: Sendable {
+        let canonical: String
+        let inside: Bool
+        let refusal: AgentPaneReplyError
+        let paths: AgentPaneReplyPaths
+    }
+
     func previewReplyPath(_ text: String) async -> [String: Any] {
         guard !chatIsElsewhere else { return AgentPaneReply.success(["remote": true]) }
-        let paths = replyPaths()
-        guard let resolved = paths.resolve(text) else { return Self.replyFailure(.pathInvalid) }
-        switch resolved.place {
-        case .denied: return Self.replyFailure(.pathDenied)
-        case .missing: return Self.replyFailure(.pathInvalid)
-        case .root: break
-        case .outside:
-            guard replyLinks.settings().outsideRoots == .open else { return Self.replyFailure(.pathOutsideRoots) }
+        let scope = replyPathScope()
+        let outsideOpens = replyLinks.settings().outsideRoots == .open
+        let checked = await Self.offMain(on: replyLinks.copyWork, priority: .userVisible, lane: .files) { () -> Result<PreviewCheck, AgentPaneReplyError> in
+            let paths = AgentPaneReplyPaths(scope)
+            guard let resolved = paths.resolve(text) else { return .failure(.pathInvalid) }
+            switch resolved.place {
+            case .denied: return .failure(.pathDenied)
+            case .missing: return .failure(.pathInvalid)
+            case .root: break
+            case .outside:
+                guard outsideOpens else { return .failure(.pathOutsideRoots) }
+            }
+            let refusal: AgentPaneReplyError = resolved.place == .outside ? .pathOutsideRoots : .pathInvalid
+            guard let canonical = AcpmuxPathPolicy.canonical(resolved.path) else { return .failure(refusal) }
+            // A link may point a harmless name at a secret.
+            guard !paths.isDenied(canonical) else { return .failure(.pathDenied) }
+            return .success(PreviewCheck(canonical: canonical, inside: resolved.place == .root, refusal: refusal, paths: paths))
         }
-        let refusal: AgentPaneReplyError = resolved.place == .outside ? .pathOutsideRoots : .pathInvalid
-        guard let canonical = AcpmuxPathPolicy.canonical(resolved.path) else { return Self.replyFailure(refusal) }
-        // A link may point a harmless name at a secret.
-        guard !paths.isDenied(canonical) else { return Self.replyFailure(.pathDenied) }
-        let inside = resolved.place == .root
+        guard !chatIsElsewhere else { return AgentPaneReply.success(["remote": true]) }
+        let target: PreviewCheck
+        switch checked {
+        case .success(let value): target = value
+        case .failure(let error): return Self.replyFailure(error)
+        }
+        let paths = target.paths
+        let inside = target.inside
         let accept: @Sendable (String) -> Bool = { real in !paths.isDenied(real) && (!inside || paths.isInsideRoot(real)) }
-        let read = await replyLinks.readTextPreview(canonical, accept)
+        let read = await replyLinks.readTextPreview(target.canonical, accept)
         guard !chatIsElsewhere else { return AgentPaneReply.success(["remote": true]) }
         switch read {
         case .success(let preview):
             return AgentPaneReply.success(["lines": preview.lines, "truncated": preview.truncated])
         case .failure:
-            return Self.replyFailure(refusal)
+            return Self.replyFailure(target.refusal)
         }
     }
 }

@@ -10,6 +10,11 @@ extension CEFRuntime {
         let reply = try? await siteCall(browser, what: "favicon download") { shim, id in
             shim.downloadFavicon(browser, id, url.absoluteString, Int32(maxPixels))
         }
-        return reply.flatMap { Data(base64Encoded: $0.json) }.flatMap { $0.isEmpty ? nil : $0 }
+        guard let json = reply?.json, !json.isEmpty else { return nil }
+        return await Self.decodeBase64NonEmpty(json)
+    }
+
+    @concurrent nonisolated private static func decodeBase64NonEmpty(_ base64: String) async -> Data? {
+        Data(base64Encoded: base64).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

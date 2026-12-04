@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import Foundation
 
 /// Problems in a growing text log (acpmux `daemon.log`, the Chief host log): lines with a
@@ -16,6 +17,7 @@ public struct LogFileErrorSource: ErrorHarvestSource {
     public let firstReadBytes: Int
     /// One harvest reads at most this many new bytes, the newest ones; older new bytes are skipped.
     public let maxReadBytes: Int
+    private let work = BackgroundWork(label: "com.cmuxterm.next.work.error-journal")
 
     /// Makes a log source.
     /// - Parameters:
@@ -34,6 +36,12 @@ public struct LogFileErrorSource: ErrorHarvestSource {
     }
 
     public func collect(after cursor: String?) async throws -> ErrorHarvest {
+        try await work.run(.bestEffort, mayBlock: .files) { [self] in
+            try collectSync(after: cursor)
+        }
+    }
+
+    private func collectSync(after cursor: String?) throws -> ErrorHarvest {
         let files = FileManager()
         guard let attributes = try? files.attributesOfItem(atPath: url.path),
               let size = (attributes[.size] as? NSNumber)?.intValue else { return ErrorHarvest(events: [], cursor: cursor) }

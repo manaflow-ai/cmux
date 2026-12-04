@@ -38,7 +38,7 @@ public struct VSCodeServeWebProcessLauncher: VSCodeServeWebLaunching {
             try? reader.close()
         }
         do {
-            try process.run()
+            try await ProcessLauncher(label: "com.cmuxterm.next.vscode-serve-web", priority: .userVisible).launched(process)
         } catch {
             stopReading()
             throw VSCodeServeWebError.launchFailed(error.localizedDescription)

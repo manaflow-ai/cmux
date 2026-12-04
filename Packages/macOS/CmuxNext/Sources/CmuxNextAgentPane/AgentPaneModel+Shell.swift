@@ -15,7 +15,7 @@ extension AgentPaneModel {
             }
             if chatIsElsewhere { return await runOnMachine(command, cwd: cwd) }
             do {
-                return AgentPaneReply.success(["id": try shell.run(command, cwd: cwd)])
+                return AgentPaneReply.success(["id": try await shell.run(command, cwd: cwd, work: replyLinks.copyWork)])
             } catch {
                 return AgentPaneReply.failure(code: "shell.failed", message: Self.shellFailureMessage(error))
             }

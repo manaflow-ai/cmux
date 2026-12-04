@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextWakeups
 
 /// The phone tab: a device picker and action bar over the phone's screen.
 /// A booted iOS simulator shows live (its IOSurface, frames from SimulatorKit)
@@ -28,6 +29,7 @@ public final class PhoneTabView: NSView {
     let status = NSTextField(labelWithString: "")
     private var observation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
+    private let work = BackgroundWork(label: "com.cmuxterm.next.work.phone-tab")
 
     /// - Parameter device: the phone to show first; nil picks the service's default.
     public init(service: PhoneService, device: PhoneDeviceID?) {
@@ -110,20 +112,17 @@ public final class PhoneTabView: NSView {
         }
         if startLiveIfPossible(device) { return }
         frameLoad?.cancel()
+        let work = work
         frameLoad = Task { [weak self, service] in
             do {
                 let url = try await service.frame(device.id)
-                let data = try await Self.read(url)
+                let data = try await work.run(.userVisible, mayBlock: .files) { try Data(blockingContentsOf: url) }
                 guard !Task.isCancelled, let image = NSImage(data: data) else { return }
                 self?.screen.show(image: image)
             } catch {
                 self?.show(error)
             }
         }
-    }
-
-    nonisolated private static func read(_ url: URL) async throws -> Data {
-        try Data(contentsOf: url)
     }
 
     func show(_ error: any Error) {

@@ -95,14 +95,57 @@ final class AgentPaneDictation {
         self.makeSession = makeSession
     }
 
-    /// The old host: each update is a script the page runs.
+    private final class PendingDelivery {
+        var id: UInt64 = 0
+        var task: Task<Void, Never>?
+    }
+
+    /// Shared page host: encodes inline WAV bytes off the main actor while preserving update order;
+    /// audio-less updates deliver synchronously when nothing is queued behind an encode.
     convenience init(
-        evaluate: @escaping (String) -> Void,
+        provider: AgentPageProvider,
+        onBackpressure: @escaping @MainActor () -> Void,
         microphone: DictationMicrophone = .shared,
         makeSession: @escaping () -> DictationSession = { AgentPaneDictation.defaultSession() }
     ) {
+        let pending = PendingDelivery()
+        self.init(send: { [weak provider] update in
+            guard update.audio?.data != nil || pending.task != nil else {
+                if let event = AgentPageEvent.dictation(update), provider?.publish(event) == false { onBackpressure() }
+                return
+            }
+            pending.id &+= 1
+            let mine = pending.id
+            let previous = pending.task
+            // task-owner: serial off-main dictation WAV base64 encode; clears itself on delivery
+            pending.task = Task {
+                await previous?.value
+                if let event = await AgentPageEvent.dictationOffMain(update), provider?.publish(event) == false {
+                    onBackpressure()
+                }
+                if pending.id == mine { pending.task = nil }
+            }
+        }, microphone: microphone, makeSession: makeSession)
+    }
+
+    /// The old host: each update is encoded off the main actor and delivered as a script in order.
+    convenience init(
+        evaluate: @escaping @MainActor (String) -> Void,
+        microphone: DictationMicrophone = .shared,
+        makeSession: @escaping () -> DictationSession = { AgentPaneDictation.defaultSession() }
+    ) {
+        let pending = PendingDelivery()
         self.init(send: { update in
-            if let script = Self.script(update) { evaluate(script) }
+            let messages = Self.phaseMessages(for: update.phase)
+            pending.id &+= 1
+            let mine = pending.id
+            let previous = pending.task
+            // task-owner: serial off-main dictation script encode; clears itself on delivery
+            pending.task = Task {
+                await previous?.value
+                if let script = await Self.scriptOffMain(update, messages: messages) { evaluate(script) }
+                if pending.id == mine { pending.task = nil }
+            }
         }, microphone: microphone, makeSession: makeSession)
     }
 
@@ -277,8 +320,35 @@ final class AgentPaneDictation {
 
     // MARK: - Page payload
 
+    nonisolated struct PhaseMessages: Sendable {
+        let message: String?
+        let settingsLabel: String?
+    }
+
+    static func phaseMessages(for phase: DictationPhase) -> PhaseMessages {
+        switch phase {
+        case .denied(let permission):
+            PhaseMessages(message: deniedMessage(permission), settingsLabel: openSettingsTitle)
+        case .failed(let failure):
+            PhaseMessages(message: failureMessage(failure), settingsLabel: nil)
+        default:
+            PhaseMessages(message: nil, settingsLabel: nil)
+        }
+    }
+
     /// The page's `AgentDictationUpdate`.
     static func payload(_ update: DictationUpdate) -> [String: any Sendable] {
+        buildPayload(update, messages: phaseMessages(for: update.phase))
+    }
+
+    /// Encodes the page's `AgentDictationUpdate` (including any inline WAV base64) off the main actor.
+    @concurrent nonisolated static func payloadOffMain(_ update: DictationUpdate,
+                                                       messages: PhaseMessages) async -> [String: any Sendable] {
+        buildPayload(update, messages: messages)
+    }
+
+    nonisolated static func buildPayload(_ update: DictationUpdate,
+                                         messages: PhaseMessages) -> [String: any Sendable] {
         var value: [String: any Sendable] = [
             "state": state(update.phase),
             "text": update.text,
@@ -289,10 +359,10 @@ final class AgentPaneDictation {
         switch update.phase {
         case .denied(let permission):
             value["permission"] = permission.rawValue
-            value["message"] = deniedMessage(permission)
-            value["settingsLabel"] = openSettingsTitle
-        case .failed(let failure):
-            value["message"] = failureMessage(failure)
+            if let message = messages.message { value["message"] = message }
+            if let settingsLabel = messages.settingsLabel { value["settingsLabel"] = settingsLabel }
+        case .failed:
+            if let message = messages.message { value["message"] = message }
         default:
             break
         }
@@ -310,7 +380,7 @@ final class AgentPaneDictation {
         return value
     }
 
-    static func state(_ phase: DictationPhase) -> String {
+    nonisolated static func state(_ phase: DictationPhase) -> String {
         switch phase {
         case .idle: "idle"
         case .starting: "starting"
@@ -321,8 +391,9 @@ final class AgentPaneDictation {
         }
     }
 
-    static func script(_ update: DictationUpdate) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: payload(update)),
+    /// Serializes `update` (including inline WAV base64 and JSON encoding) off the main actor.
+    @concurrent nonisolated static func scriptOffMain(_ update: DictationUpdate, messages: PhaseMessages) async -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: buildPayload(update, messages: messages)),
               let json = String(data: data, encoding: .utf8) else { return nil }
         return "window.cmuxAcpmuxBridge?.dictation?.(\(json));"
     }

@@ -55,6 +55,8 @@ public final class ControlWorkspaceInfoCache {
     private var nextGeneration: UInt64 = 0
     /// Generations whose tracking fired; written inside the mutation.
     private nonisolated let stale = Mutex<Set<UInt64>>([])
+    /// Coalesces `onStale` hops so a bulk sync of hundreds of workspaces spawns one main-actor `Task`, not N.
+    private nonisolated let staleScheduled = Atomic<Bool>(false)
     /// Runs after an entry went stale: cached entries are not re-read by the
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
@@ -109,9 +111,18 @@ public final class ControlWorkspaceInfoCache {
     /// inside the mutation that fired the tracking.
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
+        scheduleStale()
+    }
+
+    private nonisolated func scheduleStale() {
+        guard !staleScheduled.exchange(true, ordering: .acquiringAndReleasing) else { return }
         // Runs synchronously inside the mutation; publish after it lands.
         // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-        Task { @MainActor [weak self] in self?.onStale() }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = self.staleScheduled.exchange(false, ordering: .acquiringAndReleasing)
+            self.onStale()
+        }
     }
 
     private func forgetEntry(_ entry: Entry) {
@@ -324,8 +335,7 @@ public final class ControlWorkspaceInfoCache {
                 state.stale.insert(generation)
                 return true
             }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            if live { Task { @MainActor [weak self] in self?.onStale() } }
+            if live { self.scheduleStale() }
         }
         memos[slot] = Memo(key: key, value: value, generation: generation)
         return value

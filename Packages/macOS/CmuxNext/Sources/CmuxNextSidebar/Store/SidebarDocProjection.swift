@@ -250,7 +250,7 @@ extension SidebarDocStore {
         // Of its pending adds, only a workspace, the Chief (with the groups it puts back) and a new group draw before
         // their echo.
         guard isActive else { return nil }
-        mirror.count("project_main") // a projection the main thread made (a reshow, or a document that kept changing)
+        mirror.count("project_main") // a projection the main thread made (a synchronous show or reshow)
         guard let projection = projectionJob(live: live)() else { return nil }
         projectionCache = SidebarDocProjectionCache(version: version, live: live, projection: projection)
         return projection
@@ -271,18 +271,42 @@ extension SidebarDocStore {
     }
 
     /// `show(live:connectedRemotes:)`, with the reducer's projection (one Rust call, its JSON and the models: 100 ms
-    /// on a long sidebar) made off the main actor (RFD 0226); the main actor only installs it. A document that
-    /// changed meanwhile makes it again; past `attempts` the main actor makes it (the document keeps changing).
+    /// on a long sidebar) made off the main actor (RFD 0226). Retries up to `attempts` when `version` moves; on
+    /// cap expiry installs the newest off-main result at its snapshot `shownVersion` so `ObservationStream` catches up.
     public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int = 3) async {
-        for _ in 0..<attempts {
-            guard isActive, projectionCache?.answers(version: version, live: live) != true else { break }
-            let (at, job) = (version, projectionJob(live: live))
-            let made = await Task.detached(priority: .userInitiated) { job() }.value
-            guard at == version, isActive else { continue }
-            if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
-            break
+        func tryFastPath() -> Bool {
+            guard isActive else { installShown(nil, live: live, connectedRemotes: connectedRemotes); return true }
+            guard let cached = projectionCache, cached.answers(version: version, live: live) else { return false }
+            installShown(cached.projection, live: live, connectedRemotes: connectedRemotes)
+            return true
         }
-        show(live: live, connectedRemotes: connectedRemotes)
+        var latest: (version: UInt64, projection: SidebarDocProjection)?
+        var lastAttempted: UInt64?
+        for _ in 0..<max(0, attempts) {
+            guard !Task.isCancelled else { return }
+            if tryFastPath() { return }
+            guard lastAttempted != version else { break }
+            let (at, job) = (version, projectionJob(live: live))
+            lastAttempted = at
+            // task-owner: awaited directly below and cancelled when the caller's task is cancelled.
+            let detached = Task.detached(priority: .userInitiated) { () -> SidebarDocProjection? in
+                Task.isCancelled ? nil : job()
+            }
+            let made = await withTaskCancellationHandler { await detached.value } onCancel: { detached.cancel() }
+            guard !Task.isCancelled else { return }
+            guard isActive else { installShown(nil, live: live, connectedRemotes: connectedRemotes); return }
+            if at == version {
+                if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
+                installShown(made, live: live, connectedRemotes: connectedRemotes)
+                return
+            }
+            if let made { latest = (at, made) }
+            // Let burst updates already queued on the main actor coalesce before starting the next projection.
+            await Task.yield()
+        }
+        guard !Task.isCancelled, !tryFastPath(), let latest, latest.version > shownVersion || shown == nil else { return }
+        shownVersion = latest.version
+        if latest.projection != shown { shown = latest.projection }
     }
 
     /// Rebuilds `shown` over `live` (the App's observation of the
@@ -293,8 +317,11 @@ extension SidebarDocStore {
     /// machine stayed connected closed there: the client removes its placement
     /// (the home daemon closes its own machine's workspaces itself).
     public func show(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = []) {
+        installShown(projection(live: live), live: live, connectedRemotes: connectedRemotes)
+    }
+
+    private func installShown(_ next: SidebarDocProjection?, live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String>) {
         let previous = lastLiveProjection
-        let next = projection(live: live)
         shownVersion = version
         if next != shown { shown = next }
         if let next, !next.unplaced.isEmpty { adopt(next.unplaced) }

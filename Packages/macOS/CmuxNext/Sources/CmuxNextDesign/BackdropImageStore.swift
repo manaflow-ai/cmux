@@ -119,13 +119,13 @@ public final class BackdropImageStore {
         images.first { $0.value === image }.flatMap { lightFields[$0.key] }
     }
 
-    /// A small copy of an earlier launch's snapshot of `selection`, decoded now, for the frames
-    /// before ``image(_:texture:)`` finishes; without one, the art's bundled thumbnail (art that
-    /// still has to download shows it at once). Nil when there is neither.
+    /// The art's bundled thumbnail, decoded at preview size for the frames before ``image(_:texture:)``
+    /// finishes (art that still has to download shows it at once). Snapshot lookup hashes the source
+    /// file's size and modification date and runs off the main actor inside ``load`` so opening a
+    /// window never stats disk on `@MainActor`. Nil when there is no bundled thumbnail.
     func preview(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false) -> NSImage? {
         let size = min(Self.previewPixelSize, maxPixelSize)
-        let image = snapshotURL(selection, texture: texture, dark: dark).flatMap { Self.decode($0, maxPixelSize: size) }
-            ?? Self.thumbnail(of: selection.resolved(dark: dark)).flatMap { Self.decode($0, maxPixelSize: size) }
+        let image = Self.thumbnail(of: selection.resolved(dark: dark)).flatMap { Self.decode($0, maxPixelSize: size) }
         return image.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
     }
 
@@ -199,10 +199,13 @@ public final class BackdropImageStore {
         if let running = loads[key] {
             load = running
         } else {
-            let source = selection.resolvedImageURL(dark: dark), snapshot = snapshotURL(selection, texture: texture, dark: dark)
+            let source = selection.resolvedImageURL(dark: dark)
+            let snapshots = self.snapshots, variantID = key.id
             let size = maxPixelSize, pin = selection.pinnedFrame
+            // task-owner: one off-main backdrop decode per key, tracked in `loads` and joined by concurrent callers
             load = Task.detached(priority: .userInitiated) {
-                Self.load(source, snapshot: snapshot, maxPixelSize: size, texture: texture, dark: pin?.dark ?? dark, frame: pin?.index)
+                Self.load(source, snapshots: snapshots, variantID: variantID, maxPixelSize: size,
+                          texture: texture, dark: pin?.dark ?? dark, frame: pin?.index)
             }
             loads[key] = load
         }
@@ -223,20 +226,25 @@ public final class BackdropImageStore {
         return image
     }
 
-    /// The snapshot file of `selection` at this store's size and `texture`. Its name carries the
+    /// The snapshot file of `source` at `maxPixelSize` and `texture`. Its name carries the
     /// source file's size and modification date, so a replaced file never matches an old one.
-    private func snapshotURL(_ selection: BackdropSelection, texture: BackdropTexture, dark: Bool = false) -> URL? {
-        guard let snapshots, let source = selection.resolvedImageURL(dark: dark),
+    /// Runs off the main actor inside ``load``.
+    private nonisolated static func snapshotURL(for source: URL, in snapshots: URL?, variantID: String,
+                                                texture: BackdropTexture, maxPixelSize: Int) -> URL? {
+        guard let snapshots,
               let attributes = try? FileManager.checked.attributesOfItem(atPath: source.path) else { return nil }
         let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
-        let identity = "\(selection.variantID(dark: dark))|\(texture.id)|\(maxPixelSize)|\(bytes)|\(modified)"
-        return snapshots.appendingPathComponent(Self.digest(identity) + ".jpg")
+        let identity = "\(variantID)|\(texture.id)|\(maxPixelSize)|\(bytes)|\(modified)"
+        return snapshots.appendingPathComponent(digest(identity) + ".jpg", isDirectory: false)
     }
 
     /// The snapshot when there is one, else the source decoded, textured and snapshotted.
-    private nonisolated static func load(_ source: URL?, snapshot: URL?, maxPixelSize: Int,
+    private nonisolated static func load(_ source: URL?, snapshots: URL?, variantID: String, maxPixelSize: Int,
                                          texture: BackdropTexture, dark: Bool, frame: Int? = nil) -> Decoded? {
+        let snapshot = source.flatMap {
+            snapshotURL(for: $0, in: snapshots, variantID: variantID, texture: texture, maxPixelSize: maxPixelSize)
+        }
         if let snapshot, let image = decode(snapshot, maxPixelSize: maxPixelSize) {
             return Decoded(image: image, rendered: false, light: WallpaperLightField.read(image))
         }

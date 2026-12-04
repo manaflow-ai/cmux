@@ -28,12 +28,11 @@ public struct AttentionPalettePage {
 
     /// The rows, read from the marked tabs now.
     public func rows() -> [PaletteItem] {
-        let formatter = RelativeDateTimeFormatter()
-        return tabs.items.map { item in
+        tabs.items.map { item in
             PaletteItem(
                 id: "attention:\(item.tabId)", title: item.reason,
                 subtitle: [item.workspaceTitle, item.tabTitle].filter { !$0.isEmpty }.joined(separator: " · "),
-                accessory: item.atMs > 0 ? formatter.localizedString(for: Date(timeIntervalSince1970: Double(item.atMs) / 1000), relativeTo: Date()) : nil,
+                accessory: item.atMs > 0 ? Date(timeIntervalSince1970: Double(item.atMs) / 1000).formatted(.relative(presentation: .named)) : nil,
                 symbol: "hand.raised", keywords: [item.workspaceTitle, item.tabTitle],
                 primary: PaletteCommand(id: "open", title: AttentionPaletteStrings.open, symbol: "return",
                                         effect: .perform { [tabs] in _ = tabs.open(item.tabId) }))

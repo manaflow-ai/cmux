@@ -1,5 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextWakeups
+import ImageIO
 import os
 
 /// The transport's clipboard channel (caps `clipboard.text` and `clipboard.media`): the Rust core
@@ -22,6 +24,12 @@ public protocol RemoteClipboardPasteboard: AnyObject {
     func fileURLs() -> [URL]
     /// The copy's image as PNG (TIFF converted), if it has one.
     func imagePNG() -> Data?
+    /// Raw PNG bytes already on the pasteboard, without converting from TIFF.
+    func rawPNG() -> Data?
+    /// Raw TIFF bytes on the pasteboard (converted to PNG off the main thread).
+    func rawTIFF() -> Data?
+    /// Whether this pasteboard writes a companion TIFF alongside PNG (converted off the main thread).
+    var writesTIFF: Bool { get }
     /// Whether the copy's first type is an image (a screenshot, Copy Image), not a text with a
     /// rendered picture after it (an editor, a spreadsheet).
     var imageIsFirst: Bool { get }
@@ -29,8 +37,17 @@ public protocol RemoteClipboardPasteboard: AnyObject {
     func setText(_ text: String) -> Int
     /// Replaces the pasteboard with a PNG image (and TIFF for older apps); the change count after.
     func setPNG(_ png: Data) -> Int
+    /// Replaces the pasteboard with a PNG image and optional pre-converted TIFF; the change count after.
+    func setPNG(_ png: Data, tiff: Data?) -> Int
     /// Replaces the pasteboard with these file URLs; the change count after.
     func setFiles(_ urls: [URL]) -> Int
+}
+
+public extension RemoteClipboardPasteboard {
+    func rawPNG() -> Data? { imagePNG() }
+    func rawTIFF() -> Data? { nil }
+    var writesTIFF: Bool { false }
+    func setPNG(_ png: Data, tiff: Data?) -> Int { setPNG(png) }
 }
 
 @MainActor
@@ -44,10 +61,12 @@ public final class SystemClipboardPasteboard: RemoteClipboardPasteboard {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         return urls ?? []
     }
+    public func rawPNG() -> Data? { pasteboard.data(forType: .png) }
+    public func rawTIFF() -> Data? { pasteboard.data(forType: .tiff) }
+    public var writesTIFF: Bool { true }
     public func imagePNG() -> Data? {
-        if let png = pasteboard.data(forType: .png) { return png }
-        guard let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        if let png = rawPNG() { return png }
+        return rawTIFF().flatMap(Self.pngFromTIFF)
     }
     public var imageIsFirst: Bool {
         guard let first = pasteboard.types?.first else { return false }
@@ -59,15 +78,30 @@ public final class SystemClipboardPasteboard: RemoteClipboardPasteboard {
         return pasteboard.changeCount
     }
     public func setPNG(_ png: Data) -> Int {
+        setPNG(png, tiff: Self.tiffFromPNG(png))
+    }
+    public func setPNG(_ png: Data, tiff: Data?) -> Int {
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
-        if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { pasteboard.setData(tiff, forType: .tiff) }
+        if let tiff { pasteboard.setData(tiff, forType: .tiff) }
         return pasteboard.changeCount
     }
     public func setFiles(_ urls: [URL]) -> Int {
         pasteboard.clearContents()
         pasteboard.writeObjects(urls as [NSURL])
         return pasteboard.changeCount
+    }
+
+    /// Converts TIFF bytes to PNG via ImageIO + `CGImage.pngData()` (call off the main thread).
+    nonisolated static func pngFromTIFF(_ tiff: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return cgImage.pngData()
+    }
+
+    /// Converts PNG bytes to companion TIFF bytes for older apps (call off the main thread).
+    nonisolated static func tiffFromPNG(_ png: Data) -> Data? {
+        NSBitmapImageRep(data: png)?.tiffRepresentation
     }
 }
 
@@ -158,6 +192,8 @@ public final class RemoteClipboardBridge {
         guard count != seenChangeCount else { return }
         // Seen even while view only: a copy made then is not sent when control comes later.
         seenChangeCount = count
+        pendingRead?.cancel()
+        pendingRead = nil
         guard holdsControl() else { return }
         let text = pasteboard.text().flatMap { $0.isEmpty ? nil : $0 }
         guard channel.clipboardCarriesMedia else {
@@ -165,53 +201,112 @@ public final class RemoteClipboardBridge {
             return
         }
         let urls = pasteboard.fileURLs()
+        let max = RemoteRdClipboard.maxMediaBytes
         guard urls.isEmpty else {
-            // The files are read off the main thread; a newer copy meanwhile wins (its own offer follows).
-            let channel = channel, fallback = imageOrText(text), work = work
-            let max = RemoteRdClipboard.maxMediaBytes
-            pendingRead?.cancel()
+            // File reads and any TIFF→PNG fallback conversion run off the main thread; a newer copy wins.
+            let channel = channel, pendingImage = captureImage(text: text), work = work
             // task-owner: one copy's file read; cancelled by the next copy or `stop()`
             pendingRead = Task { [weak self] in
-                guard let read = try? await work.run(.userVisible, mayBlock: .files, { RemoteClipboardFileReader.read(urls, maxBytes: max) }),
-                      !Task.isCancelled, let self, self.running, self.seenChangeCount == count else { return }
-                switch read {
+                guard let outcome = try? await work.run(.userVisible, mayBlock: .files, { () -> (RemoteClipboardFileReader.Read, RemoteClipboardItem?, Int?) in
+                    let read = RemoteClipboardFileReader.read(urls, maxBytes: max)
+                    guard case .none = read else { return (read, nil, nil) }
+                    let fallback = Self.resolveImageOrText(pendingImage, text: text, maxBytes: max)
+                    return (read, fallback.item, fallback.oversized)
+                }), !Task.isCancelled, let self, self.running, self.seenChangeCount == count else { return }
+                switch outcome.0 {
                 case let .files(files): channel.offerClipboard(.files(files))
                 case let .tooLarge(bytes): Self.logger.info("clipboard files of \(bytes) bytes not sent (over \(max))")
-                case .none: if let fallback { channel.offerClipboard(fallback) }
+                case .none:
+                    if let bytes = outcome.2 {
+                        Self.logger.info("clipboard image of \(bytes) bytes not sent (over \(max))")
+                    } else if let fallback = outcome.1 {
+                        channel.offerClipboard(fallback)
+                    }
                 }
             }
             return
         }
-        if let item = imageOrText(text) { channel.offerClipboard(item) }
+        switch captureImage(text: text) {
+        case let .png(png):
+            guard png.count <= max else {
+                Self.logger.info("clipboard image of \(png.count) bytes not sent (over \(max))")
+                return
+            }
+            channel.offerClipboard(.png(png))
+        case let .tiff(tiff):
+            let channel = channel, work = work
+            // task-owner: one copy's TIFF→PNG conversion (off main); cancelled by the next copy or `stop()`
+            pendingRead = Task { [weak self] in
+                guard let resolved = try? await work.run(.userVisible, mayBlock: .cpu, {
+                    Self.resolveImageOrText(.tiff(tiff), text: text, maxBytes: max)
+                }), !Task.isCancelled, let self, self.running, self.seenChangeCount == count else { return }
+                if let bytes = resolved.oversized {
+                    Self.logger.info("clipboard image of \(bytes) bytes not sent (over \(max))")
+                } else if let item = resolved.item {
+                    channel.offerClipboard(item)
+                }
+            }
+        case nil:
+            if let text { channel.offerClipboard(.text(text)) }
+        }
     }
 
-    /// The copy's image when it is the copy (its first type, or there is no text), else its text.
-    private func imageOrText(_ text: String?) -> RemoteClipboardItem? {
-        if text == nil || pasteboard.imageIsFirst, let png = pasteboard.imagePNG() {
-            guard png.count <= RemoteRdClipboard.maxMediaBytes else {
-                Self.logger.info("clipboard image of \(png.count) bytes not sent (over \(RemoteRdClipboard.maxMediaBytes))")
-                return nil
-            }
-            return .png(png)
+    private nonisolated enum PendingImage: Sendable {
+        case png(Data)
+        case tiff(Data)
+    }
+
+    /// Captures raw pasteboard image bytes on the main actor without decoding or converting them.
+    private func captureImage(text: String?) -> PendingImage? {
+        guard text == nil || pasteboard.imageIsFirst else { return nil }
+        if let png = pasteboard.rawPNG() { return .png(png) }
+        if let tiff = pasteboard.rawTIFF() { return .tiff(tiff) }
+        return nil
+    }
+
+    /// Converts any TIFF bytes to PNG off the main thread and checks the media size bound.
+    nonisolated private static func resolveImageOrText(_ image: PendingImage?, text: String?,
+                                                       maxBytes: Int) -> (item: RemoteClipboardItem?, oversized: Int?) {
+        let png: Data? = switch image {
+        case let .png(data): data
+        case let .tiff(data): SystemClipboardPasteboard.pngFromTIFF(data)
+        case nil: nil
         }
-        return text.map(RemoteClipboardItem.text)
+        if let png {
+            guard png.count <= maxBytes else { return (nil, png.count) }
+            return (.png(png), nil)
+        }
+        return (text.map(RemoteClipboardItem.text), nil)
     }
 
     private func apply(hostItem item: RemoteClipboardItem) {
+        pendingRead?.cancel()
+        pendingRead = nil
         // The write is the host's item, not a change to send back.
         switch item {
         case let .text(text):
             seenChangeCount = pasteboard.setText(text)
         case let .png(png):
-            seenChangeCount = pasteboard.setPNG(png)
+            guard pasteboard.writesTIFF else {
+                seenChangeCount = pasteboard.setPNG(png)
+                return
+            }
+            let work = work, expectedCount = seenChangeCount
+            // task-owner: one host image's PNG→TIFF conversion (off main); cancelled by the next copy or `stop()`
+            pendingRead = Task { [weak self] in
+                let tiff = try? await work.run(.userVisible, mayBlock: .cpu) { SystemClipboardPasteboard.tiffFromPNG(png) }
+                guard !Task.isCancelled, let self, self.running, self.seenChangeCount == expectedCount else { return }
+                self.pendingRead = nil
+                self.seenChangeCount = self.pasteboard.setPNG(png, tiff: tiff)
+            }
         case let .files(files):
-            let stage = stage, work = work
-            pendingRead?.cancel()
+            let stage = stage, work = work, expectedCount = seenChangeCount
             // task-owner: one host copy's file write (off main); cancelled by the next copy or `stop()`
             pendingRead = Task { [weak self] in
                 do {
                     let urls = try await work.run(.userVisible, mayBlock: .files) { try stage.write(files) }
-                    guard !Task.isCancelled, let self, self.running else { return }
+                    guard !Task.isCancelled, let self, self.running, self.seenChangeCount == expectedCount else { return }
+                    self.pendingRead = nil
                     self.seenChangeCount = self.pasteboard.setFiles(urls)
                 } catch {
                     Self.logger.error("clipboard files from the host not written: \(error.localizedDescription)")

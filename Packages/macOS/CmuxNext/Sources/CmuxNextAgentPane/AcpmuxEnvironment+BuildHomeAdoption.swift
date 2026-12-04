@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import os
@@ -42,7 +43,7 @@ nonisolated enum BuildHomeAdoption {
         let environment = ProcessInfo.processInfo.environment
         guard applies(bundleID: Bundle.main.bundleIdentifier, environment: environment) else { return }
         guard let cli = Bundle.main.resourceURL?.appendingPathComponent("bin/cmux"),
-              FileManager.default.isExecutableFile(atPath: cli.path) else {
+              FileManager.checked.isExecutableFile(atPath: cli.path) else {
             logger.error("adoption skipped: no bundled cmux CLI")
             return
         }
@@ -66,28 +67,15 @@ nonisolated enum BuildHomeAdoption {
     }
 
     /// Runs `cli __adopt-build-homes` and logs each line it prints.
-    static func adopt(cli: URL, environment: [String: String]) async {
-        let process = Process()
-        process.executableURL = cli
-        process.arguments = ["__adopt-build-homes"]
-        process.environment = environment
+    @concurrent static func adopt(cli: URL, environment: [String: String], work: BackgroundWork? = nil) async {
+        let lane = work ?? BackgroundWork(label: "com.cmuxterm.next.work.adopt")
         // A file, not a pipe: the CLI never blocks on a full pipe, whatever it prints.
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-adopt-build-homes-\(getpid()).log")
-        guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
-              let output = try? FileHandle(forWritingTo: outputURL) else {
-            logger.error("adoption skipped: no output file")
-            return
-        }
-        defer {
-            try? output.close()
-            try? FileManager.default.removeItem(at: outputURL)
-        }
-        process.standardOutput = output
-        process.standardError = output
         let started = ContinuousClock.now
         // Resumed once: by the CLI's exit, by a failed start, or by the time limit (the app goes
         // on; the CLI keeps going and holds the moved homes' daemon locks until it ends).
+        var launchTask: Task<Void, Never>?
         let status: Int32? = await withCheckedContinuation { continuation in
             let resumed = OSAllocatedUnfairLock(initialState: false)
             let finish: @Sendable (Int32?) -> Bool = { status in
@@ -98,19 +86,51 @@ nonisolated enum BuildHomeAdoption {
                 if first { continuation.resume(returning: status) }
                 return first
             }
-            process.terminationHandler = { _ = finish($0.terminationStatus) }
-            do { try process.run() } catch {
-                logger.error("adoption could not start: \(String(describing: error), privacy: .public)")
-                _ = finish(nil)
-                return
-            }
-            deadline.schedule(after: limit) {
-                if finish(nil) { logger.error("adoption still runs after \(limit, privacy: .public); the app goes on") }
+            // task-owner: one adoption launch on `lane`'s system queue, resolved through `finish` right here
+            launchTask = Task {
+                let launched = (try? await lane.run(.userVisible, mayBlock: .system) { () -> Bool in
+                    guard FileManager.checked.createFile(atPath: outputURL.path, contents: nil),
+                          let output = try? FileHandle(forWritingTo: outputURL) else {
+                        logger.error("adoption skipped: no output file")
+                        return false
+                    }
+                    defer { try? output.close() }
+                    let process = Process()
+                    process.executableURL = cli
+                    process.arguments = ["__adopt-build-homes"]
+                    process.environment = environment
+                    process.standardOutput = output
+                    process.standardError = output
+                    process.terminationHandler = { _ = finish($0.terminationStatus) }
+                    do {
+                        try process.blockingRun()
+                        return true
+                    } catch {
+                        logger.error("adoption could not start: \(String(describing: error), privacy: .public)")
+                        return false
+                    }
+                }) ?? false
+                guard launched, !Task.isCancelled else {
+                    _ = finish(nil)
+                    return
+                }
+                resumed.withLock { done in
+                    guard !done, !Task.isCancelled else { return }
+                    deadline.schedule(after: limit) {
+                        if finish(nil) { logger.error("adoption still runs after \(limit, privacy: .public); the app goes on") }
+                    }
+                }
             }
         }
+        launchTask?.cancel()
         deadline.cancel()
+        let readAndRemove: @Sendable () -> String = {
+            defer { try? FileManager.checked.removeItem(at: outputURL) }
+            guard status != nil, let data = try? Data(blockingContentsOf: outputURL) else { return "" }
+            return String(decoding: data, as: UTF8.self)
+        }
+        let text = (try? await lane.run(.userVisible, mayBlock: .files, readAndRemove)) ?? readAndRemove()
         guard let status else { return }
-        let text = (try? String(contentsOf: outputURL, encoding: .utf8)) ?? ""
         for line in text.split(separator: "\n") {
             logger.info("\(line, privacy: .public)")
         }

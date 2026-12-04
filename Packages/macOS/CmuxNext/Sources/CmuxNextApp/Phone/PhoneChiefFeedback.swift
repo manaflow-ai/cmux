@@ -1,6 +1,7 @@
 import CmuxNextDaemon
 import CmuxNextHomeEngine
 import CmuxNextPhone
+import CmuxNextWakeups
 import CryptoKit
 import Foundation
 import ImageIO
@@ -17,18 +18,13 @@ final class PhoneChiefFeedback: PhoneFeedbackSink {
     init(home: HomeService) { self.home = home }
 
     func send(_ clip: PhoneFeedbackClip) async throws {
-        guard let connection = home?.chief.connection,
-              home?.chief.supports(DaemonCapability.localConversations.rawValue) == true else {
-            throw PhoneFeedbackError.chiefNotRunning
-        }
-        let client = ConversationClient(connection)
-        guard let conversation = HomeChiefName.select(from: try await client.list())?.id else {
-            throw PhoneFeedbackError.chiefNotRunning
-        }
+        guard let home, let connection = home.chief.connection,
+              home.chief.supports(DaemonCapability.localConversations.rawValue) else { throw PhoneFeedbackError.chiefNotRunning }
+        let client = ConversationClient(connection), work = home.services.work
+        guard let conversation = HomeChiefName.select(from: try await client.list())?.id else { throw PhoneFeedbackError.chiefNotRunning }
         var parts: [ConversationPart] = [.text(clip.markdown, runs: [])]
         if await ConversationClient.supportsAttachments(connection) {
-            let video = try await Self.upload(clip.recording, to: conversation, client: client)
-            parts.append(.attachment(video))
+            parts.append(.attachment(try await Self.upload(clip.recording, to: conversation, client: client, work: work)))
         }
         let key = "phone-feedback:" + clip.recording.id
         _ = try await client.op(ConversationOpRequest(conversation: conversation, idempotencyKey: key,
@@ -38,18 +34,20 @@ final class PhoneChiefFeedback: PhoneFeedbackSink {
 
     /// Uploads the video with a JPEG poster (the owner stores video posters as JPEG or WebP).
     nonisolated private static func upload(_ recording: PhoneRecording, to conversation: String,
-                                           client: ConversationClient) async throws -> ConversationAttachment {
+                                           client: ConversationClient, work: BackgroundWork) async throws -> ConversationAttachment {
         let video = recording.videoURL
-        let poster = recording.posterURL.flatMap { jpeg(from: $0, next: recording.folder.appendingPathComponent("poster.jpg")) }
-        let posterImage = try poster.map { url in
-            let data = try Data(contentsOf: url)
-            return ConversationDerivedImage(hash: sha256(data), mimeType: "image/jpeg", byteCount: data.count)
+        let (attachment, poster) = try await work.run(.userVisible, mayBlock: .files) {
+            let poster = recording.posterURL.flatMap { Self.jpeg(from: $0, next: recording.folder.appendingPathComponent("poster.jpg")) }
+            let posterImage = try poster.map { url in
+                let data = try Data(contentsOf: url)
+                return ConversationDerivedImage(hash: Self.sha256(data), mimeType: "image/jpeg", byteCount: data.count)
+            }
+            let (hash, size) = try Self.sha256(file: video)
+            return (ConversationAttachment(
+                hash: hash, name: "\(recording.device.name) \(recording.id).\(video.pathExtension)",
+                mimeType: video.pathExtension == "mp4" ? "video/mp4" : "video/quicktime", byteCount: size,
+                durationMs: Int(recording.duration * 1000), poster: posterImage), poster)
         }
-        let (hash, size) = try sha256(file: video)
-        let attachment = ConversationAttachment(
-            hash: hash, name: "\(recording.device.name) \(recording.id).\(video.pathExtension)",
-            mimeType: video.pathExtension == "mp4" ? "video/mp4" : "video/quicktime", byteCount: size,
-            durationMs: Int(recording.duration * 1000), poster: posterImage)
         _ = try await client.uploadAttachment(conversation: conversation, attachment: attachment, file: video, posterFile: poster)
         return attachment
     }

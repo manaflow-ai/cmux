@@ -26,8 +26,8 @@ nonisolated struct AcpmuxPeerUpdateTarget: DaemonUpdateTarget {
         await source.status()?.peers.first { $0.name == name && $0.connected }?.remoteBuild
     }
 
-    func update(to build: DaemonBuildCommit, whileBusy: Bool) async -> DaemonUpdateOutcome {
-        let binaries = source.binaryDirectory(hash: build.hash)
+    @concurrent func update(to build: DaemonBuildCommit, whileBusy: Bool) async -> DaemonUpdateOutcome {
+        let binaries = await source.prepareBinaryDirectory(hash: build.hash)
         var reply = await source.hostUpdate(name, binaries: binaries, whileBusy: whileBusy)
         if case .needsBinary(let triple) = reply.outcome {
             do {
@@ -78,6 +78,8 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
     var settleBackoff = Backoff(initial: .seconds(15), maximum: .seconds(60), multiplier: 2, jitter: 0)
     /// How long it waits for ssh peers to connect.
     var settleLimit: Duration = .seconds(180)
+    /// Blocking file-I/O lane for binary pruning and staging; nil in unit tests runs inline on `@concurrent`.
+    var work: BackgroundWork? = nil
 
     /// The connected ssh peers, once they connected (or after ``settleLimit``), while the local
     /// daemon may push its build; none otherwise.
@@ -120,7 +122,7 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
     /// signal cut it short (``AcpmuxPeerUpdateReply/Outcome/interrupted``): a restart of the local
     /// daemon under it says nothing about the peer. `whileBusy` drops `--if-idle`
     /// (``AcpmuxPeerUpdateCommand/updateArguments(peer:binaryDirectory:whileBusy:)``).
-    func hostUpdate(_ name: String, binaries: URL, whileBusy: Bool) async -> AcpmuxPeerUpdateReply {
+    @concurrent func hostUpdate(_ name: String, binaries: URL, whileBusy: Bool) async -> AcpmuxPeerUpdateReply {
         let result = await command.run(AcpmuxPeerUpdateCommand.updateArguments(peer: name, binaryDirectory: binaries, whileBusy: whileBusy))
         if let reply = AcpmuxPeerUpdateReply.parse(result.output, peer: name) { return reply }
         if result.interrupted {
@@ -134,10 +136,17 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
     /// `<directory>/binaries/<hash>`; the binaries of other builds are removed.
     func binaryDirectory(hash: String) -> URL {
         let root = directory.appendingPathComponent("binaries", isDirectory: true)
-        for old in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where old != hash {
-            try? FileManager.default.removeItem(at: root.appendingPathComponent(old))
+        for old in (try? FileManager.checked.contentsOfDirectory(atPath: root.path)) ?? [] where old != hash {
+            try? FileManager.checked.removeItem(at: root.appendingPathComponent(old))
         }
         return root.appendingPathComponent(hash, isDirectory: true)
+    }
+
+    @concurrent func prepareBinaryDirectory(hash: String) async -> URL {
+        if let work, let url = try? await work.run(.userVisible, mayBlock: .files, { self.binaryDirectory(hash: hash) }) {
+            return url
+        }
+        return binaryDirectory(hash: hash)
     }
 
     struct StageError: Error, CustomStringConvertible {
@@ -147,19 +156,27 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
     /// Downloads `artifact` of the bundled build and places it as `file` (mode 755), unless the
     /// published build is another commit than `build` (a tree build of an earlier commit): its
     /// daemon would report another build and the CLI would roll it back.
-    func stage(_ artifact: String, as file: URL, for build: DaemonBuildCommit) async throws {
+    @concurrent func stage(_ artifact: String, as file: URL, for build: DaemonBuildCommit) async throws {
         let (downloaded, commit) = try await download(artifact)
         guard build.sameCommit(commit) else {
             throw StageError(description: "published build \(commit.prefix(12)) is not \(build.hash)")
         }
+        if let work {
+            try await work.run(.userVisible, mayBlock: .files) { try Self.installStaged(downloaded, as: file) }
+        } else {
+            try Self.installStaged(downloaded, as: file)
+        }
+    }
+
+    private static func installStaged(_ downloaded: URL, as file: URL) throws {
         let directory = file.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let staging = directory.appendingPathComponent(".\(file.lastPathComponent).partial")
-        try? FileManager.default.removeItem(at: staging)
-        try FileManager.default.copyItem(at: downloaded, to: staging)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
-        try? FileManager.default.removeItem(at: file)
-        try FileManager.default.moveItem(at: staging, to: file)
+        try? FileManager.checked.removeItem(at: staging)
+        try FileManager.checked.copyItem(at: downloaded, to: staging)
+        try FileManager.checked.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
+        try? FileManager.checked.removeItem(at: file)
+        try FileManager.checked.moveItem(at: staging, to: file)
     }
 
     /// The app's: its daemon's status, its bundled acpmux (its `--version` bounded by
@@ -181,7 +198,8 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
             command: AcpmuxPeerUpdateCommand(executable: acpmux.executable, environment: environment),
             download: { artifact in try await download(artifact, acpmux.executable) },
             directory: directory,
-            clock: ContinuousClock()
+            clock: ContinuousClock(),
+            work: BackgroundWork(label: "com.cmuxterm.next.work.peer-update")
         )
     }
 }

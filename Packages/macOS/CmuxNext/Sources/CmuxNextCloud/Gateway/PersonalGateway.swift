@@ -132,27 +132,37 @@ public final class PersonalGateway {
             }
             guard mine == self.generation, self.wanted else { child.stop(); return }
             self.child = child
-            for await line in child.events where mine == self.generation { self.handle(line) }
+            for await line in child.events where mine == self.generation {
+                guard let parsed = await Self.parseEvent(line), mine == self.generation else { continue }
+                self.handle(parsed)
+            }
             let status = await child.exited()
             self.ended(mine, status: status)
         }
     }
 
-    private func handle(_ line: String) {
-        // main-actor-ok: one `--supervised` state line of the app's own gateway child ({"event","reason"}).
+    private nonisolated struct GatewayEvent: Sendable {
+        var event: String
+        var reason: String?
+    }
+
+    @concurrent nonisolated private static func parseEvent(_ line: String) async -> GatewayEvent? {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-              let event = object["event"] as? String else { return }
-        let reason = object["reason"] as? String
-        switch event {
+              let event = object["event"] as? String else { return nil }
+        return GatewayEvent(event: event, reason: object["reason"] as? String)
+    }
+
+    private func handle(_ parsed: GatewayEvent) {
+        switch parsed.event {
         case "online":
             lastStop = nil
             relaunch.reset()
             refusedRelaunch.reset()
             set(.online)
         case "offline":
-            set(.offline(reason ?? "disconnected"))
+            set(.offline(parsed.reason ?? "disconnected"))
         case "stopped":
-            lastStop = reason
+            lastStop = parsed.reason
         default:
             return
         }
@@ -200,7 +210,7 @@ public final class PersonalGateway {
          "--enable-once", marker.path, "--api", api.absoluteString]
     }
 
-    private static func liveChild(cli: BundledExecutable, api: URL, folder: URL) async -> Child? {
+    @concurrent nonisolated private static func liveChild(cli: BundledExecutable, api: URL, folder: URL) async -> Child? {
         guard let binary = await cli.resolve() else { return nil }
         // The gateway reads its token with the app's `cmux auth token` on every connect; a token a parent
         // environment carries is not this person's app session.

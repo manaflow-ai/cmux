@@ -20,9 +20,9 @@ extension WindowController {
         root.onMainPaneMove = { [weak self] in WindowControlsAvoiders.refresh(in: self?.window) }
         // The host pressure indicator, then extensions' status items (cmux.status/1), join the top row after the band and badge (cmuxterm-hq#2995).
         let topRowChanged = { [weak self] in
-            self?.root.needsLayout = true
-            self?.root.layoutSubtreeIfNeeded()
-            self?.relayoutTopRowStrips()
+            guard let self else { return }
+            if root.toolbarBand.frame.height > 0 { root.layoutTitlebarAccessories(midY: root.toolbarBand.frame.midY) } else { root.needsLayout = true }
+            relayoutTopRowStrips()
         }
         root.hostPressureIndicator = HostPressureIndicatorView(services: services, onVisibilityChange: topRowChanged)
         root.extensionStatusStrip = services.apps.client.statusItems.titlebarStrip(onWidthChange: topRowChanged)
@@ -51,8 +51,9 @@ extension WindowController {
     /// Strips under the traffic lights recompute their inset.
     func relayoutTopRowStrips() {
         for pane in content?.panes.values.map({ $0 }) ?? [] {
-            pane.view.stripView.updateWindowControlsAvoidance()
-            pane.view.stripView.layoutSubtreeIfNeeded()
+            let strip = pane.view.stripView
+            strip.updateWindowControlsAvoidance()
+            if strip.needsLayout { strip.layoutSubtreeIfNeeded() }
         }
         WindowControlsAvoiders.refresh(in: window)
     }

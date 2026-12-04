@@ -117,18 +117,27 @@ public final class ArtifactsPageProvider: PageProvider {
         default: throw PageError(code: "cmux.artifacts.failed", message: Self.failed, retryable: true)
         }
         guard op == "cmux.artifacts.file" else {
-            guard let value = try? JSONValue.parse(reply.body) else {
+            guard let value = await Self.parseJSON(reply.body) else {
                 throw PageError(code: "cmux.artifacts.failed", message: Self.failed, retryable: true)
             }
             return value
         }
+        return await Self.decodeFileReply(reply, path: params["path"]?.stringValue ?? "", previewLimit: Self.previewLimit)
+    }
+
+    @concurrent nonisolated private static func parseJSON(_ body: Data) async -> JSONValue? {
+        try? JSONValue.parse(body)
+    }
+
+    @concurrent nonisolated private static func decodeFileReply(_ reply: ArtifactsReply, path: String, previewLimit: Int) async -> JSONValue {
+        let size = reply.size ?? reply.body.count
         var file: [String: JSONValue] = [
-            "path": .string(params["path"]?.stringValue ?? ""),
-            "size": .number(Double(reply.size ?? reply.body.count)),
+            "path": .string(path),
+            "size": .number(Double(size)),
             "contentType": .string(reply.contentType ?? "application/octet-stream"),
             "commit": .string(reply.commit ?? ""),
         ]
-        if (reply.size ?? reply.body.count) > Self.previewLimit {
+        if size > previewLimit {
             file["tooLarge"] = .bool(true)
         } else if let text = String(data: reply.body, encoding: .utf8) {
             file["content"] = .string(text)
