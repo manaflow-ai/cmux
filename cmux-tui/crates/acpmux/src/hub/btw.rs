@@ -415,8 +415,6 @@ impl Hub {
                     // A restricted chat's side chat runs restricted too (`restricted.rs`):
                     // the same folder's config stays off.
                     restricted: meta.restricted,
-                    // A side chat never opens in the app as the person's own (`host_level.rs`).
-                    opened_for_person: false,
                     // The person's side chat, as its chat is.
                     person: session.person.load(Ordering::SeqCst),
                     wait_start: false,
