@@ -614,7 +614,24 @@ def main() -> int:
     if not summary_input["ok"]:
         summary["harness_failed"].append("input check: no keysym gives Command (Cmd+N added no workspace)")
     # The palette must run commands, at the start and again at the end (vm.sh fails the run otherwise).
-    canaries = summary["palette_canary"] = [dict(palette_canary(g, vnc), at="start")]
+    def canary(at: str) -> dict:
+        # The VNC connection can drop mid-run (the walk reconnects the same way): reconnect and try once more;
+        # a canary that still cannot run is a failed canary, never a crash that loses the run's summary.
+        nonlocal vnc
+        for attempt in (1, 2):
+            try:
+                return dict(palette_canary(g, vnc), at=at)
+            except (ConnectionError, OSError) as e:
+                try:
+                    vnc = RFB(host, int(port), pw[0] if pw else None)
+                except (ConnectionError, OSError):
+                    pass
+                if attempt == 2:
+                    return {"ok": False, "title": CANARY_TITLE, "before": None, "after": None, "at": at,
+                            "note": f"vnc error {e}"}
+        raise AssertionError("unreachable")
+
+    canaries = summary["palette_canary"] = [canary("start")]
     print("palette canary:", json.dumps(canaries[-1]), flush=True)
 
     def finding(kind: str, i: int, step: dict, extra: dict) -> None:
@@ -736,7 +753,7 @@ def main() -> int:
             g.launch(exit_file=exit_file)
 
     if g.pid() is not None:
-        canaries.append(dict(palette_canary(g, vnc), at="end"))
+        canaries.append(canary("end"))
         print("palette canary:", json.dumps(canaries[-1]), flush=True)
     for c in canaries:
         if not c["ok"]:
