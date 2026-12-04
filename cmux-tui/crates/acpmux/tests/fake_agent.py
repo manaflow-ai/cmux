@@ -2980,6 +2980,11 @@ def main():
                 for _ in range(int(os.environ.get("FAKE_LOAD_REPLAY_CHUNKS", "1"))):
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk",
                                                  "content": {"type": "text", "text": os.environ["FAKE_LOAD_REPLAY_REPLY"]}})
+            # FAKE_LOAD_ANSWER=<json>: the load answers with that result, as an `agy` whose account
+            # had not loaded answers: its start mode, fewer modes and options, no models.
+            if os.environ.get("FAKE_LOAD_ANSWER"):
+                send({"jsonrpc": "2.0", "id": rid, "result": json.loads(os.environ["FAKE_LOAD_ANSWER"])})
+                continue
             # FAKE_LOAD_MODE=<id>: the load restores the chat's own mode, as an adapter that keeps
             # it with the conversation does (with FAKE_FULL_ACCESS=1, a full-access one too).
             load_mode = os.environ.get("FAKE_LOAD_MODE")

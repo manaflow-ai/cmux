@@ -259,6 +259,10 @@ impl Hub {
         meta.wait_start = false;
         // Nor is a mode cmux set here, which only this daemon records (`SessionMeta::mode_set_by_cmux`).
         meta.mode_set_by_cmux = None;
+        // A mode it holds for its next agent stays, but not as cmux's (`hub/held_mode.rs`).
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = false;
+        }
         // Nor what an agent of another daemon said at `initialize`, or the launch it started from:
         // an `asksBeforeTools` claim is believed only from an agent this daemon started
         // (`policy_mode.rs` `claim_distrust`). Its next start here records both again.

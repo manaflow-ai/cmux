@@ -392,6 +392,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         html_previews: false,
         modes: None,
         mode_set_by_cmux: None,
+        mode_held: None,
         config_options: None,
         models: None,
         permission_policy: d.policy.map(|p| p.to_string()),

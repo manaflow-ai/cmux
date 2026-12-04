@@ -999,6 +999,11 @@ impl Hub {
         let resumed = session.resumed_cut.swap(false, Ordering::SeqCst);
         // A Web steer while the agent started made this a Web turn.
         let control = session.turn().map_or(control, |t| t.control);
+        // A mode the chat held since a start that did not take it goes back on an agent that
+        // offers it now (`held_mode.rs`), before the checks below read the mode.
+        if !resumed {
+            Box::pin(self.reapply_held_mode(session)).await;
+        }
         // Starting the agent may have changed its mode (a spawn, a resume, a
         // pool claim, a replayed config): checked again before the prompt.
         if let Err(e) = self

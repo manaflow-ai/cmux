@@ -59,7 +59,7 @@ mod session_records;
 pub(crate) use session_records::ClaudeTokenRecovery;
 pub use session_records::{
     ApprovedPlan, AwayRecap, CapacityFallback, EventRecord, ForkBefore, ForkRequest, ForkStart,
-    LastReturn, NewestWindow, SessionStatus, TerminalDriver, TerminalInput, WaitReason,
+    HeldMode, LastReturn, NewestWindow, SessionStatus, TerminalDriver, TerminalInput, WaitReason,
     WatchedTurn, Watching,
 };
 
