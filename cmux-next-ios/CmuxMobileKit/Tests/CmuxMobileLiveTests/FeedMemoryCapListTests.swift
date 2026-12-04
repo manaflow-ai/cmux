@@ -143,6 +143,35 @@ import UIKit
         #expect(rig.store.rowsHeld() <= FeedStore.memoryCap)
     }
 
+    /// A fast fling through the cap with no rest (about 18,000 pt/s, a frame at a time): the pages are
+    /// read ahead in motion, so the list never reaches its end while older events wait on disk (no blank
+    /// or stopped edge), and the Feed never holds more than the cap.
+    @Test func aFastFlingPastTheCapNeverMeetsTheEdge() async throws {
+        let rig = try await Rig.make(events: 3000)
+        defer { rig.close() }
+        let table = rig.table
+        var stalled = 0, worstRun = 0, run = 0, maxHeld = 0, frames = 0
+        while frames < 3000, rig.store.olderOnDisk > 0 || rig.store.isLoadingOlder {
+            frames += 1
+            let end = max(-table.adjustedContentInset.top, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+            if table.contentOffset.y >= end - 1, rig.store.olderOnDisk > 0 {
+                stalled += 1
+                run += 1
+                worstRun = max(worstRun, run)
+            } else {
+                run = 0
+            }
+            table.contentOffset.y = min(end, table.contentOffset.y + 300)
+            rig.window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16))
+            rig.update()
+            maxHeld = max(maxHeld, rig.store.rowsHeld())
+        }
+        #expect(rig.store.olderOnDisk == 0, "the fling stopped with \(rig.store.olderOnDisk) older events on disk after \(frames) frames")
+        #expect(stalled == 0, "the fling met the list's end \(stalled) frames (longest \(worstRun)) with older events on disk; edges: \(rig.list.edgeLog.suffix(8))")
+        #expect(maxHeld <= FeedStore.memoryCap, "the Feed held \(maxHeld) rows")
+    }
+
     /// A list over a store of `events`, and what a reader sees of it.
     @MainActor struct Rig {
         let store: FeedStore
