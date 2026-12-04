@@ -45,7 +45,15 @@ const NATIVE: &[(&str, &str, &str)] = &[
     (".local/share/claude", "@anthropic-ai/claude-code", "update"),
     (".claude/local", "@anthropic-ai/claude-code", "update"),
     (".opencode", "opencode-ai", "upgrade"),
+    // Google's Antigravity installer (`antigravity.google/cli/install.sh`) writes `agy` itself
+    // here, and `agy update` replaces it. Its newest version is in the installer's own release
+    // manifest, not npm ([`ANTIGRAVITY_CLI`], `latest::url`).
+    (".local/bin/agy", ANTIGRAVITY_CLI, "update"),
 ];
+
+/// The package name an `agy` from Google's installer carries ([`NATIVE`]): no registry publishes
+/// it, so `latest::url` asks the installer's release manifest for its newest version.
+pub const ANTIGRAVITY_CLI: &str = "antigravity-cli";
 
 /// Programs that run another program (a launcher fetching it per launch, an
 /// interpreter, a shell): the harness is behind them, not them.
