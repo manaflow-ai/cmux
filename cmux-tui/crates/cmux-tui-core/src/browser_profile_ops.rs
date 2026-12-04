@@ -285,7 +285,7 @@ fn opened_answer(
     let profile_id = match profile_id {
         Some(profile_id) => Value::String(profile_id),
         None => mux
-            .frontend_browser_record(&runtime)
+            .frontend_browser(&runtime)
             .and_then(|record| record.profile_id)
             .map_or(Value::Null, Value::String),
     };
