@@ -56,7 +56,7 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextDesign/Launch/PageImageEncoding.swift": "launch frames, encoded in detached tasks / work.run",
         "CmuxNextDesign/Windows/WindowFrame.swift": "@concurrent writeAll; writeStrip is DEBUG-only",
         "CmuxNextDictation/VoiceRoom/VoiceRoomScreenReader.swift": "@concurrent read",
-        "CmuxNextFavicons/OriginFaviconKeeper.swift": "write runs in Task.detached",
+        "CmuxNextFavicons/PersistedFavicons.swift": "png(of:for:) encodes on the coalescing writer's queue",
         "CmuxNextFloating/ChiefPet/AgentAvatars.swift": "dataURL runs in Task.detached",
         "CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift": "prepare runs in Task.detached",
         "CmuxNextFloating/ChiefPet/ChiefPetController+Debug.swift": "debug control command",
