@@ -100,7 +100,7 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     /// its id and loses the pane, and a column left empty goes (`PaneController.showPaneClose`). Each
     /// column's close siblings are `siblings[column id]` (those of the tree without the pane), else
     /// none: a sibling found while the pane was in the tree is not the daemon's any more.
-    public func removing(pane id: String, siblings: [String: [String: String]] = [:]) -> FocusTopology {
+    public func removing(pane id: String, siblings: [String: [String: String]]) -> FocusTopology {
         var topology = self
         topology.panes.removeAll { $0.id == id }
         topology.screens = screens.map { columns in
@@ -117,7 +117,7 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     /// Without pane `id`, each of its tabs `carry` gives a pane (moves that empty it) carried there first, as
     /// `carry` returns it (the kind its store reports): a moved tab never leaves the topology, so its browser
     /// focus mode stays. A tab whose destination the topology lacks leaves with the pane.
-    public func removing(pane id: String, siblings: [String: [String: String]] = [:],
+    public func removing(pane id: String, siblings: [String: [String: String]],
                          carrying carry: (Tab) -> (pane: String, tab: Tab)?) -> FocusTopology {
         var topology = self
         for tab in pane(id)?.tabs ?? [] {
