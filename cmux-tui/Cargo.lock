@@ -2745,6 +2745,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-mock-codex"
+version = "0.1.0"
+dependencies = [
+ "cmux-codex-acp",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-motion"
 version = "0.1.0"
 dependencies = [
@@ -4078,6 +4086,7 @@ dependencies = [
  "cmux-link",
  "cmux-live-sync",
  "cmux-migrate",
+ "cmux-mock-codex",
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",
