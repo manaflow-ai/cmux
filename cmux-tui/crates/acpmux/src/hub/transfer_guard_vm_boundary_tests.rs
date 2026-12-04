@@ -7,18 +7,9 @@ async fn landed_at_boundary(vm_boundary: bool) -> (bool, bool, bool) {
     let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let work = std::fs::canonicalize(&work).unwrap();
-    let profile = crate::config::HarnessProfile {
-        kind: Default::default(),
-        argv: vec!["true".into()],
-        env: Default::default(),
-        description: None,
-        fallback: None,
-        family: None,
-        models: vec![],
-        model: None,
-        effort: None,
-        policy: None,
-    };
+    // From JSON, as a profile file gives it: a field another change adds keeps its serde default.
+    let profile: crate::config::HarnessProfile =
+        serde_json::from_value(json!({ "argv": ["true"] })).unwrap();
     let mut cfg = crate::config::Config::default();
     cfg.harnesses.insert("benchecho".into(), profile);
     cfg.store.mode = crate::config::StoreMode::Local;
