@@ -45,17 +45,90 @@ pub(super) struct GitBase {
     pub staged: String,
 }
 
-/// The git state of the working copy at `folder`.
+/// The git state of the working copy at `folder`, read by [`probe`]s: never a
+/// lazy fetch, each one stopped after [`READ_DEADLINE`].
 pub(super) fn base_of(folder: &Path) -> anyhow::Result<GitBase> {
-    let head_ref = output(local(folder).args(["symbolic-ref", "-q", "HEAD"]))?
-        .map(|text| text.trim().to_string());
-    let head = output(local(folder).args(["rev-parse", "-q", "--verify", "HEAD^{commit}"]))?
-        .map(|text| text.trim().to_string());
-    let mut staged_file = tempfile::tempfile().context("cannot create staged index scratch")?;
-    checked_to_file(local(folder).args(["ls-files", "--stage", "-z"]), &staged_file)?;
+    let text = |file: File| -> anyhow::Result<String> {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(file, 64 * 1024), &mut text)?;
+        Ok(text.trim().to_string())
+    };
+    let head_ref = match bounded(probe(folder).args(["symbolic-ref", "-q", "HEAD"]))? {
+        (0, out) => Some(text(out)?),
+        (1, _) => None,
+        (_, err) => bail!("git symbolic-ref: {}", text(err)?),
+    };
+    let head = match bounded(probe(folder).args(["rev-parse", "-q", "--verify", "HEAD^{commit}"]))?
+    {
+        (0, out) => Some(text(out)?),
+        (1, _) => None,
+        (_, err) => bail!("git rev-parse: {}", text(err)?),
+    };
+    let mut staged_file = match bounded(probe(folder).args(["ls-files", "--stage", "-z"]))? {
+        (0, out) => out,
+        (_, err) => bail!("git ls-files: {}", text(err)?),
+    };
     staged_file.seek(SeekFrom::Start(0))?;
     let staged = digest_reader(&mut staged_file)?;
     Ok(GitBase { head_ref, head, staged })
+}
+
+/// The longest one [`probe`] may run. A read of HEAD in a partial clone
+/// whose commit was missing fetched it from the remote first: such reads
+/// ran minutes at about 1 GB each, one per nested repository, and with them
+/// the link server that waited on them.
+const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// git that only reads the working copy at `folder`, confined by
+/// [`cmux_git::run::confine_read`]: no lazy fetch from a promisor remote
+/// (a partial clone's missing object is an error, not a download), no
+/// transport, fsmonitor or hook, no `GIT_*` of the caller's, no optional
+/// lock. Run it with [`bounded`].
+pub(super) fn probe(folder: &Path) -> Command {
+    let mut command = Command::new(cmux_git::run::PROGRAM);
+    cmux_git::run::confine_read(&mut command, &[]);
+    command.arg("-C").arg(folder).env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null());
+    command
+}
+
+/// Runs `command` (a [`probe`]) with its stdout and stderr on scratch files,
+/// never held in memory or a pipe, and kills it with everything it started
+/// once [`READ_DEADLINE`] passes. Its exit code with its stdout (code 0 or
+/// 1) or its stderr (any other), rewound.
+pub(super) fn bounded(command: &mut Command) -> anyhow::Result<(i32, File)> {
+    use std::os::unix::process::CommandExt as _;
+    use wait_timeout::ChildExt as _;
+    let mut out = tempfile::tempfile().context("cannot create git scratch")?;
+    let mut err = tempfile::tempfile().context("cannot create git scratch")?;
+    command
+        .stdout(Stdio::from(out.try_clone()?))
+        .stderr(Stdio::from(err.try_clone()?))
+        .process_group(0);
+    let name = crate::link::spans::git_name(command.get_args());
+    let status = crate::link::spans::time(&name, || -> std::io::Result<_> {
+        let mut child = command.spawn()?;
+        let status = child.wait_timeout(READ_DEADLINE)?;
+        if status.is_none() {
+            if let Ok(group) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: `kill` takes plain integers; the group is the one this git leads,
+                // unreaped until the wait below.
+                unsafe {
+                    libc::kill(-group, libc::SIGKILL);
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Ok(status)
+    })
+    .context("cannot run git")?;
+    let Some(status) = status else {
+        bail!("{name} did not finish within {} s", READ_DEADLINE.as_secs());
+    };
+    let code = status.code().unwrap_or(-1);
+    let mut file = if matches!(code, 0 | 1) { out } else { err };
+    file.seek(SeekFrom::Start(0))?;
+    Ok((code, file))
 }
 
 /// This working copy's `core.hooksPath` as its own settings give it; None
@@ -378,6 +451,13 @@ fn index_file(folder: &Path) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(path.trim_end_matches('\n')))
 }
 
+/// The most nested repositories [`nested_bases`] reads at once.
+const NESTED_AT_ONCE: usize = 4;
+
+/// How long [`nested_bases`] goes on starting reads; the repositories left
+/// after it have no base, as a repository git cannot read has none.
+const NESTED_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The git state of each repository inside `folder` whose own files a listing of it holds
 /// (`paths`, relative to it: a `NAME/.git/HEAD` for the repository at `NAME`), by its folder: what
 /// a pull of a folder of repositories compares each one's branch and staged changes with (RFD
@@ -394,7 +474,12 @@ pub(super) fn nested_bases<'a>(
             std::fs::symlink_metadata(folder.join(dir).join(".git")).is_ok_and(|meta| meta.is_dir())
         })
         .collect();
-    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(8);
+    // At most [`NESTED_AT_ONCE`] gits at a time, and none started past [`NESTED_BUDGET`]: one
+    // per nested repository, all at once, held the Mac's memory while each ran.
+    let threads = std::thread::available_parallelism()
+        .map_or(NESTED_AT_ONCE, std::num::NonZero::get)
+        .min(NESTED_AT_ONCE);
+    let started = std::time::Instant::now();
     let per = dirs.len().div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         let parts: Vec<_> = dirs
@@ -402,6 +487,7 @@ pub(super) fn nested_bases<'a>(
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
+                        .take_while(|_| started.elapsed() < NESTED_BUDGET)
                         .filter_map(|dir| {
                             let at = folder.join(dir);
                             let own = matches!(super::local::GitDirs::of(&at), Ok(Some(_)));
@@ -808,16 +894,6 @@ fn digest_reader(reader: &mut dyn std::io::Read) -> anyhow::Result<String> {
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Redirect large index output straight to disk; only diagnostics are captured.
-fn checked_to_file(command: &mut Command, file: &File) -> anyhow::Result<()> {
-    command.stdout(Stdio::from(file.try_clone()?));
-    let output = {
-        let name = crate::link::spans::git_name(command.get_args());
-        crate::link::spans::time(&name, || command.output())
-    }
-    .context("cannot run git")?;
-    if !output.status.success() {
-        bail!("git: {}", String::from_utf8_lossy(&output.stderr).trim());
-    }
-    Ok(())
-}
+#[cfg(test)]
+#[path = "git_back_tests.rs"]
+mod tests;

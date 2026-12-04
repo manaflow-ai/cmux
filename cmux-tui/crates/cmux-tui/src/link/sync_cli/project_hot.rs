@@ -136,12 +136,18 @@ pub(super) fn dirty(folder: &Path) -> Vec<String> {
         &["ls-files", "-z", "--others", "--exclude-standard"],
     ];
     for args in runs {
-        let Ok(out) = super::git_back::local(folder).args(args).output() else { continue };
-        if !out.status.success() {
+        // Bounded and never a lazy fetch: `diff HEAD` in a partial clone fetched every blob it
+        // lacked, and a big checkout's runs went on for minutes.
+        let Ok((0, mut out)) = super::git_back::bounded(super::git_back::probe(folder).args(args))
+        else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if std::io::Read::read_to_end(&mut out, &mut bytes).is_err() {
             continue;
         }
         paths.extend(
-            out.stdout
+            bytes
                 .split(|&byte| byte == 0)
                 .filter(|path| !path.is_empty())
                 .filter_map(|path| std::str::from_utf8(path).ok().map(str::to_owned)),
