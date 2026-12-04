@@ -19,7 +19,8 @@ final class SpaceAndPaneTargetSource: PaletteTargetSource {
         guard let services else { return [] }
         switch kind {
         case .profile:
-            return spaces.map { PaletteTargetOption(id: $0.id.rawValue, title: $0.name.isEmpty ? $0.id.rawValue : $0.name, symbol: "circle.fill") }
+            let own = services.windows.active.map { Set(services.windows.spaces(of: $0.state)) } // the window's own (Lawrence 2026-12-03)
+            return spaces.filter { own?.contains($0.id) != false }.map { PaletteTargetOption(id: $0.id.rawValue, title: $0.name.isEmpty ? $0.id.rawValue : $0.name, symbol: "circle.fill") }
         case .pane:
             let focused = services.windows.active?.focusedPane?.paneKey
             let options = services.activeDaemon.store.workspaces.flatMap { workspace in
