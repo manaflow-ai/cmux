@@ -792,12 +792,12 @@ public struct WorkspacesList: View {
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
-    /// unfolds it (Collapse / Expand Workspace Group, on the Mac too); hold it
-    /// for the Mac's group actions.
+    /// unfolds it on this phone only (the Mac's sidebar keeps its own fold, so the
+    /// tap needs no Mac and cannot fail); hold it for the Mac's group actions.
     private func groupHeader(_ header: WorkspaceGroupHeaderModel) -> some View {
         let (group, canEdit) = (header.group, header.canEdit)
         return Button {
-            guard canEdit, header.count > 0 else { return }
+            guard header.count > 0 else { return }
             theme.haptics.selection()
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: header.macID, !group.isCollapsed) }
         } label: {
@@ -1087,12 +1087,11 @@ public struct WorkspacesList: View {
         switch MacEmptyState.resolve(isOnline: mac.isOnline, list: listState(mac.id), connection: store.macConnection[mac.id],
                                      tracksLive: store.tracksMacData, reach: linking?.reach(mac.id) ?? .none, canCreate: canCreate) {
         case .offline:
-            EmptyState(
-                symbol: "moon.zzz",
-                title: "\(displayName(mac)) is offline",
-                message: "\(RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt)). Open cmux on it to see its workspaces."
-            )
-            .accessibilityIdentifier("workspaces.empty.offline")
+            // Home's words for the same Mac (``MacOfflineCopy``).
+            let offline = MacOfflineCopy(macName: displayName(mac), shows: .workspaces,
+                                         lastSeen: RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt))
+            EmptyState(symbol: MacOfflineCopy.symbol, title: "\(offline.title)", message: "\(offline.message)")
+                .accessibilityIdentifier("workspaces.empty.offline")
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",

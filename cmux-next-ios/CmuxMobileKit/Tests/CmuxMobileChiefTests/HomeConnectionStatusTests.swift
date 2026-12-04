@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Testing
 @testable import CmuxMobileChief
 
@@ -25,6 +26,16 @@ import Testing
         let empty = try #require(status.empty)
         #expect(empty.title == "Studio is offline")
         #expect(empty.symbol == "moon.zzz")
+        #expect(!empty.canRetry)
+    }
+
+    /// I37: Home's offline Mac says what Workspaces says (one ``MacOfflineCopy``).
+    @Test func anOfflineMacSaysWhatWorkspacesSays() throws {
+        let empty = try #require(HomeConnectionStatus.make(linkDown: true, macOnline: false, failed: false, retrying: false, macName: "Studio")?.empty)
+        let copy = MacOfflineCopy(macName: "Studio", shows: .conversations)
+        #expect(empty.title == copy.title)
+        #expect(empty.message == copy.message)
+        #expect(empty.symbol == MacOfflineCopy.symbol)
         #expect(!empty.canRetry)
     }
 
