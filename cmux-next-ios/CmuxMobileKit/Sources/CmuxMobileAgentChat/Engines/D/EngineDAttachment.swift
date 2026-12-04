@@ -62,17 +62,46 @@ final class EngineDAttachment: NSTextAttachment {
     }
 }
 
-/// Hands TextKit the attachment's own view (made once per row while it is shown).
+/// Hands TextKit a slot for the row's view. TextKit makes a new provider (and asks for a new view)
+/// each time it lays a card's paragraph out again, and removes the old provider's view after adding
+/// the new one; so every provider gets its own slot, and the slot in the window holds the row's one
+/// view (`EngineDSlot`). A shared view would be removed with the old provider's.
 final class EngineDViewProvider: NSTextAttachmentViewProvider {
     override func loadView() {
         nonisolated(unsafe) let provider = self
         MainActor.assumeIsolated {
-            guard let attachment = provider.textAttachment as? EngineDAttachment else {
-                provider.view = UIView()
-                return
-            }
-            provider.view = attachment.document?.view(for: attachment) ?? UIView()
+            provider.view = EngineDSlot(attachment: provider.textAttachment as? EngineDAttachment)
         }
+    }
+}
+
+/// One provider's place for a card: when it is in the window it takes the row's view
+/// (`EngineDDocument.view(for:)`), sized to the attachment's bounds.
+@MainActor
+final class EngineDSlot: UIView {
+    private weak var attachment: EngineDAttachment?
+
+    init(attachment: EngineDAttachment?) {
+        self.attachment = attachment
+        super.init(frame: .zero)
+        clipsToBounds = false
+        backgroundColor = .clear
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let attachment, let document = attachment.document else { return }
+        let row = document.view(for: attachment)
+        if row.superview !== self { addSubview(row) }
+        row.frame = bounds
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for view in subviews where view.frame != bounds { view.frame = bounds }
     }
 }
 

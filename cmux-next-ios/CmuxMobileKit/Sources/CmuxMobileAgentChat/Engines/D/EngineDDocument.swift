@@ -262,7 +262,9 @@ final class EngineDDocument {
         }
         recomputeStarts()
         index = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        let firstLoad = !loaded
         loaded = true
+        if firstLoad || surface.following { layOutTail() }
         textView.setNeedsLayout()
         textView.layoutIfNeeded()
         didChange()
@@ -430,7 +432,7 @@ final class EngineDDocument {
     func cardView(for id: String) -> EngineDRowView? { attachments[id]?.rowView }
 
     /// The card's view (made when its paragraph first shows).
-    func view(for attachment: EngineDAttachment) -> UIView {
+    func view(for attachment: EngineDAttachment) -> EngineDRowView {
         if let view = attachment.rowView { return view }
         let view = EngineDRowView(frame: .zero)
         view.attachment = attachment
@@ -613,6 +615,16 @@ final class EngineDDocument {
     func anchor(visibleTop: CGFloat) -> EngineDAnchor? {
         guard let first = laidOutRows(in: CGRect(x: 0, y: visibleTop, width: 1, height: 1)).first(where: { $0.frame.maxY > visibleTop }) else { return nil }
         return EngineDAnchor(rowID: first.id, offset: first.frame.minY - visibleTop)
+    }
+
+    /// Lays out the newest rows for real. TextKit estimates a paragraph it has not laid out from its
+    /// font, and a card's paragraph has a 1 pt font, so unlaid cards below the viewport are counted
+    /// at about a point each: the content would end short of the newest row and the bottom a
+    /// follower is pinned to would be wrong.
+    func layOutTail(rows count: Int = 48) {
+        guard !ids.isEmpty, let first = textRange(of: ids[max(0, ids.count - count)]),
+              let range = NSTextRange(location: first.location, end: contentStorage.documentRange.endLocation) else { return }
+        layoutManager.ensureLayout(for: range)
     }
 
     /// Lays out the document above `location` in small steps while the reader rests, so the
