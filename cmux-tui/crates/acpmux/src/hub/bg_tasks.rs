@@ -297,7 +297,7 @@ impl Hub {
         // Each start bounds the ended tasks the folder keeps, off the start's path.
         let hub = self.clone();
         let pruned = dir.clone();
-        tokio::task::spawn_blocking(move || hub.bg_prune_ended(&pruned, unix_ms_now()));
+        drop(tokio::task::spawn_blocking(move || hub.bg_prune_ended(&pruned, unix_ms_now())));
         Ok(bg_view(&dir, &record, LIST_TAIL))
     }
 

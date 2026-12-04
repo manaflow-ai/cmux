@@ -190,9 +190,9 @@ impl Hub {
         // kept bound once here (`bg_tasks.rs` `bg_prune_ended`), off the start's path.
         {
             let hub = self.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            drop(tokio::task::spawn_blocking(move || {
                 crate::qos::background(|| hub.bg_prune_every_folder())
-            });
+            }));
         }
         // A catalog reload already started fresh probes.
         if !reloaded {

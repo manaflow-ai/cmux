@@ -12,6 +12,7 @@
 //! a new task's record lands (`list_after_start`); and the bytes of a list's reply, whole
 //! (`list_reply_bytes`) and narrowed to the running tasks or one id (`BgListFilter`).
 
+use super::bg_tasks::{BG_KEEP_ENDED, BG_PRUNE_AFTER_MS, BG_PRUNE_SLACK};
 use super::*;
 
 fn cpu_now() -> std::time::Duration {
