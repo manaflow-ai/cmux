@@ -2547,10 +2547,16 @@ struct WorkspaceTabPage: View {
                 if source.showsEndedShell(tab) {
                     VStack(spacing: 12) {
                         Text("The shell ended.").font(.headline)
-                        Button(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise") {
+                        Button {
                             Task { await source.restartShell(tab.id) }
+                        } label: {
+                            // The app's tint is the label color, white in dark: its own fill and label keep
+                            // them apart in both appearances.
+                            Label(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise")
+                                .foregroundStyle(.background)
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(.primary)
                         .disabled(!source.canEditTabs)
                     }
                     .padding(20)
