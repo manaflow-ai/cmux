@@ -3188,7 +3188,12 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
             out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
             continue
         fallback = live.is_fallback(how)
-        text = (live.unheld_notice if fallback else live.notice)(area, cell, files, head, branch, doc)
+        if fallback:
+            # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
+            # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
+            out.append(f"owner: {area} has no live holder ({how}); you own this push, nobody told")
+            continue
+        text = live.notice(area, cell, files, head, branch, doc)
         # A fallback hears of an unheld area once a UTC day, not every push into it (the coordinator flood of
         # 2026-11-20); a holder hears of each branch once a UTC day, not each pushed head: on 2026-11-24 one
         # branch's rebases sent its holder seven notices in 35 s and 20 branches sent 30. The notice names the
