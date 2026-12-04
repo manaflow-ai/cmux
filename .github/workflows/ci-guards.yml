@@ -160,6 +160,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
+      # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
+      - name: No language-model call in CI/CD
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/check_no_llm_in_ci.py
+
       # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
       # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until
       # #67967. Source text only, no build: seconds.
@@ -2368,6 +2374,10 @@ jobs:
       - name: Validate tailscale actions keep a fleet runner's own tailnet node
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
+
+      - name: Validate macOS tailnet joins give the runner back its own DNS
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macos_tailnet_keeps_dns.py
 
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}

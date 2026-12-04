@@ -162,3 +162,41 @@ test("a cmux server another tool added is named, with no Connect and no command 
   expect(codex.querySelector("[data-integration-command]")).toBeNull();
   page.unmount();
 });
+
+test("the resume offer's choices: Ask for each hook agent but Claude Code and Codex, and for all", async () => {
+  const page = await renderCard(<AgentIntegrations focus="agents.integrations" />, {
+    mock: { values: { "sessions.agentResumeNeverAsk": ["amp"] } },
+  });
+  await settle();
+  const element = card(page.container);
+  const ask = (id: string) => element.querySelector<HTMLElement>(`[data-integration="${id}"] [data-integration-ask]`);
+  // Their shims hook every session: no Ask.
+  expect(ask("claude")).toBeNull();
+  expect(ask("codex")).toBeNull();
+  expect(ask("gemini")!.dataset.integrationAsk).toBe("on");
+  expect(ask("amp")!.dataset.integrationAsk).toBe("off");
+  // Never for Gemini, then Ask about Amp again: one write of the whole list each.
+  await act(async () => ask("gemini")!.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  await act(async () => ask("amp")!.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  expect(ops(page.provider, "cmux.settings.set")).toEqual([
+    { key: "sessions.agentResumeNeverAsk", value: ["amp", "gemini"] },
+    { key: "sessions.agentResumeNeverAsk", value: ["gemini"] },
+  ]);
+  // Don't ask for any agent: one switch, and the rows' Ask switches wait for it.
+  const all = element.querySelector<HTMLElement>("[data-integrations-offer] button")!;
+  await act(async () => all.click());
+  await settle();
+  expect(ops(page.provider, "cmux.settings.set").at(-1)).toEqual({ key: "sessions.askAgentResume", value: false });
+  expect(ask("amp")!.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+  page.unmount();
+});
+
+test("withAsk puts an agent on the never list or takes it off, once", async () => {
+  const { withAsk } = await import("./components/agentResumeAsk");
+  expect(withAsk([], "amp", false)).toEqual(["amp"]);
+  expect(withAsk(["amp"], "amp", false)).toEqual(["amp"]);
+  expect(withAsk(["amp", "kimi"], "amp", true)).toEqual(["kimi"]);
+  expect(withAsk(["kimi"], "amp", true)).toEqual(["kimi"]);
+});

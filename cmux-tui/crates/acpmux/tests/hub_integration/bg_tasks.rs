@@ -956,3 +956,37 @@ fn reached(hub: &Hub, id: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+
+/// `running: true` and `ids` narrow a list to what a hook asks after (a chat had run 8,594
+/// tasks, so every whole list answered about 10 MB): the running task, or the named one,
+/// with `filteredOut` counting the rest. A list without them still answers every task.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_list_narrowed_to_running_or_ids_answers_only_those() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "server").await;
+    let done = start(&mut r, &id, "echo done").await["id"].as_str().unwrap().to_owned();
+    let live = start(&mut r, &id, "sleep 30").await["id"].as_str().unwrap().to_owned();
+    r.until("the task never exited", || state(&r, &id, &done) == "exited").await;
+    let ids = |v: &Value| -> Vec<String> {
+        v["tasks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().into()).collect()
+    };
+    let list = |extra: Value| {
+        let mut params = extra;
+        params["sessionId"] = json!(id);
+        params
+    };
+    let every = r.c.request(method::MUX_BG_LIST, list(json!({}))).await.unwrap();
+    assert_eq!(ids(&every), vec![done.clone(), live.clone()], "{every}");
+    assert!(every.get("filteredOut").is_none(), "{every}");
+    let running = r.c.request(method::MUX_BG_LIST, list(json!({"running": true}))).await.unwrap();
+    assert_eq!(ids(&running), vec![live.clone()], "{running}");
+    assert_eq!(running["filteredOut"], 1, "{running}");
+    let one = r.c.request(method::MUX_BG_LIST, list(json!({"ids": [done]}))).await.unwrap();
+    assert_eq!(ids(&one), vec![done.clone()], "{one}");
+    assert_eq!(one["tasks"][0]["state"], "exited", "{one}");
+    let bad = r.c.request(method::MUX_BG_LIST, list(json!({"ids": "x"}))).await;
+    assert!(bad.is_err(), "{bad:?}");
+    r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": live})).await.unwrap();
+}

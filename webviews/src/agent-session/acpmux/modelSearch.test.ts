@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { effortWords, fitsQuery, matchingModels, narrows, parseQuery } from "./modelQuery";
+import {
+  effortWords,
+  fitsQuery,
+  matchingModels,
+  narrows,
+  parseQuery,
+  settledWords,
+  type ParsedQuery,
+} from "./modelQuery";
+import { matchStrength, newestFirstBySection } from "./modelRank";
 import { ModelSearchIndex } from "./modelSearch";
 
 type Model = { id: string; name: string; efforts?: string[]; fast?: boolean };
@@ -25,15 +34,27 @@ const entries: Entry[] = [
 ];
 const efforts = effortWords(entries.flatMap((entry) => entry.models));
 // The full pass the picker made before the index: matchingModels over every model, with its
-// fallback for an effort word still being typed.
-const full = (query: string) =>
-  matchingModels(
+// fallback for an effort word still being typed, then each harness's rows in the picker's order
+// (modelRank.ts) by the words they were found with.
+const full = (query: string) => {
+  const parsed = parseQuery(query, efforts);
+  const fits = ({ model, entry }: { model: Model; entry: Entry }, words: ParsedQuery) =>
+    fitsQuery(model, entry.name, words);
+  const found = matchingModels(
     entries.flatMap((entry) => entry.models.map((model) => ({ model, entry }))),
-    parseQuery(query, efforts),
-    ({ model, entry }, parsed) => fitsQuery(model, entry.name, parsed),
+    parsed,
+    fits,
+  );
+  const words = found[0] && !fits(found[0], parsed) ? settledWords(parsed) : parsed.words;
+  return newestFirstBySection(
+    found,
+    (row) => row.entry,
+    (row) => row.model.name,
+    (row) => matchStrength(row.model.name, words),
   ).map(({ model }) => model.id);
+};
 
-test("the index finds what a full pass finds, in catalog order, however the query was reached", () => {
+test("the index finds what a full pass finds, in the same order, however the query was reached", () => {
   const index = new ModelSearchIndex(
     entries,
     (entry) => entry.models,
@@ -132,4 +153,64 @@ test("an effort word still being typed keeps the models the rest of the query fi
   expect(ids("opus 5.5 m")).toEqual(["claude-opus-5-5"]);
   expect(ids("opus 5.5 med")).toEqual(["claude-opus-5-5"]);
   expect(ids("opus 5.5 medium")).toEqual(["claude-opus-5-5"]);
+});
+
+// Lawrence 2026-12-03 ("make search heuristic put bigger numbers first"): the full picker's search
+// lists each harness's matches with a line's higher versions first, however the query was reached.
+test("the index lists each harness's bigger versions first, harnesses in catalog order", () => {
+  const fable: Entry[] = [
+    {
+      name: "Claude Code",
+      models: [
+        { id: "claude-fable-5-1", name: "Fable 5.1" },
+        { id: "claude-fable-5-2", name: "Fable 5.2" },
+        { id: "claude-fable-5", name: "Fable 5" },
+      ],
+    },
+    {
+      name: "OpenCode",
+      models: [
+        { id: "openrouter/anthropic/claude-fable-5", name: "Claude Fable 5" },
+        { id: "openrouter/anthropic/claude-fable-5.1", name: "Claude Fable 5.1" },
+        { id: "openrouter/anthropic/claude-fable-5.2", name: "Claude Fable 5.2" },
+        { id: "fable-5-9", name: "Fable 5.9" },
+        { id: "fable-5-10", name: "Fable 5.10" },
+      ],
+    },
+  ];
+  const index = new ModelSearchIndex(
+    fable,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  const names = (query: string) =>
+    index.find(parseQuery(query, effortWords([]))).map((row) => `${row.entry.name}: ${row.model.name}`);
+  const expected = [
+    "Claude Code: Fable 5.2",
+    "Claude Code: Fable 5.1",
+    "Claude Code: Fable 5",
+    "OpenCode: Claude Fable 5.2",
+    "OpenCode: Claude Fable 5.1",
+    "OpenCode: Claude Fable 5",
+    "OpenCode: Fable 5.10",
+    "OpenCode: Fable 5.9",
+  ];
+  for (const step of ["f", "fa", "fab", "fabl"]) names(step);
+  expect(names("fable")).toEqual(expected);
+  // The same order typed at once, and the same array for the same query.
+  const fresh = new ModelSearchIndex(
+    fable,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(fresh.find(parseQuery("fable", effortWords([]))).map((row) => `${row.entry.name}: ${row.model.name}`)).toEqual(
+    expected,
+  );
+  expect(index.find(parseQuery("fable", effortWords([])))).toBe(index.find(parseQuery("fable", effortWords([]))));
+  // The whole name typed stays first.
+  expect(names("fable 5").slice(0, 3)).toEqual([
+    "Claude Code: Fable 5",
+    "Claude Code: Fable 5.2",
+    "Claude Code: Fable 5.1",
+  ]);
 });
