@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextTabs
 import CmuxNextWindowRules
@@ -55,9 +56,29 @@ final class CloseUndoToasts {
     var pageDecidesClose: @MainActor (PaneController, StripTabID) -> Bool = CloseUndoToasts.livePageDecidesClose
     /// Tabs whose page decides a person's close now: a quick next Cmd-W skips them (``PageClosingTabs``).
     let pageClosing = PageClosingTabs()
+    /// Tabs whose page decides a person's close, out of their strips meanwhile: the close never waits for the page.
+    let pageHides = PageCloseHides()
     /// Closes of several tabs waiting for their pages, so each stays one Reopen Closed step.
     let pageDecidedCloses = PageDecidedCloses<PaneController, PreparedTabClose>(
         prepare: { pane, ids in pane.prepareClose(ids) }, send: { PaneController.send($0, from: $1, userClose: $2) })
+
+    /// Takes `ids` of `pane`, whose pages decide their close, out of its strip in this turn (`PageCloseHides`), unless
+    /// that leaves the pane no tab: `leaving` is every tab of the pane the same close takes out.
+    func hidePages(_ ids: [StripTabID], in pane: PaneController, leaving: [StripTabID]) {
+        pageHides.hide(ids.map(\.rawValue), keepsATab: pane.orderedIDs.contains { !leaving.contains($0) && !TabCloseGuard.asking.contains($0.rawValue) }) { [weak pane] id in
+            guard let pane, let surface = pane.tab(StripTabID(id))?.surface else { return nil }
+            let selected = pane.stripModel.selectedID, show = { @MainActor [weak pane] (restored: Bool) in
+                pane.map { $0.apply($0.snapshot()); if restored, let selected { $0.applySelection(selected) } } }
+            return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [show]).map { hide in
+                .init(lift: hide.lift, restore: hide.restore, close: { [weak pane] in hide.lift(); pane?.close([StripTabID(id)]) }) }
+        }
+    }
+
+    /// A page whose tab is out of its strip while it decides (`PageCloseHides`) closes it, or asks and it comes back.
+    func pageRequested(_ id: String, _ intent: BrowserTabIntent) {
+        guard pageHides.contains(id) else { return }
+        if case .close = intent { pageHides.pageRequested(id, close: true) } else if case .activate = intent { pageHides.pageRequested(id, close: false) }
+    }
 
     /// ``pageDecidesClose``'s answer in the app: the tab's browser page decides.
     static func livePageDecidesClose(_ pane: PaneController, _ id: StripTabID) -> Bool {
@@ -129,7 +150,10 @@ final class CloseUndoToasts {
         // A close of a tab whose page was deciding (the page's own close after it decided, a close
         // button): that decision is over; the close below starts a new one if the page decides again.
         for part in resolved { for id in part.ids { undoToasts?.pageClosing.end(id.rawValue) } }
-        let parts = (undoToasts?.pageDecidedCloses.absorb(resolved) ?? resolved).map { part in (pane: part.pane, ids: part.ids.filter { !pending.contains($0) }) }.filter { !$0.ids.isEmpty }
+        let rest = undoToasts?.pageDecidedCloses.absorb(resolved) ?? resolved
+        // A page's own close that a close of several tabs still waits for stays out of its strip until that close sends it.
+        for part in resolved { undoToasts?.hidePages(part.ids.filter { id in part.pane.tab(id) != nil && !rest.contains { $0.pane === part.pane && $0.ids.contains(id) } }, in: part.pane, leaving: part.ids) }
+        let parts = rest.map { part in (pane: part.pane, ids: part.ids.filter { !pending.contains($0) }) }.filter { !$0.ids.isEmpty }
         guard let first = parts.first?.pane else { return }
         let user = isUserClose, services = first.services, daemon = first.daemon
         // The kind is chosen once, over every pane of the workspace: its last tabs close the workspace, at once, through
@@ -156,7 +180,10 @@ final class CloseUndoToasts {
                 let decides = pane.services.closedTabs?.undoToasts.pageDecidesClose ?? CloseUndoToasts.livePageDecidesClose
                 let deciders = user ? part.ids.filter { !pane.isMirror($0) && decides(pane, $0) } : [] // a mirror's close takes out the chip, never the page
                 if let undo = pane.services.closedTabs?.undoToasts {
-                    for id in deciders { if let page = pane.services.cache.browsers[id.rawValue]?.tab { undo.pageClosing.begin(id.rawValue, page: page) } }
+                    for id in deciders { if let page = pane.services.cache.browsers[id.rawValue]?.tab { undo.pageClosing.begin(id.rawValue, page: page) { [weak undo] in _ = undo?.pageHides.restore(id.rawValue) } } }
+                    // Leo 2026-12-04, "waiting for a tab to load then closing instead of just closing it": the tab
+                    // leaves now and its neighbour shows; the page decides in the background (`PageCloseHides`).
+                    undo.hidePages(deciders, in: pane, leaving: part.ids)
                 }
                 closing.append((pane, part.ids.filter { !deciders.contains($0) }))
                 if !deciders.isEmpty { deciding.append((pane, deciders)) }

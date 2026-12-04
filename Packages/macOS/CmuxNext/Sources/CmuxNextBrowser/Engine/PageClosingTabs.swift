@@ -30,7 +30,9 @@ public final class PageClosingTabs {
     ///
     /// - Parameter id: The tab.
     /// - Parameter page: Its page; the tab leaves the set once the page asks or goes away.
-    public func begin(_ id: String, page: any BrowserTab) {
+    /// - Parameter asked: Runs when the page asks its question (not when it goes away): a tab taken out of its strip
+    ///   while its page decides comes back for the question.
+    public func begin(_ id: String, page: any BrowserTab, asked: (@MainActor @Sendable () -> Void)? = nil) {
         watches[id]?.cancel()
         began[id] = now()
         // task-owner: this set (cancelled on end or a new begin); event driven (Observation), ends
@@ -42,6 +44,7 @@ public final class PageClosingTabs {
             guard !Task.isCancelled else { return }
             self?.watches[id] = nil
             self?.began[id] = nil
+            if page != nil { asked?() }
         }
     }
 

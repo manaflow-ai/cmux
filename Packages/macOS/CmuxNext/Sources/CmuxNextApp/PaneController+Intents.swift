@@ -245,28 +245,6 @@ extension PaneController {
                                                            split: split, then: then)
     }
 
-    /// Several tabs (close others, to the left, to the right) close in one
-    /// daemon commit with `batch-close-v1` (`close-tabs`). Like a single
-    /// close (`closeCommand`), it only detaches their terminals, so the daemon
-    /// reaps them after its grace period and Reopen Closed Tab can show them
-    /// again meanwhile. One tab, or an older daemon, takes one command per tab.
-    /// The tabs leave the visible state now through one close intent on the
-    /// store (`DaemonStore.intendClose`), the same log as the creates: they stay
-    /// out until the daemon's records drop them, and come back only when the
-    /// daemon refused the close (tab-spam-race).
-    func close(_ ids: [StripTabID]) {
-        guard let prepared = prepareClose(ids) else { return }
-        let daemon = daemon
-        let runs = daemon.closeRuns(surfaces: prepared.surfaces, commands: prepared.commands)
-        let userClose = CloseUndoToasts.isUserClose // a refused user close shows RefusedCloseNotice
-        services.registry.track(Task { [services] in
-            let outcome = await daemon.runReportingOutcomes(runs)
-            if outcome.failed, userClose { RefusedCloseNotice(services: services).show(codes: outcome.codes, in: view.window) }
-            await prepared.finish(outcome.failed, outcome.unknown)
-            return outcome.failed ? "close failed (see the app log)" : nil
-        })
-    }
-
     /// The local half of a close of `ids`: app-local tabs and tabs still being
     /// created go now; the daemon tabs leave the visible state through one
     /// close intent, and the pane starts leaving when its last tab goes. Nil
@@ -275,6 +253,8 @@ extension PaneController {
     /// and then calls its `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
+        // A tab out of its strip while its page decided: its hide ends as this close takes it out (same turn).
+        services.closedTabs?.undoToasts.pageHides.lift(ids.map(\.rawValue))
         var commands: [DaemonService.CloseRun] = []
         var surfaces: [SurfaceID] = []
         var keys: [String] = []
