@@ -2005,6 +2005,10 @@ path = "tests/test_ci_fast_checks_bun_workspaces.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_setup_bun_private_home.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fast_checks_browsers.py"
 lane = "linux-guard"
 
@@ -2690,4 +2694,12 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_check_mcp_config_urls.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_guards_local_venv.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sparse_sibling_import_lint.py"
 lane = "linux-guard"

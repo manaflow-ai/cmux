@@ -525,12 +525,49 @@ class LiveProductionBaselineTests(unittest.TestCase):
                       check)
         self.assertEqual(CFG["deploy_guard"]["production_domain"], "cmux.com")
 
-    def test_the_docs_caller_stays_on_the_green_baseline(self) -> None:
-        # Review of #72548: live on cmux.com does not mean the docs projects shipped it; docs refuses past a refusal.
+    def test_the_docs_caller_passes_the_vercel_read_credentials(self) -> None:
+        # 2026-12-02: the docs caller passed no Vercel token, so the docs role never saw what cmux.com serves and
+        # judged every commit since the seed. Refused commits that production had long served (one a direct push,
+        # which no label can ever approve) refused every docs deploy from 2026-11-15 on.
         text = DOCS.read_text()
         guard_job = text[text.index("  guard:"):text.index("  nightly:")]
-        self.assertNotIn("VERCEL_TOKEN", guard_job)
-        self.assertNotIn("VERCEL_ORG_ID", guard_job)
+        self.assertIn("VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}", guard_job)
+        self.assertIn("VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}", guard_job)
+
+    def docs_live_api(self, live: dict, commits: list[str]) -> "FakeApi":
+        """The docs role with no green docs run (the seed baseline); cmux.com serves LIVE; the push lands B."""
+        api = live_api(live, {f"{SEED}...{A}": "ahead", f"{A}...{B}": "ahead"}, commits)
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": []}
+        api.routes[rf"compare/{SEED}\.\.\.{B}\?per_page=100"] = {
+            "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
+        return api
+
+    def test_the_docs_role_does_not_judge_again_what_cmux_com_serves(self) -> None:
+        # A: a lane API change without the label (refused on its own), long live on cmux.com. B: a teammate's page.
+        api = self.docs_live_api(production(A), [B])
+        code, out = self.run_live(api, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 0, out)
+        calls = " ".join(url for _m, url in api.calls)
+        self.assertIn(f"compare/{A}...{B}?per_page=100", calls)
+        self.assertNotIn(f"commits/{A}", calls)
+
+    def test_the_docs_role_still_refuses_an_unapproved_commit_production_does_not_serve(self) -> None:
+        # Leo's rule is unchanged: B, a lane API change without the label that cmux.com does not serve yet, is refused.
+        api = self.docs_live_api(production(A), [B])
+        api.routes[rf"commits/{B}/pulls"] = [pr(2, sha=B)]
+        api.routes[rf"commits/{B}\?"] = {"files": [{"filename": API}]}
+        code, out = self.run_live(api, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{B[:12]} (#2 by teamleaderleo)", out)
+
+    def test_the_docs_role_judges_a_live_commit_whose_own_guard_run_is_still_going(self) -> None:
+        api = self.docs_live_api(production(A), [A, B])
+        api.routes[r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha="] = {
+            "workflow_runs": [{"status": "in_progress"}]}
+        code, out = self.run_live(api, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(A[:12], out)
 
     def test_the_docs_role_judges_from_its_own_last_green_docs_run(self) -> None:
         # Review of #72548: a push run green through the live skip must not move the docs projects' baseline.
