@@ -1211,6 +1211,8 @@ pub enum Command {
         on: String,
         #[arg(long)]
         reason: Option<String>,
+        #[arg(long)]
+        wait: bool,
     },
     #[command(hide = true)]
     Export {
@@ -1640,7 +1642,9 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Deny { session } => Command::Deny { session },
             SessionCmd::Answer { session, answer } => Command::Answer { session, answer },
-            SessionCmd::Place { session, on, reason } => Command::Place { session, on, reason },
+            SessionCmd::Place { session, on, reason, wait } => {
+                Command::Place { session, on, reason, wait }
+            }
             SessionCmd::Export { session, dest } => Command::Export { session, dest },
             SessionCmd::Import { path, name } => Command::Import { path, name },
             SessionCmd::Transfer { session, to, cwd, name, interrupt, after_turn } => {

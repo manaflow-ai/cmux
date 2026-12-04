@@ -41,6 +41,9 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
+    /// bottom inset follows that zoom (`TranscriptZoomHold`).
+    @ObservationIgnored public var zoomCardScale: CGFloat?
     /// Bumped to apply what arrived while held, in one reload (the grid's
     /// card refresh, at most once a second after a change).
     private(set) var heldRefresh = 0

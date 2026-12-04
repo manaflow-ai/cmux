@@ -533,8 +533,11 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertIn("await-job", step["run"])
         self.assertIn(MATRIX_JOB, step["run"])
         self.assertNotIn("continue-on-error", step)
-        self.assertEqual(step["if"], "needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT",
-                         "it runs whenever this job may publish")
+        # cmux#73956 and the daily matrix (Leo: "we can just put those like in daily or so instead of e ery nightly
+        # run"): signing waits on the matrix only when vars.MACOS_MATRIX_BLOCKS is set, and a not-due skip is no hold.
+        self.assertEqual(step["if"], "needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT && "
+                         "vars.MACOS_MATRIX_BLOCKS", "it runs whenever this job may publish and the matrix blocks")
+        self.assertIn("--daily", step["run"])
         self.assertLess(names.index(HANDOFF), wait)
         self.assertLess(wait, names.index("Refuse stray processes before the Sparkle key"))
         publish = [i for i, n in enumerate(names) if n and (n.startswith("Publish ") or n == "Upload nightly-next appcasts to R2")]
@@ -555,10 +558,16 @@ class MatrixJobWiringTest(unittest.TestCase):
                  "github.event_name": "push", "needs.build-sign-notarize-nightly.result": "success",
                  "needs.verify-signed-nightly.result": "success", "needs.verify-final-dmg-nightly.result": "success"}
 
-        def publishes(track: str, result: str, verdict: str) -> bool:
+        def publishes(track: str, result: str, verdict: str, blocks: str = "1") -> bool:
             return bool(evaluate(publish["if"], {**built, "needs.decide.outputs.track": track,
                                                  f"needs.{MATRIX_JOB}.result": result,
-                                                 f"needs.{MATRIX_JOB}.outputs.verdict": verdict}))
+                                                 f"needs.{MATRIX_JOB}.outputs.verdict": verdict,
+                                                 "vars.MACOS_MATRIX_BLOCKS": blocks}))
+
+        # By default (vars.MACOS_MATRIX_BLOCKS unset, cmux#73956) the matrix never holds a publish: it runs daily.
+        for result, verdict in (("failure", "fail"), ("skipped", ""), ("", "")):
+            self.assertTrue(publishes("nightly-next", result, verdict, blocks=""), (result, verdict))
+        # With it set, the wiring below holds: only a pass publishes.
 
         self.assertTrue(publishes("nightly-next", "success", "pass"))
         self.assertFalse(publishes("nightly-next", "failure", "fail"))
@@ -599,3 +608,41 @@ class MatrixJobWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DailyMatrix(unittest.TestCase):
+    """Leo, 2026-12-04: "we can just put those like in daily or so instead of e ery nightly run"."""
+
+    def _gate(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("macos_matrix_gate_daily", ROOT / "scripts/ci/macos_matrix_gate.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_due_when_no_run_today_checked(self):
+        gate = self._gate()
+        runs = [{"id": 1}, {"id": 2}]
+        jobs = {1: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "skipped"}], 2: []}
+        self.assertTrue(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "3")[0])
+
+    def test_not_due_after_a_pass_or_fail_or_running(self):
+        gate = self._gate()
+        for job in ({"status": "completed", "conclusion": "success"}, {"status": "completed", "conclusion": "failure"},
+                    {"status": "in_progress", "conclusion": None}):
+            runs = [{"id": 7}]
+            jobs = {7: [dict(job, name="macos-matrix-nightly")]}
+            self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
+
+    def test_own_run_and_cancelled_do_not_count(self):
+        gate = self._gate()
+        runs = [{"id": 8}, {"id": 9}]
+        jobs = {8: [{"name": "macos-matrix-nightly", "status": "in_progress"}],
+                9: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "cancelled"}]}
+        self.assertTrue(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+
+    def test_wiring(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("macos_matrix_gate.py due --job macos-matrix-nightly", text)
+        self.assertIn("needs.macos-matrix-due.outputs.due != 'false'", text)
+        self.assertIn('--hold-minutes 180 --daily', text)

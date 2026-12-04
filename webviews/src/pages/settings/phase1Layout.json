@@ -89,6 +89,10 @@
       "parent": "browser.enabled",
       "equals": true
     },
+    "browser.learnedWebKitSites": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
     "browser.openLinksInCmuxBrowser": {
       "parent": "browser.enabled",
       "equals": true
@@ -1175,6 +1179,11 @@
               "summary": "Choose Chromium or WebKit for embedded browser tabs."
             },
             {
+              "key": "browser.learnedWebKitSites",
+              "title": "Sites moved to WebKit",
+              "summary": "They open in WebKit, where their protected media plays."
+            },
+            {
               "key": "browser.openLinksInCmuxBrowser",
               "title": "Open links in cmux",
               "summary": "Open clicked links inside cmux; ⇧⌘-click uses your system browser."
@@ -1515,6 +1524,11 @@
               "key": "sessions.resumeAgents",
               "title": "Resume agents after restart",
               "summary": "Automatically reopen terminal agent sessions after a crash or restart."
+            },
+            {
+              "key": "sessions.askAgentResume",
+              "title": "Offer resume for other agents",
+              "summary": "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
             },
             {
               "key": "app.warnBeforeClosingAgentSession",
