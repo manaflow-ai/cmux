@@ -26,8 +26,8 @@ public nonisolated final class FocusMachine {
 
     /// A machine whose focus `input` keeps (the app's one router); with none, a router of its own. `sendsHiddenPanes`: by
     /// default the linked reducer's answer (one library per process: a warm swap relaunches the app).
-    public init(input: FocusInput = FocusInput(), sendsHiddenPanes: Bool = cmux_focus_topology_features() & 1 != 0) {
-        (self.input, self.sendsHiddenPanes, window) = (input, sendsHiddenPanes, input.openWindow())
+    public init(input: FocusInput = FocusInput(), sendsHiddenPanes: Bool? = nil) { // nil: the library's answer (an internal import: no default value)
+        (self.input, self.sendsHiddenPanes, window) = (input, sendsHiddenPanes ?? (cmux_focus_topology_features() & 1 != 0), input.openWindow())
     }
 
     deinit {
