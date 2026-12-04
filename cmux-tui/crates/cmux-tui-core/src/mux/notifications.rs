@@ -842,8 +842,7 @@ impl Mux {
         workspace: &WorkspacePublicId,
     ) -> Option<WorkspaceNotificationMembers> {
         self.with_state(|state| {
-            let id =
-                state.workspaces.iter().find(|candidate| candidate.public_id == *workspace)?.id;
+            let id = state.workspaces.get(state.workspace_position_by_public_id(workspace)?)?.id;
             let mut members = WorkspaceNotificationMembers::default();
             for (surface_id, surface) in &state.surfaces {
                 if Self::workspace_for_surface_in_state(state, *surface_id) != Some(id) {

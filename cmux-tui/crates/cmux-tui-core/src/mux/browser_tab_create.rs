@@ -256,9 +256,7 @@ impl Mux {
             if let Some(workspace_id) = empty_workspace {
                 let delta = {
                     let mut state = self.state.lock().unwrap();
-                    let Some(workspace_index) =
-                        state.workspaces.iter().position(|workspace| workspace.id == workspace_id)
-                    else {
+                    let Some(workspace_index) = state.workspace_position(workspace_id) else {
                         state.surfaces.remove(&surface.id);
                         surface.kill();
                         anyhow::bail!("workspace disappeared while creating browser tab");

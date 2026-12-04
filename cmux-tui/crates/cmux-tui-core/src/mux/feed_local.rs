@@ -389,12 +389,14 @@ impl Mux {
                 (None, None) => {}
             }
         }
+        // A set, so the walk of the tabs costs one hash per tab, not one compare per settled tab.
+        let settled_tabs = tabs.iter().map(String::as_str).collect::<HashSet<_>>();
         let (tab_surfaces, terminal_placements) = self.with_state(|state| {
             let tab_surfaces: Vec<SurfaceId> = state
                 .resource_indexes
                 .tab_ids
                 .iter()
-                .filter(|(_, tab)| tabs.iter().any(|settled| settled == tab.as_str()))
+                .filter(|(_, tab)| settled_tabs.contains(tab.as_str()))
                 .map(|(surface, _)| *surface)
                 .collect();
             let placements: Vec<Vec<SurfaceId>> = terminals

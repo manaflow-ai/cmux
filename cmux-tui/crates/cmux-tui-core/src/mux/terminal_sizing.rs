@@ -454,7 +454,7 @@ impl Mux {
         policy: Option<TerminalSizingPolicy>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.with_state(|state| state.workspaces.iter().any(|w| w.id == workspace)),
+            self.with_state(|state| state.workspace_position(workspace).is_some()),
             "unknown workspace {workspace}"
         );
         let mut sizing = self.client_sizing.lock().unwrap();
