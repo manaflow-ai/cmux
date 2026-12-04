@@ -1,0 +1,19 @@
+{
+  "id": "chat-audit-plain-words",
+  "title": "The agent chat says what failed in plain words (no raw JSON or URL in the paused-queue note or a failure card, a failed edit never reads Edited) and its tool rows, queued messages and model pill wrap at AX5",
+  "source": ["aziz:I35-audit#3", "aziz:I35-audit#4", "aziz:I35-audit#5", "aziz:I35-audit#6"],
+  "kit": [
+    "CmuxMobileAgentChatTests/TurnFailureCopyTests",
+    "CmuxMobileAgentChatTests/ChatAuditCopyTests",
+    "CmuxMobileAgentChatTests/ChatLargeTextWrapTests"
+  ],
+  "ui": ["AgentChatAuditCopyUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TurnFailureCopy.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TurnDisplay.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
+    "cmux-next-ios/UITests/AgentChatAuditCopyUITests.swift"
+  ]
+}
