@@ -798,8 +798,10 @@ pill (Chief model is configured on the Mac). Everything below applies to both un
 - `ScrollView` + `LazyVStack(spacing: 0)` with `.defaultScrollAnchor(.bottom)` and
   `.scrollPosition`; 20 pt margins; turn spacing 24 pt; user bubble to assistant 16 pt; 
   bottom content inset = composer height + 16.
-- Empty (new session): centered glyph (agent avatar 48) + `title3` "What should <agent> do?"
-  + `rowSubtitle` "<workspace> on <Mac>". Composer focused only if the user tapped "new".
+- Empty (new session): `title3` "What should <agent> do?" + `rowSubtitle` "<workspace> on <Mac>",
+  centered in the open area between the header and the composer; no glyph or avatar above it
+  (Aziz 2026-12-03, I51). Nothing else shows before the first message: no notice that the
+  agent hasn't started; the first Send starts it. Composer focused only if the user tapped "new".
   (`claude-05-composer-focused`, Grok "Ask Anything" home `grok-01`.)
 - History loads newest-first in pages of 50 turns; older pages prepend while keeping the scroll
   offset (anchor on the first visible turn id). Top-of-history: `meta` "Session started

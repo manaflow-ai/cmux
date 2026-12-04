@@ -360,6 +360,14 @@ struct DemoDriver {
             }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "start-on-send":
+            // An agent tab no one sent a message in (I28): the phone's first message starts its
+            // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, home, above-home, offline, fail,
+            // older), then the chat runs on the demo agent (AgentChatStartOnSendUITests).
+            let script = DemoStartScript(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_SCRIPT"] ?? "bound")
+            AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
+            shell.tab = .home
+            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "kbd-chat":
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -1399,6 +1407,86 @@ private final class FrameClock: NSObject {
         link = nil
     }
 }
+/// The scripted Mac of `-cmux-mobile-demo start-on-send`: what its `agent-session-start` answers,
+/// each after a pause (so "Starting Claude…" shows), and the demo agent the started chat runs on.
+@MainActor
+final class DemoStartScript {
+    let script: String
+    /// The started chat of each tab: once bound, the tab opens on it.
+    private var bound: [String: DemoBoundSession] = [:]
+    private var answers: [AppTabStartResult]
+    private let pause: Duration
+
+    init(_ script: String) {
+        self.script = script
+        let seconds = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_PAUSE"] ?? "") ?? 2
+        pause = .milliseconds(Int(seconds * 1000))
+        switch script {
+        case "offline": answers = [.offline, .offline, .offline, .bound(session: "demo-session")]
+        case "stay-offline": answers = Array(repeating: .offline, count: 400)
+        case "home": answers = [.homeUnconfirmed(cwd: "/Users/demo"), .bound(session: "demo-session")]
+        default: answers = [.bound(session: "demo-session")]
+        }
+    }
+
+    func source(for summary: AgentSessionSummary) -> any AgentSessionSource {
+        var summary = summary
+        summary.status = .idle
+        if let session = bound[summary.id] { return session }
+        let tab = summary.id
+        let hooks = StartOnSendAgentSource.Hooks(
+            start: { [self] _ in
+                try await Task.sleep(for: pause)
+                if script == "fail" {
+                    throw WorkspaceCreationError("claude isn't installed on this Mac.", isForPerson: true)
+                }
+                if script == "above-home" {
+                    throw WorkspaceCreationError(AgentStartCopy.aboveHome("/Users"), isForPerson: true)
+                }
+                return answers.isEmpty ? .bound(session: "demo-session") : answers.removeFirst()
+            },
+            sessionSource: { [self] _ in
+                let session = DemoBoundSession(inner: MockAgentSession(summary: summary, richFirstTurn: true, history: false))
+                bound[tab] = session
+                // As the Mac's tree listing the binding does: the chat opens on its session.
+                Task { @MainActor in AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID) }
+                return session
+            },
+            waitForMac: { [self] in
+                try? await Task.sleep(for: pause)
+                return true
+            })
+        let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
+        if script == "stay-offline" { source.macWaits = 400 }
+        return source
+    }
+}
+
+/// The started demo chat: messages handed over before the chat reads it wait, then go to the
+/// demo agent once it does (the live hub's session source takes them at once).
+@MainActor
+final class DemoBoundSession: AgentSessionSource {
+    let inner: MockAgentSession
+    private var held: [AgentClientIntent] = []
+    private var reading = false
+    var summary: AgentSessionSummary { inner.summary }
+
+    init(inner: MockAgentSession) { self.inner = inner }
+
+    func events() -> AsyncStream<AgentSessionEvent> {
+        let stream = inner.events()
+        reading = true
+        let waiting = held
+        held = []
+        for intent in waiting { inner.send(intent) }
+        return stream
+    }
+
+    func send(_ intent: AgentClientIntent) {
+        if reading { inner.send(intent) } else { held.append(intent) }
+    }
+}
+
 /// A demo chat whose history comes `delay` late, as from a slow Mac: it says it loads history
 /// (``AgentSessionSource/loadsHistory``) and says when it caught up.
 @MainActor
