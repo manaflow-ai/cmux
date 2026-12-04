@@ -17,16 +17,18 @@ export type Tunnel = {
 };
 
 /**
- * The edge protocol. Default http2 (TCP): on this computer, under a load average above 100,
- * the default QUIC connection was the one that kept dropping. CLOUD_TS_TUNNEL_PROTOCOL overrides.
+ * The edge protocol. Default http2 (TCP), which needs no UDP path out of this computer; the
+ * tunnels of the earlier runs used QUIC and dropped, though QUIC was never shown to be the cause.
+ * CLOUD_TS_TUNNEL_PROTOCOL overrides.
  */
 const protocol = () => process.env.CLOUD_TS_TUNNEL_PROTOCOL || "http2";
 
 /** Starts `bin tunnel --url http://127.0.0.1:<port>` and waits for the public origin it prints. */
 export async function openTunnel(bin: string, port: number, log?: (line: string) => void): Promise<Tunnel> {
-  // The quick-tunnel service rate-limits: try a few times.
-  for (let attempt = 0; attempt < 8; attempt++) {
-    if (attempt) await Bun.sleep(20_000);
+  // The quick-tunnel service rate-limits new tunnels (several started close together get refused
+  // for minutes): try for about ten minutes, waiting longer each time.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    if (attempt) await Bun.sleep(Math.min(20_000 * 1.5 ** (attempt - 1), 90_000));
     const proc = Bun.spawn([bin, "tunnel", "--no-autoupdate", "--protocol", protocol(), "--url", `http://127.0.0.1:${port}`], { stdout: "ignore", stderr: "pipe" });
     const r = (proc.stderr as ReadableStream<Uint8Array>).getReader();
     const dec = new TextDecoder();
@@ -47,7 +49,7 @@ export async function openTunnel(bin: string, port: number, log?: (line: string)
           continue;
         }
         buf += dec.decode(value);
-        host = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)/.exec(buf)?.[1] ?? "";
+        host = /https:\/\/(?!api\.)([a-z0-9-]+\.trycloudflare\.com)/.exec(buf)?.[1] ?? ""; // (api.… is the service, named in its errors)
         if (/provisioning failed/.test(buf)) over = true;
       }
     })();

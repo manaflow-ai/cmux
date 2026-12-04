@@ -149,6 +149,7 @@ export class Control {
       this.pingTimer = this.rt.timers.every(o.linkPingMs, async () => {
         this.pingLinks(o.linkPingMs!);
         await this.republish();
+        await this.nudgeUnlinked();
       });
     if (o.idlePauseMs)
       this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
@@ -256,6 +257,29 @@ export class Control {
   }
 
   private publishedUrl = "";
+  /** Since when each machine has had no link (the plane's start counts as a loss), and when it was last nudged. */
+  private unlinkedSince = new Map<string, number>();
+  private nudgedAt = new Map<string, number>();
+  private readonly startedAt = Date.now();
+
+  /**
+   * A running machine without a link for a minute gets its boot written again, with the current
+   * address: the agent takes that as "dial now", and as the new address when it changed. This
+   * reaches an agent holding an address that no longer answers, e.g. after the plane restarted
+   * behind a relay with a new name. Not for local machines: they are this process's children.
+   */
+  private async nudgeUnlinked() {
+    if (this.o.driver.name === "local") return;
+    const now = Date.now();
+    for (const m of [...this.machines.values()]) {
+      if (!m.providerId || this.links.has(m.id) || !(m.state === "ready" || m.state === "booting" || m.state === "busy")) continue;
+      const since = Math.max(this.unlinkedSince.get(m.id) ?? this.startedAt, m.createdAt);
+      if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
+      this.nudgedAt.set(m.id, now);
+      this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
+      await this.o.driver.resume(m.providerId, await this.boot(m)).catch((e) => this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`));
+    }
+  }
   /**
    * The address machines dial changed (the relay in front of this plane came back under a new
    * name): rewrite the boot of every running machine, so its agent dials the new one. A paused
@@ -279,6 +303,7 @@ export class Control {
     const now = Date.now();
     for (const [id, l] of this.links) {
       if (now - (l.lastRx ?? l.connectedAt) > 3 * every + 5000) {
+        this.unlinkedSince.set(id, now);
         this.log(`machine ${id} link silent for ${Math.round((now - (l.lastRx ?? l.connectedAt)) / 1000)} s: dropped`);
         this.links.delete(id);
         l.close?.();
@@ -516,6 +541,7 @@ export class Control {
   onMachineClose(machineId: string, link: Link) {
     if (this.links.get(machineId) === link) {
       this.links.delete(machineId);
+      this.unlinkedSince.set(machineId, Date.now());
       this.log(`machine ${machineId} link down after ${Math.round((Date.now() - link.connectedAt) / 1000)} s`);
     }
   }
