@@ -57,6 +57,12 @@ public enum DevSwitches {
     /// Adding a switch is one entry here (name, title, default, then value: label pairs);
     /// feature code reads `devswitch.<name>` on its own.
     public static let all: [DevSwitch] = [
+        // Where a workspace's chrome sits around its top bar: one toolbar at the top (the page's
+        // ‹ › dock under Back, the grid's New and Done in its top row) or the bottom thumb row
+        // (CmuxTabsKit `controlsEdge`; WorkspaceScreen reads it). Release builds default to bottom in code.
+        DevSwitch("shell.toolbarPlacement", title: "Toolbar Placement", default: "top", [
+            "top": "Top", "bottom": "Bottom (thumb row)",
+        ]),
         // Where a web tab's page back and forward live (CmuxTabsKit `TabsKitHistoryStyle`; the Thumb Dock ships).
         DevSwitch("tabs.history", title: "Tab History", default: "dock", [
             "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
@@ -74,9 +80,22 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabNow", title: "Instant New Tab", default: "on", [
             "on": "Open at once", "off": "Wait for the Mac",
         ]),
+        // One gesture to any tab of the strip, the last tab and New Tab included (CmuxTabsKit
+        // `TabsKitQuickSlide`; WorkspaceScreen reads it). Release builds default to off in code.
+        DevSwitch("tabs.quickSlide", title: "Quick Slide", default: "dock", [
+            "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
+            "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
+        ]),
         // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
+        ]),
+        // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
+        FeedGate.devSwitch,
+        // The agent chat gallery (CmuxMobileAgentChat `AgentChatGalleryRoot`): every chat card and state on
+        // fixed transcripts, opened at launch instead of the app (its Turn Off button leaves it).
+        DevSwitch("chat.gallery", title: "Agent Chat Gallery", default: "off", [
+            "off": "Off", "on": "On (opens at launch)",
         ]),
     ]
 

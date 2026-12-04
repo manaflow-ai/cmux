@@ -170,8 +170,11 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_STRIP=1: first, `ws-strip`, three panes of tabs of every kind and title
         // length for the paged strip's captures (PagedTabStripUITests).
         let strip = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" ? [Self.mockStripWorkspace(now: now)] : []
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (strip + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
-                        tabMemory: tabMemory)
+        var all = (strip + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }
+        // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
+        // workspace groups (GroupCollapseUITests).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory)
     }
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
@@ -204,7 +207,52 @@ extension AppStore {
             WorkspaceLayout.Pane(id: 3, tabIDs: ["t-strip-tests", "t-strip-git"], activeTabID: "t-strip-tests"),
         ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1),
                         second: .split(id: 10, axis: .vertical, ratio: 0.5, first: .pane(2), second: .pane(3))))])
+        // CMUX_MOBILE_MOCK_STRIP_TABS=N: the first pane holds N generated tabs instead (the quick
+        // slide's captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab".
+        if let n = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_TABS"].flatMap(Int.init), n > 0 {
+            let generated = Self.mockStripTabs(count: min(n, 200), folder: folder)
+            let keep = workspace.tabs.filter { ["t-strip-solo", "t-strip-tests", "t-strip-git"].contains($0.id) }
+            workspace.tabs = generated + keep
+            workspace.activeTabID = generated[0].id
+            if var screen = workspace.layout?.screens.first, !screen.panes.isEmpty {
+                screen.panes[0] = WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true)
+                workspace.layout?.screens[0] = screen
+            }
+        }
         return workspace
+    }
+
+    /// The Mac's two workspace groups in mock mode: "Ship" (open) holds cmux.com, cmux-next-ios and
+    /// fleet; "Docs" (folded) holds design system and blog. The Mac Studio's rows take its sidebar
+    /// order (their list order), so the Workspaces list shows them in runs under the headers.
+    public static let mockShipGroup = MacWorkspaceGroup(id: "grp_mock_ship", name: "Ship", color: "green", index: 0)
+    public static let mockDocsGroup = MacWorkspaceGroup(id: "grp_mock_docs", name: "Docs", color: "purple", isCollapsed: true, index: 1)
+
+    static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
+        let groups = ["ws-web": mockShipGroup, "ws-ios": mockShipGroup, "ws-infra": mockShipGroup,
+                      "ws-design": mockDocsGroup, "ws-blog": mockDocsGroup]
+        var place = 0
+        return rows.map { row in
+            guard row.macID == "mac-studio" else { return row }
+            var row = row
+            row.sidebarIndex = place
+            place += 1
+            row.group = groups[row.id]
+            return row
+        }
+    }
+
+    /// N tabs for one pane: terminals and agents by turns, short and long titles.
+    static func mockStripTabs(count: Int, folder: String) -> [WorkspaceTab] {
+        let names = ["build", "server", "logs", "tests", "git", "Refactor auth", "Fix flaky CI", "docs", "deploy", "Review PR",
+                     "zsh", "Benchmarks", "release notes", "db shell", "Triage issues", "lint"]
+        return (0..<count).map { i in
+            let title = i == count - 1 ? "Last tab" : "\(names[i % names.count]) \(i + 1)"
+            if i % 3 == 1 {
+                return WorkspaceTab(id: "t-strip-g\(i)", kind: .agent, title: title, subtitle: "Agent \(i + 1)", harness: i % 2 == 0 ? "codex" : "claude")
+            }
+            return WorkspaceTab(id: "t-strip-g\(i)", kind: .terminal, title: title, subtitle: folder)
+        }
     }
 
     /// Mac-style public ids for the samples, so cmux links resolve in mock mode

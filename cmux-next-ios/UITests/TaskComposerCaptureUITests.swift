@@ -242,10 +242,10 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
                                 }])
             },
             // Feed shows it too (2026-11-19), at the same place.
-            Scene(group: g, id: "new-task-button-feed", args: ["-cmux-mobile-tab", "feed", "-cmux-mobile-fresh-task-setup"]) { app in
+            Scene(group: g, id: "new-task-button-feed", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-fresh-task-setup"]) { app in
                 Self.placed(app)
             },
-            Scene(group: g, id: "new-task-button-feed-composer", args: ["-cmux-mobile-tab", "feed", "-cmux-mobile-fresh-task-setup"]) { app in
+            Scene(group: g, id: "new-task-button-feed-composer", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-fresh-task-setup"]) { app in
                 C.steps([{ Self.placed(app) }, { Self.openComposer(app) }])
             },
             // A pushed page (a workspace) has no button.

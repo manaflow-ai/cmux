@@ -88,10 +88,10 @@
     },
     {
       "id": "workspace-row-selection-clears",
-      "title": "Going back from a workspace leaves no row highlighted",
+      "title": "Opening or going back from a workspace leaves no row highlighted",
       "source": ["regression:3"],
       "kit": [],
-      "ui": [],
+      "ui": ["WorkspaceRowNoHighlightUITests"],
       "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
@@ -457,6 +457,34 @@
       ]
     },
     {
+      "id": "workspace-group-fold",
+      "title": "A tap on a Mac workspace group's header folds and opens its rows on the iPhone, and the fold holds while the Mac keeps sending rows",
+      "source": ["regression:28"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspaceInboxPatchTests"],
+      "ui": ["GroupCollapseUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
+      "id": "workspace-groups-on-first-list",
+      "title": "The iPhone's first Workspaces list after a launch or a reconnect draws the Mac's groups and order (from the cache, or what the phone read from that Mac before), never the daemon's flat order first",
+      "source": ["regression:29"],
+      "kit": ["CmuxMobileLiveTests/WorkspaceFirstListGroupsTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceProjection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],
@@ -546,6 +574,24 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/FirstRun.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
+      ]
+    },
+    {
+      "id": "chief-message-shapes",
+      "title": "Chief's photos show their picture (a Cloud photo's bytes are downloaded; one that never comes shows a glyph, never a blank balloon), and a right swipe on every message row opens its reply thread, a note threaded under a message not loaded included",
+      "source": ["pr:73898"],
+      "kit": ["CmuxMobileChiefTests/ChiefCloudPhotoTests"],
+      "ui": ["ChiefMessageShapesUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ReplySwipe.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
+        "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
       ]
     }
   ]
