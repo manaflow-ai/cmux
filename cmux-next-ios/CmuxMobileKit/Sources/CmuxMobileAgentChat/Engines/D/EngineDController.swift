@@ -658,7 +658,7 @@ final class EngineDController: UIViewController, UITextViewDelegate, ChatTranscr
     var benchScrollView: UIScrollView? { textView }
 
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
-        document.rows(in: textView.bounds).map { row in
+        document.laidOutRows(in: textView.bounds).map { row in
             ChatBenchRow(id: row.id, frame: Self.drawn(row.frame, in: textView, window: window))
         }
     }

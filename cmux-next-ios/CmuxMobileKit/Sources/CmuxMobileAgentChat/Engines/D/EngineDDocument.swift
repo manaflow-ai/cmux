@@ -588,7 +588,7 @@ final class EngineDDocument {
     }
 
     /// Rows laid out in `rect` (content coordinates), top first, with their frames.
-    func rows(in rect: CGRect) -> [(id: String, frame: CGRect)] {
+    func laidOutRows(in rect: CGRect) -> [(id: String, frame: CGRect)] {
         let inset = textView.textContainerInset
         let start = layoutManager.textLayoutFragment(for: CGPoint(x: 1, y: max(0, rect.minY - inset.top)))?.rangeInElement.location
             ?? layoutManager.textViewportLayoutController.viewportRange?.location
@@ -611,7 +611,7 @@ final class EngineDDocument {
 
     /// The reader's anchor: the first row whose bottom is below `visibleTop` (content coordinates).
     func anchor(visibleTop: CGFloat) -> EngineDAnchor? {
-        guard let first = rows(in: CGRect(x: 0, y: visibleTop, width: 1, height: 1)).first(where: { $0.frame.maxY > visibleTop }) else { return nil }
+        guard let first = laidOutRows(in: CGRect(x: 0, y: visibleTop, width: 1, height: 1)).first(where: { $0.frame.maxY > visibleTop }) else { return nil }
         return EngineDAnchor(rowID: first.id, offset: first.frame.minY - visibleTop)
     }
 

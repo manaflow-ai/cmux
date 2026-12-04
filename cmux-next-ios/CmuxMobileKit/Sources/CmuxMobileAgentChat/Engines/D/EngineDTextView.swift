@@ -103,7 +103,7 @@ final class EngineDTextView: UITextView {
             let around = bounds.insetBy(dx: 0, dy: -bounds.height)
             var out: [Any] = []
             var live: [String: EngineDRowElement] = [:]
-            for (id, frame) in document.rows(in: around) {
+            for (id, frame) in document.laidOutRows(in: around) {
                 guard let row = document.rows[id] else { continue }
                 if let card = document.cardView(for: id), !EngineDRowElement.isMessage(row) {
                     out += card.cardElements
