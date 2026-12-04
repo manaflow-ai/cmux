@@ -135,6 +135,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the keyboard went down turned following on, and the follow then pulled the reader to the
     /// newest row).
     private var placing = false
+    /// The offset `place` last asked for, before UIKit rounded it to the pixel grid. A pinned reader's
+    /// offset moves by the stack's move each frame from this, not from the rounded offset, whose
+    /// remainders can add up over a growth's frames (17 Pro run, 2026-12-04: the rows moved 63.0 pt
+    /// for the composer's 64.01 after three lines). Nil once anything else moved the offset.
+    private var placedY: CGFloat?
     /// The follow's move to the newest row (`ChatFollowChase`, I57/I58), written each display frame
     /// while it runs; nil at rest.
     private var chase: ChatFollowChase?
@@ -576,6 +581,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         defer { if scrollView.contentOffset.y != offsetBefore { noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y)) } }
         #endif
         var y = scrollView.contentOffset.y
+        if let placedY, abs(placedY - y) <= 0.5 / max(1, view.traitCollection.displayScale) + 0.001 { y = placedY }
         // The keyboard's own animation (it was let go after an interactive dismissal, or it shows):
         // the finger may still be down for this pass, but it no longer moves the stack, so the
         // content rides the stack (a drag's own frames come with no animation).
@@ -671,6 +677,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if scrollView.verticalScrollIndicatorInsets != indicators { scrollView.verticalScrollIndicatorInsets = indicators }
         }
         if writesOffset, abs(scrollView.contentOffset.y - y) > 0.001 { scrollView.contentOffset.y = y }
+        placedY = writesOffset || abs(scrollView.contentOffset.y - y) <= 0.5 ? y : nil
     }
 
     /// Whether `y` is in the scroll range `insets` give `scrollView` (no clamp would move it).
@@ -810,6 +817,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #if DEBUG
         noteMotion("content", detail: String(format: "%.1f->%.1f", contentHeight, height))
         #endif
+        // The chat's rows arrive (it opened on its empty or loading state): they are measured into
+        // place over the next passes, drawn where they rest rather than risen to (I57: the cold open's
+        // second measure, 394 pt 0.3 s after the rows came, rose on the follow in 138 pt frames
+        // because the window had started when the empty chat was placed, 0.45 s before).
+        if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
         contentHeight = height
         // While a disclosure is held, the offset may glide into range on the disclosure's
         // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
@@ -1157,6 +1169,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if foldHolding, !scrollView.isTracking { return }
         // Nor is this controller's own placing (`place`).
         if placing { return }
+        placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
         } else if !away, surface.find?.currentMatch == nil {

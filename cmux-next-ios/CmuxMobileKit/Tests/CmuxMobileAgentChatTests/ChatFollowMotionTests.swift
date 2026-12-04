@@ -13,27 +13,41 @@ import UIKit
 /// store change in a main-actor task, which a test holding the main actor never lets run.
 @MainActor
 @Suite(.serialized) struct ChatFollowMotionTests {
-    /// The transcript's offset, once a display frame.
+    /// One drawn frame: when it was drawn, the transcript's offset, and the newest row's place then.
+    struct Frame {
+        var time: CFTimeInterval
+        var offset: CGFloat
+        var bottom: CGFloat
+        /// Room under the newest row in this frame (blank the reader sees past it).
+        var room: CGFloat { offset - bottom }
+    }
+
+    /// The transcript once a display frame.
     @MainActor
     final class FrameRecorder: NSObject {
-        private(set) var offsets: [CGFloat] = []
+        private(set) var frames: [Frame] = []
         private let scroll: UIScrollView
         private var link: CADisplayLink?
 
         init(_ scroll: UIScrollView) { self.scroll = scroll }
 
-        func record(for seconds: Double) async -> [CGFloat] {
-            offsets = []
+        func record(for seconds: Double) async -> [Frame] {
+            frames = []
             let link = CADisplayLink(target: self, selector: #selector(tick))
             link.add(to: .main, forMode: .common)
             self.link = link
             try? await Task.sleep(for: .seconds(seconds))
             link.invalidate()
             self.link = nil
-            return offsets
+            return frames
         }
 
-        @objc private func tick() { offsets.append(scroll.contentOffset.y) }
+        @objc private func tick(_ link: CADisplayLink) {
+            // What this frame commits: the layout pass that runs before the commit, run now.
+            scroll.window?.layoutIfNeeded()
+            let bottom = scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height
+            frames.append(Frame(time: link.timestamp, offset: scroll.contentOffset.y, bottom: bottom))
+        }
     }
 
     @MainActor
@@ -47,6 +61,11 @@ import UIKit
 
         /// The offset once a display frame for `seconds`.
         func frames(_ seconds: Double) async -> [CGFloat] {
+            await drawn(seconds).map(\.offset)
+        }
+
+        /// Each display frame for `seconds`.
+        func drawn(_ seconds: Double) async -> [Frame] {
             await FrameRecorder(scroll).record(for: seconds)
         }
 
@@ -86,6 +105,20 @@ import UIKit
         zip(path, path.dropFirst()).dropFirst(skip).map { abs($1 - $0) }.max() ?? 0
     }
 
+    /// The largest step a 60 Hz frame took. A frame drawn late (a loaded simulator host misses
+    /// frames: the iPhone 16e run of 2026-12-04 drew steps of 161 and 75 pt between ones near half
+    /// that) carries the chase's steps for the frames it missed (`ChatFollowChase.maxFrameSeconds`),
+    /// so it counts per 60 Hz frame it spans. `start`: the offset before the first frame (that step
+    /// counts whole).
+    static func largestStepPerFrame(_ frames: [Frame], from start: CGFloat? = nil) -> CGFloat {
+        var largest = zip(start.map { [$0] } ?? [], frames.prefix(1)).map { abs($1.offset - $0) }.max() ?? 0
+        for (a, b) in zip(frames, frames.dropFirst()) {
+            let spans = max(1, ((b.time - a.time) * 60).rounded())
+            largest = max(largest, abs(b.offset - a.offset) / CGFloat(spans))
+        }
+        return largest
+    }
+
     @Test func jumpToBottomFromFarUpAnimatesTheLastScreen() async throws {
         let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
@@ -98,13 +131,15 @@ import UIKit
         // The cut: one screen short of the newest row, drawn before the chase's first frame.
         let cut = transcript.scroll.contentOffset.y
         #expect(abs(transcript.bottomY - cut - transcript.scroll.bounds.height) < 40, "cut \(cut), bottom \(transcript.bottomY)")
-        let path = [cut] + (await transcript.frames(1.2))
+        let drawn = await transcript.drawn(1.2)
+        let path = [cut] + drawn.map(\.offset)
         let bottom = transcript.bottomY
         #expect(abs(path.last! - bottom) < 1, "lands on the newest row: \(path.last!) of \(bottom)")
         // Animated: many frames between the cut and the newest row, none of them a snap.
         let moving = zip(path, path.dropFirst()).filter { abs($1 - $0) > 0.5 }.count
         #expect(moving >= 10, "frames that moved: \(moving) in \(path)")
-        #expect(Self.largestStep(path) < ChatFollowStepMeter.jumpSnap, "largest step \(Self.largestStep(path)) in \(path)")
+        let largest = Self.largestStepPerFrame(drawn, from: cut)
+        #expect(largest < ChatFollowStepMeter.jumpSnap, "largest step a 60 Hz frame \(largest) in \(path)")
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "one way: \(path)")
     }
 
@@ -120,12 +155,14 @@ import UIKit
         transcript.controller.scrollTranscript(toTop: false, animated: true)
         // No cut and no snap in the call itself: the chase draws the move.
         #expect(abs(transcript.scroll.contentOffset.y - start) < 1, "the call moved nothing: \(transcript.scroll.contentOffset.y) from \(start)")
-        let path = [start] + (await transcript.frames(1.2))
+        let drawn = await transcript.drawn(1.2)
+        let path = [start] + drawn.map(\.offset)
         #expect(abs(path.last! - transcript.bottomY) < 1)
         let moving = zip(path, path.dropFirst()).filter { abs($1 - $0) > 0.5 }.count
         #expect(moving >= 10, "frames that moved: \(moving) in \(path)")
         // A jump's frame may move up to `jumpSnap` (the spring's peak over a screen is about 84 pt at 60 Hz).
-        #expect(Self.largestStep(path) < ChatFollowStepMeter.jumpSnap, "largest step \(Self.largestStep(path)) in \(path)")
+        let largest = Self.largestStepPerFrame(drawn, from: start)
+        #expect(largest < ChatFollowStepMeter.jumpSnap, "largest step a 60 Hz frame \(largest) in \(path)")
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "one way: \(path)")
     }
 
@@ -137,12 +174,13 @@ import UIKit
         defer { transcript.window.isHidden = true }
         let before = transcript.scroll.contentSize.height
         transcript.store.apply(.batch(SmoothChatTests.turn(120)))
-        let path = await transcript.frames(1.0)
+        let drawn = await transcript.drawn(1.0)
         let room = transcript.scroll.contentOffset.y - transcript.bottomY
         #expect(abs(room) < 1, "rests on the newest row with no room held: \(room) (content \(before) -> \(transcript.scroll.contentSize.height))")
-        // Never more room under the last row than a share of the screen (`ChatFollowChase.maxHoldShare`).
+        // No drawn frame has more room under the last row than a share of the screen
+        // (`ChatFollowChase.maxHoldShare`), each against that frame's own newest row.
         let limit = transcript.scroll.bounds.height * ChatFollowChase.maxHoldShare + 1
-        #expect(path.allSatisfy { $0 - transcript.bottomY <= limit }, "held room past \(limit): \(path.map { $0 - transcript.bottomY })")
+        #expect(drawn.allSatisfy { $0.room <= limit }, "held room past \(limit): \(drawn.map(\.room))")
     }
 
     @Test func aNewTurnRisesIntoViewInsteadOfJumping() async throws {
@@ -155,13 +193,15 @@ import UIKit
         let before = transcript.scroll.contentOffset.y
         #expect(abs(before - transcript.bottomY) < 1, "on the newest row")
         transcript.store.apply(.batch(SmoothChatTests.turn(121)))
-        let path = [before] + (await transcript.frames(1.5))
+        let drawn = await transcript.drawn(1.5)
+        let path = [before] + drawn.map(\.offset)
         let bottom = transcript.bottomY
         #expect(bottom - before > 60, "the new turn is taller than a line: \(bottom - before)")
         #expect(abs(path.last! - bottom) < 1, "rests on the new newest row: \(path.last!) of \(bottom)")
         let moving = zip(path, path.dropFirst()).filter { abs($1 - $0) > 0.5 }.count
         #expect(moving >= 6, "rose over frames, not in one: \(path)")
-        #expect(Self.largestStep(path) < ChatFollowStepMeter.snap, "largest step \(Self.largestStep(path)) in \(path)")
+        let largest = Self.largestStepPerFrame(drawn, from: before)
+        #expect(largest < ChatFollowStepMeter.snap, "largest step a 60 Hz frame \(largest) in \(path)")
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "never back down: \(path)")
     }
 
