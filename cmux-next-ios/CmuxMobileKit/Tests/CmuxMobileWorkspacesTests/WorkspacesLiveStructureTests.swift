@@ -52,9 +52,15 @@ import UIKit
         /// Samples of a row drawn off screen where it should also be off screen (a cell UIKit keeps
         /// while it animates away): nothing the person sees, so not drift.
         var offScreen = 0
+        /// What the finger or the coast asked the list to scroll, and what it scrolled: the list
+        /// keeps its offset on whole pixels, so a step a fraction of a pixel long moves it a whole
+        /// pixel or none.
+        var asked: CGFloat = 0
+        var scrolled: CGFloat = 0
         var description: String {
-            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld offScreen=%ld",
-                   frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes, offScreen)
+            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld offScreen=%ld scrolled=%.2f asked=%.2f",
+                   frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes, offScreen,
+                   Double(scrolled), Double(asked))
                 + (worst.isEmpty ? "" : " worst=[\(worst)]")
         }
     }
@@ -181,8 +187,12 @@ import UIKit
             host.list.update(model: Self.model(ids, version: version), actions: host.actions, animated: false, membershipKey: 0)
             for frame in 0..<4 {
                 if step > 0 {
+                    // The rows must move by what the list scrolled, not by the step asked for: a
+                    // coast's last steps are under a pixel, and the offset moves in whole pixels.
+                    let before = host.view.contentOffset.y
                     host.view.contentOffset.y += step
-                    scrolled += step
+                    scrolled += host.view.contentOffset.y - before
+                    measure.asked += step
                     if scene == .coasting { step *= 0.97 }
                 }
                 pump()
@@ -214,6 +224,7 @@ import UIKit
                 }
             }
         }
+        measure.scrolled = scrolled
         // The last animation ends; the rows hold.
         pump(0.5)
         for id in tracked {
