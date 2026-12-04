@@ -550,12 +550,10 @@ impl ChatMoves {
             let key = intent.key.clone();
             if Some(&key) != newest.as_ref() {
                 let parked_at = intent.phase_at_ms.values().max().copied().unwrap_or(0);
-                if intent.phase == Phase::Parked
+                let lease_over = intent.phase == Phase::Parked
                     && now_ms.saturating_sub(parked_at) >= lease_ms
-                    && !intent.compensations.is_empty()
-                {
-                    out.push(Action::Compensate { key, steps: rev(&intent.compensations) });
-                } else if intent.phase == Phase::RollingBack {
+                    && !intent.compensations.is_empty();
+                if lease_over || intent.phase == Phase::RollingBack {
                     out.push(Action::Compensate { key, steps: rev(&intent.compensations) });
                 }
                 continue;
@@ -566,18 +564,18 @@ impl ChatMoves {
                 (Phase::Admitted, _) => out.push(Action::Claim { key }),
                 (Phase::Claimed, Some(place)) => out.push(Action::Project { key, place }),
                 (Phase::Projected, Some(place)) => {
-                    out.push(Action::Replicate { key, place, from_seq: intent.replica_seq })
+                    out.push(Action::Replicate { key, place, from_seq: intent.replica_seq });
                 }
                 (Phase::Replicated, Some(place)) => out.push(Action::Warm { key, place }),
                 (Phase::Warm, Some(place)) if intent.replica_seq < self.head_seq => {
-                    out.push(Action::Replicate { key, place, from_seq: intent.replica_seq })
+                    out.push(Action::Replicate { key, place, from_seq: intent.replica_seq });
                 }
                 (Phase::Warm, Some(place)) if at_boundary => {
-                    out.push(Action::Switch { key, expect: self.holder.epoch, place })
+                    out.push(Action::Switch { key, expect: self.holder.epoch, place });
                 }
                 (Phase::Switched, Some(place)) => out.push(Action::Attach { key, place }),
                 (Phase::RollingBack, _) => {
-                    out.push(Action::Compensate { key, steps: rev(&intent.compensations) })
+                    out.push(Action::Compensate { key, steps: rev(&intent.compensations) });
                 }
                 _ => {}
             }
