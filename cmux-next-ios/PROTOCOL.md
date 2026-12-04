@@ -1244,6 +1244,23 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `new-conversation-tab` is allowed only for an `agent_session` tab. The Mac
   sets its `host` to its own agent tab host, and refuses any other host,
   source or field.
+  `agent-session-start` (`agent-session-start-app-tab-v1`) starts an unbound
+  agent tab of this Mac's app from the phone, as the Mac's own first send
+  would: the phone's first prompt to any agent tab of the Mac, with nothing
+  done on the Mac. The phone sends `{surface, harness?, model?, cwd?,
+  home_confirmed?}`; hostd adds `app_host`, this Mac's own agent tab host, and
+  refuses any other field (`app_host`, `vm_kind`, `mode`, credentials, Cloud
+  routes, hosted MCP servers) or a Mac app without that host (`unavailable`).
+  The daemon starts acpmux `session/new` with no policy (the person's default
+  permission mode, as on the Mac), in `cwd` or else the store's start folder
+  for the tab's workspace, binds the session to the tab and answers `{surface,
+  session, harness, conversation, timings_ms}`. Refusals the phone acts on:
+  `agent_session.bound` with `data.session` (the Mac started it first: attach
+  to that session), `agent_session.untrusted_folder` with `data.cwd` (ask the
+  person, answer acpmux `acp.trust.set`, start again),
+  `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
+  `home_confirmed: true`), `agent_session.harness_missing`. Spec:
+  cmux-tui/spec/commands.md, agent-session-start.
 - `acpmux`: splice to the acpmux loopback WebSocket. One WebSocket text
   message (a JSON value) is one write in each direction. A message above
   256 KiB arrives as several data frames, and the receiver joins frames until
