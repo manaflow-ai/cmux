@@ -33,7 +33,8 @@ public final class TerminalSession {
     public let view: TerminalHostView
     /// The find bar over this terminal and the search it drives.
     public let find = TerminalFindController()
-    /// The daemon's whole-history search for this terminal (set by its owner); nil searches only the screen.
+    /// The daemon's whole-history search for this terminal (set by its owner), for a query with a toggle on;
+    /// nil offers no toggles. A plain query is Ghostty's own search.
     public var historyFind: (any TerminalFindHistory)?
     public weak var delegate: (any TerminalSessionDelegate)? {
         didSet { linkCheck = delegate?.terminalSessionLinkCheck(self) }
@@ -194,7 +195,8 @@ public final class TerminalSession {
     /// - Parameter localEcho: The app's `terminal.predictiveLocalEcho`, which ``predictsLocalEcho`` starts from and
     ///   follows; nil predicts.
     /// - Parameter blankClock: The clock of the blank-pane check after a reveal; tests pass a manual clock.
-    /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses; nil searches the screen only.
+    /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses with a case, whole-word or
+    ///   regex toggle on; nil offers no toggles. A plain query is always Ghostty's own search.
     public init(io: any TerminalIO, ownsGeometry: Bool = true, localEcho: TerminalLocalEchoPreference? = nil,
                 blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil) {
         self.io = io
