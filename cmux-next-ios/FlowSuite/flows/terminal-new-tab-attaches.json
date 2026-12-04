@@ -1,0 +1,21 @@
+{
+  "id": "terminal-new-tab-attaches",
+  "title": "A terminal opened from New Tab attaches once the Mac makes it (its card prepared first or not, the Mac's tree listing it first or not), and Retry on a terminal still waiting starts a new attach at once",
+  "source": [
+    "pr:74169"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/TerminalNewTabTakeoverTests",
+    "CmuxMobileShellTests/TerminalRetryTests",
+    "CmuxMobileLiveTests/DaemonTerminalRetryTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TerminalTabUpgrade.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Reconnect.swift"
+  ]
+}
