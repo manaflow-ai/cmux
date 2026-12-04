@@ -15,6 +15,8 @@ extension AgentPaneView {
             guard let self, !model.hasPainted else { return }
             let kept = Self.giveUpKeepsCover(documentDrew: page.map(\.hasPainted), pageAnswered: model.hasHandshake)
             if page != nil { documentCover.gaveUp(kept: kept) }
+            // A picture of a working page never stays over a page that gave up: the loading state shows, or the page as it is.
+            dropPictureBelow(showsLoading: kept)
             if kept {
                 loadingLogger.error("agent pane page did not report its first paint in sight and its document drew nothing; keeps its loading state session=\(self.model.sessionId ?? "none", privacy: .public)")
                 // Checked again once the document draws or the page answers, not on a timer until then.

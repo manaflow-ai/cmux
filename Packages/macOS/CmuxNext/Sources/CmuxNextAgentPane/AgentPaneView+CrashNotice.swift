@@ -52,6 +52,7 @@ extension AgentPaneView {
         guard crashNotice == nil else { return }
         // It kept ending: the notice says so, over the page, not over a picture of a chat that works.
         endDocumentCover(painted: false, reason: "crash notice")
+        dropPictureBelow(showsLoading: false)
         let message = ChromeLabel(wrappingLabelWithString: Self.crashedMessage)
         message.alignment = .center
         let notice = NSStackView(views: [message])

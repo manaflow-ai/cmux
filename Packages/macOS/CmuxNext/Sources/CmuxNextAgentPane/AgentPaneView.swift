@@ -62,6 +62,9 @@ public final class AgentPaneView: NSView {
     var dictationKey = AgentPaneDictationKey()
     /// Shown when the page's web content kept ending (``AgentPageCrashRetry`` gave up retrying).
     var crashNotice: NSView?
+    /// Takes away the picture that stands in under this page in its pane (``clearPictureWhenShown(limit:_:)``'s `clear`),
+    /// for a page that gives up on its first frame or keeps ending (``dropPictureBelow(showsLoading:)``).
+    var dropsPictureBelow: (@MainActor () -> Void)?
     /// The page crashed and the notice waits for the person's Reload (nothing rebuilds it meanwhile).
     public var showsCrashNotice: Bool { crashNotice != nil }
     /// The last WebContent pid seen at a finished load (old host): WebKit may report 0 for a

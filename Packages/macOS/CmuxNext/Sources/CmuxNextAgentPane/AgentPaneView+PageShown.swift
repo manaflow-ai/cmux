@@ -14,6 +14,7 @@ extension AgentPaneView {
     /// whether the picture's own limit may take it now: only once the page showed.
     package func clearPictureWhenShown(limit: Duration, _ clear: @escaping @MainActor () -> Void) -> () -> Bool {
         let shown = PictureShown()
+        dropsPictureBelow = clear
         loadingView.whenRevealed { [weak self] in
             guard let self else { return clear() }
             whenPageDrawsInPlace(limit: limit, clear)
@@ -65,6 +66,18 @@ extension AgentPaneView {
             let shown = pageLiesInPlace ? counted + 1 : 0
             if shown >= (page.showsChromium ? 2 : 1) { wait.finish() } else { nextFrameInPlace(wait, counted: shown) }
         }
+    }
+
+    /// The page gave up on its first frame (``armPaintGiveUp()``) or keeps ending (``showCrashNotice()``): the picture
+    /// under it goes. That picture shows a page that works (a New Tab page's composer and chips, a chat): over a page that
+    /// never draws, it took clicks and keys for nothing and had no end (2026-12-04 review: after the give-up the cover
+    /// waited for a document paint that never came). `showsLoading`: the pane shows the loading state in its place (a
+    /// New Tab page's ground has none of its own; a chat's shows it when its picture goes).
+    func dropPictureBelow(showsLoading: Bool) {
+        let drop = dropsPictureBelow
+        dropsPictureBelow = nil
+        drop?()
+        if showsLoading, !model.hasPainted { showsLoadingState = true }
     }
 
     /// Whether the page's frames reach the window where this pane shows it now (``whenPageDrawsInPlace(limit:_:)``).
