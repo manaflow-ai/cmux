@@ -408,14 +408,14 @@ struct TabsToolbar: View {
                     .frame(width: each, height: height).contentShape(.rect)
             }
             .disabled(!pc.backEnabled)
-            .foregroundStyle(pc.backEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: pc.backEnabled)
             .accessibilityLabel("Page Back")
             historyControl(.forward, action: onForward) {
                 Image(systemName: forward).font(.system(size: size, weight: .semibold))
                     .frame(width: each, height: height).contentShape(.rect)
             }
             .disabled(!pc.forwardEnabled)
-            .foregroundStyle(pc.forwardEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: pc.forwardEnabled)
             .accessibilityLabel("Page Forward")
         }
         .buttonStyle(.plain)
@@ -454,7 +454,7 @@ struct TabsToolbar: View {
                     .contentShape(.rect)
             }
             .disabled(!canBack)
-            .foregroundStyle(canBack ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: canBack)
             .frame(width: half, height: r.height)
             .accessibilityLabel("Back")
             if splitBack {
@@ -568,7 +568,7 @@ struct TabsToolbar: View {
                             .frame(width: Self.addressChevron, height: m.control).contentShape(.rect)
                     }
                     .disabled(!pc.backEnabled)
-                    .foregroundStyle(pc.backEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+                    .tabsKitHistoryGlyph(enabled: pc.backEnabled)
                     .accessibilityLabel("Page Back")
                     Spacer(minLength: 0)
                     Button(action: unlessSwiped(onForward)) {
@@ -576,7 +576,7 @@ struct TabsToolbar: View {
                             .frame(width: Self.addressChevron, height: m.control).contentShape(.rect)
                     }
                     .disabled(!pc.forwardEnabled)
-                    .foregroundStyle(pc.forwardEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+                    .tabsKitHistoryGlyph(enabled: pc.forwardEnabled)
                     .accessibilityLabel("Page Forward")
                     Spacer(minLength: 0).frame(width: 44 - 6)
                 }
