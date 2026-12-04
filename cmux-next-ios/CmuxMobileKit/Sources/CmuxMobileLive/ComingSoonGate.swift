@@ -1,4 +1,5 @@
 #if canImport(CmuxMobileLinkFFI)
+import CmuxEgress
 import CmuxMobileLinkFFI
 import CmuxMobileModel
 import Foundation
@@ -210,7 +211,7 @@ public final class ComingSoonGate {
         configuration.timeoutIntervalForRequest = request.timeoutInterval
         configuration.timeoutIntervalForResource = request.timeoutInterval
         configuration.waitsForConnectivity = false
-        let session = URLSession(configuration: configuration)
+        let session = CmuxEgress.session(site: "CmuxMobileLive.ComingSoonGate", configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
         return try await session.data(for: request)
     }

@@ -369,9 +369,9 @@ cmux-staging.vercel.app
 # when: when you share a screen between your devices
 # off: don't share a screen
 cmux-vnc-signal.debussy.workers.dev
-# cmux's website and API: sign-in callback, hang reports (when telemetry is on), billing, docs and deep links
-# sends: sign-in callbacks, billing and docs requests; hang reports only with telemetry on
-# when: when you sign in, open billing or docs; hang reports when they happen
+# cmux's website and API: sign-in callback, feature flags, hang reports (when telemetry is on), billing, docs and deep links
+# sends: sign-in callbacks, billing and docs requests; the iPhone app's feature-flag check (a random install id, the platform, the app's bundle id and version; no account); hang reports only with telemetry on
+# when: when you sign in, open billing or docs; the iPhone app's flag check at launch and on return to the app (at most every 5 minutes); hang reports when they happen
 # off: `app.sendAnonymousTelemetry` off (the default) stops hang reports
 cmux.com
 # cmux Cloud host name check; machine and preview URLs under it
