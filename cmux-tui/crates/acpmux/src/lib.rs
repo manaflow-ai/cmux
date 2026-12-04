@@ -108,6 +108,7 @@ pub mod codex_desktop;
 mod codex_device_sign_in;
 pub mod codex_repo_gate;
 mod codex_signed_out;
+pub mod collate;
 pub mod complete;
 pub mod compose_wake;
 pub mod computer_use;

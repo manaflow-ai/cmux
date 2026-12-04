@@ -92,14 +92,14 @@ struct PageFactory {
     /// The App Store's `cmux.apps.*` calls: the daemon relay behind the native consent card of
     /// ``AppsPageConfirmations`` (the card reads the listing first so it can name the scopes). The
     /// App Store page and the `app.install` / `app.remove` actions (CLI, palette, MCP) share it, so
-    /// cards match; on the page (`fromPage`) a plain Install click is the person's own, so no card.
+    /// cards match; on the page (`fromPage`) the Install click of a read-only app is the person's own, so no card.
     func appsStoreProvider(fromPage: Bool = false) -> ConfirmingPageProvider {
         // The organization's DisabledFeatures `apps` turns the store off (the same transport state
         // the native store reads), checked on every call.
         let relay = PolicyGatedPageProvider(inner: DaemonPageRelay(services: services)) { [weak apps = services.apps] in
             apps?.transport.turnedOff
         }
-        return ConfirmingPageProvider(inner: relay, presenter: DialogPageConfirmationPresenter()) { op, params in
+        return ConfirmingPageProvider(inner: relay, presenter: DialogPageConfirmationPresenter(), unconfirmed: { AppsPageConfirmations().unconfirmed($0, params: $1) }) { op, params in
             guard AppsPageConfirmations().needsDetail(op, params: params, fromPage: fromPage), let app = params["app"]?.stringValue else { return nil }
             let detail = try? await relay.call("cmux.apps.catalog.get", params: ["app": .string(app)],
                                                context: PageCallContext(page: PageDescriptor.apps.id))
