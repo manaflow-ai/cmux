@@ -91,10 +91,13 @@ final class ChatSelectTextUITests: XCTestCase {
                 .matching(NSPredicate(format: "label CONTAINS %@", "nx-remote -- swift test")).firstMatch
             let window = app.windows.firstMatch
             let barBottom = app.navigationBars.firstMatch.frame.maxY
-            func clear() -> Bool { code.exists && code.frame.minY > barBottom + 8 && code.frame.maxY < window.frame.maxY - 140 }
+            // The card's header (its Copy, about 46 pt above the code's line) clear of the bar too:
+            // a tap on a Copy under the bar lands on the bar.
+            let headerClear = barBottom + 56
+            func clear() -> Bool { code.exists && code.frame.minY > headerClear && code.frame.maxY < window.frame.maxY - 140 }
             for _ in 0..<12 where !clear() {
                 let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                let up = code.exists && code.frame.minY < barBottom + 8
+                let up = code.exists && code.frame.minY < headerClear
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? 140 : -140)))
             }
             XCTAssertTrue(clear(), "the bash card is on screen\n\(app.debugDescription)")
@@ -108,14 +111,20 @@ final class ChatSelectTextUITests: XCTestCase {
             // The card's Copy: a checkmark ("Copied"), then the copy glyph again.
             let copy = app.buttons.matching(NSPredicate(format: "label == 'Copy code'")).allElementsBoundByIndex
                 .first { $0.frame.midY > code.frame.minY - 60 && $0.frame.midY < code.frame.minY }
-            if let copy {
-                copy.tap()
-                let copied = app.buttons["Copied"].firstMatch
-                XCTAssertTrue(copied.waitForExistence(timeout: 2), "the copy button shows it copied\n\(app.debugDescription)")
-                attach(app, "code-\(mode)-copied")
-                let back = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: copied)
-                XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 5), .completed, "the copy glyph comes back")
+            guard let copy else {
+                XCTFail("the bash card's Copy button\n\(app.debugDescription)")
+                return
             }
+            let tapped = Date()
+            copy.tap()
+            let copied = app.buttons["Copied"].firstMatch
+            // "Copied" holds 1.5 s (`CopyMorph.hold`); the time says whether a slow host read it late.
+            XCTAssertTrue(copied.waitForExistence(timeout: 2),
+                          "the copy button shows it copied (\(String(format: "%.1f", Date().timeIntervalSince(tapped))) s after the tap)\n\(app.debugDescription)")
+            attach(app, "code-\(mode)-copied")
+            let back = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: copied)
+            XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 5), .completed, "the copy glyph comes back")
+            attach(app, "code-\(mode)-copy-back")
             app.terminate()
         }
     }
@@ -187,10 +196,21 @@ final class ChatSelectTextUITests: XCTestCase {
 
     @MainActor
     private func dismiss(_ selection: XCUIElement, in app: XCUIApplication) {
-        // A tap elsewhere clears the selection (and opens nothing).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        // A tap elsewhere clears the selection (and opens nothing). Elsewhere is the transcript's
+        // trailing gutter, past the rows' 20 pt margin (no text, card or tap region there), 100 pt
+        // above or below the selection and its edit menu. Not the navigation bar: a tap at
+        // (0.5, 0.08) lands on the chat's title, whose menu opens and swallows the next tap (fleet
+        // step 44dd944f72fbb220332f46e6: the code card's Copy only closed that menu).
+        let window = app.windows.firstMatch.frame
+        let top = app.navigationBars.firstMatch.frame.maxY + 24
+        let bottom = window.maxY - 140
+        let held = selection.frame
+        let y = [held.maxY + 100, held.minY - 100].first { $0 > top && $0 < bottom } ?? (top + bottom) / 2
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.maxX - 10, dy: y)).tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: selection)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "a tap outside clears the selection\n\(app.debugDescription)")
+        let titleMenu = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Files and Artifacts'")).firstMatch
+        XCTAssertFalse(titleMenu.exists, "the tap outside opens nothing (not the chat's title menu)\n\(app.debugDescription)")
     }
 
     @MainActor
