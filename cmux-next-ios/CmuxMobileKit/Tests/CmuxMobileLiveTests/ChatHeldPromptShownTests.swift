@@ -120,7 +120,8 @@ import Testing
         defer { withExtendedLifetime(hub) {} }
         await hub.bind(nil)
         store.send(prompt: "deploy it")
-        await settle { source.heldPrompts.count == 1 }
+        // The store reads the source's events on its own task: wait for it to show the turn too.
+        await settle { source.heldPrompts.count == 1 && store.isRunning }
         #expect(store.isRunning)
         store.cancel()
         await settle { store.returnedDraft != nil }
@@ -155,6 +156,30 @@ import Testing
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         for _ in 0..<300 { await Task.yield() }
         #expect(mac.prompts.isEmpty)
+    }
+
+    /// The proof video's dark pass: the link was already back when I51's start handed the first
+    /// message to the session's source, before that source's attach caught up. A chat this phone
+    /// just started has no records yet, so the message shows at once there too, and the rebuilt
+    /// chat opens on it, not on "Connecting to…".
+    @Test func aMessageSentToAChatThisPhoneJustStartedShowsBeforeItsAttach() async throws {
+        let mac = Mac()
+        let link = Self.link(mac)
+        let hub = AcpmuxHub()
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        #expect(hub.isReady)
+        hub.noteStartedHere("s1")
+        let source = hub.source(sessionID: "s1", summary: Self.summary)
+        source.send(.prompt(text: "go", attachments: [], steer: false, promptID: "p-go", resend: false))
+        #expect(source.shown.map(\.promptID) == ["p-go"], "shown before the attach, not after it")
+        let rebuilt = AgentChatStore(source: source)
+        await settle { !rebuilt.turns.isEmpty }
+        #expect(rebuilt.turns.map(\.prompt) == ["go"], "the rebuilt chat opens on the message")
+        await settle { rebuilt.turns.first?.id == "t1" }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(rebuilt.turns.map(\.id) == ["t1"], "the Mac's record takes its place")
+        #expect(mac.prompts.map(\.text) == ["go"])
+        #expect(source.shown.isEmpty)
     }
 
     @Test func aMessageSentWhileTheLinkIsUpShowsOnlyAsTheMacRecordsIt() async throws {

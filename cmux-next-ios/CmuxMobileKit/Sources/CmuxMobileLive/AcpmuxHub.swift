@@ -94,8 +94,9 @@ public final class AcpmuxHub {
     }
     func endFirstPrompt(_ sessionID: String) { firstPromptsInFlight.removeAll { $0 == sessionID } }
 
-    /// Notes a session this phone started (`session/new`); the newest 32 are kept.
-    func noteStartedHere(_ sessionID: String) {
+    /// Notes a session this phone started (`session/new`, or the Mac's app-tab start); the newest
+    /// 32 are kept. A message sent to it before its attach catches up shows at once (I62).
+    public func noteStartedHere(_ sessionID: String) {
         startedHere.removeAll { $0 == sessionID }
         startedHere.append(sessionID)
         if startedHere.count > 32 { startedHere.removeFirst(startedHere.count - 32) }
