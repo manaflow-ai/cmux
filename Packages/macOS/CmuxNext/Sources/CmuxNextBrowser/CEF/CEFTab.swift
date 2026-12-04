@@ -831,7 +831,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         pendingFocus = focused && (!canTake || browserID == nil)
         if !focused { keyedPageWindow = nil }
         guard !focused || canTake, let browserID else { return }
-        if focused { grantFocus(browserID) } else { runtime.shim?.setFocus(browserID, 0) }
+        if focused { grantFocus(browserID) } else {
+            runtime.shim?.setFocus(browserID, 0)
+            if presentation == .inTree { host.hostView.inTree.resignKeyboard() }
+        }
     }
 
     /// Whether the page is on screen and may take focus: the pane shows it, the content lifecycle

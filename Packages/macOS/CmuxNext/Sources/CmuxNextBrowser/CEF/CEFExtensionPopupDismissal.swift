@@ -24,7 +24,7 @@ final class CEFExtensionPopupDismissal {
     private let addMonitor: (@escaping (NSEvent) -> NSEvent?) -> Any?
     private let removeMonitor: (Any) -> Void
     /// Whether a window is one of Chromium's own (Views) windows: the popup itself, or a bubble or menu of Chromium.
-    private let isChromiumWidget: (NSWindow) -> Bool
+    private let isChromiumWidget: @MainActor (NSWindow) -> Bool
 
     private struct WeakTab { weak var tab: CEFTab? }
 
@@ -32,10 +32,10 @@ final class CEFExtensionPopupDismissal {
              NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown], handler: $0)
          },
          removeMonitor: @escaping (Any) -> Void = { NSEvent.removeMonitor($0) },
-         isChromiumWidget: @escaping (NSWindow) -> Bool = CEFExtensionPopupDismissal.isChromiumWidgetWindow) {
+         isChromiumWidget: (@MainActor (NSWindow) -> Bool)? = nil) {
         self.addMonitor = addMonitor
         self.removeMonitor = removeMonitor
-        self.isChromiumWidget = isChromiumWidget
+        self.isChromiumWidget = isChromiumWidget ?? { Self.isChromiumWidgetWindow($0) }
     }
 
     /// `tab` opened an action popup.
@@ -74,7 +74,7 @@ final class CEFExtensionPopupDismissal {
     /// would open it again. Every other press is outside: the page, cmux's toolbar and sidebar, another pane, another
     /// cmux window.
     static func closes(pressIn window: NSWindow?, hit: NSView?,
-                                   isChromiumWidget: (NSWindow) -> Bool) -> Bool {
+                       isChromiumWidget: @MainActor (NSWindow) -> Bool) -> Bool {
         if let window, isChromiumWidget(window) { return false }
         if let hit, sequence(first: hit, next: \.superview).contains(where: { $0 is ExtensionActionButton }) { return false }
         return true

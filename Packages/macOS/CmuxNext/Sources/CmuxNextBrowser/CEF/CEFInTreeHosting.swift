@@ -359,6 +359,18 @@ final class CEFInTreeHosting {
         return InTreePageFocus.holdsTheKeyboard(container, in: window)
     }
 
+    /// cmux took the page's focus away (`CEFTab.setFocused(false)`, Chromium's `SetFocus(false)`): the page's view gives
+    /// up its window's first responder too (CMUX-1256). In tree Chromium's focus follows that responder, and a page that
+    /// kept it with its focus gone never got it back: a grant finds the view holding the keyboard and skips
+    /// (``viewHasTheKeyboard(_:)``), the focus model sees the responder in the page and asks nothing, and a press in it
+    /// changes no responder, so `becomeFirstResponder` never focuses it. The page's own Chromium window did this before
+    /// in-tree pages: it lost the key, and the next press made it key again.
+    func resignKeyboard() {
+        guard let container, let window = container.window, let responder = window.firstResponder as? NSView,
+              responder.isDescendant(of: container) else { return }
+        _ = FocusRoute(.system, "cmux took an in-tree page's focus").moveKeyboard(in: window, to: nil)
+    }
+
     /// Whether `browser`'s main-frame view (its `RenderWidgetHostViewCocoa`) is in the container and has its window's
     /// keyboard.
     func viewHasTheKeyboard(_ browser: Int32) -> Bool {

@@ -382,12 +382,21 @@ try:
         step("Cmd-N", page_had_focus=js("document.hasFocus()", tab=TAB),
              reply=rpc("debug.key", {"key": "n", "modifiers": ["command"]}))
         wait(lambda: len((rpc("debug.focus") or {}).get("windows") or []) >= 2, 15)
+        # Which window holds the key, read every 100 ms for 2 s: whether the new window never took it, or took it and
+        # lost it again.
+        keys = []
+        for _ in range(20):
+            r = rpc("debug.focus") or {}
+            keys.append([("new" if w.get("id") != MAIN["id"] else "first") for w in r.get("windows") or [] if w.get("is_key")]
+                        or [r.get("key_window")])
+            time.sleep(0.1)  # test harness: a fixed read cadence, not app synchronization
         wait_stable(lambda: json.dumps([(w.get("id"), w.get("is_key")) for w in (rpc("debug.focus") or {}).get("windows") or []]),
                     "the new window's key", timeout=6, interval=0.1, reads=8, raise_on_timeout=False)
         report = rpc("debug.focus") or {}
         new = [w for w in report.get("windows") or [] if w.get("id") != MAIN["id"]]
         row("1255 cmd-n-key", bool(new) and new[0].get("is_key") is True, key_window=report.get("key_window"),
-            app_active=report.get("app_active"), windows=len(report.get("windows") or []),
+            app_active=report.get("app_active"), windows=len(report.get("windows") or []), key_series=keys,
+            given_back=report.get("keyboard_given_back"), invariants=report.get("window_invariants"),
             new_window=(new or [{}])[0].get("appkit"))
         p = page_point(at=(60, 420))
         step("press page behind the new window", point=p, reply=press(p))

@@ -106,14 +106,21 @@ import Testing
         for _ in 0..<count { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
-    /// The failing order, end to end: the opener's page opens a popup; the popup window shows it and is key, and asks
+    /// A popup page in its own popup window, with the hosts and window that keep it alive.
+    struct Shown {
+        let runtime: CEFRuntime
+        let root: URL
+        let openerHost: CEFPaneHost
+        let popupHost: CEFPaneHost
+        let popup: CEFTab
+        let window: CmuxWindow
+    }
+
+    /// The failing order of CMUX-1255: the opener's page opens a popup; the popup window shows it and is key, and asks
     /// for its keyboard; the popup's own Chromium window is made (its placeholder goes in tree) and the popup moves into
-    /// it. The popup's page view has the popup window's keyboard, from cmux's grant.
-    @Test func aPopupWindowsPageGetsTheKeyboardOnceItMovesIntoItsOwnWindow() throws {
-        InTreePages.shared.setForTesting(requested: true, engine: .supported)
-        defer { InTreePages.shared.setForTesting(requested: nil) }
+    /// it.
+    static func showPopup() throws -> Shown {
         let (runtime, root) = try Self.runtime()
-        defer { try? FileManager.default.removeItem(at: root) }
 
         // The opener: a pane's page whose Chromium window is live.
         let openerHost = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: runtime)
@@ -132,7 +139,6 @@ import Testing
 
         // The popup window shows the page and is key (`BrowserPopupWindows.open`), and asks for its keyboard.
         let window = CmuxWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 320), styleMask: .borderless, backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
         popup.keyWindows = CEFKeyWindows(keyWindow: { window }, makeKey: { _ in })
         popup.contentView.frame = NSRect(x: 0, y: 0, width: 420, height: 320)
         try #require(window.contentView).addSubview(popup.contentView)
@@ -152,12 +158,46 @@ import Testing
         Self.endTurns() // the popup's move into the window
 
         try #require(!popup.awaitsWindowMove, "the popup never moved into its own window: the test proves nothing")
+        return Shown(runtime: runtime, root: root, openerHost: openerHost, popupHost: popupHost, popup: popup, window: window)
+    }
+
+    /// CMUX-1255: the popup's page view has the popup window's keyboard, from cmux's grant.
+    @Test func aPopupWindowsPageGetsTheKeyboardOnceItMovesIntoItsOwnWindow() throws {
+        InTreePages.shared.setForTesting(requested: true, engine: .supported)
+        defer { InTreePages.shared.setForTesting(requested: nil) }
+        let shown = try Self.showPopup()
+        defer { shown.window.closeAfterTest(); try? FileManager.default.removeItem(at: shown.root) }
+        let (popup, window) = (shown.popup, shown.window)
+
         let widget = try #require(Fork.window.pages[Self.popupBrowser]?.widget)
         try #require(widget.window === window, "the popup's page is not in the popup window's tree")
         #expect(window.firstResponder === widget,
                 "the popup's page never took the popup window's keyboard (first responder \(String(describing: window.firstResponder)); \(popup.focusAskState))")
         #expect(Fork.focused.contains(Self.popupBrowser), "Chromium never focused the popup's page")
         #expect(!popup.pendingFocus, "the popup's ask is still kept")
+    }
+
+    /// CMUX-1256 ("if i click inside chrome contents, the intree window is not focused"): cmux takes an in-tree page's
+    /// focus (`SetFocus(false)`: the focus moved to another window, as Cmd-N does), and the page's view gives up its
+    /// window's first responder with it. Kept, the next grant found the view holding the keyboard and skipped, the focus
+    /// model saw the responder in the page and asked nothing, and a press in the page changed no responder: Chromium
+    /// never focused the page again.
+    @Test func aPageCmuxBlursGivesUpItsWindowsKeyboardSoTheNextGrantFocusesIt() throws {
+        InTreePages.shared.setForTesting(requested: true, engine: .supported)
+        defer { InTreePages.shared.setForTesting(requested: nil) }
+        let shown = try Self.showPopup()
+        defer { shown.window.closeAfterTest(); try? FileManager.default.removeItem(at: shown.root) }
+        let (popup, window) = (shown.popup, shown.window)
+        let widget = try #require(Fork.window.pages[Self.popupBrowser]?.widget)
+        try #require(window.firstResponder === widget, "the page never had the keyboard: the test proves nothing")
+
+        popup.setFocused(false)
+        #expect(window.firstResponder !== widget, "Chromium's focus is gone but the page's view still has the window's keyboard")
+
+        let grantsBefore = Fork.focused.filter { $0 == Self.popupBrowser }.count
+        popup.setFocused(true)
+        #expect(Fork.focused.filter { $0 == Self.popupBrowser }.count == grantsBefore + 1, "the grant was skipped: Chromium never focused the page again")
+        #expect(window.firstResponder === widget)
     }
 
     /// An extension's popup window (`chrome.windows.create` type popup: Bitwarden's passkey popout) is the extension's own
