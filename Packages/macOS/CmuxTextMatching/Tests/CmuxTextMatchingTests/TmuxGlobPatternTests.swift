@@ -114,7 +114,7 @@ import Testing
         #expect(line[range] == "☕ ready")
     }
 
-    /// The glob must agree with the platform's fnmatch(3), which is what tmux calls.
+    /// The glob must agree with fnmatch(3), which is what tmux calls.
     @Test(arguments: [false, true])
     func agreesWithDarwinFnmatch(caseInsensitive: Bool) {
         var generator = DeterministicGenerator(seed: 0x5EED_F00D)
@@ -140,7 +140,13 @@ import Testing
             } else {
                 text = (0..<generator.next(upTo: 5)).map { _ in noise[generator.next(upTo: noise.count)] }.joined()
             }
-            let expected = fnmatch(pattern, text, caseInsensitive ? FNM_CASEFOLD : 0) == 0
+            // A pattern ending in an unescaped backslash never matches in glibc or current
+            // macOS, but macOS 15's fnmatch reads that backslash as a literal one. Hold those
+            // patterns to the no-match answer so the test means the same thing on every Mac.
+            let trailingBackslashes = pattern.reversed().prefix { $0 == "\\" }.count
+            let expected = trailingBackslashes % 2 == 1
+                ? false
+                : fnmatch(pattern, text, caseInsensitive ? FNM_CASEFOLD : 0) == 0
             let actual = TmuxGlobPattern(pattern, caseInsensitive: caseInsensitive).matchesWhole(text)
             #expect(actual == expected, "pattern \(pattern) text \(text)")
             checked += 1
