@@ -171,6 +171,10 @@ public struct MobileHostLaunch: Sendable, Equatable {
               "public_key": MobileHostMacIdentity.hex(identity.publicKey)])
     }
 
+    /// The control line that tells hostd the account was signed out on its own: it says `signed_out` on its
+    /// signaling socket and exits (``MobileHostSupervisor/signOff(within:)``, `control.rs` `Inbound::SignedOut`).
+    public static var signedOutLine: Data { line(["type": "signed_out"]) }
+
     /// The control line that ends a removed phone's live links.
     public static func dropPhoneLine(_ phoneDeviceID: String) -> Data {
         line(["type": "drop_phone", "phone_device_id": phoneDeviceID])

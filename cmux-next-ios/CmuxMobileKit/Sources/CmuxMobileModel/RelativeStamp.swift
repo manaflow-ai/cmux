@@ -48,9 +48,17 @@ public struct RelativeStamp: Sendable {
         }
     }
 
-    /// "Online", or "Last seen 2h ago" for an offline Mac.
-    public func presence(isOnline: Bool, lastSeenAt: Date?) -> String {
+    /// "Online", or "Last seen 2h ago" for an offline Mac; "Signed out — sign in on the Mac" for an offline Mac
+    /// whose cmux said its account was signed out (`signedOutAt`, PROTOCOL.md "Signed-out Mac"): it will not
+    /// come back by itself, so the time it was last seen would send the person waiting.
+    /// The offline wording for a Mac whose cmux is signed out.
+    public static var signedOut: String {
+        String(localized: "mobile.mac.signedOut", defaultValue: "Signed out — sign in on the Mac", bundle: .module)
+    }
+
+    public func presence(isOnline: Bool, lastSeenAt: Date?, signedOutAt: Date? = nil) -> String {
         if isOnline { return "Online" }
+        if signedOutAt != nil { return Self.signedOut }
         guard let lastSeenAt else { return "Offline" }
         let value = string(for: lastSeenAt)
         return value == "now" ? "Last seen just now" : (value.count <= 4 ? "Last seen \(value) ago" : "Last seen \(value)")

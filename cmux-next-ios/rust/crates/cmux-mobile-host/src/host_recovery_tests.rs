@@ -42,6 +42,7 @@ fn rig_config(base_url: String, dir: &std::path::Path) -> HostConfig {
         include_loopback: true,
         exclude_cgnat: true,
         session_exposure: None,
+        signed_out: None,
         services: ServiceConfig {
             tui_socket_dir: dir.into(),
             default_session: "main".into(),
@@ -219,4 +220,58 @@ async fn the_owner_registering_its_id_again_is_accepted() {
     };
     api.register_device(&registration).await.unwrap();
     api.register_device(&registration).await.unwrap();
+}
+
+/// I29: the app's account was signed out without the person asking (a revoked session). hostd says
+/// `signed_out` on the socket it holds, so phones show the Mac signed out instead of "Last seen", and
+/// stops for good (exit 80): connecting again with a token minted before the sign-out would clear it.
+#[tokio::test]
+async fn a_signed_out_app_tells_the_service_and_stops() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_changes, receiver) = watch::channel(0);
+    let (signed_out_tx, signed_out) = watch::channel(false);
+    let mut config = rig_config(backend.base_url.clone(), dir.path());
+    config.signed_out = Some(signed_out);
+    let host = tokio::spawn(run_with_changes(config, receiver));
+    // Online: the fake routes a frame to the Mac only once its socket is up.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !backend.send_to_device("mac", &serde_json::json!({"type":"noop"})) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("hostd connects");
+    signed_out_tx.send_replace(true);
+    let stopped = tokio::time::timeout(Duration::from_secs(5), host)
+        .await
+        .expect("hostd stops after signed_out")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stopped, Stopped::SignedOut);
+    assert_eq!(stopped.exit_status(), EXIT_SIGNED_OUT);
+    assert_eq!(
+        backend.signed_out(),
+        vec!["mac".to_owned()],
+        "the frame reached the service before hostd stopped"
+    );
+}
+
+/// Signed out before any socket was up (say, while it backed off): hostd stops without connecting,
+/// so a token from before the sign-out never registers the Mac again.
+#[tokio::test]
+async fn a_signed_out_app_before_any_socket_stops_without_connecting() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_changes, receiver) = watch::channel(0);
+    let (_signed_out_tx, signed_out) = watch::channel(true);
+    let mut config = rig_config(backend.base_url.clone(), dir.path());
+    config.signed_out = Some(signed_out);
+    let stopped = tokio::time::timeout(Duration::from_secs(5), run_with_changes(config, receiver))
+        .await
+        .expect("hostd stops at once")
+        .unwrap();
+    assert_eq!(stopped, Stopped::SignedOut);
+    assert!(!backend.send_to_device("mac", &serde_json::json!({"type":"noop"})), "never connected");
+    assert!(backend.signed_out().is_empty());
 }

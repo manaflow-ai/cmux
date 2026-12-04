@@ -96,6 +96,10 @@ public final class IPhoneHostService {
         /// and its socket once connected. hostd's `chief` service dials it; without it hostd
         /// guesses `~/.cmux/chief/default`, which is not a DEV or tagged build's Chief.
         var chief: (@MainActor () async -> ChiefPlacement?)?
+        /// Whether the account went away on its own (the session was revoked or expired, not the person's
+        /// sign-out): hostd then tells the service before it stops, so phones show this Mac signed out
+        /// instead of "Last seen" (``MobileHostSupervisor/signOff()``, PROTOCOL.md "Signed-out Mac").
+        var sessionEnded: @MainActor () -> Bool = { false }
         /// Tests only: reads this Mac's identity key in place of the Keychain store
         /// (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``). Nil in the app.
         var macIdentity: (@Sendable (_ fileStoreOnRefusal: Bool) throws -> MobileHostMacIdentity)?
@@ -656,6 +660,13 @@ public final class IPhoneHostService {
         }
     }
 
+    /// Whether a stopping host tells the service this Mac is signed out first (I29): only when a running host's
+    /// account went away on its own (revoked or expired). Turning iPhone connections off, or the person's own
+    /// sign-out, stops it quietly.
+    static func signsOff(wasRunning: Bool, allowed: Bool, signedIn: Bool, sessionEnded: () -> Bool) -> Bool {
+        wasRunning && allowed && !signedIn && sessionEnded()
+    }
+
     private func reconcile() {
         updateKeepAwake()
         let want = allowed ? account : nil
@@ -664,6 +675,10 @@ public final class IPhoneHostService {
         // signing out meanwhile must still stop it and show that state, not the wait.
         let waitingOnIdentity = identityRetry != nil
         guard key != running || (key == nil && waitingOnIdentity) else { return }
+        // A hostd that runs for an account that ended on its own says so before it stops (only for the
+        // account going away: turning connections off is the person's own choice).
+        let signsOff = Self.signsOff(wasRunning: running != nil, allowed: allowed, signedIn: account != nil,
+                                     sessionEnded: { self.dependencies?.sessionEnded() ?? false })
         identityRetry?.cancel()
         identityRetry = nil
         running = key
@@ -681,6 +696,7 @@ public final class IPhoneHostService {
         applying = Task { [weak self, logger, loginKeychain] in
             await previous?.value
             guard let want, let dependencies else {
+                if signsOff { await supervisor.signOff() }
                 await supervisor.stop(phase: .off)
                 if allowed, self?.account == nil { await supervisor.show(.unavailable(IPhoneHostStrings.signedOut)) }
                 return

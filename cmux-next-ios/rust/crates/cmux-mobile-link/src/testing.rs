@@ -70,6 +70,8 @@ struct State {
     /// Each device's relay joins, in order: device → when.
     relay_joined: Vec<(String, std::time::Instant)>,
     relay_frames: u64,
+    /// Devices that said `signed_out` (team-hub.ts `signedOut`), in order.
+    signed_out: Vec<String>,
 }
 
 pub struct FakeSignaling {
@@ -103,6 +105,11 @@ impl FakeSignaling {
             }
         });
         Self { base_url, state, task }
+    }
+
+    /// The devices that said `signed_out` (PROTOCOL.md "Signed-out Mac"), in order.
+    pub fn signed_out(&self) -> Vec<String> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).signed_out.clone()
     }
 
     /// Relay joins admitted so far.
@@ -258,6 +265,10 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
         match message {
             Message::Text(text) => {
                 let Ok(mut value) = serde_json::from_str::<Value>(&text) else { continue };
+                if value["type"] == "signed_out" {
+                    state.lock().unwrap_or_else(PoisonError::into_inner).signed_out.push(device.clone());
+                    continue;
+                }
                 if value["type"] != "signal" {
                     continue;
                 }
