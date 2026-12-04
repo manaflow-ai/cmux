@@ -141,9 +141,7 @@ mod bind_pull {
     use serde_json::Value;
 
     use super::job;
-    use crate::cloud::agent_home_pull::{
-        Outcome, PREFETCH_FRESH, Pulls, Waited, answer, start_with_for_tests,
-    };
+    use crate::cloud::agent_home_pull::{Outcome, Pulls, Waited, answer, start_with_for_tests};
     use crate::cloud::github_minter::Stop;
 
     fn slow_ok(_: &super::Job) -> (Outcome, u64, String) {
@@ -179,13 +177,35 @@ mod bind_pull {
         assert_eq!(RUNS.load(Ordering::SeqCst), 1);
     }
 
-    #[test]
-    fn a_fresh_good_pull_answers_one_start_only() {
+    fn fast_ok(_: &super::Job) -> (Outcome, u64, String) {
+        (Outcome::Exited(0), 40, String::new())
+    }
+
+    /// A pull as slow as a cold one (bearer mint plus platform read, 3.6 s on a warm machine idle
+    /// past 120 s in cmux#73990).
+    fn cold_ok(_: &super::Job) -> (Outcome, u64, String) {
+        std::thread::sleep(Duration::from_secs(3));
+        (Outcome::Exited(0), 3_000, String::new())
+    }
+
+    fn failed(_: &super::Job) -> (Outcome, u64, String) {
+        (Outcome::TimedOut, 5_000, String::new())
+    }
+
+    /// A finished good pull of `who`.
+    fn pulled_good(who: &str) -> Arc<Pulls> {
         let pulls = Arc::new(Pulls::default());
-        start_with_for_tests(&pulls, a_job(), slow_ok);
+        pulls.bind(who);
+        start_with_for_tests(&pulls, a_job(), fast_ok);
         settle(&pulls);
-        assert!(pulls.take_fresh(PREFETCH_FRESH).is_some());
-        assert!(pulls.take_fresh(PREFETCH_FRESH).is_none(), "taken once");
+        pulls
+    }
+
+    #[test]
+    fn a_good_pull_answers_every_start_after_it_not_one() {
+        let pulls = pulled_good("team/a");
+        assert!(pulls.last_good().is_some());
+        assert!(pulls.last_good().is_some(), "kept, not taken");
     }
 
     #[test]
@@ -193,15 +213,50 @@ mod bind_pull {
         let pulls = Arc::new(Pulls::default());
         start_with_for_tests(&pulls, a_job(), revoked);
         settle(&pulls);
-        assert!(pulls.take_fresh(PREFETCH_FRESH).is_none());
+        assert!(pulls.last_good().is_none());
     }
 
     #[test]
-    fn a_stale_pull_never_answers_a_start() {
-        let pulls = Arc::new(Pulls::default());
-        start_with_for_tests(&pulls, a_job(), slow_ok);
+    fn a_good_pull_answers_no_start_after_a_later_pull_left_revoked_files() {
+        let pulls = pulled_good("team/a");
+        start_with_for_tests(&pulls, a_job(), revoked);
         settle(&pulls);
-        assert!(pulls.take_fresh(Duration::ZERO).is_none());
+        assert!(pulls.last_good().is_none());
+    }
+
+    #[test]
+    fn a_failed_pull_after_a_good_one_keeps_the_good_one() {
+        // A timed-out pull left each file whole (part file, then rename): the home is the good
+        // pull's, or newer.
+        let pulls = pulled_good("team/a");
+        start_with_for_tests(&pulls, a_job(), failed);
+        settle(&pulls);
+        assert_eq!(pulls.last_good().map(|ran| ran.outcome), Some(Outcome::Exited(0)));
+    }
+
+    #[test]
+    fn a_bind_of_the_same_person_keeps_their_good_pull() {
+        let pulls = pulled_good("team/a");
+        pulls.bind("team/a");
+        assert!(pulls.last_good().is_some());
+    }
+
+    #[test]
+    fn a_bind_of_someone_else_forgets_the_good_pull() {
+        let pulls = pulled_good("team/a");
+        pulls.bind("team/b");
+        assert!(pulls.last_good().is_none());
+    }
+
+    #[test]
+    fn a_pull_of_the_person_before_lands_nowhere() {
+        let pulls = Arc::new(Pulls::default());
+        pulls.bind("team/a");
+        start_with_for_tests(&pulls, a_job(), slow_ok);
+        pulls.bind("team/b");
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(pulls.last_good().is_none());
+        assert!(pulls.wait(Duration::ZERO).is_none(), "no pull of team/b ended");
     }
 
     fn ask(pulls: &Arc<Pulls>) -> (Value, Duration) {
@@ -230,6 +285,31 @@ mod bind_pull {
         // The pull behind it ran (here: the missing binary, NotStarted).
         let behind = pulls.wait(Duration::from_secs(5)).expect("the pull behind it ends");
         assert_eq!(behind.outcome, Outcome::NotStarted);
+        // The next start is answered at once too: the home on disk is still the good pull's.
+        let (again, took) = ask(&pulls);
+        assert_eq!(again["prefetched"], Value::Bool(true), "{again}");
+        assert!(took < Duration::from_millis(250), "{took:?}");
+    }
+
+    /// The budget guard (cmux#73990): a machine whose person has a good home on disk never makes
+    /// a start wait for a pull, even one running as slow as a cold one, however old that home is.
+    #[test]
+    fn a_start_with_a_good_home_never_waits_for_a_slow_pull() {
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        fn counted_cold(job: &super::Job) -> (Outcome, u64, String) {
+            RUNS.fetch_add(1, Ordering::SeqCst);
+            cold_ok(job)
+        }
+        let pulls = pulled_good("team/a");
+        // A pull runs now (the bind's again, or the one behind the start before).
+        assert!(start_with_for_tests(&pulls, a_job(), counted_cold));
+        let (reply, took) = ask(&pulls);
+        assert_eq!(reply["ok"], Value::Bool(true), "{reply}");
+        assert_eq!(reply["prefetched"], Value::Bool(true), "{reply}");
+        assert!(reply["age_ms"].as_u64().is_some(), "{reply}");
+        assert!(took < Duration::from_millis(250), "the start waited {took:?} for a pull");
+        // The pull running already is the one behind this start: no second one.
+        assert_eq!(RUNS.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -248,5 +328,60 @@ mod bind_pull {
         assert_eq!(reply["ok"], Value::Bool(true), "{reply}");
         assert_eq!(reply["ms"], Value::from(300), "{reply}");
         assert!(took < Duration::from_secs(3), "{took:?}");
+    }
+}
+
+mod minter {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use crate::cloud::agent_home_pull::{Outcome, start_with_for_tests};
+    use crate::cloud::client::Http;
+    use crate::cloud::github_minter::{Ask, Minter};
+
+    struct NoHttp;
+
+    impl Http for NoHttp {
+        fn post(&self, _: &str, _: &Value, _: Option<&str>) -> Result<(u16, Value), String> {
+            Err("no network in this test".into())
+        }
+    }
+
+    fn good(_: &super::Job) -> (Outcome, u64, String) {
+        (Outcome::Exited(0), 40, String::new())
+    }
+
+    fn ask_home(minter: &Minter<NoHttp>) -> (Value, Duration) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let t0 = Instant::now();
+        minter.ask(Ask::AgentHomePull(Ok(())), theirs);
+        let mut line = String::new();
+        BufReader::new(ours).read_line(&mut line).unwrap();
+        (serde_json::from_str(&line).unwrap(), t0.elapsed())
+    }
+
+    /// With a good pull, the start's ask is answered before the minter's queue, with no bearer:
+    /// this minter was never bound, so a queued ask would be refused `vm.unbound`.
+    #[test]
+    fn the_minter_answers_a_start_from_the_last_good_pull_without_its_queue_or_a_bearer() {
+        let minter: Minter<NoHttp> = Minter::spawn(|| 0, |_| {}, Arc::default()).unwrap();
+        let (unbound, _) = ask_home(&minter);
+        assert_eq!(unbound["error"]["code"], "vm.unbound", "{unbound}");
+        let pulls = minter.home_pulls();
+        start_with_for_tests(
+            pulls,
+            super::job("/nonexistent/cmux".into(), Duration::from_secs(5)),
+            good,
+        );
+        assert!(pulls.wait(Duration::from_secs(5)).is_some());
+        let (reply, took) = ask_home(&minter);
+        assert_eq!(reply["ok"], Value::Bool(true), "{reply}");
+        assert_eq!(reply["prefetched"], Value::Bool(true), "{reply}");
+        assert!(took < Duration::from_millis(250), "{took:?}");
     }
 }
