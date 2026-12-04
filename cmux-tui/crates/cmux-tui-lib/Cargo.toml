@@ -302,6 +302,8 @@ rusqlite.workspace = true
 cmux-chat-index.workspace = true
 # `cmux repro` (cmuxterm-hq#23808): repro capsules, replayed on a Cloud machine by the journey.
 cmux-repro = { path = "../cmux-repro" }
+# `cmux dev stress-mock`: the mock Codex's prompt mix and seeded random numbers (no network code).
+cmux-mock-codex = { path = "../cmux-mock-codex" }
 
 [target.'cfg(windows)'.dependencies]
 tokio.workspace = true

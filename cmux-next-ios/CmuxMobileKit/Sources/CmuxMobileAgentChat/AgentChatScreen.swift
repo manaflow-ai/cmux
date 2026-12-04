@@ -21,6 +21,53 @@ struct ChatRestingStack: Codable, Equatable {
     static let fallback = ChatRestingStack(height: 96, bottomGap: 80)
 }
 
+/// The resting stack a tab placed last (`AgentChatSurface.lastRestingStack`): in memory while the
+/// app runs, in defaults across launches.
+///
+/// A measurement never writes defaults. Every `UserDefaults` write posts
+/// `didChangeNotification`, and SwiftUI's `@AppStorage` (the tabs screen's dotted `devswitch.*`
+/// keys among them) invalidates its view on that notification. With horizontal tabs the pages
+/// beside the active one are live, so two agent chats of one pane measured in the same update,
+/// each with its own stack (one with a question card, one empty), and each wrote its own value
+/// from `updateUIViewController`: every write re-ran the tabs screen, whose update measured both
+/// chats again. The app spun at full CPU on a black screen until the watchdog killed it
+/// (cmux#74455). The value is saved when the app goes to the background, and only when it
+/// differs from the saved one.
+@MainActor
+final class RestingStackMemory {
+    static let shared = RestingStackMemory(defaults: .standard, savingOnBackgroundOf: .default)
+    static let defaultsKey = "cmux.chat.restingStack.v1"
+
+    private let defaults: UserDefaults
+    /// The value in defaults, as last read or written here.
+    private var saved: ChatRestingStack?
+    private(set) var value: ChatRestingStack?
+    private var observer: (any NSObjectProtocol)?
+
+    /// `center`: saves on its `didEnterBackgroundNotification` (nil: only `save()` writes).
+    init(defaults: UserDefaults, savingOnBackgroundOf center: NotificationCenter? = nil) {
+        self.defaults = defaults
+        saved = defaults.data(forKey: Self.defaultsKey).flatMap { try? JSONDecoder().decode(ChatRestingStack.self, from: $0) }
+        value = saved
+        observer = center?.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                       queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.save() }
+        }
+    }
+
+    /// A page measured its stack: kept in memory only.
+    func remember(_ stack: ChatRestingStack?) {
+        value = stack
+    }
+
+    /// Writes the value to defaults when it differs from what they hold.
+    func save() {
+        guard value != saved else { return }
+        saved = value
+        defaults.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.defaultsKey)
+    }
+}
+
 /// View state of one open agent chat, shared by its transcript and its
 /// bottom stack. The pushed `AgentChatScreen` owns one; a workspace tab
 /// (CmuxTabsKit) keeps one per tab so the transcript (the tab's page) and
@@ -224,26 +271,12 @@ public final class AgentChatSurface {
     /// The resting stack a tab placed last on this phone, for a tab whose own stack is not
     /// measured yet (not shown in this launch): every tab's resting composer is the same
     /// capsule over the same toolbar, so its card and its page's first frames use this. Kept
-    /// in defaults, so a workspace opened on a terminal tab after a relaunch has it too.
+    /// in defaults (saved when the app leaves the foreground, never while a page measures), so a
+    /// workspace opened on a terminal tab after a relaunch has it too (`RestingStackMemory`).
     static var lastRestingStack: ChatRestingStack? {
-        get {
-            if !restingStackLoaded {
-                restingStackLoaded = true
-                storedRestingStack = UserDefaults.standard.data(forKey: restingStackKey)
-                    .flatMap { try? JSONDecoder().decode(ChatRestingStack.self, from: $0) }
-            }
-            return storedRestingStack
-        }
-        set {
-            restingStackLoaded = true
-            guard newValue != storedRestingStack else { return }
-            storedRestingStack = newValue
-            UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: restingStackKey)
-        }
+        get { RestingStackMemory.shared.value }
+        set { RestingStackMemory.shared.remember(newValue) }
     }
-    private static var storedRestingStack: ChatRestingStack?
-    private static var restingStackLoaded = false
-    private static let restingStackKey = "cmux.chat.restingStack.v1"
 
     /// The resting stack this tab's card and page are placed from: its own, else the last one
     /// measured, else `ChatRestingStack.fallback`.
@@ -981,11 +1014,8 @@ struct StreamingMarkdown: View {
         // blocks keep their ids: only the last block's inline markers change).
         MarkdownView(MarkdownDocument(blocks: parse.blocks(markdown, isStreaming: isStreaming)), isStreaming: isStreaming,
                      animatesBlocks: animatesBlocks, marks: findMarks)
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = markdown }
-                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(markdown) }
-                ShareLink(item: markdown) { Label("Share", systemImage: "square.and.arrow.up") }
-            }
+            // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
     }
 }
 
@@ -999,17 +1029,11 @@ final class StreamParseBox {
     }
 }
 
-/// SPEC 4.4 user bubble with a timestamp-headed context menu and select-text sheet.
+/// SPEC 4.4 user bubble. A hold selects its text; its Edit and Resend, Bookmark and Read Aloud
+/// are in its answer's More menu (no transcript row has a long-press menu, Aziz 2026-12-03).
 struct UserBubble: View {
     let prompt: String
     let attachments: [AgentAttachment]
-    let promptAt: Date
-    let isLast: Bool
-    let editAndResend: () -> Void
-    /// Edit and Resend of an earlier prompt (a fork before it), when the chat offers it.
-    var editEarlier: (() -> Void)?
-    /// Bookmark and Read Aloud.
-    var polish: ChatPolishMenuButtons?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -1021,20 +1045,7 @@ struct UserBubble: View {
                 .padding(.vertical, 11)
                 .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
                 .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu {
-                    Section(AgentTurn.menuTimestamp(promptAt)) {
-                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = prompt }
-                        Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(prompt) }
-                        if isLast {
-                            Button("Edit and Resend", systemImage: "pencil") { editAndResend() }
-                        } else if let editEarlier {
-                            Button("Edit and Resend", systemImage: "pencil") { editEarlier() }
-                        }
-                        ShareLink(item: prompt) { Label("Share", systemImage: "square.and.arrow.up") }
-                        polish
-                    }
-                }
+                .textSelection(.enabled)
         }
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1304,6 +1315,8 @@ struct AnswerActionRow: View {
     var retryWith: RetryModelChoice?
     /// Pin and Read Aloud.
     var polish: ChatPolishMenuButtons?
+    /// The prompt's Edit and Resend, Bookmark and Read Aloud (its bubble has no long-press menu).
+    var prompt: PromptMenuButtons?
     let retry: () -> Void
     @State private var copied = false
 
@@ -1311,10 +1324,11 @@ struct AnswerActionRow: View {
         HStack(spacing: 0) {
             IconAction(copied ? "checkmark" : "doc.on.doc", label: "Copy") {
                 UIPasteboard.general.string = turn.answerMarkdown
-                withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = true }
+                // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+                withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
                 Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = false }
+                    try? await Task.sleep(for: CopyMorph.hold)
+                    withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
                 }
             }
             .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
@@ -1333,6 +1347,9 @@ struct AnswerActionRow: View {
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)
                     retryWith?.menu
                     polish
+                }
+                if let prompt, prompt.hasRows {
+                    Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt }
                 }
             } label: {
                 IconActionLabel("ellipsis")

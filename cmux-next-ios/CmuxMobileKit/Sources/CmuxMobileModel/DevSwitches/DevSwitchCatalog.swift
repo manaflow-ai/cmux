@@ -26,6 +26,7 @@ extension DevSwitches {
         .uiSpinnerButton,
         .uiSpinnerThinking,
         .uiSpinnerConnecting,
+        .stressMockAgents,
         .featuresScreenSharing,
         .featuresClaudeTeams,
         .featuresCodexTeams,

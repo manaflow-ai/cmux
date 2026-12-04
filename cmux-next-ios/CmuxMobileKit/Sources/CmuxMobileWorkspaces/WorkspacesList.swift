@@ -551,8 +551,11 @@ public struct WorkspacesList: View {
         return listMemo.value(input, patch: { last, model in
             // The inbox changed rows in place, or moved rows within their lists (an active workspace
             // jumping to the top), and nothing else the model reads changed: those rows' items and
-            // places alone. Group by Folder buckets rows by their folders, so it builds whole.
-            guard let patch, input.grouping == .none, !inbox.isMacOrder, last.inboxBuild == input.inboxBuild - 1 else { return false }
+            // places alone. Group by Folder buckets rows by their folders, so it builds whole. In the
+            // Mac's order a row's run and group header come from its place: a row that kept it (a busy
+            // agent's title, its new activity time) is patched; one that moved builds whole.
+            guard let patch, input.grouping == .none, !(inbox.isMacOrder && patch.moved),
+                  last.inboxBuild == input.inboxBuild - 1 else { return false }
             var same = last
             same.inboxBuild = input.inboxBuild
             guard same == input else { return false }
