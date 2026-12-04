@@ -23,3 +23,32 @@ export function linkRows(at: number, page: string = LINKED_PAGE): AcpmuxRow[] {
     { id: "link-summary", version: 1, at: at + 3_000, kind: "turnSummary", durationMs: 3_000, toolCount: 0 },
   ] as AcpmuxRow[];
 }
+
+/// `fixture: "link-kinds"`: one reply with every kind of link a chat draws, for the real-click check that each
+/// opens (scripts/cmux-next/chat-link-click-live.py, https://github.com/manaflow-ai/cmux/issues/74662): a
+/// github.com pull request, a plain web page, a cmux app link (Settings) and a file path.
+export const LINK_KINDS = {
+  github: LINKED_GITHUB_PULL_REQUEST,
+  web: "https://example.com/docs/links",
+  app: "cmux://settings/browser",
+  file: "/tmp/cmux-chat-link-kinds.md",
+} as const;
+
+export function linkKindRows(at: number): AcpmuxRow[] {
+  return [
+    { id: "link-kinds-ask", version: 1, at, kind: "user", text: "Where are the links?" },
+    {
+      id: "link-kinds-reply",
+      version: 1,
+      at: at + 3_000,
+      kind: "assistant",
+      text: [
+        `The pull request: [Reuse the pane on the right](${LINK_KINDS.github}).`,
+        `The page: [Link docs](${LINK_KINDS.web}).`,
+        `The setting: [Browser settings](${LINK_KINDS.app}).`,
+        `The notes: [link kinds](${LINK_KINDS.file}).`,
+      ].join("\n\n"),
+    },
+    { id: "link-kinds-summary", version: 1, at: at + 3_000, kind: "turnSummary", durationMs: 3_000, toolCount: 0 },
+  ] as AcpmuxRow[];
+}

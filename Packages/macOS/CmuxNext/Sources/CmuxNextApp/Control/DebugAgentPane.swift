@@ -87,7 +87,10 @@ enum DebugAgentPane {
         case let .failure(failure): return .object(["error": .string(failure.message), "agent_panes": .array(failure.panes.map(JSONValue.string))])
         }
         let action = params["action"]?.stringValue ?? ""
-        keepRenderingWhenCovered(view.webView)
+        // Only a WebKit view the chat already has: reading `webView` makes one on a Chromium chat, which a person's chat
+        // never has, so automation drove a different pane than the person's and hid
+        // https://github.com/manaflow-ai/cmux/issues/74662 (no click on a Chromium chat counted).
+        if let webView = view.webKitViewIfLoaded { keepRenderingWhenCovered(webView) }
         actAsUser(action, gestures: view.model.transport.gestures)
         if action == "pid" {
             guard let pid = WebContentProcess.identifier(of: view.webView) else {

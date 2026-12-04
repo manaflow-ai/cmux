@@ -1,0 +1,91 @@
+import AppKit
+import CmuxNextPages
+import CmuxNextPagesTestSupport
+import CmuxNextTestSupport
+import Foundation
+import Testing
+@testable import CmuxNextAgentPane
+
+/// https://github.com/manaflow-ai/cmux/issues/74662: every link in an agent chat opened nothing. The chat shows in
+/// Chromium, drawn in the pane's own window (in-tree pages, the default), and its WebKit view is made only when
+/// needed (https://github.com/manaflow-ai/cmux/pull/74366). The gesture monitor looked for the person's click in
+/// that WebKit view, found none, recorded no gesture, and the link's open (``AgentPaneNavigation/openOutside``,
+/// which spends the click) refused every link.
+///
+/// The person's click on the Chromium page in the pane's window is their gesture, and the link it clicks opens;
+/// a click another process posts, or no click at all, still opens nothing.
+@Suite(.serialized, .closesItsWindows)
+@MainActor
+struct AgentPaneInTreeLinkClickTests {
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    }
+
+    /// A view that takes the keyboard, standing in for Chromium's `RenderWidgetHostViewCocoa` in the page.
+    private final class KeyTaker: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
+    /// A chat in Chromium, its page drawn in the pane's own window, with no WebKit view made.
+    private func inTreeChat() async throws -> (AgentPaneView, NSWindow) {
+        let file = try #require(AgentPageTestRoot.page)
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+                                              pageHost: true, testRoot: true, chromium: FakeChromiumHosting()))
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        view.frame = frame
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        let deadline = Date().addingTimeInterval(5)
+        while !view.debugShowsChromium, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(view.debugShowsChromium, "setup: the chat never showed in Chromium")
+        let content = try #require(view.chromiumPage?.contentView)
+        try #require(content.window === window, "setup: the Chromium page is not in the pane's window (in-tree)")
+        try #require(view.webKitViewIfLoaded == nil,
+                     "setup: the chat made a WebKit view; the click below would not prove the Chromium page takes it")
+        return (view, window)
+    }
+
+    @Test func thePersonsClickOnAChromiumChatOpensTheLinkItClicked() async throws {
+        let (view, window) = try await inTreeChat()
+        defer { view.close(); window.close() }
+        var opened: [URL] = []
+        view.openURL = { url, _ in opened.append(url) }
+        let link = try #require(URL(string: "https://github.com/manaflow-ai/cmux/pull/37660"))
+        let open = try #require(view.page?.onOpenExternal)
+
+        // No click: the page cannot open a link by itself.
+        open(link)
+        #expect(opened.isEmpty, "a link opened with no click of the person's")
+
+        // A click another process posted on the link is not the person's.
+        let posted = try AgentPanePostedClickTests.click(in: window, source: Int64(getpid()) + 1)
+        view.judge(posted, eventWindow: window)
+        open(link)
+        #expect(opened.isEmpty, "a posted click opened the link")
+
+        // The person's click on the page (the HID system's events carry source pid 0).
+        view.judge(try AgentPanePostedClickTests.click(in: window, source: 0), eventWindow: window)
+        #expect(view.model.transport.gestures.isAvailable, "the person's click on the Chromium chat was not their gesture")
+        open(link)
+        #expect(opened == [link], "the link the person clicked did not open")
+
+        // The click is spent: a second open from the page with no new click opens nothing.
+        open(link)
+        #expect(opened == [link], "one click opened two links")
+    }
+
+    @Test func aKeyPressWhileTheChromiumChatHasTheKeyboardIsTheGesture() async throws {
+        let (view, window) = try await inTreeChat()
+        defer { view.close(); window.close() }
+        let content = try #require(view.chromiumPage?.contentView)
+        let keys = KeyTaker(frame: content.bounds)
+        content.addSubview(keys)
+        try #require(window.makeFirstResponder(keys), "setup: the page view did not take the keyboard")
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+        view.judge(try #require(NSEvent(cgEvent: event)), eventWindow: window)
+        #expect(view.model.transport.gestures.consume(), "Return in the Chromium chat was not the person's gesture")
+    }
+}

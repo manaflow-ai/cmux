@@ -57,7 +57,7 @@ public final class LinkRouter {
     /// recorded instead of opened. Every open is recorded either way (``recorded``).
     public let recordsExternalOpens = ProcessInfo.processInfo.environment["CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS"] == "1"
     /// Where links went, oldest first: `browser:<url>` (`browser-background:` for a background
-    /// tab, `browser-program:` for a terminal program's link shown without the focus), `system:<url>`, `app:<app name>:<path>`, `default:<path>` (its default app), `finder:<path>`, `file:<path>` (a cmux file page).
+    /// tab, `browser-program:` for a terminal program's link shown without the focus), `system:<url>`, `app:<app name>:<path>`, `default:<path>` (its default app), `finder:<path>`, `file:<path>` (a cmux file page), `cmux:<url>` (a link the app opened itself, ``appLink``).
     public var recorded: [String] = []
     #endif
 

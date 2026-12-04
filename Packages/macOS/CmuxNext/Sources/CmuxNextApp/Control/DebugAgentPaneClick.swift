@@ -123,13 +123,16 @@ enum DebugAgentPaneClick {
 
     /// A native left mouse down at `x`,`y` (CSS pixels) in the Chromium page window of `pane` (``DebugKey/pageWindow(of:in:)``,
     /// the window `debug.key {target: page}` delivers to), judged by the pane's gesture monitor as a real one is.
+    /// An in-tree page (`browser.inTreePages`, the default) has no window of its own: the click is a mouse down in
+    /// the pane's own window, as a real one there is.
     private static func judgeChromiumClick(x: Double, y: Double, pane: String, view: AgentPaneView, services: AppServices) {
-        guard let controller = services.windows.controllers.first(where: { $0.window === view.window }),
-              let page = DebugKey.pageWindow(of: pane, in: controller), let screen = view.debugChromiumScreenPoint(x: x, y: y),
-              let down = NSEvent.mouseEvent(with: .leftMouseDown, location: page.convertPoint(fromScreen: screen), modifierFlags: [],
-                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: page.windowNumber,
+        guard let window = view.window, let controller = services.windows.controllers.first(where: { $0.window === window }),
+              let screen = view.debugChromiumScreenPoint(x: x, y: y) else { return }
+        let target = DebugKey.pageWindow(of: pane, in: controller) ?? window
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: target.convertPoint(fromScreen: screen), modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
-        view.judge(down, eventWindow: page)
+        view.judge(down, eventWindow: target)
     }
 
     /// Moves the page's pointer to `x`,`y` in CSS pixels: pointer and mouse out of the element it
