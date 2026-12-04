@@ -50,8 +50,10 @@ RAISE = re.compile(r"^\s*exemption-raise:\s*(?P<marker>[a-z-]+)\s+(?P<reason>\S.
 
 
 def _marker_pattern(marker: str) -> str:
-    # POSIX ERE classes: macOS BSD `git grep -E` treats `\s`/`\S` as literal `s`/`S`.
-    return rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
+    # POSIX ERE classes & metacharacter-only escaping: macOS BSD `git grep -E` treats `\s`/`\S` as literal,
+    # and `re.escape` escapes `-` (`\-`), which is undefined in POSIX.1-2008 ERE and warned on by GNU grep 3.8+.
+    escaped = re.sub(r"([.^$*+?()\[{\\|])", r"\\\1", marker)
+    return rf"(//|#|/\*|\*)[[:space:]]*{escaped}:[[:space:]]*[^[:space:]]"
 
 
 def counts(root: str, marker: str) -> dict[str, int]:

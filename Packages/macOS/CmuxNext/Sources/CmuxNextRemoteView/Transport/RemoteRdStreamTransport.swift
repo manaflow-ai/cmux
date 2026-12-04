@@ -42,6 +42,8 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     struct InputState {
         let channel: RemoteRdInput
         var acceptsService = false
+        var stopped = false
+        var ended = false
     }
 
     // internal for the +Service extension file
@@ -157,6 +159,10 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
 
     /// Asks the host to end the session; the host answers ended and closes. `reason` names the caller in the log.
     public func stop(reason: String = "unnamed") {
+        input.withLock {
+            $0.stopped = true
+            $0.acceptsService = false
+        }
         queue.async { [self] in
             Self.logger.notice("rd transport stop: \(reason, privacy: .public) (session \(self.startKey, privacy: .public), ended \(self.engine.handshake.isEnded))")
             guard !engine.handshake.isEnded else { return }
@@ -173,14 +179,17 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
 
     /// Queues one input event (long text is split on character boundaries).
     public func send(_ event: RemoteInputEvent) {
+        let events: [RemoteInputEvent] = if case let .text(text) = event { RemoteInputEvent.textEvents(text) } else { [event] }
+        let queued = input.withLock { state -> Bool in
+            guard !state.stopped, !state.ended else { return false }
+            for event in events {
+                _ = try? state.channel.send(event)
+            }
+            return true
+        }
+        guard queued else { return }
         queue.async { [self] in
             guard !engine.handshake.isEnded else { return }
-            let events: [RemoteInputEvent] = if case let .text(text) = event { RemoteInputEvent.textEvents(text) } else { [event] }
-            input.withLock { state in
-                for event in events {
-                    _ = try? state.channel.send(event)
-                }
-            }
             pump()
         }
     }
@@ -472,9 +481,13 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     }
 
     private func syncServiceInputGate() {
-        let allows = !engine.handshake.isEnded
+        let ended = engine.handshake.isEnded
+        let allows = !ended
             && engine.handshake.welcome?.caps?.contains(Self.inputServiceCap) == true
-        input.withLock { $0.acceptsService = allows }
+        input.withLock {
+            $0.ended = ended
+            $0.acceptsService = allows && !$0.stopped
+        }
     }
 
     private func finish() {

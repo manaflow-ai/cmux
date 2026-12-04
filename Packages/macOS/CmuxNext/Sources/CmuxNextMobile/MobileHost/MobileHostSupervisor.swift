@@ -142,7 +142,7 @@ public actor MobileHostSupervisor {
             return
         }
         let clock = self.clock
-        // task-owner: stored in `run` (and `runOwner` for release cancellation); stop() cancels it and waits for hostd to exit
+        // task-owner: stored in `run` (and `runOwner` breaks the cycle across `backoff.wait`); callers must call `stop()` while hostd is running
         let task = Task { [weak self] in
             var backoff = Backoff(initial: .seconds(1), maximum: .seconds(60))
             // wakeup-allow: one turn per hostd exit (a process event), spaced by Backoff; it never polls

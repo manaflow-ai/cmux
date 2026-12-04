@@ -1,6 +1,7 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextCompat
+import Darwin
 public import Foundation
 import os
 
@@ -250,26 +251,26 @@ public struct CloudChatEnv {
                 chatEnvLogger.error("record(\(machine, privacy: .public)): failed to encode ledger (\(String(describing: type(of: error)), privacy: .public))")
                 return
             }
+            let dir = url.deletingLastPathComponent()
+            let staged = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
             do {
-                try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-                try data.blockingWrite(to: url, options: .atomic)
+                try FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try? FileManager.checked.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+                try data.blockingWrite(to: staged, options: .withoutOverwriting)
             } catch {
                 let nsError = error as NSError
-                chatEnvLogger.error("record(\(machine, privacy: .public)): failed to write ledger (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
+                chatEnvLogger.error("record(\(machine, privacy: .public)): failed to stage ledger (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
                 return
             }
             do {
-                try FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                try FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
+                if Darwin.rename(staged.path, url.path) != 0 {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
             } catch {
                 let nsError = error as NSError
-                chatEnvLogger.warning("record(\(machine, privacy: .public)): failed to set 0600 permissions on ledger, removing file (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
-                do {
-                    try FileManager.checked.removeItem(at: url)
-                } catch {
-                    let removeError = error as NSError
-                    chatEnvLogger.error("record(\(machine, privacy: .public)): failed to remove ledger after permission failure (\(removeError.domain, privacy: .public):\(removeError.code, privacy: .public))")
-                }
+                chatEnvLogger.warning("record(\(machine, privacy: .public)): failed to secure or install staged ledger, removing temp file (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
+                try? FileManager.checked.removeItem(at: staged)
             }
         }
 

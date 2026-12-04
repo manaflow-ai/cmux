@@ -33,6 +33,7 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     }
 
     /// The request channel, opened on first use and again after it ends (a worker or host restart).
+    /// Callers supplying `deadline` rely on `open` itself being bounded (e.g. local Unix socket connect).
     private func channel(deadline: ContinuousClock.Instant? = nil) async throws -> RemoteDeviceChannel {
         if let live = control.withLock({ $0 }), live.isOpen { return live }
         let fresh = RemoteDeviceChannel(socket: try await open())
@@ -42,6 +43,9 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
                 let consent = await source()
                 _ = try? await fresh.call("consent", ["enabled": consent.enabled, "view": consent.view, "full": consent.full],
                                           timeout: remaining(until: deadline))
+                if let deadline, ContinuousClock.now >= deadline {
+                    throw DeviceHubError.transport("cmux Remote did not answer consent")
+                }
             }
             try Task.checkCancellation()
         } catch {
