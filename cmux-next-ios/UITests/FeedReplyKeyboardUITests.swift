@@ -306,7 +306,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "24"
         // What each turn commits of an open reply, and each display frame, goes to the list's trace (`shown`).
         app.launchEnvironment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
         _ = feedChipsAfterSetup(app)
         // The Finished filter: plain events in time order (no pinned asks), each with Reply.

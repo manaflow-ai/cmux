@@ -3644,6 +3644,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/cli/orchestrate/*",
   "cmux-tui/crates/acpmux/src/cli/run/*",
   "cmux-tui/crates/acpmux/src/codex_app_server/*",
+  "cmux-tui/crates/acpmux/src/collate/*",
   "cmux-tui/crates/acpmux/src/complete/*",
   "cmux-tui/crates/acpmux/src/computer_use/*",
   "cmux-tui/crates/acpmux/src/config/*",
@@ -4714,8 +4715,15 @@ rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.
 # Mac scroll to iPhone display (Leo, 2026-11-22, ask-0e9bbe35bb), Mac idle and Mac CPU busy (one spinning thread
 # per core), over the good-wifi shaper: red when either arm's p95 passes tests/scroll_to_display_baseline.json's limit.
 scroll=0
+# Held while the tree has no such test (#73277 put the phone and Mac host back to the 11-22 code, from before #51471);
+# it gates again by itself once a replay brings the test back.
+if [ ! -f crates/cmux-mobile-host/tests/scroll_to_display.rs ]; then
+  echo "SCROLL-GATE held: crates/cmux-mobile-host/tests/scroll_to_display.rs is not in this tree (removed by #73277); gates again when it is back" \
+    | tee "$out/scroll.log"
+else
 cargo test --release --locked -p cmux-mobile-host --test scroll_to_display -- --ignored --nocapture --test-threads=1 \
   2>&1 | tee "$out/scroll.log" || scroll=$?
+fi
 echo "Mac scroll to phone display (ms):"
 grep -E '^SCROLL-(ROW|GATE)' "$out/scroll.log" || echo 'no rows'
 cd "$root"
@@ -5553,6 +5561,12 @@ inputs = [
 run = '''
 cd cmux-next-ios/rust
 export CARGO_TERM_COLOR=never
+# Held while the tree has no such test (#73277 put the link back to the 11-22 code, from before #63083); it gates
+# again by itself once a replay brings the test back.
+if [ ! -f crates/cmux-mobile-link/tests/roaming_gate.rs ]; then
+  echo "ROAMING held: crates/cmux-mobile-link/tests/roaming_gate.rs is not in this tree (removed by #73277); gates again when it is back"
+  exit 0
+fi
 TIMEFORMAT='ROAMING_BUILD_AND_TEST wall_s=%R local_user_s=%U local_sys_s=%S'
 time cargo test --locked -p cmux-mobile-link --test roaming_gate -- --nocapture
 '''
