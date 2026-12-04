@@ -1,0 +1,745 @@
+// l10n-allow-file: test fixtures and synthetic transcripts, not shipped UI.
+// Regression tests for acpmux chat load-time & stale-flash optimizations:
+//   1. Stale v1 kept tails are skipped on switch (and refreshed in place by idle read-ahead).
+//   2. Stale v2 ChatSource kept windows are skipped when the chat advanced while away.
+//   3. Hidden-tab resync coalesces host_hidden + quietHidden, avoids stale pre-resync emits,
+//      jumps straight to the newest tail on huge gaps while following (preserving newer live
+//      records), merges small gaps without dropping history, and never jumps when scrolled up.
+//   4. Boot-script earlyOpen attach params match AcpmuxDirectClient's cold attach byte-for-byte,
+//      claiming the early attach in 1 RPC and hitting acpmux's settled-view cache key.
+//   5. backfillOpen skips chaining a redundant older read once a viewport fill already ran for
+//      the landing, and fill=true uses OLDER_FILL_PAGE_BYTES/RECORDS across cut turns so heavy
+//      folded turns land whole without partial-turn rebuild cascades.
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
+import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
+const { AcpmuxDirectClient, FIRST_PAGE_BYTES, FIRST_PAGE_RECORDS } = await importWithDom(
+  () => import("../src/agent-session/acpmux/direct"),
+);
+const { keptTail, rememberReadAhead, rememberTail, resetKeptTailsForTests } = await importWithDom(
+  () => import("../src/agent-session/acpmux/tailCache"),
+);
+const { resetChatRowsState } = await importWithDom(() => import("../src/agent-session/acpmux/rows/chatSource"));
+const { resetChatRowsReceiver } = await importWithDom(() => import("../src/agent-session/acpmux/rows/receiver"));
+const { BridgeSocket } = await importWithDom(() => import("../src/agent-session/acpmux/bridgeSocket"));
+const { postNative } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { EARLY_OPEN_GLOBAL, askEarlyOpen } = await importWithDom(
+  () => import("../src/agent-session/acpmux/chatSnapshot/earlyOpen"),
+);
+const { resetPageHostClientForTests } = await importWithDom(() => import("../src/agent-session/acpmux/pageHost"));
+const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
+
+const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
+const scope = globalThis as Record<string, unknown>;
+const saved = {
+  window: "window" in scope,
+  document: "document" in scope,
+  rAF: "requestAnimationFrame" in scope,
+  cAF: "cancelAnimationFrame" in scope,
+  values: {
+    window: scope.window,
+    document: scope.document,
+    rAF: scope.requestAnimationFrame,
+    cAF: scope.cancelAnimationFrame,
+  },
+};
+
+let hidden = false;
+const liveClients: AcpmuxDirectClient[] = [];
+
+beforeAll(() => {
+  scope.window = dom.window;
+  scope.document = dom.window.document;
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    configurable: true,
+    get: () => (hidden ? "hidden" : "visible"),
+  });
+  const raf = (cb: (t: number) => void) => setTimeout(() => cb(performance.now()), 0) as unknown as number;
+  const caf = (id: number) => clearTimeout(id);
+  scope.requestAnimationFrame = raf;
+  scope.cancelAnimationFrame = caf;
+  (dom.window as unknown as Record<string, unknown>).requestAnimationFrame = raf;
+  (dom.window as unknown as Record<string, unknown>).cancelAnimationFrame = caf;
+});
+
+afterEach(() => {
+  for (const client of liveClients.splice(0)) client.close();
+  hidden = false;
+  resetKeptTailsForTests();
+  resetChatRowsState();
+  resetChatRowsReceiver();
+  delete scope[EARLY_OPEN_GLOBAL];
+  delete scope.webkit;
+  delete scope.cmuxAcpmuxTransport;
+  delete (dom.window as unknown as Record<string, unknown>)[EARLY_OPEN_GLOBAL];
+  delete (dom.window as unknown as Record<string, unknown>).webkit;
+  delete (dom.window as unknown as Record<string, unknown>).cmuxAcpmuxTransport;
+  resetPageHostClientForTests();
+});
+
+afterAll(async () => {
+  await settleReact();
+  if (saved.window) scope.window = saved.values.window;
+  else delete scope.window;
+  if (saved.document) scope.document = saved.values.document;
+  else delete scope.document;
+  if (saved.rAF) scope.requestAnimationFrame = saved.values.rAF;
+  else delete scope.requestAnimationFrame;
+  if (saved.cAF) scope.cancelAnimationFrame = saved.values.cAF;
+  else delete scope.cancelAnimationFrame;
+});
+
+const START = Date.UTC(2026, 11, 1, 9, 0, 0);
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+async function until(ready: () => boolean, what: string, maxTicks = 400): Promise<void> {
+  for (let i = 0; i < maxTicks; i += 1) {
+    if (ready()) return;
+    await tick();
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+type Rec = { sessionId: string; seq: number; at: number; dir: string; kind: string; msg: any };
+
+function makeTurn(sessionId: string, startSeq: number, turnNum: number, payloadBytes = 200): Rec[] {
+  const out: Rec[] = [];
+  let seq = startSeq;
+  const push = (dir: string, kind: string, msg: any) =>
+    out.push({ sessionId, seq: seq++, at: START + seq * 100, dir, kind, msg });
+  push("mux", "user_message", { promptId: `p-${turnNum}`, text: `Prompt ${turnNum}` });
+  push("mux", "turn_started", { turnId: `t-${turnNum}` });
+  // Interleave raw wire records and superseded tool updates to verify filtering + deduplication.
+  push("wire", "harness_stdout", { raw: "w".repeat(Math.min(2000, payloadBytes)) });
+  const callId = `call-${turnNum}`;
+  push("in", "tool_call", {
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        kind: "execute",
+        title: `run ${turnNum}`,
+        status: "in_progress",
+      },
+    },
+  });
+  push("in", "tool_call_update", {
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: callId,
+        status: "in_progress",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "old-".repeat(Math.max(1, Math.floor(payloadBytes / 4))) },
+          },
+        ],
+      },
+    },
+  });
+  push("in", "tool_call_update", {
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: callId,
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "fin-".repeat(Math.max(1, Math.floor(payloadBytes / 4))) },
+          },
+        ],
+      },
+    },
+  });
+  push("in", "agent_message_chunk", {
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        messageId: `m-${turnNum}`,
+        content: { type: "text", text: `Answer ${turnNum}.` },
+      },
+    },
+  });
+  push("mux", "turn_result", { turnId: `t-${turnNum}`, status: "completed" });
+  return out;
+}
+
+class FakeDaemon {
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  readonly asked: { method: string; params: any }[] = [];
+  readonly sessions = new Map<
+    string,
+    { id: string; events: Rec[]; turnCount: number; status: string; createdAt: number; updatedAt: number }
+  >();
+  private hiddenSince = new Map<string, number>();
+  /// Optional hook invoked on `_acpmux/events` before answering (e.g. to inject a live event in flight).
+  onEventsRequest?: (params: any) => void;
+
+  constructor() {
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.onopen?.();
+    });
+  }
+
+  addSession(id: string, turns: number, payloadBytes = 200): void {
+    const events: Rec[] = [];
+    for (let t = 1; t <= turns; t += 1) events.push(...makeTurn(id, events.length + 1, t, payloadBytes));
+    this.sessions.set(id, {
+      id,
+      events,
+      turnCount: turns,
+      status: "idle",
+      createdAt: START,
+      updatedAt: START + turns * 1000,
+    });
+  }
+
+  appendTurns(id: string, extra: number, notifyChange = true, payloadBytes = 200): void {
+    const s = this.sessions.get(id)!;
+    for (let i = 0; i < extra; i += 1) {
+      s.turnCount += 1;
+      const next = makeTurn(id, (s.events.at(-1)?.seq ?? 0) + 1, s.turnCount, payloadBytes);
+      s.events.push(...next);
+    }
+    s.updatedAt = START + s.turnCount * 1000;
+    if (notifyChange) {
+      this.notify("_acpmux/session_changed", {
+        sessionId: id,
+        kind: "turn_result",
+        session: this.summary(id),
+        seq: s.events.at(-1)?.seq,
+      });
+    }
+  }
+
+  summary(id: string) {
+    const s = this.sessions.get(id)!;
+    const last = s.events.at(-1)?.seq ?? 0;
+    let transcriptSeq = 0;
+    for (let i = s.events.length - 1; i >= 0; i -= 1) {
+      if (s.events[i]!.dir !== "wire") {
+        transcriptSeq = s.events[i]!.seq;
+        break;
+      }
+    }
+    return {
+      sessionId: id,
+      cwd: "/repo",
+      title: id,
+      harness: "claude",
+      family: "claude",
+      status: s.status,
+      turnCount: s.turnCount,
+      lastSeq: last,
+      transcriptSeq,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+    };
+  }
+
+  notify(method: string, params: unknown): void {
+    if (this.readyState !== 1) return;
+    this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", method, params }) });
+  }
+
+  private page(
+    id: string,
+    params: any,
+  ): { events: Rec[]; hasMore: boolean; lastSeq: number; pageThrough: number; turnOpener: Rec | null } {
+    const s = this.sessions.get(id)!;
+    const all = s.events;
+    const lastSeq = all.at(-1)?.seq ?? 0;
+    const ofKinds = eventKindsFilter(params?.kinds);
+    const hasAfter = typeof params?.afterSeq === "number";
+    const hasBefore = typeof params?.beforeSeq === "number";
+    const after = hasAfter ? params.afterSeq : 0;
+    const before = hasBefore ? params.beforeSeq : Number.MAX_SAFE_INTEGER;
+    const limit = typeof params?.limit === "number" ? params.limit : 400;
+    const maxBytes = typeof params?.maxBytes === "number" ? params.maxBytes : undefined;
+
+    if (hasAfter && !hasBefore) {
+      const out: Rec[] = [];
+      let bytes = 0;
+      let more = false;
+      for (const e of all) {
+        if (e.seq <= after) continue;
+        if (!ofKinds(e)) continue;
+        const size = JSON.stringify(e).length;
+        if (out.length >= limit || (maxBytes !== undefined && out.length > 0 && bytes + size > maxBytes)) {
+          more = true;
+          break;
+        }
+        out.push(e);
+        bytes += size;
+      }
+      return { events: out, hasMore: more, lastSeq, pageThrough: lastSeq, turnOpener: null };
+    }
+
+    // Newest-first (bounded below by afterSeq if present), omitting superseded tool updates when maxBytes is set.
+    const out: Rec[] = [];
+    const seenCalls = new Set<string>();
+    let bytes = 0;
+    let more = false;
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      const e = all[i]!;
+      if (e.seq >= before) continue;
+      if (hasAfter && e.seq <= after) break;
+      if (!ofKinds(e)) continue;
+      if (maxBytes !== undefined && e.kind === "tool_call_update") {
+        const cid = e.msg?.params?.update?.toolCallId;
+        if (cid) {
+          if (seenCalls.has(cid)) continue;
+          seenCalls.add(cid);
+        }
+      }
+      const size = JSON.stringify(e).length;
+      if (out.length >= limit || (maxBytes !== undefined && out.length > 0 && bytes + size > maxBytes)) {
+        more = true;
+        break;
+      }
+      out.push(e);
+      bytes += size;
+    }
+    out.reverse();
+    let turnOpener: Rec | null = null;
+    if (out.length > 0 && out[0]!.kind !== "user_message") {
+      for (let i = all.length - 1; i >= 0; i -= 1) {
+        if (all[i]!.seq < out[0]!.seq && all[i]!.kind === "user_message") {
+          turnOpener = all[i]!;
+          break;
+        }
+      }
+    }
+    return { events: out, hasMore: more, lastSeq, pageThrough: lastSeq, turnOpener };
+  }
+
+  send(raw: string): void {
+    const req = JSON.parse(raw) as { id?: number; method: string; params?: any };
+    if (req.id === undefined) return;
+    this.asked.push({ method: req.method, params: req.params });
+    const reply = (result: unknown) =>
+      queueMicrotask(() => {
+        if (this.readyState !== 1) return;
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: req.id, result }) });
+      });
+
+    if (req.method === "initialize") {
+      return reply({
+        protocolVersion: 1,
+        _meta: { acpmux: { origin: "local", capabilities: ["settled-attach-v1"], extensions: [], operations: [] } },
+      });
+    }
+    if (req.method === "_acpmux/watch") {
+      return reply({ sessions: [...this.sessions.keys()].map((id) => this.summary(id)) });
+    }
+    if (req.method === "_acpmux/attach") {
+      const id = String(req.params?.sessionId ?? "");
+      const pg = this.page(id, req.params);
+      return reply({
+        session: this.summary(id),
+        events: pg.events,
+        hasMore: pg.hasMore,
+        lastSeq: pg.lastSeq,
+        pageThrough: pg.pageThrough,
+        turnOpener: pg.turnOpener,
+      });
+    }
+    if (req.method === "_acpmux/events") {
+      this.onEventsRequest?.(req.params);
+      const id = String(req.params?.sessionId ?? "");
+      const pg = this.page(id, req.params);
+      return reply({ events: pg.events, hasMore: pg.hasMore, lastSeq: pg.lastSeq, pageThrough: pg.pageThrough });
+    }
+    if (req.method === "_acpmux/view") {
+      const id = String(req.params?.sessionId ?? "");
+      if (req.params?.visible === false) {
+        this.hiddenSince.set(id, this.sessions.get(id)?.events.at(-1)?.seq ?? 0);
+      } else if (req.params?.visible === true) {
+        const since = this.hiddenSince.get(id);
+        this.hiddenSince.delete(id);
+        const nowLast = this.sessions.get(id)?.events.at(-1)?.seq ?? 0;
+        if (since !== undefined && nowLast > since) {
+          queueMicrotask(() => {
+            this.notify("_acpmux/lagged", {
+              reason: "hidden",
+              sessionIds: [id],
+              afterSeq: since,
+              dropped: nowLast - since,
+            });
+          });
+        }
+      }
+      return reply({});
+    }
+    return reply({});
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+}
+
+const hasAnswer = (snap: AcpmuxSnapshot | undefined, turn: number) =>
+  (snap?.rows ?? []).some((row) => row.kind === "assistant" && (row.text ?? "").includes(`Answer ${turn}.`));
+
+// =========================================================================
+// 1. Stale v1 kept tails & read-ahead refresh
+// =========================================================================
+
+test("switching back to a v1 chat that advanced while away never flashes stale kept rows", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-a", 2);
+  daemon.addSession("chat-b", 3);
+
+  let latest: AcpmuxSnapshot | undefined;
+  let tracking = false;
+  let staleFlashes = 0;
+  const client = await AcpmuxDirectClient.connect(
+    { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1/", token: "t", sessionId: "chat-b" },
+    (snap) => {
+      if (snap.type !== "snapshot") return;
+      latest = snap;
+      if (tracking && snap.sessionId === "chat-b" && !hasAnswer(snap, 23) && hasAnswer(snap, 3)) staleFlashes += 1;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+
+  await until(() => hasAnswer(latest, 3), "initial chat-b open");
+  await client.select("chat-a");
+  await until(() => latest?.sessionId === "chat-a" && hasAnswer(latest, 2), "switch to chat-a");
+
+  // chat-b completes 20 new turns while we are in chat-a.
+  daemon.appendTurns("chat-b", 20, true);
+  await until(() => (latest?.sessions ?? []).find((s) => s.sessionId === "chat-b")?.turnCount === 23, "list updated");
+
+  tracking = true;
+  await client.select("chat-b");
+  await until(() => latest?.sessionId === "chat-b" && hasAnswer(latest, 23), "fresh chat-b shown");
+  expect(staleFlashes).toBe(0);
+});
+
+test("rememberReadAhead updates a previously visited kept tail only when strictly newer records arrive", () => {
+  const olderEvents = makeTurn("chat-r", 1, 1);
+  const newerEvents = [...olderEvents, ...makeTurn("chat-r", olderEvents.length + 1, 2)];
+  rememberTail(
+    "chat-r",
+    {
+      events: olderEvents,
+      summary: { sessionId: "chat-r", createdAt: 100, turnCount: 1 },
+      turnOpener: undefined,
+      historyExhausted: true,
+      queue: [],
+      configSeq: 0,
+      usageFromSeq: 0,
+    },
+    true,
+    false,
+  );
+  // Same or older tail does not overwrite.
+  rememberReadAhead("chat-r", {
+    events: olderEvents.slice(0, 2),
+    summary: { sessionId: "chat-r", createdAt: 100, turnCount: 1 },
+    turnOpener: undefined,
+    historyExhausted: true,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  });
+  expect(keptTail("chat-r")!.events.at(-1)!.seq).toBe(olderEvents.at(-1)!.seq);
+  // Strictly newer tail of the same session refreshes keptTails in place.
+  rememberReadAhead("chat-r", {
+    events: newerEvents,
+    summary: { sessionId: "chat-r", createdAt: 100, turnCount: 2 },
+    turnOpener: undefined,
+    historyExhausted: true,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  });
+  expect(keptTail("chat-r")!.events.at(-1)!.seq).toBe(newerEvents.at(-1)!.seq);
+});
+
+// =========================================================================
+// 2. Hidden-tab resync: coalescing, 1-RPC tail jump, small gap & scrolled-up
+// =========================================================================
+
+test("hidden-tab return coalesces host_hidden + quietHidden into a bounded tail jump with 0 stale emits and preserves newer live records", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-hid", 5, 2500);
+
+  let latest: AcpmuxSnapshot | undefined;
+  let tracking = false;
+  let staleEmits = 0;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-hid",
+    },
+    (snap) => {
+      if (snap.type !== "snapshot") return;
+      latest = snap;
+      if (tracking && !hasAnswer(snap, 35)) staleEmits += 1;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+
+  await until(() => hasAnswer(latest, 5), "initial chat-hid open");
+  client.setFollowing(true);
+
+  // Hide tab (both DOM visibilitychange and Swift host_hidden start).
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-hid"] });
+  await tick();
+
+  // Append 30 heavy turns while hidden (huge gap > HELD_RECORDS, with raw wire & superseded updates).
+  daemon.appendTurns("chat-hid", 30, false, 2500);
+
+  const askedBefore = daemon.asked.length;
+  tracking = true;
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "end", sessionIds: ["chat-hid"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+
+  await until(() => hasAnswer(latest, 35), "resynced through turn 35");
+  for (let i = 0; i < 15; i += 1) await tick();
+
+  // Filter to tail-resync reads (excluding checkFinishedTurn's bounded turn-result check).
+  const resyncCalls = daemon.asked
+    .slice(askedBefore)
+    .filter(
+      (m) =>
+        m.method === "_acpmux/events" &&
+        typeof m.params?.afterSeq === "number" &&
+        m.params?.beforeSeq === Number.MAX_SAFE_INTEGER,
+    );
+  // Backward-first newest-tail read with kinds + maxBytes, coalesced (1 tail jump + at most 1 silent tailCheck).
+  expect(resyncCalls.length).toBeGreaterThanOrEqual(1);
+  expect(resyncCalls.length).toBeLessThanOrEqual(2);
+  expect(resyncCalls.every((c) => Array.isArray(c.params?.kinds) && typeof c.params?.maxBytes === "number")).toBe(true);
+  expect(staleEmits).toBe(0);
+
+  // Second hidden episode: inject a live turn (turn 66) while the resync RPC is in flight and verify
+  // `landNewestTail` preserves those newer live records instead of overwriting them with the tail page.
+  tracking = false;
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-hid"] });
+  await tick();
+  daemon.appendTurns("chat-hid", 30, false, 2500);
+  let injectedLive = false;
+  daemon.onEventsRequest = () => {
+    if (injectedLive) return;
+    injectedLive = true;
+    daemon.appendTurns("chat-hid", 1, false, 100);
+    const liveTurn = daemon.sessions.get("chat-hid")!.events.slice(-8);
+    for (const ev of liveTurn) if (ev.dir !== "wire") daemon.notify("_acpmux/event", ev);
+  };
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "end", sessionIds: ["chat-hid"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  await until(() => hasAnswer(latest, 65) && hasAnswer(latest, 66), "resynced turn 65 and preserved live turn 66");
+  expect(hasAnswer(latest, 65)).toBe(true);
+  expect(hasAnswer(latest, 66)).toBe(true);
+});
+
+test("hidden-tab return merges small gaps seamlessly without dropping held history, and never tail-jumps while scrolled up", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-small", 4, 150);
+
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-small",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+
+  await until(() => hasAnswer(latest, 1) && hasAnswer(latest, 4), "initial small chat open");
+  client.setFollowing(true);
+
+  // Small hidden gap (2 turns): merges cleanly while preserving turn 1.
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-small"] });
+  await tick();
+  daemon.appendTurns("chat-small", 2, false, 150);
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "end", sessionIds: ["chat-small"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  await until(() => hasAnswer(latest, 6), "small hidden gap merged");
+  expect(hasAnswer(latest, 1)).toBe(true);
+
+  // Now scroll up (`following = false`) and create a huge hidden gap: must NOT tail-jump/drop turn 1!
+  client.setFollowing(false);
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-small"] });
+  await tick();
+  daemon.appendTurns("chat-small", 25, false, 150);
+  const beforeAsk = daemon.asked.length;
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "end", sessionIds: ["chat-small"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  await until(() => hasAnswer(latest, 31), "scrolled-up forward gap resynced");
+  // Turn 1 is still preserved because scrolled-up did not tail-jump!
+  expect(hasAnswer(latest, 1)).toBe(true);
+  const calls = daemon.asked.slice(beforeAsk).filter((m) => m.method === "_acpmux/events");
+  expect(calls.every((c) => c.params?.beforeSeq === undefined)).toBe(true);
+});
+
+// =========================================================================
+// 4. earlyOpen attach param alignment & settled-attach cache key match
+// =========================================================================
+
+test("earlyOpen sends FIRST_PAGE_BYTES/FIRST_PAGE_RECORDS so AcpmuxDirectClient claims it in 1 attach RPC", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-early", 5, 200);
+  const attachCalls: any[] = [];
+  const connId = 42;
+
+  const postMessage = async (msg: { t: string; id: number; op: string; params?: any }) => {
+    if (msg.t !== "call") return { t: "ok", id: msg.id, value: null };
+    if (msg.op === "cmux.agent.handshake") {
+      return {
+        t: "ok",
+        id: msg.id,
+        value: { protocolVersion: 1, transport: "acpmux-bridge", sessionId: "chat-early" },
+      };
+    }
+    if (msg.op === "cmux.agent.transport.open") {
+      return { t: "ok", id: msg.id, value: { connection: connId } };
+    }
+    if (msg.op === "cmux.agent.transport.send") {
+      const frames = (msg.params?.frames as string[] | undefined) ?? [];
+      for (const frame of frames) {
+        const parsed = JSON.parse(frame);
+        if (parsed.method === "_acpmux/attach") attachCalls.push(parsed.params);
+        daemon.send(frame);
+      }
+      return { t: "ok", id: msg.id, value: null };
+    }
+    return { t: "ok", id: msg.id, value: null };
+  };
+
+  daemon.onmessage = ({ data }) => {
+    const rx = (scope.cmuxAcpmuxTransport ?? (dom.window as unknown as Record<string, unknown>).cmuxAcpmuxTransport) as
+      | { receive(ev: unknown): void }
+      | undefined;
+    rx?.receive({ connection: connId, frames: [data] });
+  };
+
+  const webkit = { messageHandlers: { cmuxPage: { postMessage } } };
+  scope.webkit = webkit;
+  (dom.window as unknown as Record<string, unknown>).webkit = webkit;
+
+  // Boot script starts early handshake + initialize + attach before bundle client mounts.
+  askEarlyOpen();
+  await until(() => attachCalls.length === 1, "boot script sent early attach");
+  expect(attachCalls[0].maxBytes).toBe(FIRST_PAGE_BYTES);
+  expect(attachCalls[0].limit).toBe(FIRST_PAGE_RECORDS);
+  expect(attachCalls[0].settled).toBe(true);
+
+  let latest: AcpmuxSnapshot | undefined;
+  const host = await postNative<Record<string, unknown>>("ready", {});
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-bridge",
+      sessionId: String(host.sessionId ?? "chat-early"),
+      sessionMustExist: true,
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => new BridgeSocket() as unknown as WebSocket,
+  );
+  liveClients.push(client);
+
+  await until(() => hasAnswer(latest, 5), "bundle claimed early attach");
+  // Early attach was claimed directly — daemon only saw 1 attach RPC, never a second!
+  expect(attachCalls.length).toBe(1);
+});
+
+// =========================================================================
+// 5. backfillOpen dedup & fill=true whole-turn fetch across cut turns
+// =========================================================================
+
+test("backfillOpen skips duplicate older load after viewport fill ran, and fill=true crosses cutAt with OLDER_FILL_PAGE bounds", async () => {
+  const daemon = new FakeDaemon();
+  // Heavy turns (~120 KB each) so first 16 KiB attach cuts mid-turn 10.
+  daemon.addSession("chat-fill", 10, 60_000);
+
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-fill",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+
+  await until(() => latest?.chatAttached === true && hasAnswer(latest, 10), "initial heavy chat attached");
+  // Trigger viewport underfill immediately (as VirtualTranscript.checkOlder does on first mount).
+  const beforeOlder = daemon.asked.length;
+  await client.loadOlder(undefined, true, false);
+  // Let backfillOpen's 2-rAF timer fire and verify it does NOT issue another older read!
+  for (let i = 0; i < 10; i += 1) await tick();
+
+  const olderReads = daemon.asked
+    .slice(beforeOlder)
+    .filter(
+      (m) => m.method === "_acpmux/events" && m.params?.promptIndex !== true && typeof m.params?.beforeSeq === "number",
+    );
+  expect(olderReads.length).toBe(1);
+  // fill=true must not artificially bound cut-turn reads with afterSeq, and uses OLDER_FILL_PAGE bounds.
+  expect(olderReads[0]!.params.afterSeq).toBeUndefined();
+  expect(olderReads[0]!.params.maxBytes).toBe(512 * 1024);
+  expect(olderReads[0]!.params.limit).toBe(600);
+  // Should have loaded older whole turns beyond turn 10 in that single fill RPC!
+  expect(hasAnswer(latest, 9)).toBe(true);
+});
