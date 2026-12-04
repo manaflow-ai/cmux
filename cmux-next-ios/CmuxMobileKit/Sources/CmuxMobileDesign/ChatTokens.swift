@@ -132,7 +132,8 @@ public struct IconActionLabel: View {
         Image(systemName: systemImage)
             .font(.system(size: size, weight: .regular))
             .foregroundStyle(.secondary)
-            .contentTransition(.symbolEffect(.replace))
+            // Copy's glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+            .copyMorphTransition()
             // 44 pt hit target at least (HIG); the glyph keeps its 16 pt size.
             .frame(width: max(44, size * 2), height: max(44, size * 2))
             .contentShape(.rect)
