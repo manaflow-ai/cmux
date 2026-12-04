@@ -40,8 +40,8 @@ extension SidebarRowFeed {
     /// every workspace, so a change inside ONE workspace (a tab opened, Cmd-N's first tab replacing its stand-in) ran
     /// the whole pass again (SIDEBAR ROWS STATUS 15571 cause b). The pass reads one flip counter here instead. The
     /// rule runs in the pass only for a new workspace or one whose space shows again (its reads join that pass);
-    /// `fill` observes it apart, and a change it hears runs that one rule on the next flush, waking the pass only
-    /// when the answer flips.
+    /// `fill` observes it apart, and a change it hears runs that one rule in the listing check that the change
+    /// schedules (`markStale`, then `checkListings`), waking the pass only when the answer flips.
     ///
     /// A listed workspace whose records changed keeps its last answer here until that check runs it: a rule run inside
     /// the pass put the workspace's records in the pass's observation, which stays armed until one of its values
