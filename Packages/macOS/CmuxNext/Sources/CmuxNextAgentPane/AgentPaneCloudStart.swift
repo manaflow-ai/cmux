@@ -587,7 +587,7 @@ extension AgentPaneModel {
             "servedHarnesses": state.servedHarnesses,
             "pendingHarnesses": state.pendingHarnesses,
             "unavailableEndpointHarnesses": state.unavailableEndpointHarnesses,
-            "reasons": state.reasons.mapValues(\.rawValue),
+            "reasons": state.reasons.mapValues(\.rawValue), "accounts": state.accountFields,
         ]
         if let matches = state.environmentMatches { fields["environmentMatches"] = matches }
         return AgentPaneReply.success(fields)

@@ -1,6 +1,6 @@
 // The New Tab chip before a pick (cx-e2aa decision, chief 2026-10-09): it names the shown agent's
 // default model from the model catalog, never a bare "Model" or "Default".
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import {
   cloudPickShown,
   isCloudPickerActive,
@@ -15,6 +15,7 @@ import type { AcpmuxSnapshot } from "../model";
 import { buildPickerCatalog, type PickerCatalog } from "../modelCatalogData";
 import { useModelCatalogState } from "../modelCatalogHost";
 import { defaultHarness, type ScreenAgent } from "./screenModel";
+import { CloudServedContext } from "../cloudServed";
 
 /// The New Tab page's agent and model before a pick: the chip's pick (drawn into the summary), else
 /// the harness and model picked last in `folder` or anywhere (lastPick.ts, Leo 2026-10-11), else
@@ -147,7 +148,8 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
   const picked = useCloudAgentPicked();
   const onCloud = isCloudPickerActive(snapshot);
   const thisMac = useMemo(() => localPickForCloud(snapshot), [snapshot]);
-  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null).harness : undefined;
+  const served = useContext(CloudServedContext)?.served ?? null;
+  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null, served).harness : undefined;
   const sessionHarness = onCloud ? cloudAgent : snapshot.summary?.harness;
   const picker = useMemo(
     () =>
@@ -161,7 +163,7 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
     [catalog, user, snapshot.catalog, sessionHarness, provisional],
   );
   if (onCloud) {
-    const cloud = resolveCloudPick(thisMac, picker.harnesses, picked);
+    const cloud = resolveCloudPick(thisMac, picker.harnesses, picked, served);
     const harness = cloud.harness;
     const model = cloud.model && !isDefaultChoice({ id: cloud.model }) ? cloud.model : undefined;
     const acpmuxEntry = snapshot.catalog.find((entry) => entry.id === harness);

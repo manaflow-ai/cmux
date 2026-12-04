@@ -61,7 +61,16 @@ const rowValue = (model: Pick<QuickModel, "family" | "id">) => `${model.family}\
 /// What the composer passes the picker for its compact menu; the picker adds the models.
 export type QuickMenuExtras = Pick<
   QuickMenu,
-  "effort" | "account" | "signIn" | "auth" | "fast" | "searchField" | "providers" | "searchGroups" | "harnessPlacement"
+  | "effort"
+  | "account"
+  | "cloud"
+  | "signIn"
+  | "auth"
+  | "fast"
+  | "searchField"
+  | "providers"
+  | "searchGroups"
+  | "harnessPlacement"
 >;
 
 /// Compact model menu: numbered rows, Effort and Account flyouts, Fast mode. Its search
