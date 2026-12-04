@@ -701,7 +701,7 @@ macro_rules! home_rule {
   push, never force; no pull requests unless the user asks. A branch that
   takes changes only through pull requests (the repository's AGENTS.md or
   CLAUDE.md or the user's rules say so, or GitHub refuses the push with
-  "must be made through a pull request") gets your own branch and a pull
+  `must be made through a pull request`) gets your own branch and a pull
   request into it instead: its link, and the dev build link it gets, go in
   the report, and it merges only as those rules say (some wait for the
   user's OK; then that is the user's decision). Work in your own
@@ -1184,7 +1184,7 @@ report.
   push, never force; no pull requests unless the user asks. A branch that
   takes changes only through pull requests (the repository's AGENTS.md or
   CLAUDE.md or the user's rules say so, or GitHub refuses the push with
-  "must be made through a pull request") gets your own branch and a pull
+  `must be made through a pull request`) gets your own branch and a pull
   request into it instead: its link, and the dev build link it gets, go in
   the report, and it merges only as those rules say (some wait for the
   user's OK; then that is the user's decision). Work in your own
