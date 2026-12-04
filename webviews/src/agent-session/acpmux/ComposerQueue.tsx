@@ -724,14 +724,47 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     rows.map((entry) => `${entry.id}\u0000${entry.author?.id ?? ""}`).join("\u0001");
   const drawnOwners = useRef("");
   const drawnRows = useRef<readonly QueuedEntry[]>([]);
+  // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
+  // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
+  // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
+  // older than `steer` refuses: the row sends `send_now`, unless the edit may have applied.
+  const sendNow =
+    onChange &&
+    ((entry: QueuedEntry): Promise<void> => {
+      if (entry.next || sentNow.has(entry.id) || steersAsked.current.has(entry.id)) return Promise.resolve();
+      steersAsked.current.add(entry.id);
+      const refused = () => void steersAsked.current.delete(entry.id);
+      return onChange(entry.id, { op: "steer" })
+        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
+        .then((ok) => {
+          if (!ok) return refused();
+          setSentNow((current) => new Set(current).add(entry.id));
+        })
+        .catch(refused);
+    });
+  const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
+  // ⌘↩ with an empty prompt mid-turn: each of the person's waiting prompts goes as its row's Steer,
+  // oldest first, each asked once the one before it was answered so acpmux takes them in order. An
+  // agent that cannot steer stops its turn for the oldest alone; the rest run after it, as queued.
+  // A row open in its editor stays.
+  const steerWaiting = () => {
+    const waiting = shown.filter(
+      (entry) =>
+        entry.author === undefined && entry.id !== editing && canSendNow(entry) && !steersAsked.current.has(entry.id),
+    );
+    if (!sendNow || waiting.length === 0) return false;
+    const steered = running && !canSteer ? waiting.slice(0, 1) : waiting;
+    void steered.reduce<Promise<void>>((before, entry) => before.then(() => sendNow(entry)), Promise.resolve());
+    return true;
+  };
+  // ⌘↩'s steer as the latest draw offers it. The composer's ref calls through it, and a queue that
+  // leaves (chat switch) unsets only its own.
+  const steerLatest = useRef<() => boolean>(undefined);
   useLayoutEffect(() => {
     drawnOwners.current = owners(shown);
     drawnRows.current = shown;
+    steerLatest.current = steerWaiting;
   });
-  // ⌘↩'s steer as the latest draw offers it (`steerWaiting`, below); none while no row draws. The
-  // composer's ref calls through it, and a queue that leaves (chat switch) unsets only its own.
-  const steerLatest = useRef<() => boolean>(undefined);
-  steerLatest.current = undefined;
   useLayoutEffect(() => {
     if (!steerRef) return;
     const steer = () => steerLatest.current?.() ?? false;
@@ -813,39 +846,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     onSideChat &&
     ((entry: QueuedEntry) =>
       entry.images?.length || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
-  // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
-  // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
-  // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
-  // older than `steer` refuses: the row sends `send_now`, unless the edit may have applied.
-  const sendNow =
-    onChange &&
-    ((entry: QueuedEntry): Promise<void> => {
-      if (entry.next || sentNow.has(entry.id) || steersAsked.current.has(entry.id)) return Promise.resolve();
-      steersAsked.current.add(entry.id);
-      const refused = () => void steersAsked.current.delete(entry.id);
-      return onChange(entry.id, { op: "steer" })
-        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
-        .then((ok) => {
-          if (!ok) return refused();
-          setSentNow((current) => new Set(current).add(entry.id));
-        })
-        .catch(refused);
-    });
-  const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
-  // ⌘↩ with an empty prompt mid-turn: each of the person's waiting prompts goes as its row's Steer,
-  // oldest first, each asked once the one before it was answered so acpmux takes them in order. An
-  // agent that cannot steer stops its turn for the oldest alone; the rest run after it, as queued.
-  // A row open in its editor stays.
-  const steerWaiting = () => {
-    const waiting = shown.filter(
-      (entry) => !theirs(entry) && entry.id !== editing && canSendNow(entry) && !steersAsked.current.has(entry.id),
-    );
-    if (!sendNow || waiting.length === 0) return false;
-    const steered = running && !canSteer ? waiting.slice(0, 1) : waiting;
-    void steered.reduce<Promise<void>>((before, entry) => before.then(() => sendNow(entry)), Promise.resolve());
-    return true;
-  };
-  steerLatest.current = steerWaiting;
   // Move to the place of the row shown at `index` (acpmux counts leaving rows too); the moved row
   // keeps focus once the new order draws. Past the first or last shown row, an agent's waiting
   // message (in the transcript) may be the queue neighbour: it moves one place in the whole queue.
