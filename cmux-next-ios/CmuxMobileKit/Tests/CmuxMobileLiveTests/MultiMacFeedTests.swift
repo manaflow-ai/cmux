@@ -241,7 +241,7 @@ import Testing
     }
 
     /// Moves the coordinator's clock until `done`, at most `steps` seconds of it: the agents
-    /// channel's recovery waits on that clock (``LiveCoordinator/agentsRetryDelays``).
+    /// channel's recovery waits on that clock (``AgentsChannelKeeper/delays``).
     func advance(steps: Int = 120, until done: () -> Bool) async {
         for _ in 0..<steps where !done() {
             clock.advance(by: .seconds(1))

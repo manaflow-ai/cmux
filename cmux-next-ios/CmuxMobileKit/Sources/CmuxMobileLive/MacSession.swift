@@ -47,10 +47,8 @@ final class MacSession {
     /// The phone's own next pairing attempt after a refusal (``LinkPairing/retryDelay(after:attempt:)``),
     /// and how many ran since this Mac last paired.
     var pairingRetry: Task<Void, Never>?
-    /// Reopening this Mac's agents channel after it failed or closed under a live link (I62),
-    /// one loop at a time; `agentsRecoveryGeneration` names the current one.
-    var agentsRecovery: Task<Void, Never>?
-    var agentsRecoveryGeneration = 0
+    /// Reopens this Mac's agents channel after it failed or closed under a live link (I62).
+    let agentsKeeper = AgentsChannelKeeper()
     var pairingRetries = 0
     /// Terminal tabs of this Mac handed out, reattached on every new link.
     var terminals: [WeakTerminal] = []

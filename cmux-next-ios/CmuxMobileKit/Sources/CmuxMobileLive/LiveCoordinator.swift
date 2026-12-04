@@ -974,8 +974,7 @@ public final class LiveCoordinator {
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
-        session.agentsRecovery?.cancel()
-        session.agentsRecovery = nil
+        session.agentsKeeper.stop()
         macAccess[id] = nil
         for relay in session.cloudChats.values { relay.retire() }
         session.cloudChats.removeAll()

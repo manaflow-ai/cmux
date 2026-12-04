@@ -325,8 +325,7 @@ extension LiveCoordinator {
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
     private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
         // This link binds its own channel: a recovery left from the last one stops.
-        session.agentsRecovery?.cancel()
-        session.agentsRecovery = nil
+        session.agentsKeeper.stop()
         do {
             let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.

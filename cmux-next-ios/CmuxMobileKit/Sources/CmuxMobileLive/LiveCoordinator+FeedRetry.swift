@@ -66,39 +66,19 @@ extension LiveCoordinator {
         await rebindAcpmux(session)
     }
 
-    /// The waits between tries to reopen a Mac's agents channel (I62): quick at first (a Mac
-    /// app that just restarted its agents is back in a second or two), then every 15 s.
-    nonisolated static let agentsRetryDelays: [Duration] = [
-        .milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15),
-    ]
-
     /// A Mac's agents channel failed to bind or closed while its link may still be up
-    /// (``AcpmuxHub/onDown``). Aziz, I62: "Agents on <Mac> aren't connected. Try again in a
-    /// moment." stayed until he retried, because nothing reopened the channel until the whole link
-    /// redialed. Now a fresh channel is opened on the same link, with backoff, until one is ready;
-    /// a link that is down stops it (the next link binds its own). One loop per Mac.
+    /// (``AcpmuxHub/onDown``): a fresh channel is opened on the same link, with backoff, until one
+    /// is ready (``AgentsChannelKeeper``); a link that is down stops it (the next link binds its own).
     func keepAgentsConnected(macID: String) {
-        guard !stopped, let session = sessions[macID], session.agentsRecovery == nil else { return }
-        let generation = session.agentsRecoveryGeneration &+ 1
-        session.agentsRecoveryGeneration = generation
-        session.agentsRecovery = Task { @MainActor [weak self, weak session] in
-            defer { if session?.agentsRecoveryGeneration == generation { session?.agentsRecovery = nil } }
-            var attempt = 0
-            while !Task.isCancelled {
-                let delay = Self.agentsRetryDelays[min(attempt, Self.agentsRetryDelays.count - 1)]
-                attempt += 1
-                guard let clock = self?.clock else { return }
-                try? await clock.sleep(for: delay)
-                guard !Task.isCancelled, let self, let session, self.sessions[macID] === session, !self.stopped,
-                      self.canLink(macID: macID), session.link.phase.isConnected, session.servedLink != nil,
-                      !session.acpmux.isReady else { return }
-                // A bind in flight (the link's own first one over a slow relay, or a stall's
-                // recovery) is never cut short: it ends ready, or down, which comes back here.
-                if session.acpmux.connection != nil { continue }
-                await self.rebindAcpmux(session)
-                if session.acpmux.isReady { return }
-            }
-        }
+        guard !stopped, let session = sessions[macID] else { return }
+        session.agentsKeeper.keep(session.acpmux, clock: clock, canTry: { [weak self, weak session] in
+            guard let self, let session else { return false }
+            return self.sessions[macID] === session && !self.stopped && self.canLink(macID: macID)
+                && session.link.phase.isConnected && session.servedLink != nil
+        }, reopen: { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.rebindAcpmux(session)
+        })
     }
 
     private func rebindAcpmux(_ session: MacSession) async {
