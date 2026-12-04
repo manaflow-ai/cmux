@@ -117,8 +117,8 @@ extension AgentTabStore {
     func prepareReservedWorkspace(on daemon: DaemonService, using preparer: inout AgentPaneNewTabPreparer, whenReady: (@MainActor () -> Void)? = nil) {
         guard let tabKey = daemon.store.reservedWorkspace?.tabKey else { return }
         let scoped = AgentTabKey(machine: daemon.machineID, key: tabKey)
-        if let existing = newTabPages[scoped], let view = views[scoped], let updated = firstPage(cwd: existing.page.cwd, token: nil),
-           case .ready(prepared: true) = preparer.prepare(view, page: updated.page, whenReady: whenReady) { newTabPages[scoped] = updated }
+        if let existing = newTabPages[scoped], let view = views[scoped], let updated = view.model.hasHandshake && view.model.hasPainted ? firstPage(cwd: existing.page.cwd, token: nil) : Optional(existing),
+           case .ready(prepared: true) = preparer.prepare(view, page: updated.page, whenReady: whenReady) { newTabPages[scoped] = updated } // the page made again only for a view that takes it now: a loading one only waits
     }
 
     /// The page view of an untouched New Tab tab that no pane shows (``idlePanes``; pane `leaving`, which leaves its tab now, does not count, and that tab's page view is tried first): the page view that the New Tab tab which a pane shows next

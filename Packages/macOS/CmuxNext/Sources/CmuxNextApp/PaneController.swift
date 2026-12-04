@@ -288,8 +288,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // A new tab page is "New Tab", with the new-tab icon, until it
         // becomes a chat (then the chat's title and icon).
         let isNewTabPage = titles.isNewTabPage(tab)
-        var item = TabItemMapping.shared.item(tab, fallbackTitle: titles.untitled(tab, fallback: fallback), isNewTabPage: isNewTabPage, restarting: daemon.restartsKeptTab(tab),
-                                              harnessIcons: daemon.isLocal ? services.harnessIconLookup : .none)
+        var item = TabItemMapping.shared.item(tab, fallbackTitle: "", isNewTabPage: isNewTabPage, restarting: daemon.restartsKeptTab(tab), harnessIcons: daemon.isLocal ? services.harnessIconLookup : .none)
+        item.title = TabItemMapping.shared.title(tab, fallbackTitle: { titles.untitled(tab, fallback: fallback) }) // the fallback made only for a tab that shows it: a chat's reads stores every pane shares
         if daemon.isLocal, tab.kind == .pty, tab.remote == nil {
             item.terminalHistoryKey = TerminalHistorySource.chatKey(tab.agent)
         }

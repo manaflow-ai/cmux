@@ -45,8 +45,8 @@ struct WorkspaceAutoNameWiring {
                     }
                 }
             },
-            selection: { [weak services] workspace, pane in
-                guard let services, let window = services.windows.registry.value.owner(of: workspace.id) else { return nil }
+            selection: { [weak services] workspace, pane in // its owner's entry only: a read of the whole registry woke every workspace's plan at each window activation
+                guard let services, let window = services.windows.registry.owner(ofWorkspace: workspace.id) else { return nil }
                 return services.windows.controller(for: window)?.state.selection.selection(in: pane.id)
             },
             rename: { [weak services] target, name, maySend, onFailure in
