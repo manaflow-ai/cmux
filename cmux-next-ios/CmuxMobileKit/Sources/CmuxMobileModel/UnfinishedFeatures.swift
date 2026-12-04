@@ -4,7 +4,8 @@ import Foundation
 /// 2026-12-03: "let's hide screen sharing from the ios app, since it's not fully fleshed out. same
 /// for launch claude teams and launch codex teams."), and five more for v1 the same day: Chief
 /// calls, WebRTC in the transport picker, Match Mac theme, Settings' Long-Press Menus and what
-/// was left of Screen Sharing in Settings.
+/// was left of Screen Sharing in Settings. Then voice mode (I56: "hide voice mode from the iOS
+/// app, including the audio button to the right of the agent GUI composer").
 ///
 /// The code stays. Each feature has one gate, read here and nowhere else:
 ///
@@ -22,6 +23,11 @@ import Foundation
 /// - ``longPressMenus``: Settings has no Long-Press Menus page and no long-press menu of its own
 ///   (Devices keeps its swipe to remove), and items hidden there show again
 ///   (`CmuxMobileMenuCustomization.applies`, which reads this switch's key).
+/// - ``voice``: the shell installs no voice mode (`AgentVoiceMode.install(accountID: nil)`), so the
+///   agent chat and terminal composers draw no voice button (an empty chat composer shows no button
+///   at its end; the send arrow comes with a draft) and no voice bar can start; the Record Voice
+///   Note for Chief App Shortcut goes too. Its OpenAI key lives on Settings > Chief Calls, which
+///   shows while this or ``chiefCalls`` is on.
 ///
 /// Release builds (TestFlight, App Store) use ``releaseEnabled`` and ignore the switches. DEV
 /// builds (DEBUG: Debug and Demo) read one developer switch per feature, `devswitch.features.<name>`
@@ -36,6 +42,7 @@ public enum UnfinishedFeature: String, CaseIterable, Sendable {
     case webrtcTransport
     case matchMacTheme
     case longPressMenus
+    case voice
 
     /// The one decision for Release builds: every one of these is off for v1.
     public var releaseEnabled: Bool { false }
