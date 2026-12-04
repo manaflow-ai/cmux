@@ -46,6 +46,8 @@ public final class PageRouter {
     public var holdsPushes = false { didSet { if oldValue, !holdsPushes { releaseHeld() } } }
     /// The newest event each whole-state subscription holds while the page is hidden.
     var held: [UInt64: (data: JSONValue, publicationID: UInt64?)] = [:]
+    /// Reads the page's sight again before an event waits (its view sets it, ``holds(_:)``).
+    var sightCheck: (@MainActor () -> Void)?
 
     public init(descriptor: PageDescriptor, routes: [PageRoute]) {
         self.descriptor = descriptor
@@ -348,7 +350,7 @@ public final class PageRouter {
 
     func deliver(sub: UInt64, _ data: JSONValue, publicationID: UInt64? = nil) {
         guard subscriptions[sub] != nil || builtIn[sub] != nil || activeStreams.contains(sub) else { return }
-        if holdsPushes, keepsNewestOnly(sub) { held[sub] = (data, publicationID); return }
+        if holds(sub) { held[sub] = (data, publicationID); return }
         let seq = (sequences[sub] ?? 0) + 1
         sequences[sub] = seq
         let envelope: JSONValue = ["t": "ev", "sub": .number(Double(sub)), "seq": .number(Double(seq)), "data": data]

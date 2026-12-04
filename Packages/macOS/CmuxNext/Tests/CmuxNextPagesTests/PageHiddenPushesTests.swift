@@ -244,4 +244,57 @@ struct PageHiddenPushesTests {
             #expect(changes(chromium.visibility, from: told) == [false, true])
         }
     }
+
+    /// A page can come into sight with no callback of its own: the view that holds it moves from a hidden container into
+    /// a shown one in the same window (a tab taken back from a hidden workspace), and AppKit may tell the page nothing.
+    /// What the page holds must not wait for a callback that may never come: the next whole-state event and the next
+    /// scale change each find the page shown, and the router holds nothing. Two pages, so that each defense is seen
+    /// alone: page 0 gets only a connection event (``PageRouter`` reads the page's sight again before it holds), page 1
+    /// only a scale change (``PageShownPushes`` reads it again before it owes).
+    @Test(.timeLimit(.minutes(1))) func aPageMovedIntoSightInsideItsWindowGetsWhatItHeld() async throws {
+        _ = NSApplication.shared
+        let design = DesignSettings.shared
+        let scale = design.uiScale
+        defer { design.uiScale = scale }
+        let documents = [Document(), Document()]
+        let pages = documents.map { makePage($0) }
+        defer { pages.forEach { $0.close() } }
+        let connection = await pages[0].router.handle(["t": "sub", "id": 1, "stream": .string(PageNativeOp.pageConnection)])
+        let sub = UInt64(try #require(connection["value"]?["sub"]?.doubleValue))
+        let window = makeWindow()
+        defer { window.closeAfterTest() }
+        let content = try #require(window.contentView)
+        let hiddenTabs = NSView(frame: content.bounds), shownTabs = NSView(frame: content.bounds)
+        hiddenTabs.isHidden = true
+        for view in [hiddenTabs, shownTabs] { content.addSubview(view) }
+        let containers = pages.map { page in
+            let container = NSView(frame: content.bounds)
+            hiddenTabs.addSubview(container)
+            container.addSubview(page)
+            return container
+        }
+        #expect(await settles {
+            pages.allSatisfy { $0.shownPushes.hidden && $0.router.holdsPushes && Set($0.shownPushes.owedNames) == ["uiScale", "theme"] }
+                && pages[0].router.heldSubscriptions == [sub]
+        }, "fixture: the pages under a hidden ancestor hold their pushes")
+
+        // The containers move into the shown one: the pages themselves do not move, and nothing is unhidden.
+        for container in containers { shownTabs.addSubview(container) }
+        #expect(pages.allSatisfy { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }, "fixture: the pages show")
+        let told = pages.map { !$0.shownPushes.hidden }
+        print("PageHiddenPushes: AppKit told each page of its container's move into sight: \(told)")
+
+        let envelopes = documents[0].envelopes().count
+        pages[0].setConnected(false)
+        #expect(pages[0].router.heldSubscriptions.isEmpty && !pages[0].router.holdsPushes,
+                "the router held a connection event for a page that shows: PageRouter.holds did not read the page's sight again")
+        let delivered = documents[0].envelopes().dropFirst(envelopes).compactMap { $0["data"] as? [String: Any] }
+        #expect(delivered.last?["connected"] as? Bool == false, "the page that shows did not get the newest connection event")
+
+        design.uiScale = scale + 0.15
+        let newest = design.interfaceScaleScript(pageZoom: pages[1].pageZoom)
+        #expect(await settles { documents[1].scaleScripts().last == newest },
+                "the scale change waited on a page that shows: PageShownPushes.push did not read the page's sight again")
+        #expect(!pages[1].router.holdsPushes && pages[1].shownPushes.owedNames.isEmpty, "the page that shows still holds")
+    }
 }
