@@ -274,6 +274,25 @@ import Testing
         #expect(AgentIncoming.parse(text: "Post the build.", provenance: message)?.chief == "agent_codex")
     }
 
+    /// The header names its sender once (Aziz, 2026-12-04: "chief is mentioned twice in the message
+    /// row, keep it only once"): a Chief named "Chief" has no "Chief" tag after it, one with another
+    /// name keeps it; an agent's card keeps "agent" unless its name says it; "Unverified sender" has
+    /// no "unverified" tag after it.
+    @Test func theHeaderTagNeverRepeatsTheName() throws {
+        let named = { (name: String) in
+            try self.json(#"{"kind":"session_message","from":"optchat-home-12","fromName":"\#(name)","fromChief":"agent_mux"}"#)
+        }
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Chief"))?.tag == nil)
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Leo's chief"))?.tag == nil)
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Ops"))?.tag == .chief)
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Mischief"))?.tag == .chief)
+        let agent = try json(#"{"kind":"agent_message","from":"fromAgent","fromName":"build-box/lane-3"}"#)
+        #expect(AgentIncoming.parse(text: relayed(body), provenance: agent)?.tag == .agent)
+        #expect(AgentIncoming(messages: [.init(sender: "review agent", text: "x")], raw: "x").tag == nil)
+        #expect(AgentIncoming(messages: [.init(sender: "", text: "x")], raw: "x", unverified: true).tag == nil)
+        #expect(AgentIncoming(messages: [.init(sender: "", text: "x"), .init(sender: "", text: "y")], raw: "x", unverified: true).tag == .unverified)
+    }
+
     @Test func noChiefWithoutAValidStampOrOnOtherKinds() throws {
         // Another agent's message: no Chief.
         let plain = try json(#"{"kind":"session_message","from":"lane-a","fromName":"lane-a"}"#)
