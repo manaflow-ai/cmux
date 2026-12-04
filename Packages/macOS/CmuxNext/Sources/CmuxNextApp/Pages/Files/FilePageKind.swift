@@ -3,13 +3,6 @@ import CmuxNextIcons
 import CmuxNextPages
 import Foundation
 
-extension InternalPageID {
-    /// The markdown page (diff-host S6), a pane tab.
-    nonisolated static let markdown = InternalPageID(rawValue: "markdown")
-    /// The code editor page (diff-host S7), a pane tab.
-    nonisolated static let editor = InternalPageID(rawValue: "editor")
-}
-
 /// The two file pages. They share one host (``FilePageService``, ``FilePageProvider``): open,
 /// watch, save, links and recents; this says where they differ.
 nonisolated enum FilePageKind: String, Sendable, CaseIterable {

@@ -14,11 +14,6 @@ import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextSettings
 
-extension InternalPageID {
-    /// The diff viewer (diff-host.md Q4: a pane tab in the workspace).
-    nonisolated static let diff = InternalPageID(rawValue: "diff")
-}
-
 /// Owns the diff viewer tabs: `cmux-page://cmux.diff/` pages, one per tab, each
 /// with its own provider, grant and patch source (``DiffPageProvider``,
 /// ``DiffSessionGrant``, ``DiffPatchSource``).
