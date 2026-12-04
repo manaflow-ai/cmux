@@ -531,6 +531,9 @@ extension RemoteTmuxControlConnection {
             pendingLayouts[windowId] = pending
         } else {
             pendingLayouts[windowId] = nil
+            // The published tree did not come from this layout, so the next announcement
+            // of it is not a repeat.
+            stagedRawLayouts[windowId] = nil
             record("pane-rects-dropped @\(windowId)")
             finishInitialBatchMember(windowId)
             // Same resolution edge as the garbled-reply drop above: a mirror
