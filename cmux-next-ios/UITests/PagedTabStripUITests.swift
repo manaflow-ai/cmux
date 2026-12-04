@@ -106,9 +106,10 @@ final class PagedTabStripUITests: XCTestCase {
         let zsh = chip(app, "t-strip-zsh")
         // Partly under the strip's trailing fade: tap its visible leading edge, as a person would.
         if zsh.waitForExistence(timeout: 5), let at = liveFrame(app, "t-strip-zsh") {
-            // Where it is now (its own frame can trail the row on iOS 27.2), partly under the strip's
-            // trailing fade: tap its visible leading edge, as a person would.
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.minX + at.width * 0.2, dy: at.midY)).tap()
+            // Where it is now (its own frame can trail the row on iOS 27.2), partly under the New Tab
+            // chip held at the trailing edge: tap its part left of that chip, as a person would.
+            let x = min(at.minX + at.width * 0.2, newTabMinX(app).map { $0 + 8 } ?? .infinity)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: at.midY)).tap()
         }
         print("CMUX_STRIP_TAP zsh=\(zsh.frame) strip=\(strip.frame)")
         pause(1.0)
@@ -349,8 +350,17 @@ final class PagedTabStripUITests: XCTestCase {
         let element = chip(app, id)
         guard element.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
         let f = liveFrame(app, id) ?? element.frame
-        let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        var x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        // Right of the middle a chip shows left of the New Tab chip, held at the strip's trailing
+        // edge (`PagedTabStrip.newTabPeek`); from 12 pt into the New Tab chip, a tap is New Tab's.
+        if f.midX > app.frame.midX, let held = newTabMinX(app) { x = min(x, held + 8) }
         print("CMUX_STRIP_TAPCHIP \(id) live=\(f) own=\(element.frame)")
+        // Kept in the evidence (the runner's stdout is not): where each tap went, and why.
+        let note = XCTAttachment(string: "tap \(id) at x \(Int(x)) y \(Int(f.midY)); live \(f); own \(element.frame); "
+                                 + "strip \(app.descendants(matching: .any)["tabs.strip"].value as? String ?? "-")")
+        note.name = "tap-\(id)"
+        note.lifetime = .keepAlways
+        add(note)
         // A chip under the bar's own buttons is not one a person can tap.
         for label in ["Back", "Tabs"] {
             let button = app.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
@@ -359,6 +369,13 @@ final class PagedTabStripUITests: XCTestCase {
             }
         }
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
+    }
+
+    /// The New Tab chip's leading edge on screen, when it is held at the strip's trailing edge.
+    @MainActor
+    private func newTabMinX(_ app: XCUIApplication) -> CGFloat? {
+        let newTab = app.descendants(matching: .any)["tabs.strip.new"]
+        return newTab.exists ? newTab.frame.minX : nil
     }
 
     /// The whole row in the Mac's order: every pane's tabs, pane by pane.
@@ -473,6 +490,31 @@ final class PagedTabStripUITests: XCTestCase {
 
     private var checkedFirstRest = false
 
+    /// A snapshot's chips agree with each other: each chip's value says where it sits from the
+    /// current tab ("Current tab", "2 to the right"), the values are all different, and the chips'
+    /// frames run in that order, a gap apart. iOS 27.2 refreshes a chip's frame with its
+    /// attributes, one chip at a time after a page turn, so a snapshot between two refreshes can
+    /// hold one chip's new frame beside another's old one (r10, 2026-12-04: a tap on the next
+    /// chip but one hit the chip after it).
+    @MainActor
+    private func agree(_ chips: [XCUIElementSnapshot]) -> Bool {
+        func step(_ s: XCUIElementSnapshot) -> Int? {
+            guard let v = s.value as? String else { return nil }
+            if v == "Current tab" { return 0 }
+            let parts = v.split(separator: " ")
+            guard parts.count == 4, let n = Int(parts[0]) else { return nil }
+            return parts[3] == "left" ? -n : n
+        }
+        let steps = chips.map(step)
+        guard !chips.isEmpty, steps.allSatisfy({ $0 != nil }) else { return false }
+        let known = steps.compactMap { $0 }
+        guard Set(known).count == known.count, known.contains(0) else { return false }
+        // In step order, each chip starts after the one before ends, a gap (or a pane's wider gap)
+        // apart: a chip still at its old frame overlaps its neighbor or leaves a chip-wide hole.
+        let ordered = zip(chips, known).sorted { $0.1 < $1.1 }.map { $0.0.frame }
+        return zip(ordered, ordered.dropFirst()).allSatisfy { a, b in (-1...40).contains(b.minX - a.maxX) }
+    }
+
     /// Where chip `id` is on screen now, the row resting with its active chip in the middle. iOS
     /// 27.2 can leave the chips' accessibility frames where the row rested before, all of them by
     /// the same amount: a chip is as far from the middle as its frame is from the active chip's.
@@ -482,8 +524,13 @@ final class PagedTabStripUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(2)
         while !(strip.value as? String ?? "").contains("centered"), Date() < deadline { pause(0.2) }
         guard (strip.value as? String ?? "").contains("centered") else { return nil }
+        var snap = chips(app, "tabs.strip.chip.")
+        while !agree(snap), Date() < deadline.addingTimeInterval(2) {
+            pause(0.2)
+            snap = chips(app, "tabs.strip.chip.")
+        }
         var frame: CGRect?, active: CGRect?
-        for c in chips(app, "tabs.strip.chip.") {
+        for c in snap {
             if c.identifier == "tabs.strip.chip.\(id)" { frame = c.frame }
             if c.isSelected { active = c.frame }
         }

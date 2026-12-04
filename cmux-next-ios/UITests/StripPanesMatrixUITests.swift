@@ -139,9 +139,44 @@ final class StripPanesMatrixUITests: XCTestCase {
         let element = app.descendants(matching: .any).matching(identifier: "tabs.strip.chip.\(id)").firstMatch
         guard element.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
         let f = liveFrame(app, id) ?? element.frame
-        let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        var x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        // Right of the middle a chip shows left of the New Tab chip, held at the strip's trailing
+        // edge (`PagedTabStrip.newTabPeek`); from 12 pt into the New Tab chip, a tap is New Tab's.
+        let newTab = app.descendants(matching: .any)["tabs.strip.new"]
+        if f.midX > app.frame.midX, newTab.exists { x = min(x, newTab.frame.minX + 8) }
         print("CMUX_MATRIX_TAP \(id) live=\(f) own=\(element.frame)")
+        // Kept in the evidence (the runner's stdout is not): where each tap went, and why.
+        let note = XCTAttachment(string: "tap \(id) at x \(Int(x)) y \(Int(f.midY)); live \(f); own \(element.frame); "
+                                 + "strip \(app.descendants(matching: .any)["tabs.strip"].value as? String ?? "-")")
+        note.name = "tap-\(id)"
+        note.lifetime = .keepAlways
+        add(note)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
+    }
+
+    /// A snapshot's chips agree with each other: each chip's value says where it sits from the
+    /// current tab ("Current tab", "2 to the right"), the values are all different, and the chips'
+    /// frames run in that order, a gap apart. iOS 27.2 refreshes a chip's frame with its
+    /// attributes, one chip at a time after a page turn, so a snapshot between two refreshes can
+    /// hold one chip's new frame beside another's old one (r10, 2026-12-04: a tap on the next
+    /// chip but one hit the chip after it).
+    @MainActor
+    private func agree(_ chips: [XCUIElementSnapshot]) -> Bool {
+        func step(_ s: XCUIElementSnapshot) -> Int? {
+            guard let v = s.value as? String else { return nil }
+            if v == "Current tab" { return 0 }
+            let parts = v.split(separator: " ")
+            guard parts.count == 4, let n = Int(parts[0]) else { return nil }
+            return parts[3] == "left" ? -n : n
+        }
+        let steps = chips.map(step)
+        guard !chips.isEmpty, steps.allSatisfy({ $0 != nil }) else { return false }
+        let known = steps.compactMap { $0 }
+        guard Set(known).count == known.count, known.contains(0) else { return false }
+        // In step order, each chip starts after the one before ends, a gap (or a pane's wider gap)
+        // apart: a chip still at its old frame overlaps its neighbor or leaves a chip-wide hole.
+        let ordered = zip(chips, known).sorted { $0.1 < $1.1 }.map { $0.0.frame }
+        return zip(ordered, ordered.dropFirst()).allSatisfy { a, b in (-1...40).contains(b.minX - a.maxX) }
     }
 
     /// Where chip `id` is on screen now, the row resting with its active chip in the middle. iOS
@@ -153,8 +188,13 @@ final class StripPanesMatrixUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(2)
         while !(strip.value as? String ?? "").contains("centered"), Date() < deadline { pause(0.2) }
         guard (strip.value as? String ?? "").contains("centered") else { return nil }
+        var snap = chips(app)
+        while !agree(snap), Date() < deadline.addingTimeInterval(2) {
+            pause(0.2)
+            snap = chips(app)
+        }
         var frame: CGRect?, active: CGRect?
-        for c in chips(app) {
+        for c in snap {
             if c.identifier == "tabs.strip.chip.\(id)" { frame = c.frame }
             if c.isSelected { active = c.frame }
         }
