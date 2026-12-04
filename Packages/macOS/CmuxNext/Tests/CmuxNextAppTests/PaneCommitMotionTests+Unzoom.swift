@@ -52,6 +52,8 @@ extension PaneCommitMotionTests {
         let host = try #require(harness.root.context.hosts["p4"], "SETUP: the zoomed pane has no host")
         let content = try #require(harness.provider.contents["p4"], "SETUP: the zoomed pane has no content")
         let picture = Picture(frame: content.bounds)
+        // As the terminal's host, the giver in the app, it has a layer of its own: the motion hides that layer under the last frame.
+        picture.wantsLayer = true
         if gives {
             let area = PaneContentAreaView(frame: content.bounds)
             area.autoresizingMask = [.width, .height]
@@ -111,7 +113,7 @@ extension PaneCommitMotionTests {
         // One picture at each point: the content under the last frame has its new size, and in a see-through window the
         // last frame's ground is clear, so that content's new text showed through its old text.
         #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) != nil,
-                "the content that gave the last frame shows under it while the last frame shows (PROBE: layer \(unzoom.picture.layer == nil ? "nil" : "set"), keys \(unzoom.picture.layer?.animationKeys() ?? []), giver \(String(describing: host.content.paneCommitMotionLastFrameGiver.map { ObjectIdentifier($0) == ObjectIdentifier(unzoom.picture) })), wantsLayer \(unzoom.picture.wantsLayer), in window \(unzoom.picture.window != nil))")
+                "the content that gave the last frame shows under it while the last frame shows")
 
         let dim = try #require(Dim.dim(harness), "the frame that shows the unzoom shows no dim over the other panes")
         let parts = (dim.layer.sublayers ?? []).map { Self.move(of: $0) }

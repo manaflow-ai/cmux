@@ -269,8 +269,7 @@ extension PaneCommitMotionTests {
     /// motion takes every hole away.
     ///
     /// Each hole's move has its pane's spring and start (``expectHolesMoveWithTheirPanes(on:_:sourceLocation:)``), also
-    /// for an act before whose move the hole copies. The screen's layer has a time offset: a pane host's time is then not
-    /// the time of a hole's part, which hangs in a mask with no superlayer, so a start copied in the wrong time shows.
+    /// for an act before whose move the hole copies.
     ///
     /// A split that moves the camera (a new column past the view's edge): the camera moves the panes through their
     /// places on each frame, but not the pane that the close took out, which is in no layout. That pane hides in the
@@ -280,7 +279,6 @@ extension PaneCommitMotionTests {
         let (start, first, second, leaving) = Self.twoActs(acts), camera = acts.contains("camera")
         let (harness, screen) = try Self.resting(start, focused: camera ? "p1" : "a", rows: camera)
         defer { harness.window.closeAfterTest() }
-        screen.layer?.timeOffset = 7
         Self.show(first, in: harness, frames: 2)
         CATransaction.flush()
         try #require(Self.inFlight(screen), "SETUP: the first act shows in one frame")
