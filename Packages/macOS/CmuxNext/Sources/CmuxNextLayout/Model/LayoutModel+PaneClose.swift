@@ -16,7 +16,7 @@ extension LayoutModel {
     /// Hides `pane` from the shown screens with its chain's close sizing, in this turn.
     ///
     /// A pane with a sibling in its split tree closes this way, and so does a column's only pane
-    /// when another column stays (Leo 2026-10-25: "we should never block shit on the tab
+    /// when another column stays (Leo 2026-10-25: "we should never block stuff on the tab
     /// animation"; the column used to wait for the daemon's tree while its emptied strip played the
     /// tab's close), and so does a pane in a column with rows (its row's tree loses it; a row it
     /// empties leaves the column). The screen's last pane leaves with

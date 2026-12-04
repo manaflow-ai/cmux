@@ -6,7 +6,7 @@ import Testing
 // The API under test is DEBUG-only, so `swift test -c release` skips this file.
 #if DEBUG
 
-/// conn-quiet (Leo, 2026-11-14: connectivity should "shut the f*** up and load faster"): a
+/// conn-quiet (Leo, 2026-11-14: connectivity should "be quiet and load faster"): a
 /// Cloud desktop that reconnects over its last frame says nothing while recovery is automatic,
 /// and a path that closed under a live picture comes
 /// back by itself instead of showing "Connection lost" with a Reconnect button. Leo, 2026-11-22: a

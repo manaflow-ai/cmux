@@ -1,8 +1,8 @@
 #if os(iOS)
 import Foundation
 
-/// The composer's draft across a rebuilt terminal (Leo, 2026-11-21: "the connection f***ing
-/// lagged ... and my drafted message on ios in the f***ing round composer got lost").
+/// The composer's draft across a rebuilt terminal (Leo, 2026-11-21: "the connection
+/// lagged ... and my drafted message on ios in the round composer got lost").
 extension TerminalModel {
     /// What the tab's draft is on disk: the composer's text, or else a send made while the Mac
     /// was unreachable that has not reached it yet (it comes back if it never does).
