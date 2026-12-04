@@ -13,8 +13,9 @@ import XCTest
 /// shown in this iPhone's WebKit, with a field that raises the keyboard. Each runs with the toolbar
 /// at the top (DEV builds) and the bottom thumb row (Release), keyboard down and up.
 final class BrowserRowNoOverlapUITests: XCTestCase {
+    /// Every state is captured and checked even after a failure: the run is the before and after.
     override func setUp() {
-        continueAfterFailure = false
+        continueAfterFailure = true
     }
 
     override func tearDown() {
@@ -36,39 +37,50 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
         XCUIDevice.shared.appearance = appearance
         let mode = appearance == .dark ? "dark" : "light"
         for placement in ["top", "bottom"] {
-            // The I61 page: 127.0.0.1, streamed from the Mac.
+            let name = "\(mode)-\(placement)"
+            // The I61 page: 127.0.0.1, streamed from the Mac (its row has Keyboard too).
             var app = launch(kind: "loopback", choice: "automatic", placement: placement)
-            checkRow(app, keyboardToggle: true, label: "127.0.0.1", "\(mode)-\(placement)-loopback")
-            attach("\(mode)-\(placement)-loopback-1-keyboard-down")
-            // Its keyboard: the row steps aside for the key bar (no ‹ › left over the keys).
-            app.buttons["browser.keyboard"].tap()
-            XCTAssertTrue(app.buttons["browser.key.done"].waitForExistence(timeout: 10), "Hide Keyboard\n\(app.debugDescription)")
+            waitForRow(app)
+            attach("\(name)-loopback-1-keyboard-down")
+            checkRow(app, keyboardToggle: true, label: "127.0.0.1", "\(name) loopback")
+            // Its keyboard: the row steps aside for the key bar, nothing of it left over the keys.
+            app.buttons["browser.keyboard"].firstMatch.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(name): no keyboard")
             dismissKeyboardTip(app)
             pause(1.2)
-            attach("\(mode)-\(placement)-loopback-2-keyboard-up")
+            attach("\(name)-loopback-2-keyboard-up")
+            let done = app.buttons["browser.key.done"]
+            XCTAssertTrue(done.exists, "\(name): no Hide Keyboard\n\(app.debugDescription)")
             let back = app.buttons["Page Back"]
-            XCTAssertFalse(back.exists && back.isHittable, "\(mode) \(placement): ‹ › stayed over the key bar")
-            app.buttons["browser.key.done"].tap()
-            pause(1.2)
-            checkRow(app, keyboardToggle: true, label: "127.0.0.1", "\(mode)-\(placement)-loopback-after")
-            attach("\(mode)-\(placement)-loopback-3-keyboard-down-again")
+            XCTAssertFalse(back.exists && back.isHittable, "\(name): ‹ › stayed over the key bar")
+            if done.exists {
+                done.tap()
+                pause(1.4)
+                attach("\(name)-loopback-3-keyboard-down-again")
+                checkRow(app, keyboardToggle: true, label: "127.0.0.1", "\(name) loopback, keyboard gone")
+            }
             app.terminate()
 
-            // A page in this iPhone's WebKit: its own field raises the keyboard, and the row rides it.
+            // A page in this iPhone's WebKit (Aziz's 127.0.0.1 tab was one): its own field raises the
+            // keyboard, and the row rides it.
             app = launch(kind: "html", choice: "phone", placement: placement)
-            checkRow(app, keyboardToggle: false, label: nil, "\(mode)-\(placement)-phone")
-            attach("\(mode)-\(placement)-phone-1-keyboard-down")
-            let field = app.webViews.descendants(matching: .any).matching(identifier: "Filter results").firstMatch
-            let anyField = field.exists ? field : app.webViews.searchFields.firstMatch
-            XCTAssertTrue(anyField.waitForExistence(timeout: 10), "the page's field\n\(app.debugDescription)")
-            anyField.tap()
+            waitForRow(app)
+            pause(1.5)
+            attach("\(name)-phone-1-keyboard-down")
+            checkRow(app, keyboardToggle: false, label: nil, "\(name) phone")
+            let field = app.webViews.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == 'Filter results' OR placeholderValue == 'Filter results'")).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "\(name): the page's field\n\(app.debugDescription)")
+            field.tap()
             dismissKeyboardTip(app)
             let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "\(mode) \(placement): no keyboard")
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "\(name): no keyboard")
             pause(1.2)
-            attach("\(mode)-\(placement)-phone-2-keyboard-up")
-            let row = checkRow(app, keyboardToggle: false, label: nil, "\(mode)-\(placement)-phone-up")
-            XCTAssertLessThanOrEqual(row.maxY, keyboard.frame.minY + 0.5, "\(mode) \(placement): the row is under the keyboard")
+            attach("\(name)-phone-2-keyboard-up")
+            let row = checkRow(app, keyboardToggle: false, label: nil, "\(name) phone, keyboard up")
+            if keyboard.exists {
+                XCTAssertLessThanOrEqual(row.maxY, keyboard.frame.minY + 0.5, "\(name): the row is under the keyboard")
+            }
             app.terminate()
         }
     }
@@ -81,13 +93,14 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
     @MainActor
     @discardableResult
     private func checkRow(_ app: XCUIApplication, keyboardToggle: Bool, label: String?, _ name: String) -> CGRect {
-        let back = app.buttons["Page Back"]
-        let address = app.descendants(matching: .any)["browser.bottomSearch"]
-        XCTAssertTrue(back.waitForExistence(timeout: 20), "\(name): no ‹ ›\n\(app.debugDescription)")
-        XCTAssertTrue(address.waitForExistence(timeout: 10), "\(name): no bottom address\n\(app.debugDescription)")
-        pause(0.4)
+        let back = app.buttons["Page Back"].firstMatch
+        let address = app.descendants(matching: .any)["browser.bottomSearch"].firstMatch
+        guard back.waitForExistence(timeout: 10), address.waitForExistence(timeout: 10) else {
+            XCTFail("\(name): no ‹ › or no bottom address\n\(app.debugDescription)")
+            return .zero
+        }
         let width = app.frame.width
-        let history = back.frame.union(app.buttons["Page Forward"].frame)
+        let history = back.frame.union(app.buttons["Page Forward"].firstMatch.frame)
         let field = address.frame
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Page Back'")).count, 1, "\(name): a second ‹ › is on screen")
         XCTAssertTrue(history.intersection(field).isNull, "\(name): ‹ › \(history) overlaps the address \(field)")
@@ -98,7 +111,7 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.maxX, width, "\(name): \(frame) runs off the trailing edge")
         }
         var row = history.union(field)
-        let toggle = app.buttons["browser.keyboard"]
+        let toggle = app.buttons["browser.keyboard"].firstMatch
         if keyboardToggle {
             XCTAssertTrue(toggle.exists, "\(name): no Keyboard button")
             XCTAssertTrue(toggle.frame.intersection(field).isNull, "\(name): Keyboard \(toggle.frame) overlaps the address \(field)")
@@ -107,7 +120,7 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
         } else {
             XCTAssertFalse(toggle.exists, "\(name): a WebKit page has no Keyboard button")
         }
-        let text = app.descendants(matching: .any)["browser.addressLabel"]
+        let text = app.descendants(matching: .any)["browser.addressLabel"].firstMatch
         if text.exists {
             XCTAssertGreaterThanOrEqual(text.frame.minX, history.maxX, "\(name): ‹ › cover the address's label")
             XCTAssertLessThanOrEqual(text.frame.maxX, field.maxX + 0.5, "\(name): the label runs out of the address")
@@ -119,6 +132,13 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    @MainActor
+    private func waitForRow(_ app: XCUIApplication) {
+        XCTAssertTrue(app.descendants(matching: .any)["browser.bottomSearch"].waitForExistence(timeout: 20),
+                      "no bottom address\n\(app.debugDescription)")
+        pause(0.8)
+    }
 
     @MainActor
     private func launch(kind: String, choice: String, placement: String) -> XCUIApplication {
