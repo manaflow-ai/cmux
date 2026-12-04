@@ -62,8 +62,7 @@ extension PaneContentView {
             guard let self else { return }
             if stripView.window != nil { stripView.syncFromModel(withContent: owns()) }; BenchSpans.mark((content as? AgentPaneView)?.model.hasPainted == false ? "pane.holdEnd.unpainted" : "pane.holdEnd.painted")
             let keptStrip = holdKeepsStrip; holdKeepsStrip = false
-            refreshContentFrame()
-            refreshNativeToolOwner()
+            refreshContentFrame(); refreshNativeToolOwner()
             guard keptStrip else { return }
             needsLayout = true
             layoutSubtreeIfNeeded()
