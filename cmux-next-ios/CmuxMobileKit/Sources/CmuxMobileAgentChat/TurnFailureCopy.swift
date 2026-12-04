@@ -109,6 +109,11 @@ public struct TurnFailureCopy: Hashable, Sendable {
         if matches(Self.rate, raw) { return .rateLimited }
         if matches(Self.modelUnavailable, parts.message ?? raw) { return .modelUnavailable }
         if matches(Self.unreachable, raw) { return .unreachable }
+        // Codex's dropped stream ("stream disconnected before completion: …") prefixes any server
+        // failure, so it is the network only when no sign-in or full context is named after it
+        // (the Mac's DROPPED rule, failureCopy.ts): those keep their own sentence.
+        let signIn = [Self.invalidKey, Self.subscription, Self.auth].contains { matches($0, raw) }
+        if matches(Self.dropped, raw), !signIn, !matches(Self.contextFull, raw) { return .unreachable }
         let via = via(raw, harness: harness)
         if matches(Self.invalidKey, raw), !(matches(Self.subscription, raw) && via == nil) { return .invalidKey }
         if matches(Self.auth, raw), via != nil { return .proxyAuth }
@@ -136,9 +141,13 @@ public struct TurnFailureCopy: Hashable, Sendable {
     private static let addCommand = #"\b(cr add (?:codex|claude|opencode))\b"#
     private static let modelUnavailable = #"\bmodel\b.{0,80}\b(?:is not supported|isn't supported|not supported|does not exist|is not available|not available|not found|unknown model|no access)|(?:unknown|unsupported|invalid) model"#
     private static let rate = #"\b(?:429|529)\b|rate.?limit|too many requests|overloaded|at capacity|no non-exhausted|usage limit|quota|\b503\b|service unavailable"#
-    /// Network failures, Codex's dropped stream included (its Rust client's "stream
-    /// disconnected before completion: error sending request for url (…)", I35 audit).
-    private static let unreachable = #"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out|stream disconnected|error sending request|error decoding response body|unexpected (?:eof|end of (?:file|stream))"#
+    /// Network failures.
+    private static let unreachable = #"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out|error decoding response body|unexpected (?:eof|end of (?:file|stream))"#
+    /// A dropped stream: Codex's Rust client's "stream disconnected before completion: error sending
+    /// request for url (…)" (I35 audit), the Mac's DROPPED words.
+    private static let dropped = #"stream disconnected|error sending request|connection (?:aborted|lost)|upstream connect error|premature close|other side closed|gateway timeout"#
+    /// The conversation outgrew the model's context window (the Mac's CONTEXT_FULL).
+    private static let contextFull = #"prompt is too long|input is too long|context[ _-]?length[ _-]?exceeded|maximum context length|exceeds? (?:the )?(?:model's )?(?:maximum )?context(?: window| length| limit)?|context (?:window|limit) (?:is )?(?:full|exceeded)"#
     private static let invalidKey = #"invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|api key (?:is )?(?:missing|not set|not found|invalid)|no api key|(?:ANTHROPIC|OPENAI)_API_KEY"#
     private static let subscription = #"not logged in|login required|please (?:run )?/login|(?:claude|codex) (?:auth )?login|oauth token (?:has )?expired|session (?:has )?expired|refresh token|invalid_grant|sign(?:ed)? ?in again"#
     private static let auth = #"\b40[13]\b|unauthori[sz]ed|forbidden|authenticat|\boauth\b"#

@@ -35,7 +35,7 @@ final class AgentChatAuditCopyUITests: XCTestCase {
         let failed = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Couldn't edit")).firstMatch
         shot(app, "audit-copy__edit-failed")
         XCTAssertTrue(failed.waitForExistence(timeout: 10), "the failed edit's row does not say Couldn't edit")
-        let edited = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Edited dial.rs")).firstMatch
+        let edited = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^Edited[,]? dial\\.rs.*")).firstMatch
         XCTAssertFalse(edited.exists, "the failed edit's row still reads Edited dial.rs")
     }
 

@@ -369,9 +369,6 @@ struct ChatComposer: View {
         .accessibilityLabel("Add")
     }
 
-    /// The one picker button after +: its menu holds three nested submenus, the harness with
-    /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
-    /// row naming its current value. The button names the model and, when they fit, the effort.
     /// The agent offers a model, a mode or an effort to pick.
     private var hasPicker: Bool {
         store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty || store.effortOption?.options.isEmpty == false
@@ -380,6 +377,9 @@ struct ChatComposer: View {
     /// The pill on its own row: the field is open and the text is an accessibility size.
     private var pillOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
 
+    /// The one picker button after +: its menu holds three nested submenus, the harness with
+    /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
+    /// row naming its current value. The button names the model and, when they fit, the effort.
     private var pickerMenu: some View {
         Menu {
             // The model row is there whenever the agent offers models, even when the current one
@@ -852,10 +852,13 @@ struct QueuedPromptsView: View {
 
     /// The Mac's note over a paused queue (ComposerQueue.tsx): why it waits, and Resume, which
     /// lets acpmux run the held messages (`_acpmux/queue_edit {op: resume}`).
+    /// At an accessibility size the reason wraps in a rounded rect, as the queued rows under it do,
+    /// instead of being cut to its first words in a capsule.
     private var pausedNote: some View {
-        HStack(spacing: 8) {
+        let large = typeSize.isAccessibilitySize
+        return HStack(spacing: 8) {
             Image(systemName: "pause.circle.fill").font(.footnote).foregroundStyle(Color.cmuxMobileWarning)
-            Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(2)
+            Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
             Spacer(minLength: 4)
             Button("Resume", systemImage: "play.fill") { store.resumeQueue() }
                 .font(.footnote.weight(.semibold))
@@ -864,8 +867,9 @@ struct QueuedPromptsView: View {
                 .accessibilityIdentifier("chat.queue.resume")
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, large ? 6 : 0)
         .frame(minHeight: 40)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.regular, in: large ? AnyShape(.rect(cornerRadius: 20, style: .continuous)) : AnyShape(.capsule))
         .accessibilityElement(children: .contain)
     }
 

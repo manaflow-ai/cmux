@@ -73,6 +73,12 @@ import Testing
         #expect(copy.kind == .unreachable)
         #expect(copy.sentence == "Codex could not reach its server.")
         #expect(copy.detail == raw)
+        // The prefix is on every server failure Codex relays: a sign-in or a full context after it
+        // keeps its own kind, as on the Mac.
+        let signedOut = "stream disconnected before completion: Your refresh token has expired. Please sign in again."
+        #expect(TurnFailureCopy(message: signedOut, harness: "codex", harnessName: "Codex").kind == .subscriptionLogin)
+        let full = "stream disconnected before completion: Your input exceeds the context window of this model."
+        #expect(TurnFailureCopy(message: full, harness: "codex", harnessName: "Codex").kind != .unreachable)
     }
 
     /// An error no kind matches never shows a URL or a JSON body as its sentence; the raw text
