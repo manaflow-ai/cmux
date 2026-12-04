@@ -67,14 +67,11 @@ public enum CmuxMobilePreferences {
     public static let defaultToolbarPlacement = "bottom"
     #endif
     public static let defaultHorizontalTabs = true
-    /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
-    /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
-    /// release builds until one is picked.
-    #if DEBUG
+    /// The quick slide every build starts with: the fisheye dock (Aziz, 2026-12-03, on the
+    /// hold-and-scrub strip: "I expected something smoother and more elaborate"; then "i like the
+    /// horizontal slide"). Release builds (cmux INTERNAL, the App Store) have it too: they have no
+    /// Developer page to pick one, and off left INTERNAL without the slide (I42).
     public static let defaultQuickSlide = "dock"
-    #else
-    public static let defaultQuickSlide = "off"
-    #endif
     /// The dock's landing a build starts with (I22: the one the frame traces picked).
     public static let defaultQuickSlideLanding = "snapshot"
 

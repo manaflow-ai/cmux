@@ -322,8 +322,6 @@ struct TerminalPage: View {
                     SettingsLabel("Terminal Size When Shared", symbol: "rectangle.on.rectangle")
                 }
                 .accessibilityIdentifier("settings.terminalSizing")
-            } footer: {
-                Text("Choose which device controls the shared terminal's size.")
             }
             Section {
                 Toggle(isOn: $settings.predictiveEcho) { SettingsLabel("Predictive echo", symbol: "bolt.horizontal") }
