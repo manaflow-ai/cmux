@@ -11340,7 +11340,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A started chat's Local, Cloud, Auto chips beside the picker (not in the floating chat), memoized per chat: inline in drawPaneComposer it was a new `placeControl` every render, so each streamed chunk redrew the composer (composer-typing L1/L3: 190 renders per 500 keys). A move checks what it would strand at click time, via refs.
   const placeSession = quick ? undefined : snapshot.sessionId;
   const placeControl = useMemo(() => {
-    if (!placeSession) return undefined;
+    // A Cloud v2 chat runs on its machine: no Local, Cloud, Auto chips under its composer.
+    if (!placeSession || cloudV2Placed) return undefined;
     const claims = () => ({
       queued: snapshotRef.current?.queue.length ?? 0,
       hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
@@ -11352,7 +11353,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         <ComputerStatusLine session={placeSession} say={notices.transient} claims={claims} />
       </>
     );
-  }, [placeSession, notices.transient]);
+  }, [placeSession, cloudV2Placed, notices.transient]);
   // New Tab page's Hybrid control (hybrid/newTabHybrid.ts) before a chat exists: the Where pick as Hybrid (Auto), Only in Cloud, Only on This Mac, written through the Where rows. Only where AutoCloud is on (plan and `cloud.autoCloud`, default off).
   const newTabWhereMode = useRef(sandboxModeRows.onMode);
   newTabWhereMode.current = sandboxModeRows.onMode;

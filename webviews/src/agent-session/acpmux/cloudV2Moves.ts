@@ -8,7 +8,7 @@
 import type { CloudStart } from "./cloudRun";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
 import type { OffloadKind } from "./environments";
-import { githubFolderRepo } from "./githubRepos";
+import { GIT_URL_FOLDER_PREFIX, githubFolderRepo } from "./githubRepos";
 
 /// The bridge's option ids (extras.ts `CLOUD`).
 export const CLOUD_V2_OPTION = {
@@ -60,13 +60,24 @@ export function cloudV2StartOptions(request: CloudStart): Record<string, string>
   const options: Record<string, string> = {};
   if (request.environment) options[CLOUD_V2_OPTION.environment] = request.environment;
   if (request.snapshot) options[CLOUD_V2_OPTION.snapshot] = request.snapshot;
-  const repo = githubFolderRepo(request.cwd);
+  const repo = githubFolderRepo(request.cwd) ?? githubURLRepo(request.cwd);
   if (repo) options[CLOUD_V2_OPTION.repo] = repo;
   const variables: Record<string, string> = {};
   for (const variable of request.envVars ?? [])
     if (variable.value !== undefined && variable.name) variables[variable.name] = variable.value;
   if (Object.keys(variables).length) options[CLOUD_V2_OPTION.env] = JSON.stringify(variables);
   return options;
+}
+
+/// The repository of a Git URL pick (`git:https://github.com/owner/name[.git]`) that is on GitHub: Cloud v2's
+/// machines clone GitHub repositories by name. A URL on another host names nothing here yet (that chat starts in
+/// the machine's own folder).
+export function githubURLRepo(folder: string | undefined): string | undefined {
+  if (!folder?.startsWith(GIT_URL_FOLDER_PREFIX)) return undefined;
+  const match = /^https:\/\/(?:[^@/]+@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(
+    folder.slice(GIT_URL_FOLDER_PREFIX.length).trim(),
+  );
+  return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
 /// A start's options in two parts: `held` go through the harness switch (it sends only options the chat lists:

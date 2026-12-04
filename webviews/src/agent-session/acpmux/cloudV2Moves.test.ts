@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
+import { extraConfigOptions } from "./agentOptions";
 import {
   CLOUD_V2_OPTION,
   cloudV2GitHubConnect,
@@ -162,4 +163,30 @@ test("the bridge's word of a chat is read from the answer's _meta, and from noth
   expect(cloudV2Meta({ configOptions: [] })).toBeUndefined();
   expect(cloudV2Meta(undefined)).toBeUndefined();
   expect(cloudV2Meta({ _meta: { "cmux.cloud": "x" } })).toBeUndefined();
+});
+
+test("a repository picked for the folder names the bridge's repo, by its short name or its GitHub URL", () => {
+  const start = (cwd: string) =>
+    cloudV2StartOptions({ task: "fix it", cwd } as Parameters<typeof cloudV2StartOptions>[0]);
+  expect(start("github:manaflow-ai/cmux")).toEqual({ [CLOUD_V2_OPTION.repo]: "manaflow-ai/cmux" });
+  expect(start("git:https://github.com/manaflow-ai/cmux.git")).toEqual({ [CLOUD_V2_OPTION.repo]: "manaflow-ai/cmux" });
+  expect(start("git:https://github.com/manaflow-ai/cmux")).toEqual({ [CLOUD_V2_OPTION.repo]: "manaflow-ai/cmux" });
+  // Another host has no Cloud v2 clone yet; a URL that only looks like GitHub names nothing.
+  expect(start("git:https://gitlab.com/group/project.git")).toEqual({});
+  expect(start("git:https://github.com.evil.test/a/b")).toEqual({});
+  expect(start("git:https://github.com/a/b/c")).toEqual({});
+});
+
+test("a v2 chat's footer draws no picker for its place options", () => {
+  const size = {
+    id: "cloud_machine_size",
+    name: "Machine size",
+    currentValue: "sm",
+    options: [{ value: "sm" }, { value: "md" }],
+  };
+  const other = { id: "sandbox", name: "Sandbox", currentValue: "on", options: [{ value: "on" }, { value: "off" }] };
+  const summary = (harness: string) =>
+    ({ harness, configOptions: [size, other] }) as Parameters<typeof extraConfigOptions>[0];
+  expect(extraConfigOptions(summary("cloud-v2")).map((option) => option.id)).toEqual(["sandbox"]);
+  expect(extraConfigOptions(summary("claude")).map((option) => option.id)).toEqual(["cloud_machine_size", "sandbox"]);
 });
