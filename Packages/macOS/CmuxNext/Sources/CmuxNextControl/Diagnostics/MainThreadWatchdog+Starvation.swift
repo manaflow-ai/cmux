@@ -33,7 +33,7 @@ extension MainThreadWatchdog {
     /// a calm host the 5 s checks only woke an idle app: 0.16/s of its 1.4/s on cmux20-bench (2026-12-03). A
     /// harder spike (load 501 on 10 cores, cmuxterm-hq#8670) is seen up to 10 s later, and it lasted minutes.
     static func nextProbeDelay(interval: Duration, host: HostLoad?) -> Duration {
-        interval
+        host?.isCalm == true ? interval * calmProbeFactor : interval
     }
 
     /// How much longer the probe waits on a calm host (``nextProbeDelay(interval:host:)``).
