@@ -6,7 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserCore
 @testable import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextFavicons
+@testable import CmuxNextFavicons
 @testable import CmuxNextSettings
 @testable import CmuxNextSidebar
 @testable import CmuxNextTabs
@@ -40,6 +40,21 @@ extension NewTabKeySessionWalkTests {
         }
     }
 
+    /// Waits for the icons of a page's listed browser rows that are on their way, on the product's own signals. A row
+    /// with no icon address of its own reads its origin's kept icon: a miss reads the origin's stored icon from disk off
+    /// the main thread (``OriginFaviconKeeper/settled()``), and an icon's inline image is encoded off the main thread
+    /// (``PNGDataURLCache/dataURLs(_:)``). The session's pages are of one site, whose icon may be on disk from an earlier
+    /// run; without this wait it reaches the page at the first refresh after it lands, whatever change made that refresh.
+    private static func iconsArrived(_ services: AppServices, excluding key: String, current: String?) async {
+        let store = services.machines.local.store
+        let pages = {
+            NewTabPage.places(services, excluding: key, current: current).tabs.compactMap { store.tab(idOrResource: $0.id) }.filter { $0.kind == .browser }
+        }
+        _ = pages() // a miss starts its origin's disk read
+        await services.favicons.kept.settled()
+        _ = await services.faviconURLs.dataURLs(pages().compactMap { services.tabFavicon($0)?.cgImage })
+    }
+
     /// A change of a tab outside the first rows of the bar sends no places event to an open New Tab page:
     /// the page lists the first 40 rows of each list, and they did not change. A change inside
     /// them sends one event, which is also the sign that the count counts.
@@ -62,11 +77,20 @@ extension NewTabKeySessionWalkTests {
             let views = tabs.newTabPages.entries.compactMap { tabs.views[$0.key] }
             try #require(views.count == 1, "setup: \(views.count) New Tab pages have a view, want 1")
             let page = views[0]
+            let sent = Sent()
+            page.evaluateScript = { sent.scripts.append($0) }; page.shownPushes.isHidden = { _ in false } // seen, whatever the window's sight
+            // The page's lists with every listed icon that is on its way, as the feed's next refresh sends them; the
+            // events of that refresh are the setup's.
+            let key = try #require(tabs.newTabPages.entries.first(where: { tabs.views[$0.key] === page })?.key.key)
+            let current = (page.window.flatMap { start.services.windows.owner(of: $0) } ?? start.services.windows.active)?.state.workspaceID
+            await Self.iconsArrived(start.services, excluding: key, current: current)
+            let settled = NewTabPage.places(start.services, excluding: key, current: current)
+            page.refreshNewTabPlaces(tabs: settled.tabs, workspaces: settled.workspaces)
+            await LargeSessionWindowFixture.drainMain()
+            _ = sent.takePlacesEvents()
             let cap = AgentPaneOmnibar.maximumEntries
             let listed = page.model.newTab?.omnibar.tabs ?? []
             try #require(listed.count == cap, "setup: the page lists \(listed.count) tab rows, want the limit of \(cap)")
-            let sent = Sent()
-            page.evaluateScript = { sent.scripts.append($0) }; page.shownPushes.isHidden = { _ in false } // seen, whatever the window's sight
 
             let terminals = SessionFixtureSize.real.places { $0.isTerminal }
             let near = try #require(terminals.first, "setup: the session has no terminal")
