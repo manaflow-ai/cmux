@@ -97,7 +97,7 @@ final class TabZoomFrameTimeUITests: XCTestCase {
     /// status bar (#52370, `TabsKitTheme.Metrics.barEdge == .top`), so the
     /// keyboard never covers the tabs button: it stays one tap away above the
     /// keyboard, and that tap reaches the grid with the keyboard down (the
-    /// composer row leaves the page as the zoom starts, which ends its editing).
+    /// terminal page hides its keyboard when the zoom takes it).
     @MainActor
     func testTabsButtonWithKeyboardUp() throws {
         let app = XCUIApplication()
