@@ -19,7 +19,8 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
     static let framed: Set<String> = ["cold", "connecting", "reattaching", "offline", "failed", "paged"]
 
     override func setUp() {
-        continueAfterFailure = false
+        // Every state is checked and shot even when one fails (the broken build's frames).
+        continueAfterFailure = true
     }
 
     @MainActor
@@ -47,10 +48,45 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
             if state == "cold" {
                 // Typing before the attach: the composer takes a draft, and the key row's keys take taps.
                 let field = app.textViews["terminal.composer.field"]
+                guard field.exists, field.isHittable else {
+                    XCTFail("\(look) \(state): the composer field cannot be typed into")
+                    app.terminate()
+                    continue
+                }
                 field.tap()
                 field.typeText("ls -la")
                 XCTAssertEqual(field.value as? String, "ls -la", "\(look) \(state): the composer takes typing before the attach")
                 shoot(app.screenshot(), "\(look)-\(state)-typed")
+                // Sent while no session exists: it waits as keys typed while a terminal attaches
+                // do; no Mac comes in this demo, so past the hold (10 s) it is not sent, the
+                // page says so inline above the field (no banner, card or overlay), and the
+                // draft comes back to edit.
+                app.buttons["terminal.composer.send"].tap()
+                let notSent = app.descendants(matching: .any)["terminal.composer.notSent"]
+                let control = app.buttons["terminal.key.control"]
+                if notSent.waitForExistence(timeout: 20) {
+                    XCTAssertEqual(field.value as? String, "ls -la", "\(look) \(state): the draft that was not sent comes back")
+                    let mark = XCTAttachment(string: "\(look) not sent: \(notSent.label) at \(notSent.frame); field \(field.frame); control \(control.frame)")
+                    mark.name = "\(look)-\(state)-notsent-frames"
+                    mark.lifetime = .keepAlways
+                    add(mark)
+                    // Inline in the dock: between the key row and the field, not over the page.
+                    XCTAssertGreaterThanOrEqual(notSent.frame.minY, control.frame.maxY - 0.5,
+                                                "\(look) \(state): the not-sent mark sits below the key row")
+                    XCTAssertLessThanOrEqual(notSent.frame.maxY, field.frame.minY + 0.5,
+                                             "\(look) \(state): the not-sent mark sits above the field")
+                    let marked = app.screenshot()
+                    shoot(marked, "\(look)-\(state)-notsent")
+                    let window = app.windows.firstMatch.frame
+                    let dock = control.frame.union(field.frame).offsetBy(dx: -window.minX, dy: -window.minY)
+                    if let crop = try? Self.crop(marked.image, to: CGRect(x: 0, y: dock.minY - 12, width: window.width, height: dock.height + 24)
+                        .intersection(CGRect(origin: .zero, size: window.size))) {
+                        shoot(crop, "\(look)-\(state)-notsent-dock")
+                    }
+                } else {
+                    XCTFail("\(look) \(state): keys too old to send are said not sent\n\(app.debugDescription)")
+                    shoot(app.screenshot(), "\(look)-\(state)-notsent")
+                }
                 // Background and back: still whole.
                 XCUIDevice.shared.press(.home)
                 XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.wait(for: .runningBackgroundSuspended, timeout: 10))
@@ -77,8 +113,10 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
         let compose = app.buttons["terminal.key.composer"]
         let control = app.buttons["terminal.key.control"]
         let attach = app.buttons["terminal.composer.attach"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20), "\(look) \(state): composer field\n\(app.debugDescription)")
-        XCTAssertTrue(control.waitForExistence(timeout: 5), "\(look) \(state): key row")
+        let present = field.waitForExistence(timeout: 20)
+        XCTAssertTrue(present, "\(look) \(state): composer field\n\(app.debugDescription)")
+        let keyRow = control.waitForExistence(timeout: 5)
+        XCTAssertTrue(keyRow, "\(look) \(state): key row")
         // The paged state settles after its swipe away and back (the demo's 3.5 s).
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the state settles")], timeout: state == "paged" ? 5 : 1.5)
         XCTAssertTrue(field.exists && field.isHittable, "\(look) \(state): the field is there to type into")
@@ -88,12 +126,13 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
 
         let shot = app.screenshot()
         shoot(shot, "\(look)-\(state)")
+        guard present, keyRow else { return (.zero, .zero) }
         let window = app.windows.firstMatch.frame
         func local(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: -window.minX, dy: -window.minY) }
         // Drawn, not covered: a covered control is the kept frame's flat background (spread ~0).
         let key = local(control.frame).insetBy(dx: control.frame.width * 0.15, dy: control.frame.height * 0.2)
         let keySpread = try Self.lumaSpread(shot.image, in: key)
-        let composer = local(field.frame).union(local(attach.frame)).insetBy(dx: -2, dy: -2)
+        let composer = (attach.exists ? local(field.frame).union(local(attach.frame)) : local(field.frame)).insetBy(dx: -2, dy: -2)
         let composerSpread = try Self.lumaSpread(shot.image, in: composer)
         let note = XCTAttachment(string: "\(look) \(state): key spread \(keySpread), composer spread \(composerSpread)")
         note.name = "\(look)-\(state)-pixels"
