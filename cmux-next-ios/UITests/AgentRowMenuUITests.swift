@@ -31,6 +31,8 @@ final class AgentRowMenuUITests: XCTestCase {
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Copy as Markdown shows with one tap\n\(app.debugDescription)")
         XCTAssertTrue(copy.isHittable, "Copy as Markdown is on the menu's top level")
         XCTAssertTrue(app.buttons["Retry"].firstMatch.exists, "Retry is on the menu's top level")
+        // The prompt's own rows, which its long-press menu held before transcript rows lost theirs.
+        XCTAssertTrue(app.buttons["Edit and Resend"].firstMatch.exists, "the newest answer's More menu has its prompt's Edit and Resend")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "row-more-menu"
         shot.lifetime = .keepAlways
