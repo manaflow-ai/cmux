@@ -1465,8 +1465,8 @@ jobs:
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
           workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           {
-            echo "target-prefix=cmux-tui-spec-clippy-cargo-v2-$workspace-"
-            echo "target-key=cmux-tui-spec-clippy-cargo-v2-$workspace-$inputs"
+            echo "target-prefix=cmux-tui-spec-clippy-cargo-v3-$workspace-"
+            echo "target-key=cmux-tui-spec-clippy-cargo-v3-$workspace-$inputs"
             echo "registry-prefix=cmux-tui-spec-cargo-registry-v1-"
             echo "registry-key=cmux-tui-spec-cargo-registry-v1-$inputs"
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
