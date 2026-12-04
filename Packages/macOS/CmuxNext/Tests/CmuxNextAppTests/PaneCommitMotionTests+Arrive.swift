@@ -110,7 +110,8 @@ extension PaneCommitMotionTests {
     /// the edge of the neighbour on that side, as far from it as at rest or closer (the neighbours' gap starts split
     /// in two), and never over it. Read at 5 points of the move; one spring moves every pane, so each layer is at the
     /// same part of its way. Before, an even split started the new pane on the far edge of one neighbour: it covered
-    /// that neighbour while the other showed a gap.
+    /// that neighbour while the other showed a gap. Only the arguments where two panes give room (an even split, a row
+    /// of three) fail on that rule; the other two guard the cases where it was right.
     @Test(arguments: seams)
     func aSplitsNewPaneKeepsToBothNeighboursAtEveryPointOfItsMove(_ seam: Seam) throws {
         let trees = seam.trees
