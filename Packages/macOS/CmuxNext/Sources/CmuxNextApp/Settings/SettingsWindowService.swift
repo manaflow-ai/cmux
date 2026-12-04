@@ -79,9 +79,8 @@ final class SettingsWindowService: InternalPageProvider {
         }
         let route = place?.route ?? pageRoute ?? modelRoute ?? SettingsDeepLink.route(section: target, setting: setting)
         let asPage = services.settings.map { SettingsPresentationSetting().opensAsPage(in: $0.snapshot.root) } ?? false
-        // The window's one Settings tab comes back when another workspace of the window holds it
-        // (nxdog77: Cmd-, in a second workspace opened a second Settings tab).
-        if focus, !asPage, let window = services.windows.active { revealSettingsTab(of: window) }
+        // The window keeps one Settings tab (nxdog77), opened where the person is: one in another workspace closes.
+        if focus, !asPage, let window = services.windows.active { bringSettingsTabHere(in: window) }
         // A look's `window.settingsPresentation` "page", or a user run in a window with no pane to hold a tab (an empty
         // workspace, or Home; nxdog70: Cmd-, there showed nothing), shows Settings as the window's top page.
         if focus, let window = services.windows.active, asPage || !Self.holdsTab(window, services) {
@@ -112,22 +111,23 @@ final class SettingsWindowService: InternalPageProvider {
         window.workspaceContent.map { !$0.modelPanes.isEmpty } ?? false
     }
 
-    /// Shows the workspace of `window` that holds a Settings tab (a daemon page tab, or an app-only
-    /// tab in a mounted workspace) when the shown workspace has none and Home does not stand for it.
-    private func revealSettingsTab(of window: WindowController) {
-        let page = InternalPageID.settings
-        func holds(_ content: WorkspaceContentController) -> Bool {
-            services.pages.tab(of: page, inPanes: content.modelPanes.map(\.id)) != nil
-                || content.workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.page == page.rawValue } } }
+    /// Closes `window`'s Settings tabs in its other workspaces so the open that follows adds one here (``SettingsTabMove``).
+    private func bringSettingsTabHere(in window: WindowController) {
+        let page = InternalPageID.settings, mounted = window.mountedContents
+        let members = services.windows.registry.members(of: window.state.id).compactMap { services.machines.workspace(id: $0) }
+        let places: [SettingsTabPlace] = mounted.compactMap { content in
+            services.pages.tab(of: page, inPanes: content.modelPanes.map(\.id)).map { SettingsTabPlace(workspace: content.workspace.id, tab: $0.key, machine: nil) }
+        } + (mounted.map { ($0.workspace, $0.daemon) } + members).flatMap { workspace, daemon in
+            workspace.tabIDs(showingPage: page.rawValue).map { SettingsTabPlace(workspace: workspace.id, tab: $0, machine: daemon.machineID) }
         }
-        if let shown = window.content, holds(shown) { return }
-        let homeHidden = services.sidebarLayout.document.hidesHome
-        let mounted = window.mountedContents.filter(holds).map(\.workspace)
-        let members = services.windows.registry.members(of: window.state.id).compactMap { services.machines.workspace(id: $0)?.0 }
-            .filter { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.page == page.rawValue } } } }
-        guard let workspace = (mounted + members).first(where: { !(homeHidden && $0.kind == "home") }),
-              let shown = services.windows.reveal(workspaceID: workspace.id) else { return }
-        if !shown.leaveTopPage() { shown.showWorkspace(requested: workspace.id) }
+        switch SettingsTabMove.decide(shown: window.content?.workspace.id, places: places, holdsEdits: { [services] in (services.pages.existingView($0.tab)?.content as? PageWebView)?.holdsEdits ?? false }) {
+        case .none: return
+        case .reveal(let workspace):
+            guard let shown = services.windows.reveal(workspaceID: workspace) else { return }
+            if !shown.leaveTopPage() { shown.showWorkspace(requested: workspace) }
+        case .close(let closing):
+            closing.forEach { _ = services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: $0.tab), origin: .script).onMachine($0.machine)) }
+        }
     }
 
     /// Whether a Settings tab in `window` would be seen: the window shows (or can leave its top
