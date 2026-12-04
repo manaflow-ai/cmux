@@ -17,7 +17,7 @@ final class AppPaletteNavigationSource: PaletteNavigationSource {
 
     func navigationEntries() -> [PaletteNavigationEntry] {
         guard let services else { return [] }
-        let entries = PaletteNavigationEntries.entries(ControlSnapshotPublisher.topology(services), groups: Self.groups(services),
+        let entries = PaletteNavigationEntries.entries(AppTabSearchSource.topology(services), groups: Self.groups(services),
                                                        lastActive: TabSearchFactsBuilder.lastActive(services),
                                                        closing: TabSearchFactsBuilder.closing(services),
                                                        workspaceNames: Dictionary(services.machines.allWorkspaces.map { ($0.0.id, services.shownWorkspaceName($0.0)) },
