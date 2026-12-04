@@ -841,6 +841,10 @@ final class BTranscriptController: UIViewController, UIScrollViewDelegate, ChatT
         var counters: [String: Double] = [
             "syncLayouts": Double(rows.syncLayouts), "spotDraws": Double(rows.spotDraws),
             "asyncLayouts": Double(rows.asyncLayouts), "asyncDraws": Double(rows.asyncDraws), "primed": Double(rows.primed),
+            "evictions": Double(rows.evictions), "mainDrawMs": rows.mainDrawMs.rounded(),
+            "reloadMs": list.reloadMs.rounded(), "reloads": Double(list.reloads), "slowReloads": Double(list.slowReloads),
+            "hostedMeasureMs": list.hostedMeasureMs.rounded(), "hostedMeasures": Double(list.hostedMeasures),
+            "landedMs": list.landedMs.rounded(), "layoutMs": listView.layoutMs.rounded(), "slowLayouts": Double(listView.slowLayouts),
         ]
         #if DEBUG
         if let frameLog {

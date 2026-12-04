@@ -46,6 +46,9 @@ final class BListView: UIScrollView {
     static let poolLimit = 12
     private var lastBand: Range<Int>?
     var didLayout: (() -> Void)?
+    /// Main-thread time placing and binding nodes (the bench's engine counters).
+    private(set) var layoutMs: Double = 0
+    private(set) var slowLayouts = 0
 
     /// The header's bottom: the system top edge effect needs the same boundary as the content.
     var edgeTopInset: CGFloat = 0 {
@@ -105,6 +108,12 @@ final class BListView: UIScrollView {
 
     /// Places the nodes for the rows in the band: new nodes from the pools, rows that left go back.
     func layoutNodes() {
+        let started = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - started) * 1000
+            layoutMs += ms
+            if ms > 8 { slowLayouts += 1 }
+        }
         for _ in 0..<4 {
             placeNodes()
             guard source?.flushPendingHeights() == true else { return }

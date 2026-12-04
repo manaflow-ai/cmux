@@ -94,9 +94,12 @@ final class BRowStore {
     var landed: ([String]) -> Void = { _ in }
     /// Measured SwiftUI rows: their height per revision, disclosures and width.
     private var hosted: [String: (revision: Int, fold: Int, width: CGFloat, height: CGFloat)] = [:]
-    /// Raster bytes kept before the farthest rows' pixels are dropped.
-    static let rasterBudget = 64 * 1024 * 1024
+    /// Raster bytes kept before the farthest rows' pixels are dropped (the list sets it to a few
+    /// screens' worth for the device: `BTranscriptList.environmentChanged`).
+    var rasterBudget = 64 * 1024 * 1024
     private var rasterBytes = 0
+    /// Rows that hold pixels now (eviction walks these, not every row laid out).
+    private var rastered: Set<String> = []
 
     // Counters (the bench note and the frame log).
     /// Layouts made on the main thread (a row needed now with nothing laid out).
@@ -107,6 +110,9 @@ final class BRowStore {
     private(set) var asyncLayouts = 0
     private(set) var asyncDraws = 0
     private(set) var primed = 0
+    /// Main-thread time spent laying out and drawing (`makeNow`, `drawNow`), and rasters dropped for the budget.
+    private(set) var mainDrawMs: Double = 0
+    private(set) var evictions = 0
 
     init(context: ChatRowContext) {
         self.context = context
@@ -121,6 +127,7 @@ final class BRowStore {
         commits = [:]
         hosted = [:]
         rasterBytes = 0
+        rastered = []
         cancelAll()
     }
 
@@ -136,11 +143,12 @@ final class BRowStore {
         guard request != baseRequest else { return }
         baseRequest = request
         cancelAll()
-        for (id, drawing) in drawings where drawing.raster != nil {
+        for id in rastered {
             drawings[id]?.raster = nil
             drawings[id]?.request = nil
             commits[id, default: 0] &+= 1
         }
+        rastered = []
         rasterBytes = 0
     }
 
@@ -246,6 +254,8 @@ final class BRowStore {
     @discardableResult
     func makeNow(_ id: String, draws: Bool = true) -> BDrawing? {
         guard let row = rows[id], eligible(row), let environment, let request = request(for: id) else { return drawings[id] }
+        let started = CACurrentMediaTime()
+        defer { mainDrawMs += (CACurrentMediaTime() - started) * 1000 }
         let revision = revisions[id] ?? 0
         let open = expanded(id)
         var layout: ChatNativeLayout?
@@ -274,38 +284,38 @@ final class BRowStore {
         drawings[id] = drawing
         commits[id, default: 0] &+= 1
         rasterBytes += drawing.raster?.bytes ?? 0
+        if drawing.raster != nil { rastered.insert(id) } else { rastered.remove(id) }
         if let queued = pending[id], job(for: id, draws: queued.draws) == nil {
             pending[id] = nil
             urgent.remove(id)
         }
-        if rasterBytes > Self.rasterBudget { evictRasters() }
+        if rasterBytes > rasterBudget { evictRasters() }
     }
 
     /// The farthest rows' pixels go first, down to three quarters of the budget; their layouts stay.
     private func evictRasters() {
-        let candidates = drawings.compactMap { id, drawing -> (String, CGFloat)? in
-            drawing.raster == nil ? nil : (id, distance(id))
-        }
-        .filter { $0.1 > keepDistance }
-        .sorted { $0.1 > $1.1 }
+        let candidates = rastered.map { ($0, distance($0)) }
+            .filter { $0.1 > keepDistance }
+            .sorted { $0.1 > $1.1 }
         for (id, _) in candidates {
-            guard rasterBytes > Self.rasterBudget * 3 / 4 else { break }
-            guard let raster = drawings[id]?.raster else { continue }
-            rasterBytes -= raster.bytes
-            drawings[id]?.raster = nil
-            drawings[id]?.request = nil
-            commits[id, default: 0] &+= 1
+            guard rasterBytes > rasterBudget * 3 / 4 else { break }
+            dropRaster(id)
         }
     }
 
     /// A memory warning: every row's pixels go but those on or next to the screen.
     func relieveMemoryPressure() {
-        for (id, drawing) in drawings where drawing.raster != nil && distance(id) > 400 {
-            rasterBytes -= drawing.raster?.bytes ?? 0
-            drawings[id]?.raster = nil
-            drawings[id]?.request = nil
-            commits[id, default: 0] &+= 1
-        }
+        for id in rastered where distance(id) > 400 { dropRaster(id) }
+    }
+
+    private func dropRaster(_ id: String) {
+        guard let raster = drawings[id]?.raster else { return }
+        rasterBytes -= raster.bytes
+        drawings[id]?.raster = nil
+        drawings[id]?.request = nil
+        commits[id, default: 0] &+= 1
+        rastered.remove(id)
+        evictions += 1
     }
 
     func retain(_ ids: Set<String>) {
@@ -313,6 +323,7 @@ final class BRowStore {
         revisions.retain(ids)
         for (id, drawing) in drawings where !ids.contains(id) { rasterBytes -= drawing.raster?.bytes ?? 0 }
         drawings = drawings.filter { ids.contains($0.key) }
+        rastered.formIntersection(ids)
         commits = commits.filter { ids.contains($0.key) }
         hosted = hosted.filter { ids.contains($0.key) }
         pending = pending.filter { ids.contains($0.key) }
@@ -417,6 +428,8 @@ final class BRowStore {
     func drawNow(_ ids: [String], spot: Bool) {
         let jobs = ids.compactMap { job(for: $0, draws: true) }
         guard !jobs.isEmpty else { return }
+        let started = CACurrentMediaTime()
+        defer { mainDrawMs += (CACurrentMediaTime() - started) * 1000 }
         for result in Self.runAll(jobs) {
             if spot { spotDraws += 1 } else { primed += 1 }
             if spot, result.job.layout == nil { syncLayouts += 1 }

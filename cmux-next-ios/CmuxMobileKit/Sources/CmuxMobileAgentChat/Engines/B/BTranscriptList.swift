@@ -58,6 +58,12 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     private var foldHold: Int?
     private(set) var reloads = 0
     private(set) var reloadTime: Duration = .zero
+    // Main-thread time (the bench's engine counters): reloads, SwiftUI rows measured, drawings landing.
+    private(set) var reloadMs: Double = 0
+    private(set) var slowReloads = 0
+    private(set) var hostedMeasureMs: Double = 0
+    private(set) var hostedMeasures = 0
+    private(set) var landedMs: Double = 0
 
     init(store: AgentChatStore, surface: AgentChatSurface) {
         self.store = store
@@ -171,6 +177,11 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
         guard force || newEnvironment || newLook else { return }
         rows.setEnvironment(environment)
         rows.setBaseRequest(request)
+        // Pixels for about five screens (on screen, the preload and the screen beyond it each way);
+        // rows past a screen and a half drop theirs first.
+        let screen = max(view.bounds.height, 600)
+        rows.rasterBudget = max(48 << 20, Int(width * scale * screen * scale * 4 * 5))
+        rows.keepDistance = screen * 1.5
         reweighAll = true
         kinds = [:]
         if loaded {
@@ -255,7 +266,7 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
             if rows.hostedIsCurrent(id, width: width), let height = rows.hostedHeight(id) {
                 noteHeight(height, of: id)
             } else {
-                let height = hosted.measure(width: width)
+                let height = measure(hosted, width: width)
                 rows.setHostedHeight(height, for: id, width: width)
                 noteHeight(height, of: id)
             }
@@ -272,6 +283,15 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
             // The oldest row came into view: read the page before it (the anchor keeps the reader's rows).
             Task { @MainActor [weak self] in self?.store.loadEarlier() }
         }
+    }
+
+    private func measure(_ node: BHostedNode, width: CGFloat) -> CGFloat {
+        let started = CACurrentMediaTime()
+        defer {
+            hostedMeasureMs += (CACurrentMediaTime() - started) * 1000
+            hostedMeasures += 1
+        }
+        return node.measure(width: width)
     }
 
     private func noteHeight(_ height: CGFloat, of id: String) {
@@ -305,19 +325,25 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
         return moved
     }
 
-    /// Rows within three screens are laid out and drawn ahead, nearest first; those on screen or
-    /// next to it first of all.
+    /// Ahead of the reader, nearest first: rows on screen and in the preload are laid out and drawn
+    /// first of all, the screen beyond them drawn next, and rows within three screens laid out only
+    /// (their pixels would not fit the budget; a layout is a few hundred bytes).
     private func prepareBand() {
         guard view.bounds.height > 0, rows.environment != nil else { return }
         let visible = view.visibleRect
+        let screen = visible.height
         let near = index.rows(from: visible.minY - BListView.preload, to: visible.maxY + BListView.preload)
-        let far = index.rows(from: visible.minY - visible.height * 3, to: visible.maxY + visible.height * 3)
+        let drawn = index.rows(from: visible.minY - BListView.preload - screen, to: visible.maxY + BListView.preload + screen)
+        let far = index.rows(from: visible.minY - screen * 3, to: visible.maxY + screen * 3)
         rows.prepare(near.lazy.map { self.index.ids[$0] }, urgent: true)
-        rows.prepare(far.lazy.filter { !near.contains($0) }.map { self.index.ids[$0] }, urgent: false)
+        rows.prepare(drawn.lazy.filter { !near.contains($0) }.map { self.index.ids[$0] }, urgent: false)
+        rows.prepare(far.lazy.filter { !drawn.contains($0) }.map { self.index.ids[$0] }, urgent: false, draws: false)
     }
 
     /// Drawings landed off the main thread: their rows take the new heights and pixels in this pass.
     private func landed(_ ids: [String]) {
+        let started = CACurrentMediaTime()
+        defer { landedMs += (CACurrentMediaTime() - started) * 1000 }
         keepingAnchor {
             for id in ids {
                 guard let layout = rows.drawing(id)?.layout else { continue }
@@ -333,7 +359,7 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     /// A SwiftUI row's content changed its height by itself (a card opening, a line that wraps).
     private func hostedChanged(_ node: BHostedNode, id: String) {
         let width = view.columnWidth
-        let height = node.measure(width: width)
+        let height = measure(node, width: width)
         rows.setHostedHeight(height, for: id, width: width)
         guard abs((heights[id] ?? 0) - height) > 0.5 else { return }
         if foldSprings > 0, !UIAccessibility.isReduceMotionEnabled {
@@ -466,9 +492,13 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     func reload() {
         guard rows.environment != nil, view.bounds.width > 0 else { return }
         let start = ContinuousClock.now
+        let started = CACurrentMediaTime()
         defer {
             reloads += 1
             reloadTime += start.duration(to: .now)
+            let ms = (CACurrentMediaTime() - started) * 1000
+            reloadMs += ms
+            if ms > 16 { slowReloads += 1 }
         }
         var forced = Set<String>()
         let disclosures = surface.disclosures.revision
