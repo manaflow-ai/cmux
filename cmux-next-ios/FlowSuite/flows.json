@@ -88,10 +88,10 @@
     },
     {
       "id": "workspace-row-selection-clears",
-      "title": "Going back from a workspace leaves no row highlighted",
+      "title": "Opening or going back from a workspace leaves no row highlighted",
       "source": ["regression:3"],
       "kit": [],
-      "ui": [],
+      "ui": ["WorkspaceRowNoHighlightUITests"],
       "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
