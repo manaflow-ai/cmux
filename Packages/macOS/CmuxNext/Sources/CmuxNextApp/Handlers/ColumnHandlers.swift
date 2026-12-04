@@ -31,7 +31,7 @@ enum ColumnHandlers {
 
     @MainActor private static func openColumn(_ invocation: ActionInvocation, left: Bool, ctx: AppActionContext) -> ActionEffect {
         guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return .done }
-        if !invocation.opensTerminal, pane.services.agentTabs.canHost(on: pane.daemon), NewTabPage.opensPage(for: pane, byPerson: invocation.origin == .user) { return NewAtPlacement.open("newTabPage", at: left ? "columnLeft" : "column", invocation, ctx) }
+        if !invocation.opensTerminal, pane.services.agentTabs.canHost(on: pane.daemon), NewTabPage.opensPage(for: pane, byPerson: invocation.origin == .user) { return NewAtPlacement.open("newTabPage", at: left ? "columnLeft" : "columnRight", invocation, ctx) }
         if left { content.layoutModel.newColumn(before: pane.layoutPaneID) } else { content.layoutModel.newColumn(after: pane.layoutPaneID) }; return .done
     }
 
