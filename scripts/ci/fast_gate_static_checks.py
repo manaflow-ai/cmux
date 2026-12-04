@@ -89,7 +89,8 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
     ("Persisted formats ship their migration (settings keys published or retired)",
      ["python3", "-I", "scripts/ci/persisted_formats.py", "--root", "{root}"],
      ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
-      "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py")),
+      "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
+      "scripts/ci/fast_gate_static_checks.py")),
 ]
 
 TIMEOUT_S = 600
