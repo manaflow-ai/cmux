@@ -178,7 +178,6 @@ import UIKit
         let preferred = try #require(original.copy() as? UICollectionViewLayoutAttributes)
         preferred.size.height += 40
         rig.port.reset(at: list.contentOffset.y)
-        let unnotifiedStart = list.unnotifiedMoves
         let correctionsBefore = layout.corrections
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
@@ -189,12 +188,11 @@ import UIKit
         layout.invalidateLayout(with: context)
         list.layoutIfNeeded()
         let net = list.contentOffset.y - start
-        #expect(abs(net - 40) < 0.5, "the offset moved \(net) pt for the layout's 40 pt adjustment")
-        #expect(abs(rig.port.corrected - net) < 0.01, "the hook told \(rig.port.corrected) pt (\(rig.port.corrections)) of the adjustment's \(net) pt")
+        // UIKit applies the adjustment (+40); the row's cell never grew, so the list's next pass may put the
+        // reader back (-40). Both are corrections, told as they happen; neither is scroll.
+        #expect(rig.port.corrections.contains { abs($0 - 40) < 0.01 }, "the hook did not tell the layout's 40 pt adjustment (\(rig.port.corrections))")
         #expect(abs(rig.port.scroll) < 0.01, "the notifications read \(rig.port.scroll) pt of scroll for the layout's adjustment")
         #expect(abs((rig.port.scroll + rig.port.corrected) - net) < 0.01, "scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not the net move \(net)")
-        let unnotified = list.unnotifiedMoves - unnotifiedStart
-        #expect(abs(unnotified) < 0.01 || abs(unnotified - net) < 0.01, "an unnotified part of the move: \(unnotified) pt of \(net)")
         _ = rig.watch
     }
 

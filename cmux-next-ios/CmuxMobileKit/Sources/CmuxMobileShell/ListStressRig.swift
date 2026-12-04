@@ -207,7 +207,7 @@ final class ListStressRig: NSObject {
             }
         case "feed":
             // The Feed's own seeding (`CMUX_MOBILE_FEED_STRESS=N`); this rig only scrolls, as a reference.
-            shell.tab = .feed
+            shell.showFeedForDemo()
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
             if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_HUD"] == "1" {
