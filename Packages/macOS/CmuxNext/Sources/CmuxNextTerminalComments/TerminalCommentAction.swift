@@ -1,4 +1,4 @@
-import CmuxNextActions
+public import CmuxNextActions
 
 /// Adds the optional terminal-comment behavior to the existing selection-to-draft action.
 ///
