@@ -22,7 +22,8 @@ function classify(job, step, text, list = rules()) {
 }
 
 const REPORTERS = /report|close-nightly-failure|fixit|retry-nightly-next|wake-/i;
-const ERROR = /##\[error\]|(^|\s)(red: |error[:[]|Error:|fatal:|FAIL)|refused|stale-in-pin|floor/;
+// error: only at a line's start or after a compiler's `file:line:col: `, not a Swift `_ error: Error` parameter.
+const ERROR = /##\[error\]|(^|: )(error[:[])|(^|\s)(red: |Error:|fatal:|FAIL)|refused: |stale-in-pin|GB floor/;
 const NOISE = /Process completed with exit code|^glaeda-|^cmux-ws-clean|^runner_job_meter|^gh-refused\t|^\s*echo /;
 // The build pinned its own FFI release after the op check named the committed pin stale (#73593): those lines are not the failure.
 const FFI_REPINNED = /app-ffi-op-pin: ok:|app FFI tip pin: this build links/;

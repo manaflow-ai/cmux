@@ -93,6 +93,8 @@ class FirstFailureTest(unittest.TestCase):
             "red: Packages/macOS/CmuxNext/Sources/A.swift: stale-in-pin op 'base_y' (line 97)",
             "app FFI tip pin: this build links cmux-app-ffi-719056ab (HEAD's FFI sources), not the committed 5a4c3123",
             "app-ffi-op-pin: ok: all 507 Swift-called FFI ops are present",
+            "    private func recordFailure(_ key: WorkspaceKey, _ error: Error) {",
+            "    if plan?.refused == true { failed(x) }",
             '    echo \\"error: WindowRulesWireTypesPlugin needs Python 3.10+\\" >&2',
             "/src/WorkspaceContentView.swift:63:17: error: nonisolated deinitializer 'deinit' has different actor isolation",
             "##[error]xcodebuild failed with status=65; build errors and resource diagnostics follow",

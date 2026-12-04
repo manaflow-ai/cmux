@@ -36,7 +36,8 @@ WORKFLOW = "nightly.yml"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "cmux-nightly-status/notified.json"
 PUBLISHED_RE = re.compile(r"cmux-published-sha:\s*([0-9a-f]{40})")
 DMG_RE = re.compile(r"cmux-nightly-next-macos-arm64-(\d+)\.dmg$")
-ERROR_RE = re.compile(r"##\[error\]|(^|\s)(red: |error[:\[]|Error:|fatal:|FAIL)|refused|stale-in-pin|floor")
+# error: only at a line's start or after a compiler's `file:line:col: `, not a Swift `_ error: Error` parameter.
+ERROR_RE = re.compile(r"##\[error\]|(^|: )(error[:\[])|(^|\s)(red: |Error:|fatal:|FAIL)|refused: |stale-in-pin|GB floor")
 NOISE_RE = re.compile(r"Process completed with exit code|^glaeda-|^cmux-ws-clean|^runner_job_meter|^gh-refused\t|^\s*echo ")
 # The build pinned the release of its own FFI sources after the op check named the committed pin stale (#73593): the
 # stale-in-pin lines before it are not the failure.
