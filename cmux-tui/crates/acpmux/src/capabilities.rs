@@ -267,6 +267,15 @@ pub const CAPABILITIES: &[Capability] = &[
     // started, filtered before the page is cut (the phone's chat lists). Older daemons ignore it
     // and list every chat.
     Capability { id: "session-list-top-level-v1", wire: &[method::MUX_SESSIONS] },
+    // `_acpmux/sessions {query, archived, idsOnly}`: the chats a search finds (every word in a
+    // title, last prompt, folder or harness) and an archived scope, filtered before the page is
+    // cut (`session_list_search.rs`; the phone's Chats search), and a page's ids alone. Older
+    // daemons ignore all three and list every chat.
+    Capability { id: "session-list-query-v1", wire: &[method::MUX_SESSIONS] },
+    // `_acpmux/sessions {ids}`: the rows of up to 64 named chats, and the ids with none as
+    // `missing` (`list_reply.rs` `by_ids`; the phone's capped link hub reads the chats a screen
+    // needs). An older daemon ignores `ids` and sends its whole list: send it only here.
+    Capability { id: "session-list-ids-v1", wire: &[method::MUX_SESSIONS] },
     // `_acpmux/usage`: every listed chat's `usageStats` and nothing else, `unchanged` while the
     // digest the client holds is current (Session Info's Usage). Older daemons: the client reads
     // the list's pages with `usage: true`.

@@ -22,6 +22,7 @@ pub mod presence;
 pub mod process;
 pub mod range;
 pub mod session;
+mod session_list;
 pub mod signature;
 pub mod sync;
 #[cfg(all(test, acpmux_tests_rest))]

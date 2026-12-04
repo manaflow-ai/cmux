@@ -1,6 +1,6 @@
 use super::super::list_guard::BuiltRow;
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn meta(id: &str, name: &str, updated: u64) -> SessionMeta {
     serde_json::from_value(json!({
@@ -393,4 +393,27 @@ async fn a_chat_in_a_turn_awake_or_recent_stays() {
     assert!(!in_map(&hub, "s1") && !in_map(&hub, "s2"));
     let back = hub.session_get("s2").expect("rehydrated");
     assert_eq!(back.meta().name, "chat-2", "it comes back whole");
+}
+
+/// `_acpmux/sessions {ids}` (`Hub::rows_by_id`): an evicted chat is read from the row it kept,
+/// as a list reads it, and stays out of memory; a chat in memory from its handle; an id with no
+/// row is `missing`. Newest first, as the list.
+#[tokio::test]
+async fn a_read_by_id_lists_an_evicted_chat_and_leaves_it_out_of_memory() {
+    let hub = hub_with(3);
+    assert_eq!(hub.evict_now_for_test("s0"), None, "s0 leaves memory");
+    let ids = ["s0", "gone", "s2"].map(str::to_owned);
+    let reach = crate::hub::page_replies::Reach::OWN;
+    let reply: Value = serde_json::from_str(&hub.rows_by_id_text(&ids, reach, 1 << 20)).unwrap();
+    let rows = reply["sessions"].as_array().unwrap();
+    let listed: Vec<&str> = rows.iter().map(|row| row["sessionId"].as_str().unwrap()).collect();
+    assert_eq!(listed, ["s2", "s0"], "{reply}");
+    assert_eq!(reply["missing"], json!(["gone"]));
+    assert!(!in_map(&hub, "s0"), "reading it by id brought it back into memory");
+    let list: Vec<Value> =
+        page(&hub).iter().map(|row| serde_json::from_str(row).unwrap()).collect();
+    for row in rows {
+        assert!(list.contains(row), "{row} is not the list's row");
+    }
+    hub.shutdown_all().await;
 }

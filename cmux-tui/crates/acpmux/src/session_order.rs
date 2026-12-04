@@ -26,6 +26,8 @@ pub(crate) trait PageRow {
     /// Whether a chat list shows it on its own (`_acpmux/sessions {topLevelOnly}`): not a side
     /// chat and not a session another chat's agent started ([`top_level_summary`]).
     fn top_level(&self) -> bool;
+    /// Whether `search` finds it (`_acpmux/sessions {query, archived}`, `session_list_search.rs`).
+    fn searched(&self, search: &crate::session_list_search::ListSearch) -> bool;
 }
 
 impl<R: PageRow + ?Sized> PageRow for &R {
@@ -48,6 +50,10 @@ impl<R: PageRow + ?Sized> PageRow for &R {
     fn top_level(&self) -> bool {
         (**self).top_level()
     }
+
+    fn searched(&self, search: &crate::session_list_search::ListSearch) -> bool {
+        (**self).searched(search)
+    }
 }
 
 impl PageRow for Value {
@@ -69,6 +75,10 @@ impl PageRow for Value {
 
     fn top_level(&self) -> bool {
         top_level_summary(self)
+    }
+
+    fn searched(&self, search: &crate::session_list_search::ListSearch) -> bool {
+        search.admits_summary(self)
     }
 }
 

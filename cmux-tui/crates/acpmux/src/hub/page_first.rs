@@ -35,6 +35,9 @@ pub(crate) struct Unbuilt {
     /// until [`ListRows::mark_top_level`] reads it, which only a `topLevelOnly` read asks for
     /// (its parent's state is a second lookup a plain list never pays).
     top_level: bool,
+    /// The read's search finds it (`_acpmux/sessions {query, archived}`): true until
+    /// [`ListRows::mark_search`] reads it, which only a read with a search asks for.
+    searched: bool,
 }
 
 enum Source {
@@ -49,7 +52,13 @@ enum Source {
 impl Unbuilt {
     fn local(session: Arc<Session>) -> Self {
         let (updated_at, status) = session.read_meta(|m| (m.updated_at, m.status.as_str()));
-        Self { source: Source::Own(session), updated_at, status: Some(status), top_level: true }
+        Self {
+            source: Source::Own(session),
+            updated_at,
+            status: Some(status),
+            top_level: true,
+            searched: true,
+        }
     }
 
     /// This daemon's session where the kept order placed it (`list_order.rs`), by the `updatedAt`
@@ -63,6 +72,7 @@ impl Unbuilt {
                     updated_at,
                     status: Some(status),
                     top_level: true,
+                    searched: true,
                 }
             }
             super::list_order::OrderRow::Evicted(row) => Self::evicted(row),
@@ -79,12 +89,24 @@ impl Unbuilt {
 
     fn evicted(row: Arc<super::evict::Evicted>) -> Self {
         let (updated_at, status) = (row.updated_at(), row.status().as_str());
-        Self { source: Source::Evicted(row), updated_at, status: Some(status), top_level: true }
+        Self {
+            source: Source::Evicted(row),
+            updated_at,
+            status: Some(status),
+            top_level: true,
+            searched: true,
+        }
     }
 
     fn mirrored(row: Arc<RemoteSession>) -> Self {
         let updated_at = row.summary.updated_ms();
-        Self { source: Source::Peer(row), updated_at, status: None, top_level: true }
+        Self {
+            source: Source::Peer(row),
+            updated_at,
+            status: None,
+            top_level: true,
+            searched: true,
+        }
     }
 }
 
@@ -121,6 +143,11 @@ impl PageRow for Unbuilt {
             Source::Peer(row) => row.summary.top_level(),
         }
     }
+
+    /// Read by [`ListRows::mark_search`] before the page is picked (its search is the same).
+    fn searched(&self, _search: &crate::session_list_search::ListSearch) -> bool {
+        self.searched
+    }
 }
 
 /// Every row a list read may show, in list order, none built yet: what a read with no `limit` picks
@@ -156,6 +183,30 @@ impl ListRows {
                         .is_some_and(|tag| tag.expires_at.is_none_or(|expires| expires > now))
             });
             row.top_level = !own_child && hub.spawned_by_session(session).is_none();
+        }
+        Ok(())
+    }
+
+    /// Reads whether the search `params` asks for (`query`, `archived`) finds each row, before the
+    /// page is picked: this daemon's chats from their metadata, an evicted chat's from the row it
+    /// kept, a peer's from its mirrored row (none when `localOnly` leaves the peers out). Only for
+    /// a read with a search; a plain list reads no row's text.
+    fn mark_search(&mut self, params: &Value) -> Result<(), RpcError> {
+        let Some(search) = crate::session_list_search::ListSearch::of(params)? else {
+            return Ok(());
+        };
+        let local_only = super::session_pages::bool_filter(params, "localOnly")?;
+        let now = crate::store::now_ms();
+        let kept = |text: &str| {
+            serde_json::from_str::<Value>(text).is_ok_and(|row| search.admits_summary(&row))
+        };
+        for row in &mut self.rows {
+            row.searched = match &row.source {
+                Source::Own(session) => session.read_meta(|m| search.admits_meta(m, now)),
+                Source::Evicted(evicted) => kept(&evicted.row_text(false)),
+                Source::Peer(_) if local_only => false,
+                Source::Peer(peer) => kept(&peer.summary.text()),
+            };
         }
         Ok(())
     }
@@ -260,6 +311,7 @@ impl Hub {
                 // pages at its first row, and they repeated it (#42131 review, F1).
                 let Window { mut list, all, past } = self.window(from, most, open_only, reach);
                 list.mark_top_level(self, params)?;
+                list.mark_search(params)?;
                 let named = |row: &Unbuilt| super::session_pages::names_cursor(params, row);
                 let reached = from.is_none() || past || list.rows().iter().any(named);
                 let picked = pick_page(list.rows(), params)?;
@@ -272,6 +324,7 @@ impl Hub {
         }
         let mut list = self.list_rows_in(excludes_closed(params), reach);
         list.mark_top_level(self, params)?;
+        list.mark_search(params)?;
         let picked = pick_page(list.rows(), params)?;
         Ok((list, picked))
     }
@@ -457,8 +510,80 @@ impl Hub {
         }
         let mut list = self.list_rows_in(excludes_closed(params), reach);
         list.mark_top_level(self, params)?;
+        list.mark_search(params)?;
         let text = |row: &Unbuilt| list.text(self, row, with_tools);
         super::list_guard::bounded(list.rows(), text, params, budget)
+    }
+
+    /// `_acpmux/sessions {ids}`: the rows of the chats `ids` names that `reach` holds, newest
+    /// first as the list sorts them, none built yet, and the ids it has no row for, in the order
+    /// asked. This daemon's chats by id, in memory or evicted (none is read back into memory for
+    /// it); then, for an id that is not one of them, the peers' and the hub machines' rows with
+    /// that `sessionId`. It costs the ids asked, and a walk of the mirrored rows only when one of
+    /// them is not this daemon's.
+    pub(crate) fn rows_by_id(&self, ids: &[String], reach: Reach) -> (ListRows, Vec<String>) {
+        // The handles are copied and the map's lock let go before any metadata is read, as
+        // `session_handles` does.
+        let own: Vec<(&str, Arc<Session>)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            ids.iter().filter_map(|id| Some((id.as_str(), sessions.get(id)?.clone()))).collect()
+        };
+        let mut found: HashSet<&str> = own.iter().map(|(id, _)| *id).collect();
+        let mut rows: Vec<Unbuilt> = own.into_iter().map(|(_, s)| Unbuilt::local(s)).collect();
+        for id in ids {
+            if !found.contains(id.as_str())
+                && let Some(row) = self.evicted.get(id)
+            {
+                rows.push(Unbuilt::evicted(row));
+                found.insert(id.as_str());
+            }
+        }
+        let unfound: HashSet<&str> =
+            ids.iter().map(String::as_str).filter(|id| !found.contains(id)).collect();
+        if !unfound.is_empty() {
+            let named = |row: &RemoteSession| {
+                row.summary.session_id().is_some_and(|id| unfound.contains(id))
+            };
+            let mut mirrored: Vec<Arc<RemoteSession>> = Vec::new();
+            if reach.peers {
+                let remote = self.remote_sessions.snapshot();
+                mirrored.extend(remote.in_order(None, false).filter(|r| named(r)).cloned());
+                drop(remote);
+            }
+            if reach.hub {
+                mirrored.extend(self.mesh_book_rows(named));
+            }
+            for row in mirrored {
+                if let Some(&id) = row.summary.session_id().and_then(|id| unfound.get(id)) {
+                    found.insert(id);
+                }
+                rows.push(Unbuilt::mirrored(row));
+            }
+        }
+        sort_rows(&mut rows);
+        let states = if reach.is_own() { HashMap::new() } else { self.peer_link_states() };
+        let missing = ids.iter().filter(|id| !found.contains(id.as_str())).cloned().collect();
+        (ListRows { rows, states }, missing)
+    }
+
+    /// [`Self::rows_by_id`]'s reply: `{"sessions": [...], "missing": [...]}`, each row found built
+    /// as a list builds it (no tools) and cut to its share of `budget` bytes
+    /// (`list_guard::fit_row`), so every row found goes and no cursor is needed.
+    pub(crate) fn rows_by_id_text(&self, ids: &[String], reach: Reach, budget: usize) -> String {
+        let (list, missing) = self.rows_by_id(ids, reach);
+        let share = budget / list.rows().len().max(1);
+        let mut text = String::from("{\"sessions\":[");
+        for (at, row) in list.rows().iter().enumerate() {
+            let built = list.text(self, row, false);
+            if at > 0 {
+                text.push(',');
+            }
+            text.push_str(&super::list_guard::fit_row(&built, row, share));
+        }
+        text.push_str("],\"missing\":");
+        text.push_str(&Value::from(missing).to_string());
+        text.push('}');
+        text
     }
 }
 
@@ -695,6 +820,16 @@ pub(crate) struct PickedPage {
     made: std::cell::RefCell<HashMap<usize, Arc<str>>>,
 }
 
+impl PickedPage {
+    /// The page's ids in reply order and its `nextCursor`, no row built (`_acpmux/sessions
+    /// {idsOnly}`): this daemon's chats and an evicted chat's by their id, a peer's by the id its
+    /// row carries (`sessionId`).
+    pub(crate) fn ids(&self) -> (Vec<String>, Option<Value>) {
+        let rows = self.rows.iter().filter_map(|&at| self.list.rows().get(at));
+        (rows.map(|row| row.session_id().to_owned()).collect(), self.next.clone())
+    }
+}
+
 /// The rows a window of the kept order holds past a page's `limit`: a filter or two may leave a
 /// few of them out without a second read.
 pub(super) const WINDOW_ROOM: usize = 64;
@@ -771,8 +906,13 @@ fn plain_whole(params: &Value) -> bool {
         None | Some(Value::Null) => true,
         Some(_) => super::session_pages::hash_cursor(params).is_some(),
     };
+    // `archived: false` narrows the list (only the chats not archived), unlike a false flag.
+    let no_search = params.get("archived").is_none_or(Value::is_null);
     cursor_ok
-        && ["peer", "status", "localOnly", "topLevelOnly", "excludeStatus"].into_iter().all(empty)
+        && no_search
+        && ["peer", "status", "localOnly", "topLevelOnly", "excludeStatus", "query"]
+            .into_iter()
+            .all(empty)
 }
 
 /// `excludeStatus` holds `closed`.

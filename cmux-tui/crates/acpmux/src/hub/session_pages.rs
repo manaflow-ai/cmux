@@ -13,10 +13,11 @@
 //! opts into stable ID ordering, so updates cannot move an unread session past
 //! the cursor (used by the quit census, which does not subscribe to changes).
 //!
-//! `peer`, `status`, `localOnly`, `topLevelOnly` and `excludeStatus` narrow the list before it
-//! is paged (`topLevelOnly`: no side chat and no session another chat's agent started, the rows a
-//! chat list shows on their own, `session_order::top_level_summary`). A caller that only needs this daemon's live sessions can therefore
-//! avoid walking the peer mirror. Only
+//! `peer`, `status`, `localOnly`, `topLevelOnly`, `excludeStatus`, `query` and `archived` narrow
+//! the list before it is paged (`topLevelOnly`: no side chat and no session another chat's agent
+//! started, the rows a chat list shows on their own, `session_order::top_level_summary`; `query`
+//! and `archived`: a search, `session_list_search.rs`). A caller that only needs this daemon's
+//! live sessions can therefore avoid walking the peer mirror. Only
 //! `_acpmux/sessions` takes them: a watch streams every session's changes, so
 //! a filtered first page would promise a scope its events do not keep
 //! (`refuse_watch_filters`).
@@ -85,6 +86,7 @@ pub(crate) fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Pick
         return Err(RpcError::invalid_params("orderBy sessionId requires localOnly"));
     }
     let excluded = status_filter(params, "excludeStatus")?;
+    let search = crate::session_list_search::ListSearch::of(params)?;
     let selected: Vec<usize> = sorted
         .iter()
         .enumerate()
@@ -93,6 +95,7 @@ pub(crate) fn pick_page<R: PageRow>(sorted: &[R], params: &Value) -> Result<Pick
         .filter(|(_, s)| !local_only || s.peer().is_none())
         .filter(|(_, s)| !top_level_only || s.top_level())
         .filter(|(_, s)| s.status().is_none_or(|st| !excluded.contains(&st)))
+        .filter(|(_, s)| search.as_ref().is_none_or(|search| s.searched(search)))
         .map(|(at, _)| at)
         .collect();
     if order.is_some() {
@@ -272,10 +275,27 @@ fn status_filter<'a>(params: &'a Value, name: &str) -> Result<Vec<&'a str>, RpcE
 
 /// `_acpmux/watch` refuses `peer` and `status`: its events cover every session.
 pub(crate) fn refuse_watch_filters(params: &Value) -> Result<(), RpcError> {
-    for name in
-        ["peer", "status", "localOnly", "topLevelOnly", "pendingOnly", "excludeStatus", "orderBy"]
-    {
-        if matches!(name, "localOnly" | "topLevelOnly" | "pendingOnly") {
+    if crate::session_list_search::ListSearch::of(params)?.is_some() {
+        return Err(RpcError::invalid_params(
+            "query and archived filter _acpmux/sessions only: a watch streams every session",
+        ));
+    }
+    if params.get("ids").is_some_and(|ids| !ids.is_null()) {
+        return Err(RpcError::invalid_params(
+            "ids reads _acpmux/sessions only: a watch streams every session",
+        ));
+    }
+    for name in [
+        "peer",
+        "status",
+        "localOnly",
+        "topLevelOnly",
+        "pendingOnly",
+        "idsOnly",
+        "excludeStatus",
+        "orderBy",
+    ] {
+        if matches!(name, "localOnly" | "topLevelOnly" | "pendingOnly" | "idsOnly") {
             if bool_filter(params, name)? {
                 return Err(RpcError::invalid_params(format!(
                     "{name} filters _acpmux/sessions only: a watch streams every session"

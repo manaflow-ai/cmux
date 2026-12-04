@@ -250,7 +250,7 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var agentSessionID: String?
     /// `watching`: a View Only chat of a conversation another app (a terminal) runs.
     public var watching = false
-    /// Archived on the Mac (its `archived` tag), read as the Chats list's page reads it.
+    /// Archived on the Mac (its `archived` tag in force), read as the Chats list's page and the Mac's search read it.
     public var archived = false
 
     /// The name a person gave the chat, or nil when it is an id the system made: the Chief's own
@@ -318,7 +318,27 @@ public struct AcpmuxSession: Hashable, Sendable {
         agentSessionID = value["agentSessionId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
-        archived = value["tags"]?["archived"] != nil || value["archived"] == .bool(true)
+        archived = Self.isArchived(value, now: Date())
+    }
+
+    /// Whether a summary is archived, read as the Mac's search reads it (acpmux
+    /// `session_list_search::summary_archived`), so a chat sits in the same scope in the list, in the
+    /// Mac's search and after a live change: `archived: true`, or an `archived` tag in force (not
+    /// expired, its value not empty and not "false"). The one rule every summary reader uses.
+    public nonisolated static func isArchived(_ value: JSONValue, now: Date) -> Bool {
+        if value["archived"] == .bool(true) { return true }
+        guard let tag = value["tags"]?["archived"] else { return false }
+        let tagValue: String?
+        switch tag {
+        case .null: return false
+        case .bool(let archived): return archived
+        case .object:
+            if let at = tag["expires_at"]?.numberValue, at <= now.timeIntervalSince1970 * 1000 { return false }
+            tagValue = tag["value"]?.stringValue
+        case .string(let text): tagValue = text
+        default: tagValue = nil
+        }
+        return tagValue.map { !$0.isEmpty && $0 != "false" } ?? true
     }
 
     public var summaryStatus: AgentSessionSummary.Status {
