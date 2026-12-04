@@ -71,7 +71,10 @@ enum TurnRowBuilder {
             case .tool(let call):
                 if hidden.contains(call.id) {
                     continue
-                } else if !call.diffs.isEmpty {
+                } else if !call.diffs.isEmpty, !call.isFailed {
+                    // A failed call keeps the diffs it proposed (an update that sends none keeps the old
+                    // content), but nothing was edited: it stays a tool row, "Couldn't edit dial.rs" with
+                    // its red mark, as the Mac marks it failed (EditedFilesCard.tsx).
                     flush()
                     add(.edit(call), index)
                 } else if permissionTools.contains(call.id), call.status == .pending {
@@ -176,7 +179,8 @@ public struct ToolWording: Sendable {
             case .read:
                 if let path = call.locations.first?.path, !readPaths.insert(path).inserted { continue }
                 add("read")
-            case .edit, .fileChange, .delete, .move: add("edit")
+            // A failed edit edited nothing: it counts as a tool used, not "edited a file".
+            case .edit, .fileChange, .delete, .move: add(call.isFailed ? "tool" : "edit")
             case .search: add("search")
             case .execute: add("run")
             case .fetch: add("web")

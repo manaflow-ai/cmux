@@ -50,6 +50,19 @@ import Testing
         #expect(ToolWording().verb(running).verb == "Editing")
     }
 
+    /// A failed edit keeps the diff it proposed, but nothing was edited: it stays a tool row with
+    /// its red "Couldn't edit", never a diff snippet, and the run's summary counts it as a tool.
+    @Test func aFailedEditWithADiffStaysAToolRow() {
+        let diff: [ACPToolCall.Content] = [.diff(path: "dial.rs", oldText: "a", newText: "b")]
+        let failed = ACPToolCall(id: "e1", title: "Edit dial.rs", kind: .edit, status: .failed, content: diff)
+        let done = ACPToolCall(id: "e2", title: "Edit dial.rs", kind: .edit, status: .completed, content: diff)
+        let rows = TurnRowBuilder.rows([.tool(failed), .tool(done)], hidden: [], permissionTools: []).rows
+        #expect(rows.map(\.id) == ["c-e1", "e-e2"], "the failed edit is a tool row, the done one a diff: \(rows.map(\.id))")
+        let read = ACPToolCall(id: "r1", title: "Read a.swift", kind: .read, status: .completed)
+        #expect(ToolWording().summary([read, failed]) == ToolWording().summary([read, ACPToolCall(id: "t1", title: "x", kind: .other, status: .completed)]))
+        #expect(!ToolWording().summary([read, failed]).localizedCaseInsensitiveContains("edit"))
+    }
+
     @Test func noFailedCallReadsAsDone() {
         let cases: [(ACPToolCall.Kind, String)] = [(.read, "Couldn't read"), (.delete, "Couldn't delete"), (.move, "Couldn't move"),
                                               (.search, "Couldn't search for"), (.fetch, "Couldn't fetch"), (.fileChange, "Couldn't edit")]
