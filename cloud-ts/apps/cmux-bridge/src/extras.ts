@@ -33,6 +33,7 @@ export const CLOUD = {
   snapshot: "cloud_snapshot",
   repo: "cloud_repo",
   env: "cloud_env",
+  folder: "cloud_folder",
 } as const;
 const IDS = new Set<string>(Object.values(CLOUD));
 
@@ -124,6 +125,9 @@ export class Extras {
     else if (id === CLOUD.snapshot) s.start = { ...s.start, snapshot: value || undefined };
     else if (id === CLOUD.repo) s.repo = value ? repoRef(value) : undefined;
     else if (id === CLOUD.env) s.start = { ...s.start, env: value ? variables(value) : undefined };
+    // `none`: the person picked no folder. cmux still opens the chat in some folder of this computer (its own
+    // default), which is then not the chat's to bring.
+    else if (id === CLOUD.folder) s.start = { ...s.start, noFolder: value === "none" || undefined };
     this.host.persist(s);
   }
 

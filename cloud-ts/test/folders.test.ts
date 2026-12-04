@@ -354,3 +354,17 @@ test("CMUX_CLOUD_V2_FOLDERS=off: a GitHub checkout names its repository instead"
   const sessions = JSON.parse(readFileSync(join(dir, "bridge", "sessions.json"), "utf8")) as Record<string, Json>;
   expect(sessions[sessionId]).toMatchObject({ repo: { owner: "acme", name: "offsite" } });
 });
+
+test("cloud_folder none: a chat with no folder picked brings none, whatever folder cmux opened it in", async () => {
+  const repo = workRepo("notmine");
+  const b = bridge();
+  await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [] });
+  await b.cmux.request("session/set_config_option", { sessionId, configId: "cloud_folder", value: "none" });
+  const r = await b.cmux.request<{ stopReason: string; _meta: Json }>("session/prompt", { sessionId, prompt: [{ type: "text", text: "Reply with exactly: here" }] });
+  expect(r.stopReason).toBe("end_turn");
+  const t = app.control.getThread((r._meta["cmux.cloud"] as { threadId: string }).threadId)!;
+  expect(basename(t.cwd ?? "")).not.toBe("notmine");
+  const stages = b.updates.filter((u) => u.sessionUpdate === "session_info_update").map((u) => ((u._meta as Json)["cmux.cloud"] as { stage: string | null }).stage);
+  expect(stages).not.toContain("folder");
+});

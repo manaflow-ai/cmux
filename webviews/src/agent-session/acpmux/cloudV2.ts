@@ -7,7 +7,7 @@
 
 import type { ComposerAttachment } from "./attachments";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
-import { cloudV2StartOptions } from "./cloudV2Moves";
+import { CLOUD_V2_OPTION, cloudV2StartOptions } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 import { cloudStartMode } from "./harnessModes";
 import { cachedStartMode } from "./startMode";
@@ -87,6 +87,10 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // ask). The current Cloud's machine starts a chat with no pick in that same mode; the bridge has no such default,
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
+  const folder = request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null;
+  // No folder picked: acpmux still opens the chat in a folder of this Mac (its default), which the bridge would
+  // bring to the machine as the chat's own. `none` tells it the chat has no folder.
+  if (!folder) options[CLOUD_V2_OPTION.folder] = "none";
   try {
     const opened = await port.open(
       CLOUD_V2_HARNESS,
@@ -94,7 +98,7 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
       // files .gitignore lets through) as the thread's working folder. A repository picked with no folder here
       // (githubRepos.ts) has no way to the bridge (composer-integration.md, "needs from v2"): that chat starts in
       // the machine's own folder.
-      request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null,
+      folder,
       { ...(model ? { model } : {}), ...(mode ? { mode } : {}), options },
     );
     if (!("sessionId" in opened))
@@ -170,7 +174,12 @@ export function cloudV2Summary<
   const agent = cloudV2Agent(summary.model);
   const family = agent && summary.family !== agent ? { family: agent } : {};
   if (summary.hostKind === "cloud" && summary.host && !("family" in family)) return summary;
-  return { ...summary, hostKind: "cloud", host: summary.hostKind === "cloud" && summary.host ? summary.host : label, ...family };
+  return {
+    ...summary,
+    hostKind: "cloud",
+    host: summary.hostKind === "cloud" && summary.host ? summary.host : label,
+    ...family,
+  };
 }
 
 const shownEntries = new WeakMap<object, { label: string; shown: object }>();
@@ -196,7 +205,9 @@ export function cloudV2Sessions<
 /// so the tab, the sidebar row and the tab's hover card draw Claude or Codex, never the bridge profile's "Cloud v2"
 /// monogram. None for any other chat, a v2 chat whose agent is unknown yet, or one that already has an icon (the
 /// person's, or this one).
-export function cloudV2Icon(summary: { harness?: string; model?: string; icon?: unknown } | undefined): string | undefined {
+export function cloudV2Icon(
+  summary: { harness?: string; model?: string; icon?: unknown } | undefined,
+): string | undefined {
   if (!isCloudV2Chat(summary) || summary?.icon) return undefined;
   return cloudV2Agent(summary?.model);
 }

@@ -20,6 +20,7 @@ export const CLOUD_V2_OPTION = {
   snapshot: "cloud_snapshot",
   repo: "cloud_repo",
   env: "cloud_env",
+  folder: "cloud_folder",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -27,6 +28,7 @@ const START_OPTIONS: readonly string[] = [
   CLOUD_V2_OPTION.snapshot,
   CLOUD_V2_OPTION.repo,
   CLOUD_V2_OPTION.env,
+  CLOUD_V2_OPTION.folder,
 ];
 
 /// What the bridge says of a chat in `_meta["cmux.cloud"]`, as far as the page reads it.

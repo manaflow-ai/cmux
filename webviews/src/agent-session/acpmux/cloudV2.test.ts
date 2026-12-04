@@ -85,8 +85,9 @@ test("on: a start with no folder, or a repository with no folder on this Mac, op
   await start({ task: "a", home: true });
   await start({ task: "b", cwd: "github:acme/paint" });
   expect(v2.opened.map((call) => call[1])).toEqual([null, null]);
-  // No pick names nothing: the bridge's own agent, model, effort and size start.
-  expect(v2.opened[0]?.[2]).toEqual({ options: {} });
+  // No pick names nothing: the bridge's own agent, model, effort and size start. No folder is said outright, so the
+  // bridge does not bring the folder acpmux opened the chat in.
+  expect(v2.opened[0]?.[2]).toEqual({ options: { cloud_folder: "none" } });
 });
 
 test("on: a chat that does not open fails the start in the switch's words and sends nothing", async () => {
