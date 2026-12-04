@@ -41,11 +41,11 @@ password field to fill.
    "Manage Subscription" appears once the account has an App Store
    subscription. "Terms of Use", "Privacy Policy" and the 3.1.2 renewal terms
    sit below. The app has no other purchase or billing link.
-5. Account deletion: the Settings tab, scroll to the bottom, "Delete Account"
-   (the red row under "Sign out"), then "Delete Account" in "Delete your cmux
-   account?". The app deletes the account and signs out to the welcome screen.
-   The Account page (the account row at the top of Settings) has the same
-   button. Before 2026-12-03 it was only there, and App Review did not find it
+5. Account deletion: the Settings tab, then "Delete Account" (the red row in
+   the "Account" section at the top, right under the row with the account's
+   email; no scrolling), then "Delete Account" in "Delete your cmux account?".
+   The app deletes the account and signs out to the welcome screen. The
+   Account page (that email row) has the same button. Before 2026-12-03 it was only there, and App Review did not find it
    (5.1.1(v), `rejection-history.json`).
 
 The reviewer never has Tailscale, a VPN or a Mac: every step above, the

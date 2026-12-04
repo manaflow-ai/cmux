@@ -144,7 +144,7 @@
       "guideline": "5.1.1(v)",
       "title": "Account creation without in-app account deletion",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/jaywcjlove/app-rejection-fixes", "https://github.com/onmyway133/blog/issues/1069"],
-      "app_status": "Settings has Delete Account one tap from the Settings tab (under Sign out) and on the Account page.",
+      "app_status": "Settings has Delete Account one tap from the Settings tab (in the Account section at the top, under the account row, no scrolling) and on the Account page.",
       "status": "gated",
       "detectors": ["lint:account.deletion", "lint:account.deletion-settings-root", "uitest:testSettingsTabOffersDeleteAccountInOneTap"]
     },

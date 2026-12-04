@@ -33,7 +33,7 @@ Chief (optional): Home lists Chief, labeled Main · Cloud, a cmux Cloud agent. T
 Other screens:
 - Home: swipe a conversation left for "Read" and "Pin"; touch and hold it for "Mark as Read". "New Message" (top right): pick a Chief or teammate under "To:" and send.
 - For other accounts, the Workspaces and Feed tabs show the workspaces and alerts of a Mac signed in to the same account. With no Mac they offer "Connect your Mac".
-- Account deletion: tap the Settings tab (bottom right) and scroll to the bottom: "Delete Account" is the red row under "Sign out". Tap it, then "Delete Account" in "Delete your cmux account?". The account and its data are deleted and the app signs out to the welcome screen. The account row at the top of Settings opens "Account", which has the same "Delete Account". Please try it last.
+- Account deletion: Settings, the account row at the top opens "Account", then "Delete Account". After "Delete your cmux account?" the account and its data are deleted and the app signs out. Please try it last.
 
 Permissions, each optional and asked only when first used:
 - Notifications: during setup or the first message to Chief.

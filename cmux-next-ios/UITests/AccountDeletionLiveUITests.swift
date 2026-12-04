@@ -66,14 +66,10 @@ final class AccountDeletionLiveUITests: XCTestCase {
         tap(settingsTab)
         capture("\(label)-02-settings", app)
 
-        // Tap 2: Delete Account, at the bottom of Settings under Sign out.
+        // Tap 2: Delete Account, in the Account section at the top of Settings, no scrolling.
         let delete = app.buttons["settings.root.deleteAccount"]
-        var swipes = 0
-        while !(delete.exists && delete.isHittable), swipes < 12 {
-            app.swipeUp(velocity: .fast)
-            swipes += 1
-        }
-        XCTAssertTrue(delete.isHittable, "Settings must offer Delete Account; on screen: \(app.debugDescription.prefix(1500))")
+        XCTAssertTrue(delete.waitForExistence(timeout: 10) && delete.isHittable,
+                      "Settings must show Delete Account without scrolling; on screen: \(app.debugDescription.prefix(1500))")
         capture("\(label)-03-delete-account-row", app)
         tap(delete)
 

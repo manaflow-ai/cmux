@@ -307,7 +307,8 @@ final class AppReviewGateUITests: XCTestCase {
     /// Delete Account is one tap from the Settings tab, not only behind the account row: App Review
     /// rejected 1.0.0 (20261124084607) on 2026-12-03 under 5.1.1(v) ("does not include an option to
     /// initiate account deletion") on an iPad Air 11-inch while it sat only on the Account page. The
-    /// reviewer's walk: the Settings tab, scroll, Delete Account, which asks. The gate never confirms it.
+    /// reviewer's walk: the Settings tab, Delete Account (in the Account section at the top, on screen
+    /// without scrolling), which asks. The gate never confirms it.
     @MainActor
     func testSettingsTabOffersDeleteAccountInOneTap() throws {
         let app = launch(arguments: ["-cmux-mobile-tab", "home"])
@@ -316,9 +317,8 @@ final class AppReviewGateUITests: XCTestCase {
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 30), "the tab bar must have Settings; on screen: \(onScreen(app))")
         settingsTab.tap()
         let delete = app.buttons["settings.root.deleteAccount"]
-        for _ in 0..<12 where !(delete.exists && delete.isHittable) { surface(app).swipeUp(velocity: .fast) }
-        XCTAssertTrue(delete.exists && delete.isHittable,
-                      "the Settings tab must offer Delete Account (5.1.1(v)); on screen: \(onScreen(app))")
+        XCTAssertTrue(delete.waitForExistence(timeout: 10) && delete.isHittable,
+                      "the Settings tab must show Delete Account without scrolling (5.1.1(v)); on screen: \(onScreen(app))")
         guard delete.exists else { return }
         capture("settings-root-delete-account", app)
         delete.tap()
