@@ -796,7 +796,7 @@ public struct SSHConnectionSharingOptions: Sendable {
         let prefix = releaseDirectory + "/"
         guard trimmed.hasPrefix(prefix) else {
             return trimmed == "~/.cmux/ssh/%C"
-                || trimmed.range(of: #"\A~/.cmux/ssh/[0-9a-f]{40}\z"#, options: .regularExpression) != nil
+                || trimmed.range(of: #"\A~/\.cmux/ssh/[0-9a-f]{40}\z"#, options: .regularExpression) != nil
         }
         let socketName = String(trimmed.dropFirst(prefix.count))
         return socketName == "%C"
