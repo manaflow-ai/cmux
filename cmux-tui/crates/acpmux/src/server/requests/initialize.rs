@@ -324,6 +324,16 @@ pub(super) fn initialize(
         "extensions": EXTENSIONS, "operations": crate::hub::HANDOFF_OPERATIONS.iter().chain(crate::hub::PERMISSION_GROUP_OPERATIONS.iter()).chain(super::super::fork_through::FORK_OPERATIONS.iter()).collect::<Vec<_>>(), "handoff": {"maxCapsuleBytes": crate::hub::MAX_CAPSULE_BYTES},
         "features": FEATURES, "trustGate": true}}
     });
+    // The `acpmux.v2` surfaces this run serves (read once, at start: `daemon.rs` `v2_handle`), to
+    // a local client: it asks for a v2 surface only where one is on. The pane asked for its chat
+    // rows on every page and was refused on a daemon with none, before it attached as v1. Left
+    // out while a config write holds the lock: a client then asks, as of a daemon before the field.
+    if matches!(conn.origin, Origin::Local | Origin::LocalApp)
+        && let Ok(config) = hub.config.try_read()
+        && let Some(meta) = reply.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+    {
+        meta.insert("v2Surfaces".to_owned(), json!(config.acpmux_v2.enabled()));
+    }
     // This link carries the v2 list stream (`link_v2.rs`): the one change `peers` makes
     // to what v1 sends a link.
     if conn.list_stream
@@ -456,3 +466,7 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
         super::super::session_patch::bound(conn.raw_text),
     );
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "initialize_tests.rs"]
+mod tests;
