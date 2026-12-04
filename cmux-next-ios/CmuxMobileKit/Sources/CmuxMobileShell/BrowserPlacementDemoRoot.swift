@@ -14,12 +14,6 @@ import UIKit
 /// TabsKit page shows it, on the phone in WebKit or streamed from the Mac.
 /// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|private|blank|macfile|unreadable`
 /// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`.
-///
-/// The Mac's `localhost` pages whose dev server is not running (I61), with a Mac that forwards
-/// `localhost` and refuses the port as the Mac's host does ("Nothing is listening on port …"):
-/// `localhost-down` (a new tab on `127.0.0.1:8791`), `localhost-restored` (a tab the Mac restored
-/// after a restart, listed under a new surface id). `-cmux-mobile-gallery-appearance light|dark`
-/// picks the scheme.
 @MainActor
 public struct BrowserPlacementDemoRoot: View {
     public static var isRequested: Bool {
@@ -28,35 +22,32 @@ public struct BrowserPlacementDemoRoot: View {
 
     @State private var fixture: BrowserPlacementDemoFixture
     @State private var showingOverview = false
-    /// `-cmux-mobile-gallery-appearance light|dark`: the scheme the shots use (else the system's).
-    private let scheme: ColorScheme?
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-placement")
         let kind = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "html"
         _fixture = State(initialValue: BrowserPlacementDemoFixture(kind: kind))
-        let look = arguments.firstIndex(of: "-cmux-mobile-gallery-appearance").flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
-        scheme = look == "dark" ? .dark : look == "light" ? .light : nil
     }
 
     public var body: some View {
-        // Where the page is now: the rule's pick, or the mirror a page went back to.
-        let onPhone = fixture.isOnPhone
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
             .tabsKitTheme(.mobile)
             .tint(CmuxMobileTheme.standard.colors.label.color)
-            .overlay(alignment: .top) { caption(onPhone: onPhone) }
-            .preferredColorScheme(scheme)
-            .task(id: onPhone) {
+            .overlay(alignment: .top) { caption }
+            // Again once a page went back to the mirror: the Mac's page shows behind the stream.
+            .task(id: fixture.isOnPhone) {
                 do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
                 guard !Task.isCancelled else { return }
                 fixture.prepareCapture()
             }
             .onDisappear { fixture.close() }
+            .preferredColorScheme(fixture.scheme)
     }
 
     /// What the rule decided, for the screenshot (the page itself is the proof of where it shows).
-    private func caption(onPhone: Bool) -> some View {
+    private var caption: some View {
+        // Where the page is now: the rule's pick, or the mirror a page went back to.
+        let onPhone = fixture.isOnPhone
         let moved = (fixture.decision.target == .phone) != onPhone
         return VStack(alignment: .leading, spacing: 3) {
             Text("Open New Pages: \(fixture.preference.title)")
@@ -96,12 +87,23 @@ private final class BrowserPlacementDemoFixture {
         "private": "http://studio.local:5173/",
         "blank": "about:blank",
         "macfile": "file:///Users/aziz/Desktop/screenshot.png",
+        // The Mac's `localhost` pages whose dev server is not running (I61), with a Mac that forwards
+        // `localhost` and refuses the port as its host does ("Nothing is listening on port …"): a new
+        // tab, and a tab the Mac restored after a restart (an update) under a new surface id.
+        // `-cmux-mobile-gallery-appearance light|dark` picks the scheme.
         "localhost-down": "http://127.0.0.1:8791/",
         "localhost-restored": "http://127.0.0.1:8791/",
     ]
 
     /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
     static let macName = "Aziz's MacBook Pro (NIGHTLY)"
+
+    /// `-cmux-mobile-gallery-appearance light|dark`: the scheme the shots use (else the system's).
+    let scheme: ColorScheme? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        let look = arguments.firstIndex(of: "-cmux-mobile-gallery-appearance").flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
+        return look == "dark" ? .dark : look == "light" ? .light : nil
+    }()
 
     init(kind: String) {
         let address = Self.addresses[kind] ?? Self.addresses["html"]!
@@ -143,8 +145,9 @@ private final class BrowserPlacementDemoFixture {
         let store = AppStore(teams: teams, activeTeamID: teams.first?.id ?? "", workspaces: [workspace], feed: [], tabMemory: .inMemory())
         if kind == "localhost-restored" {
             // The Mac restarted (an update): its restored tab comes back under a new surface id.
-            native.listed(macID: "demo", browserTabs: [(id: "s1", url: url)])
-            native.listed(macID: "demo", browserTabs: [(id: tab.id, url: url)])
+            // Its `tab_` resource id stays the same: the phone knows it is the same tab.
+            native.listed(macID: "demo", browserTabs: [(id: "s1", url: url)], resources: ["s1": "tab_heavy"])
+            native.listed(macID: "demo", browserTabs: [(id: tab.id, url: url)], resources: [tab.id: "tab_heavy"])
         } else {
             // The Mac's first list had no browser tab; its next list has this new one.
             native.listed(macID: "demo", browserTabs: [])
