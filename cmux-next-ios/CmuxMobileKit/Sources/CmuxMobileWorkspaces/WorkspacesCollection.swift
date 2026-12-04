@@ -853,9 +853,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func drawnTop(of id: String) -> CGFloat? {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: id),
               let cell = collectionView.cellForItem(at: indexPath) else { return nil }
-        let cellLayer = cell.layer.presentation() ?? cell.layer
-        let listLayer = collectionView.layer.presentation() ?? collectionView.layer
-        return cellLayer.frame.minY - listLayer.bounds.minY
+        // Both from the same committed frame: a cell made since the last commit has no presentation
+        // yet, and the list's presentation then still holds the offset from before it.
+        if let cellLayer = cell.layer.presentation(), let listLayer = collectionView.layer.presentation() {
+            return cellLayer.frame.minY - listLayer.bounds.minY
+        }
+        return cell.layer.frame.minY - collectionView.layer.bounds.minY
     }
 
     /// Whether the row `id`'s cell is drawn somewhere other than its laid-out place this frame

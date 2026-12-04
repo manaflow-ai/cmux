@@ -130,6 +130,8 @@ import UIKit
             host.view.contentOffset.y = wanted
             pump()
         }
+        // One frame drawn at the final offset, so what is read next is what the screen shows.
+        pump()
     }
 
     /// Plays 40 ticks of 1-3 moves, inserts and deletes among the rows above the screen (4 frames
