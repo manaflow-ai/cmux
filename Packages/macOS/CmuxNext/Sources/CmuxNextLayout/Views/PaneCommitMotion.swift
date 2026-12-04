@@ -308,7 +308,12 @@ final class PaneCommitMotion {
             // The others: the panes that come back, or, in a zoom's move, the panes that it still kept under.
             closeOver(changes[0], last: last, others: others, act.spring)
         }
-        if act == .split, spring != .scroll { keepArrival(moves, on: screen) }
+        if act == .split, spring != .scroll {
+            // A camera that starts later in the turn takes the holes (`+Cut`) onto its spring too, and hides the panes
+            // that a close left under (their holes would lag the camera): cut again before the moves.
+            let lower = layered ? others : [], cutters = one ? [mover] : changes
+            keepArrival({ [weak self] spring in self?.cut(lower, by: cutters, still: !one, spring); moves(spring) }, on: screen)
+        }
         CATransaction.commit()
         remaining = max(remaining, time)
         screen.context.requestFrames()
