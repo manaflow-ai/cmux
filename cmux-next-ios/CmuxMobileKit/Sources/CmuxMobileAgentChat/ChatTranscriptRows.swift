@@ -87,6 +87,8 @@ struct ChatTurnContext: Equatable, Sendable {
     var nextPrompt: String?
     /// The tones the chat gave this turn's senders' sessions (`AgentTones`), by session id.
     var senderTones: [String: Int] = [:]
+    /// The phone is starting the chat for this turn: its working row's words (``AgentChatStore/startLabels``).
+    var startLabel: String?
 }
 
 /// A turn's rows, built once per change to the turn.
@@ -159,7 +161,7 @@ final class ChatTranscriptBuilder {
     func lastParsedLines(_ messageID: String) -> Int? { parses[messageID]?.lastParsedLines }
 
     func build(turns: [AgentTurn], pendingPermission: PermissionRecord?, askOpen: Bool, permissionBarHidden: Bool,
-               earlierHistory: Bool = false) -> [ChatTurnRows] {
+               earlierHistory: Bool = false, startLabels: [String: String] = [:]) -> [ChatTurnRows] {
         var out: [ChatTurnRows] = []
         out.reserveCapacity(turns.count)
         var followsActions = false
@@ -171,7 +173,7 @@ final class ChatTranscriptBuilder {
                                           followsActions: followsActions, askOpen: isLast && askOpen,
                                           choicesFor: isLast ? choicesFor : nil,
                                           nextPrompt: isLast ? nil : Self.reply(turns[index + 1].prompt),
-                                          senderTones: turnTones(turn))
+                                          senderTones: turnTones(turn), startLabel: startLabels[turn.id])
             let rows: ChatTurnRows
             if let memo = memos[turn.id], memo.context == context, memo.turn == turn,
                !memo.waitsForDiff || memo.diffVersion == diffs.version {
@@ -372,7 +374,7 @@ final class ChatTranscriptBuilder {
             return (rows, waits)
         }
         if running, turnRows.needsWorkingIndicator, !context.askOpen {
-            add("w-\(turnID)", .working(label: turn.startLabel ?? turn.retry?.label ?? "Working", since: turn.startedAt))
+            add("w-\(turnID)", .working(label: context.startLabel ?? turn.retry?.label ?? "Working", since: turn.startedAt))
         }
         if !running {
             switch diffs.changeSet(for: turn) {

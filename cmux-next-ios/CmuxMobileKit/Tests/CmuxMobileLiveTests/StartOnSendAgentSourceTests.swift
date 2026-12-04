@@ -70,12 +70,10 @@ import Testing
         .prompt(text: text, attachments: [], steer: false, promptID: id, resend: false)
     }
 
-    /// Drains what the source emitted so far into a store.
+    /// The chat's store on `source`: it reads the source's events itself, as the app's does (a
+    /// second reader here applied each event twice). The task only keeps the call sites' shape.
     private func store(_ source: StartOnSendAgentSource) -> (AgentChatStore, Task<Void, Never>) {
-        let store = AgentChatStore(source: source)
-        let stream = source.events()
-        let task = Task { @MainActor in for await event in stream { store.apply(event) } }
-        return (store, task)
+        (AgentChatStore(source: source), Task {})
     }
 
     private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
@@ -96,13 +94,13 @@ import Testing
         try await waitUntil { store.turns.count == 1 }
         #expect(store.turns.first?.prompt == "Fix the build")
         #expect(store.turns.first?.status == .running)
-        #expect(store.turns.first?.startLabel == AgentStartCopy.starting("Claude"))
+        #expect(store.startLabels["start-p1"] == AgentStartCopy.starting("Claude"))
         #expect(mac.sink.sent.isEmpty)
         try await waitUntil { mac.gate != nil }
         mac.release()
         try await waitUntil { mac.sink.promptIDs == ["p1"] }
         #expect(source.phase == .bound(session: "sess-1"))
-        #expect(store.turns.first?.startLabel == nil)
+        #expect(store.startLabels["start-p1"] == nil)
     }
 
     @Test func messagesSentWhileItStartsQueueInOrderAndAResendGoesOnce() async throws {
