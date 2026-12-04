@@ -88,6 +88,23 @@ struct NewTabPageAtItsFrameTests {
         return picture
     }
 
+    /// What a cold page's picture lookup sees now, for a failure message: the shown page's row and whether it stands in at
+    /// once, the look of a lookup for it in the pane, the look the picture was stored with, and the pane's shown and
+    /// selected tabs.
+    static func pictureState(_ pane: PaneController, stored: AgentPaneNewTabFrame.Look) -> String {
+        let host = pane.view.contentHost, size = host.bounds.size, page = pane.view.content as? AgentPaneView
+        let lookup = page.map { AgentPaneNewTabFrame.shared.look(in: host, size: size, row: $0.newTabRow(in: size)) }
+        return "page row \(page.map { $0.newTabRow(in: size) } ?? -1), stands in \(page?.standsInAtOnce ?? false), lookup \(String(describing: lookup)), "
+            + "stored \(stored), window scale \(host.window?.backingScaleFactor ?? 0), shown \(pane.currentTabKey ?? "none"), selected \(pane.stripModel.selectedID?.rawValue ?? "none")"
+    }
+
+    /// Whether a timer goes to sleep on `clock` (the test clock's own 2.5 s wait): false instead of a thrown error, so the
+    /// expectation after it names what did not happen.
+    static func sleeps(on clock: ManualClock) async -> Bool {
+        do { try await clock.waitForSleeper() } catch { return false }
+        return true
+    }
+
     /// Returns when the scheduler's next frame showed what waited for it.
     static func frame(_ services: AppServices) async {
         let probe = FrameProbe()
@@ -213,7 +230,7 @@ struct NewTabPageAtItsFrameTests {
             try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
             #expect(new != nil, "the pane does not show the new tab at its frame")
-            #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one although its picture is held")
+            #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one although its picture is held: \(Self.pictureState(pane, stored: look))")
             let image = pane.view.launchImageView
             #expect(image != nil && image?.frame.height == size.height - look.row && (host.isFlipped ? image?.frame.minY == look.row : image?.frame.maxY == host.bounds.maxY - look.row),
                     "the picture does not show under the omnibar row: \(String(describing: image?.frame)) in \(host.bounds), row \(look.row)")
@@ -252,7 +269,7 @@ struct NewTabPageAtItsFrameTests {
             await Self.frame(services)
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
             #expect(new != nil, "the pane does not show the new tab at its frame")
-            #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one: the lookup did not find the picture of the workspace's theme")
+            #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one: the lookup did not find the picture of the workspace's theme: \(Self.pictureState(pane, stored: look))")
             // The store holds only the workspace theme's picture (the window theme's lookup gives none, above).
             #expect(pane.view.launchImageView != nil, "the pane does not show the picture of its workspace's theme in the switch's frame")
         }
@@ -404,7 +421,8 @@ struct NewTabPageAtItsFrameTests {
             await Self.frame(services)
             let kept = try #require(pane.view.paintHold.kept, "setup: the first cold page took no paint hold")
             let first = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no page at the first tab's frame")
-            try await clock.waitForSleeper()
+            let armed = await Self.sleeps(on: clock)
+            try #require(armed, "setup: the first cold page's hold set no limit on the test's clock")
             try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
             // A picture of the first page's look comes meanwhile: at the limit that page could stand in with it and show.
             let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
@@ -415,8 +433,9 @@ struct NewTabPageAtItsFrameTests {
             clock.advance(by: PanePaintHold.limit)
             // The hold waits one more limit (a new sleeper on its clock); one that ended at the limit, its page over its
             // picture, has none.
-            try await clock.waitForSleeper()
+            let waitsAgain = await Self.sleeps(on: clock)
             #expect(ends.isEmpty, "at its limit the hold of a tab that is no longer selected ended: the strip showed \(ends.first?.cell ?? []) while the pane showed \(ends.first?.shown ?? "none")")
+            #expect(waitsAgain, "at its limit the hold of a tab that is no longer selected set no second limit (hold ended: \(!ends.isEmpty), kept: \(pane.view.paintHold.kept.map { "\(type(of: $0))" } ?? "none"))")
             await Self.frame(services)
             let allAgree = ends.allSatisfy { $0.agrees }
             #expect(allAgree, "a hold ended with the strip's selected cell \(ends.map(\.cell)) while the pane shows \(ends.map { $0.shown ?? "none" })")
