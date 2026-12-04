@@ -11,6 +11,7 @@
 // glides a tap's toggle instead: the knob's `translate` and the on color's `opacity` as Web
 // Animations on one duration and easing, which the engine runs off the main thread.
 //
+// Also: an on switch keeps the page's on blue (--look-bg-4), not the neutral accent.
 // Proof, in Chromium and WebKit (the engine the app draws its pages with), light and dark, off and
 // back on: right after a real click, every running animation in the switch is a property the
 // compositor runs; there is a slide and a fade; they share one duration and easing of at most
@@ -140,6 +141,21 @@ await requireBrowserLane("settings-glisse-switch-motion-browser.test.ts", async 
           expect(second.checked).toBe(!first.checked);
           expectOneCompositedMotion(`${engine} ${scheme} -> ${second.checked}`, second.motions);
           console.log(`GLISSE_SWITCH_MOTION ${JSON.stringify({ engine, scheme, first: first.motions, second: second.motions })}`);
+          // An on switch is the page's on blue (look.css --look-bg-4), as the switch it replaced was, not
+          // the neutral accent: in the first captures it drew black in light and white in dark.
+          const on = second.checked ? second : await toggle(page);
+          expect(on.checked).toBe(true);
+          const colors = await page.evaluate((s) => {
+            const root = document.querySelector<HTMLElement>(s)!;
+            const probe = document.createElement("span");
+            probe.style.backgroundColor = "var(--look-bg-4)";
+            root.append(probe);
+            const blue = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return { fill: getComputedStyle(root.querySelector(".lg-switch-fill")!).backgroundColor, blue };
+          }, SWITCH);
+          expect(colors.blue, JSON.stringify(colors)).not.toBe("rgba(0, 0, 0, 0)");
+          expect(colors.fill, JSON.stringify(colors)).toBe(colors.blue);
         } finally {
           await page.close();
         }

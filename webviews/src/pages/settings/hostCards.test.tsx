@@ -8,7 +8,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, renderPage, settle } = await import("./testing");
+const { renderCard, renderPage, segment, settle } = await import("./testing");
 const { Backdrops } = await import("./components/HostCards");
 
 /// Runs `act` with `ms` of the page's timers passing on a fake clock: the dwell is the behavior.
@@ -151,12 +151,12 @@ test("Change Background… on a workspace chooses that workspace's own backgroun
   await settle();
   const picker = page.container.querySelector<HTMLElement>('[data-card="backdrop"]')!;
   // It opens on All Workspaces, so Change Background… still chooses for every window.
-  expect(picker.querySelector<HTMLInputElement>('[aria-label="All Workspaces"]')!.checked).toBe(true);
+  expect(segment(picker, "All Workspaces")!.getAttribute("aria-checked")).toBe("true");
   expect(picker.querySelector('[aria-label="Same as All Workspaces"]')).toBeNull();
-  const scope = picker.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!;
+  const scope = segment(picker, "This Workspace (Research)")!;
   await act(async () => scope.click());
   await settle();
-  expect(scope.checked).toBe(true);
+  expect(scope.getAttribute("aria-checked")).toBe("true");
   // It follows All Workspaces until it has its own; the app-wide image tiles are left out.
   const follow = picker.querySelector<HTMLButtonElement>('[aria-label="Same as All Workspaces"]')!;
   expect(follow.getAttribute("aria-pressed")).toBe("true");
@@ -187,7 +187,7 @@ test("Change Background… on a workspace chooses that workspace's own backgroun
   expect(runs(page, "cmux.settings.backdrop.workspace.set").at(-1)).toMatchObject({ workspace: "ws-1", value: null });
 
   // All Workspaces chooses appearance.background again.
-  const all = picker.querySelector<HTMLInputElement>('[aria-label="All Workspaces"]')!;
+  const all = segment(picker, "All Workspaces")!;
   await act(async () => all.click());
   await settle();
   expect(picker.querySelector('[aria-label="Same as All Workspaces"]')).toBeNull();
@@ -205,7 +205,7 @@ test("This Workspace's Opacity previews while the slider moves, saves on release
   const picker = page.container.querySelector<HTMLElement>('[data-card="backdrop"]')!;
   // All Workspaces shows the app's Opacity row; This Workspace its own tint over art instead.
   expect(picker.querySelector('[data-row-key="appearance.backgroundOpacity"]')).not.toBeNull();
-  await act(async () => picker.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!.click());
+  await act(async () => segment(picker, "This Workspace (Research)")!.click());
   await settle();
   expect(picker.querySelector('[data-row-key="appearance.backgroundOpacity"]')).toBeNull();
   const row = picker.querySelector<HTMLElement>("[data-workspace-opacity]")!;
@@ -525,7 +525,7 @@ for (const ending of ["the window's blur", "a move with no button down"] as cons
     });
     await settle();
     const picker = page.container.querySelector<HTMLElement>('[data-card="backdrop"]')!;
-    await act(async () => picker.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!.click());
+    await act(async () => segment(picker, "This Workspace (Research)")!.click());
     await settle();
     const slider = picker.querySelector<HTMLInputElement>('[data-workspace-opacity] input[type="range"]')!;
     await act(async () => {

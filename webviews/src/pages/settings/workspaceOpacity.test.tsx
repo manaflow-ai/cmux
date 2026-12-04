@@ -7,7 +7,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
+const { renderCard, segment, settle } = await import("./testing");
 const { Backdrops } = await import("./components/HostCards");
 
 async function thisWorkspace(appBackground: string, workspaceValue: string | null) {
@@ -19,7 +19,7 @@ async function thisWorkspace(appBackground: string, workspaceValue: string | nul
   });
   await settle();
   const picker = page.container.querySelector<HTMLElement>('[data-card="backdrop"]')!;
-  await act(async () => picker.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!.click());
+  await act(async () => segment(picker, "This Workspace (Research)")!.click());
   await settle();
   return { page, picker, slider: () => picker.querySelector("[data-workspace-opacity]") };
 }
@@ -36,12 +36,12 @@ test("the background deep link reveals the saved tile once per visit", async () 
     const savedTile = () => page.container.querySelector('[aria-label="The Starry Night"]');
     expect(savedTile()).not.toBeNull();
     expect(document.activeElement).toBe(savedTile());
-    const scope = page.container.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!;
+    const scope = segment(page.container, "This Workspace (Research)")!;
     await act(async () => {
       scope.focus();
       scope.click();
     });
-    expect(scope.checked).toBe(true);
+    expect(scope.getAttribute("aria-checked")).toBe("true");
     expect(document.activeElement).toBe(scope);
   } finally {
     page.unmount();

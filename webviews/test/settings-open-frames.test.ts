@@ -91,6 +91,9 @@ await requireBrowserLane("settings-open-frames.test.ts", async () => {
       const first = rows.slice(0, 40);
       const controlState = (row: HTMLElement) =>
         [...row.querySelectorAll<HTMLElement>(".row-control input, .row-control button, .row-control [role]")]
+          // A control's inert copy is not the page (Glisse readies a switch's first lift on one, nearly
+          // transparent and out of reach, while the page is idle: vendor/glisse/internal/lens.ts understudy).
+          .filter((node) => !node.closest("[inert]"))
           .map((node) => {
             const input = node as HTMLInputElement;
             return `${input.checked ? "x" : ""}${input.value ?? ""}${node.getAttribute("aria-checked") ?? ""}${node.textContent?.trim().slice(0, 24) ?? ""}`;

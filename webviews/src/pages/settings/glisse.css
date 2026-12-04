@@ -9,8 +9,9 @@
 
 :root[data-settings-look="refined"] .settings,
 :root[data-settings-look="refined"] .ui-popup.glisse-menu {
-  /* A switch that is on, and a slider's filled part, are the accent, as macOS draws them. */
-  --lg-on: var(--accent);
+  /* A switch that is on keeps the page's own on blue (look.css --look-bg-4, the switch it replaced);
+     a slider's filled part is the accent, neutral by default (layout.css, the no-blue rule). */
+  --lg-on: var(--look-bg-4, var(--accent));
   --lg-fill: var(--accent);
   --lg-ring: var(--polish-focus);
   --lg-foreground: var(--polish-ink);

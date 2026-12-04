@@ -37,6 +37,10 @@ Keep edits small and list each here, so a later sync from upstream stays easy.
    (scripts/cmux-next/check-default-cursor.py), and the corners of parts cmux does not draw (menu,
    combobox, dialog, modal, sidebar tooltip, input `kbd`) carry a `concentric-allow` note for
    scripts/cmux-next/check-concentric-containers.py.
+8. `internal/segments.tsx`: a tab is a link when its `localName` is `a`, not when it is an
+   `instanceof HTMLAnchorElement`. That global is the page's own only in a browser; in a DOM that
+   installs only some globals (the Settings tests' jsdom) it threw, so a click on a segment chose
+   nothing.
 
 ## Where cmux uses it
 

@@ -326,7 +326,8 @@ function attach(
     const tab = (event.target as Element).closest<HTMLElement>(".lg-tab");
     if (!tab || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const index = tabs.indexOf(tab);
-    if (tab instanceof HTMLAnchorElement) {
+    // cmux: localName, not instanceof, so it holds in any realm (upstream: instanceof HTMLAnchorElement).
+    if (tab.localName === "a") {
       active = index;
       settle();
     }
@@ -335,7 +336,7 @@ function attach(
 
   const onKeyDown = (event: KeyboardEvent) => {
     const tab = (event.target as Element).closest<HTMLElement>(".lg-tab");
-    if (!tab || tab instanceof HTMLAnchorElement || !keys.includes(event.key)) return;
+    if (!tab || tab.localName === "a" || !keys.includes(event.key)) return;
     event.preventDefault();
     const current = tabs.indexOf(tab);
     const index =
