@@ -108,7 +108,9 @@ public final class AgentChatsModel {
             phase = .failed("Not connected to the Mac.")
             return
         }
-        if chats.isEmpty { phase = .loading }
+        // A pull keeps the list on screen: its refresh control shows the read, and the list owns the
+        // pull's task (the loading page would replace it and cancel the read).
+        if chats.isEmpty, !pulled { phase = .loading }
         listGeneration &+= 1
         let generation = listGeneration
         // Changes told while the page is read are laid over it once it lands.
