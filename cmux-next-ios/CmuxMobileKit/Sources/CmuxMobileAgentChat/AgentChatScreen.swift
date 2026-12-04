@@ -676,11 +676,15 @@ extension AgentChatTranscript {
     }
 }
 
-/// Centered in the space between the header and the composer: the title and the subtitle only,
-/// no glyph above them (Aziz, I51: the terminal mark "doesn't fit here"). The host centers it on
-/// the open area by its own height (``ChatEmptyStateFit``).
+/// Centered in the space between the header and the composer: the question only, no glyph above
+/// it (Aziz, I51: the terminal mark "doesn't fit here") and no "<workspace> on <Mac>" line under
+/// it (the top bar already names the agent and the workspace; redundant-UI audit chat-09). The
+/// host centers it on the open area by its own height (``ChatEmptyStateFit``).
 struct AgentChatEmptyState: View {
     let store: AgentChatStore
+
+    /// The new chat's one line: "What should Claude do?".
+    static func prompt(_ agentName: String) -> String { String(localized: "What should \(agentName) do?") }
 
     var body: some View {
         if store.isLoadingHistory && !store.hasTurns || store.awaitsFirstPrompt {
@@ -688,13 +692,10 @@ struct AgentChatEmptyState: View {
             // (New Task's) is on its way: never the new-chat prompt.
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
-            VStack(spacing: 12) {
-                Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
-                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.center)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("agentChat.emptyState")
+            Text(Self.prompt(store.summary.agentName))
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("agentChat.emptyState")
         }
     }
 }
