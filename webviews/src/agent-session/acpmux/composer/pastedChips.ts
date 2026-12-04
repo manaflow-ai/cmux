@@ -1,5 +1,5 @@
 // The composer's side of a huge paste (pastedText.ts): it becomes a chip, unless Paste as Plain
-// Text just ran (⌘⇧V or the prompt's menu), and a chip's click puts its text back in the prompt.
+// Text just ran (⇧⌘V, ⌥⇧⌘V or the prompt's menu: plainPaste.ts), and a chip's click puts its text back in the prompt.
 import { type RefObject, useEffect, useRef } from "react";
 import type { ComposerAttachment } from "../attachments";
 import type { MarkdownFieldHandle } from "../MarkdownField";
@@ -7,25 +7,7 @@ import type { MadeFile } from "./attachmentIntakeModel";
 import { isLargePaste, PASTE_FILE_CHARS, PASTED_TEXT_NAME, pastedTextAttachment, pastedTextFile } from "../pastedText";
 import { remember } from "./pasteMarks";
 import { isHugePrompt } from "../conversation/promptCollapse";
-
-/// How long after Paste as Plain Text starts its paste still counts as that one: the menu's goes
-/// through the host (`pane.edit`), which runs the web view's own paste. The prompt field keeps its
-/// paste plain for the same window (MarkdownField.tsx `plainPasteAt`).
-export const PLAIN_PASTE_MS = 2000;
-
-/// Paste and Match Style's key (⌘⇧V, the app's Edit menu, MainMenu.swift). A system menu key
-/// equivalent, not an app action: the bridge sends no keycap for it (shortcuts.ts), and the page
-/// sees the key just before the web view's paste it starts. By the key's position too, so a
-/// non-Latin layout (whose V key types another letter) counts.
-export function isPasteAsPlainTextKey(event: KeyboardEvent): boolean {
-  return (
-    (event.key.toLowerCase() === "v" || event.code === "KeyV") &&
-    event.metaKey &&
-    event.shiftKey &&
-    !event.altKey &&
-    !event.ctrlKey
-  );
-}
+import { installPlainPaste, markPlainPaste, plainPasteRunning } from "./plainPaste";
 
 export function usePastedChips(
   attachments: RefObject<ComposerAttachment[]>,
@@ -41,8 +23,6 @@ export function usePastedChips(
   keepsText?: () => boolean,
   refuse?: () => void,
 ) {
-  /// Until when a paste goes in as it is: Paste as Plain Text just ran.
-  const plainUntil = useRef(0);
   /// Set while a chip's text goes back into the prompt: that paste is never a chip.
   const expanding = useRef(false);
   /// How a held block pasted again opens its chip: the composer's own open (ComposerBox's inline
@@ -51,25 +31,10 @@ export function usePastedChips(
   /// The pastes that went into the draft as text (a chip's text put back too): the prompt sends
   /// each one still in it as pasted (pasteMarks.ts).
   const pastes = useRef<string[]>([]);
-  // Any paste ends Paste as Plain Text's turn, one of only files or images too (the field took a
-  // text paste before this, at the document, hears it).
-  useEffect(() => {
-    const ended = () => {
-      plainUntil.current = 0;
-    };
-    document.addEventListener("paste", ended);
-    return () => document.removeEventListener("paste", ended);
-  }, []);
-  /// Whether this paste goes in raw. Paste as Plain Text covers its one paste: the flag goes once
-  /// the paste's task is done (a paste can ask twice, MarkdownField's pasteText).
-  const raw = () => {
-    if (expanding.current) return true;
-    if (plainUntil.current < performance.now()) return false;
-    queueMicrotask(() => {
-      plainUntil.current = 0;
-    });
-    return true;
-  };
+  // Paste and Match Style (⇧⌘V, ⌥⇧⌘V or the prompt's menu) is known page-wide (plainPaste.ts).
+  useEffect(() => installPlainPaste(document), []);
+  /// Whether this paste goes in raw: a chip's text going back, or Paste and Match Style's paste.
+  const raw = () => expanding.current || plainPasteRunning(document);
   /// Puts chip `id`'s text back in the prompt, as a paste of it, and drops the chip: at the chip's
   /// place in the text, or at the caret when it has none.
   const expand = (id: string) => {
@@ -113,7 +78,7 @@ export function usePastedChips(
     pastes,
     /// Paste as Plain Text is starting: its paste goes in as text.
     plainPaste() {
-      plainUntil.current = performance.now() + PLAIN_PASTE_MS;
+      markPlainPaste(document);
     },
     /// Makes pasted `text` a chip when it is huge; true when it did. The same block pasted again
     /// while its chip is held does what a click on that chip does (`expand`): its text goes into the

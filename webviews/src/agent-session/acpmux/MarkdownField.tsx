@@ -14,7 +14,7 @@ import { PASTE_FILE_CHARS } from "./pastedText";
 import { escapeDefinitions, insertReplyQuote } from "./quoteReply";
 import { pasteIsOnlyFileNames } from "./attachments";
 import { htmlText, pastedPlainText } from "./pasteText";
-import { isPasteAsPlainTextKey, PLAIN_PASTE_MS } from "./composer/pastedChips";
+import { installPlainPaste, isPlainPaste, markPlainPaste, plainPasteWords } from "./composer/plainPaste";
 import { htmlHasBlocks, htmlMarkdown, looksLikeMarkdown } from "./richClipboard";
 import { COMPOSER_READY_EVENT } from "./composerFocus";
 import { liftInlineImages, withoutMarkdownImages } from "./inlineImages";
@@ -805,8 +805,6 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const applyingValue = useRef(false);
   const remark = useRef<RemarkParser | undefined>(undefined);
   const literalNow = useRef(literal);
-  // When Paste as Plain Text last started (⌘⇧V or `plainPaste`): the next paste goes in plain.
-  const plainPasteAt = useRef(-Infinity);
   // The paste event whose edits are one undo step now (`beginPasteStep`).
   /// The markdown this field reported through `onChange` that the `value` has not come back as yet.
   const echoes = useRef<string[]>([]);
@@ -1194,7 +1192,6 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   returnKeyDown = isReturnKey(event);
                   // A caret the browser moved itself (an arrow key ProseMirror leaves to it) reaches editor state only at the next selectionchange. A key first saw the old selection: after ArrowRight collapsed a selected New Tab location, ProseMirror's keypress typed over the whole location. Its keydown flushes only DOM mutations, so read the selection here first.
                   if (!event.isComposing && event.keyCode !== 229 && !_view.composing) readDomSelection(_view);
-                  if (!event.isComposing && isPasteAsPlainTextKey(event)) plainPasteAt.current = performance.now();
                   latest.current.onKeyDown?.(event);
                   if (event.defaultPrevented) return true;
                   // Select-all must stay reliable in literal New Tab input: ProseMirror's keymap can be bypassed while the field switches from rich to plain mode, so handle it here too.
@@ -1359,6 +1356,17 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   const pasteFrom = editorView.state.selection.from;
                   joinsStep.current = false;
                   beginPasteStep(editorView, pasteStep.current, event, joinsStep);
+                  // Paste and Match Style (⇧⌘V, ⌥⇧⌘V, the prompt's menu: plainPaste.ts) is the copy's words at
+                  // the caret, nothing else: no Markdown blocks, no pictures or files lifted out of it, no chip
+                  // under the file size. WebKit hands its event the HTML and files too; Chromium the text only.
+                  const words = plainPasteWords(event);
+                  if (words !== undefined) {
+                    const plain = withoutBreakPlaceholders(words);
+                    event.preventDefault();
+                    if (!beforeInput(editorView, plain, true)) insertPasted(editorView, plain);
+                    showPastedEnd(editorView.state);
+                    return true;
+                  }
                   if (latest.current.onPasteFirst?.(event)) {
                     event.preventDefault();
                     spaceAfterPastedLink(editorView, pasteFrom);
@@ -1417,9 +1425,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A paste is its plain text as copied; HTML alone goes in as its text. Left to Milkdown, plain paste was parsed as markdown (`<br />` placeholders, HTML or JSX source went in as tags) and HTML as rich nodes (Leo 2026-10-21: "line breaks ... as <br />").
                 // VS Code's paste is Milkdown's (a code block in its language).
                 const data = event.clipboardData;
-                // Paste as Plain Text covers the one paste that follows it.
-                const plainOnly = performance.now() - plainPasteAt.current < PLAIN_PASTE_MS;
-                plainPasteAt.current = -Infinity;
+                // Paste and Match Style went in at the DOM paste handler above; this one is plain only with no words.
+                const plainOnly = isPlainPaste(event);
                 const markdown =
                   data &&
                   !plainOnly &&
@@ -1660,6 +1667,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           }
           editor.current = made;
           view.current = made.ctx.get(editorViewCtx);
+          // Its page hears Paste and Match Style's key before the field does (plainPaste.ts).
+          installPlainPaste(view.current.dom.ownerDocument);
           richPlugins.current = view.current.state.plugins;
           configureLiteral();
           remark.current = made.ctx.get(remarkCtx);
@@ -1905,7 +1914,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           joinsStep.current = caret === true;
         },
         plainPaste: () => {
-          plainPasteAt.current = performance.now();
+          markPlainPaste(view.current?.dom.ownerDocument);
         },
         insertCommand: (name, insert) => {
           const current = view.current;

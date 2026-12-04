@@ -78,7 +78,7 @@ import { customizeMessage, newChatRunsElsewhere } from "../customizeCommand";
 import type { UploadResult } from "../cloudUploads";
 import { AttachmentStrip } from "../composer/attachmentIntake";
 import { backspacedAttachment, useAttachmentIntake, useSendWhenAttached } from "../composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "../composer/pastedChips";
+import { usePastedChips } from "../composer/pastedChips";
 import { DropOverlay } from "../composer/DropOverlay";
 import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
@@ -2093,7 +2093,6 @@ export function NewTabScreen(props: Props) {
     if (MODIFIER_KEYS.has(event.key)) return;
     touch();
     if (composing.current || event.isComposing || event.keyCode === 229) return;
-    if (isPasteAsPlainTextKey(event)) pastedChips.plainPaste();
     const input = field.current;
     const state = fieldText();
     if (!input) return;
