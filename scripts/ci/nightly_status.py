@@ -37,7 +37,10 @@ STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") /
 PUBLISHED_RE = re.compile(r"cmux-published-sha:\s*([0-9a-f]{40})")
 DMG_RE = re.compile(r"cmux-nightly-next-macos-arm64-(\d+)\.dmg$")
 ERROR_RE = re.compile(r"##\[error\]|(^|\s)(red: |error[:\[]|Error:|fatal:|FAIL)|refused|stale-in-pin|floor")
-NOISE_RE = re.compile(r"Process completed with exit code|^glaeda-|^cmux-ws-clean|^runner_job_meter")
+NOISE_RE = re.compile(r"Process completed with exit code|^glaeda-|^cmux-ws-clean|^runner_job_meter|^gh-refused\t|^\s*echo ")
+# The build pinned the release of its own FFI sources after the op check named the committed pin stale (#73593): the
+# stale-in-pin lines before it are not the failure.
+FFI_REPINNED_RE = re.compile(r"app-ffi-op-pin: ok:|app FFI tip pin: this build links")
 FFI_DRIFT = "pin-drift"
 
 Gh = Callable[[str], Any]
@@ -84,14 +87,14 @@ def first_failure(jobs: list[dict]) -> tuple[dict | None, str]:
 
 
 def error_lines(log: str, limit: int = 4) -> list[str]:
-    lines = []
+    lines: list[str] = []
     for raw in log.splitlines():
         line = re.sub(r"\x1b\[[0-9;]*m", "", raw)[29:].strip()
-        if ERROR_RE.search(line) and not NOISE_RE.search(line):
+        if FFI_REPINNED_RE.search(line):
+            lines = [kept for kept in lines if "stale-in-pin" not in kept]
+        elif ERROR_RE.search(line) and not NOISE_RE.search(line):
             lines.append(line[:300])
-        if len(lines) >= limit:
-            break
-    return lines
+    return lines[:limit]
 
 
 def git(*args: str) -> str:

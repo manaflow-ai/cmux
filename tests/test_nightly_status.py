@@ -84,6 +84,24 @@ class FirstFailureTest(unittest.TestCase):
         job, step = ns.first_failure(jobs)
         self.assertEqual((job["name"], step), ("nightly-next-one", "Build nightly app (Release)"))
 
+    def test_stale_pin_lines_the_build_repinned_past_are_not_the_failure(self) -> None:
+        """Run 47262057604: the op check named the committed pin stale, the build then linked its own FFI release
+        and passed the check; the failure was a Swift compile error later in the log (the #72807 revert)."""
+        stamp = "2026-12-04T03:55:00.0000000Z "
+        log = "\n".join(stamp + line for line in [
+            "gh-refused\t2026-12-04T03:29:20Z\tNightly macOS build\tnightly-next-one\t403\tprimary\tgh api x",
+            "red: Packages/macOS/CmuxNext/Sources/A.swift: stale-in-pin op 'base_y' (line 97)",
+            "app FFI tip pin: this build links cmux-app-ffi-719056ab (HEAD's FFI sources), not the committed 5a4c3123",
+            "app-ffi-op-pin: ok: all 507 Swift-called FFI ops are present",
+            '    echo \\"error: WindowRulesWireTypesPlugin needs Python 3.10+\\" >&2',
+            "/src/WorkspaceContentView.swift:63:17: error: nonisolated deinitializer 'deinit' has different actor isolation",
+            "##[error]xcodebuild failed with status=65; build errors and resource diagnostics follow",
+        ])
+        lines = ns.error_lines(log)
+        self.assertNotIn("stale-in-pin", " ".join(lines))
+        self.assertIn("nonisolated deinitializer", lines[0])
+        self.assertEqual(ns.classify("nightly-next-one", "Build nightly app (Release)", "\n".join(lines)), "product")
+
     def test_runner_hook_lines_are_not_errors(self) -> None:
         log = ("2026-12-04T01:37:01.2474510Z glaeda-cmux-runner-hook: it waits 3600 s at most ... then is refused\n"
                "2026-12-04T01:41:08.6358670Z red: x.swift: stale-in-pin op 'arrival'\n")

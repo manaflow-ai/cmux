@@ -23,16 +23,18 @@ function classify(job, step, text, list = rules()) {
 
 const REPORTERS = /report|close-nightly-failure|fixit|retry-nightly-next|wake-/i;
 const ERROR = /##\[error\]|(^|\s)(red: |error[:[]|Error:|fatal:|FAIL)|refused|stale-in-pin|floor/;
-const NOISE = /Process completed with exit code|^glaeda-|^cmux-ws-clean|^runner_job_meter/;
+const NOISE = /Process completed with exit code|^glaeda-|^cmux-ws-clean|^runner_job_meter|^gh-refused\t|^\s*echo /;
+// The build pinned its own FFI release after the op check named the committed pin stale (#73593): those lines are not the failure.
+const FFI_REPINNED = /app-ffi-op-pin: ok:|app FFI tip pin: this build links/;
 
 function errorLines(log, limit = 4) {
-  const out = [];
+  let out = [];
   for (const raw of String(log || '').split('\n')) {
     const line = raw.replace(/\x1b\[[0-9;]*m/g, '').slice(29).trim();
-    if (ERROR.test(line) && !NOISE.test(line)) out.push(line.slice(0, 300));
-    if (out.length >= limit) break;
+    if (FFI_REPINNED.test(line)) out = out.filter((kept) => !kept.includes('stale-in-pin'));
+    else if (ERROR.test(line) && !NOISE.test(line)) out.push(line.slice(0, 300));
   }
-  return out;
+  return out.slice(0, limit);
 }
 
 async function cause({ github, core, owner, repo, runId }) {
