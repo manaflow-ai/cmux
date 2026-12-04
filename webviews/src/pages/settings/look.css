@@ -385,8 +385,6 @@
   --ui-switch-w: calc(var(--ds-control-icon) * 1.8);
 }
 
-
-
 /* The glass cards (Chief) are their group's container already: match the standard card fill, border,
    and radius so they inherit the same surface as every other Settings card while keeping opaque
    fallbacks under Reduce Transparency. */
