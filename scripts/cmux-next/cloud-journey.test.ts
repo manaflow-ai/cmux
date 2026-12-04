@@ -2123,6 +2123,8 @@ describe("clean-room provider key probe", () => {
       // counted; a key found by its context (a refresh token's field) counts there too.
       "opt/tool/bin/blob": `\0\0ELF${PROJ}\0\0`,
       "home/cmux/.codex/.tmp/plugins/p/skills/api.md": `call it with ${PROJ}\n`,
+      // A plugin's own state folder (CLAUDE_PLUGIN_DATA) is not installed software: a key saved there counts.
+      "home/cmux/.claude/plugins/data/q/cache.json": `{"key": "${PROJ}"}\n`,
       // An installed Python library's own source names the refresh token field (an OAuth client's grants): shipped. A
       // key's name given a value in that same tree, and the field in a tool's config outside one, still count.
       "opt/venv/lib/python3.12/site-packages/authlib/grants.py": `doc = '{"refresh_token": "${tok("", 24)}"}'\n`,
@@ -2166,6 +2168,7 @@ describe("clean-room provider key probe", () => {
         "file /home/cmux/.claude/.credentials.json: a Claude login file",
         "file /home/cmux/.claude/.credentials.json:1: an Anthropic OAuth token",
         "file /home/cmux/.claude/plugins/[a name]/README.md:1: MISTRAL_API_KEY",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].json:1: an OpenAI project key",
         "file /home/cmux/.claude/plugins/data/[a name]/[a name].txt:1: an OAuth refresh token",
         "file /home/cmux/.claude/plugins/data/[a name]/skills/[a name].md:1: an OAuth refresh token",
         "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].json:1: an OAuth refresh token",
@@ -2189,7 +2192,7 @@ describe("clean-room provider key probe", () => {
         "file /opt/[a name]/bin/[a name]: an OpenAI project key",
         "file /opt/[a name]/lib/[a name]/site-packages/[a name]/[a name].py:1: an OAuth refresh token",
       ]);
-      expect(keyProbeDetail(probe)).toStartWith("30 findings: ");
+      expect(keyProbeDetail(probe)).toStartWith("31 findings: ");
       expect(keyProbeDetail(probe)).toContain("4 key shapes in installed software, not counted");
       expect(keyProbeStatus(probe, true)).toBe("fail");
       expect(keyProbeStatus(probe, false)).toBe("skip");

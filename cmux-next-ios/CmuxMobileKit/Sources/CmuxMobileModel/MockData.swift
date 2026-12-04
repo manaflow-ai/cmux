@@ -170,8 +170,11 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_STRIP=1: first, `ws-strip`, three panes of tabs of every kind and title
         // length for the paged strip's captures (PagedTabStripUITests).
         let strip = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" ? [Self.mockStripWorkspace(now: now)] : []
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (strip + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
-                        tabMemory: tabMemory)
+        var all = (strip + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }
+        // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
+        // workspace groups (GroupCollapseUITests).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory)
     }
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
@@ -216,6 +219,26 @@ extension AppStore {
             ], root: .pane(1))])
         }
         return workspace
+    }
+
+    /// The Mac's two workspace groups in mock mode: "Ship" (open) holds cmux.com, cmux-next-ios and
+    /// fleet; "Docs" (folded) holds design system and blog. The Mac Studio's rows take its sidebar
+    /// order (their list order), so the Workspaces list shows them in runs under the headers.
+    public static let mockShipGroup = MacWorkspaceGroup(id: "grp_mock_ship", name: "Ship", color: "green", index: 0)
+    public static let mockDocsGroup = MacWorkspaceGroup(id: "grp_mock_docs", name: "Docs", color: "purple", isCollapsed: true, index: 1)
+
+    static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
+        let groups = ["ws-web": mockShipGroup, "ws-ios": mockShipGroup, "ws-infra": mockShipGroup,
+                      "ws-design": mockDocsGroup, "ws-blog": mockDocsGroup]
+        var place = 0
+        return rows.map { row in
+            guard row.macID == "mac-studio" else { return row }
+            var row = row
+            row.sidebarIndex = place
+            place += 1
+            row.group = groups[row.id]
+            return row
+        }
     }
 
     /// N tabs for one pane: terminals and agents by turns, short and long titles.

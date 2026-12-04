@@ -83,7 +83,7 @@ pub(super) fn eligible(request: &Value) -> bool {
 pub(super) fn plain_tool_ask(request: &Value) -> bool {
     let tool = &request["toolCall"];
     tool["kind"].as_str() != Some("switch_mode")
-        && super::questions::trust_cwd(request).is_none()
+        && !super::questions::person_card(request)
         && tool.pointer("/rawInput/questions").is_none()
         && tool.pointer("/_meta/codexAppServer/question").and_then(Value::as_bool) != Some(true)
         && not_interactive(request)
