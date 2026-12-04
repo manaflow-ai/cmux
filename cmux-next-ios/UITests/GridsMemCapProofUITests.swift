@@ -100,6 +100,22 @@ final class GridsMemCapProofUITests: UIStateCaptureCase {
             attachShot(group: Self.group, id: id + "-long-back-0s", look: look, miss: nil)
             Self.pause(1.5)
             attachShot(group: Self.group, id: id + "-long-back-1.5s", look: look, miss: nil)
+            // A preview pushed over the grid (every tile on screen disappears), then back.
+            mark("\(id) \(look.rawValue) open preview")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.38)).tap()
+            Self.pause(2)
+            attachShot(group: Self.group, id: id + "-preview", look: look, miss: nil)
+            mark("\(id) \(look.rawValue) pop back")
+            let back = app.navigationBars.firstMatch.buttons.firstMatch
+            if back.exists, back.isHittable {
+                back.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+            }
+            attachShot(group: Self.group, id: id + "-popped-0s", look: look, miss: nil)
+            Self.pause(1)
+            attachShot(group: Self.group, id: id + "-popped-1s", look: look, miss: nil)
             mark("\(id) \(look.rawValue) done")
             app.terminate()
         }
