@@ -824,8 +824,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let team = store.activeTeam
         return HomeRecipientSnapshot(
             chiefs: HomeNewMessageDirectory.withLines(list.mainFirst(chiefs) { $0.conversation }.map(\.entry)), team: [], agentTabs: tabs,
-            teamName: inviteToTeam == nil ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
-            canCreateChief: newChiefAction != nil, canInvite: true,
+            // People (a teammate, an address, an invite) are messaged through the Cloud: none on the
+            // iPhone for now (CloudGate), so New Message addresses the Mac's Chiefs and agent chats only.
+            teamName: inviteToTeam == nil || !CloudGate.enabled ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
+            canCreateChief: newChiefAction != nil, canInvite: CloudGate.enabled,
             openCloudChiefAgent: sources.cloudChief?.id
         )
     }
@@ -1019,8 +1021,11 @@ struct CallChiefItem: View {
     let chief: ChiefSession
 
     var body: some View {
-        Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
-            .accessibilityIdentifier("home.chief.call")
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no menu item.
+        if UnfinishedFeature.chiefCalls.isEnabled() {
+            Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
+                .accessibilityIdentifier("home.chief.call")
+        }
     }
 }
 

@@ -14,7 +14,8 @@ final class ChiefCallScopeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CALL_DEMO"] = "hold"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo]
+        // Calls are hidden for v1 (UnfinishedFeature.chiefCalls): this suite runs them with the switch on.
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo, "-devswitch.features.chiefCalls", "on"]
         app.launch()
         // The microphone prompt the call asks for: allow it so the scripted call runs.
         addUIInterruptionMonitor(withDescription: "Microphone") { alert in
