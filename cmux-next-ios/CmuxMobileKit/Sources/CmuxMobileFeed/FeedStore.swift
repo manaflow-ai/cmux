@@ -295,8 +295,17 @@ public final class FeedStore {
     /// did (a filter with few matches reaches its end at once). Its window slides as the whole Feed's
     /// does (`loadOlder`), so it holds at most `memoryCap` rows on the way.
     public static let filteredReachLimit = 2000
-    /// How many events lie from the Feed's newest to the window's end: what a filter has read.
-    var filteredDepth: Int { items.count + newerOnDisk }
+    /// How many events lie from the Feed's newest to where a filter has read: the window's end, or
+    /// the scan's (`scanOlder`).
+    var filteredDepth: Int { items.count - items.count(where: { scannedIDs.contains($0.id) }) + newerOnDisk + scanRows }
+    /// A filter with few matches looks further back than the window can slide (`scanOlder`): its
+    /// matches, read from the older spill without taking them off disk, sit in `items` below the
+    /// window (the shipped Feed held every event; a filter showed its matches as far back).
+    @ObservationIgnored private(set) var scannedIDs: Set<String> = []
+    /// Scanned rows the person changed (a read, Done): their change goes with them when they leave.
+    @ObservationIgnored private var scanTouched: Set<String> = []
+    /// How many rows from the older spill's top the scan has read.
+    @ObservationIgnored private var scanRows = 0
     /// What a memory warning trims the Feed to (`relieveMemoryPressure`).
     public static let pressureLimit = 100
     /// Where events that leave the window go, while the app runs: scrolling to the end brings
@@ -433,7 +442,9 @@ public final class FeedStore {
             if !readBackIDs.isEmpty { readBackIDs.subtract(spilled.map(\.id)) }
             spill.push(spilled)
             olderOnDisk += spilled.count
+            if scanRows > 0 { scanRows += spilled.count }
         }
+        if !scannedIDs.isEmpty { scannedIDs.formIntersection(kept.map(\.id)) }
         recordEvictedDone(evictedDone)
         if !unseenNewIDs.isEmpty {
             let present = Set(kept.map(\.id))
@@ -817,6 +828,9 @@ public final class FeedStore {
         removedWhileSpilled = []
         readBackIDs = []
         allReadThrough = nil
+        scannedIDs = []
+        scanTouched = []
+        scanRows = 0
     }
 
     /// Every row this Feed holds in memory: the window, the head's rows not in it, the arrivals and
@@ -891,6 +905,10 @@ public final class FeedStore {
             }
             olderOnDisk = max(0, olderOnDisk - page.count)
             spilledIDs.subtract(page.map(\.id))
+            // A scanned row on this page is in the window's run now, no longer apart from it.
+            let scannedBefore = scanRows
+            scanRows = max(0, scanRows - page.count)
+            if !scannedIDs.isEmpty { scannedIDs.subtract(page.map(\.id)) }
             // A newer copy already in memory (the Mac re-reported it) wins; one the source
             // withdrew stays gone; what the person read while it was on disk comes back read.
             // A change the source made while it was on disk (a full reply read) comes back with it.
@@ -902,6 +920,8 @@ public final class FeedStore {
                 spill.push(rest)
                 spilledIDs.formUnion(rest.map(\.id))
                 olderOnDisk += rest.count
+                // The scan's rows among them are back on top: it does not read them again.
+                scanRows = max(0, scannedBefore - (page.count - rest.count))
             }
             readBackIDs.formUnion(fit.map(\.id))
             // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
@@ -920,6 +940,65 @@ public final class FeedStore {
             setItems(next)
             return
         }
+    }
+
+    /// A filter whose window cannot take the next older page (its matches are on screen, nothing above
+    /// the reader may leave): its matches on that page come into memory below the window and the
+    /// page stays on disk, as far back as `filteredReachLimit` and while the Feed holds at most
+    /// `memoryCap` rows. Returns whether a page is on its way.
+    @discardableResult
+    public func scanOlder() -> Bool {
+        guard spill != nil, filter != .all, olderOnDisk > scanRows, !isLoadingOlder, !isLoadingNewer,
+              filteredDepth < Self.filteredReachLimit else { return false }
+        Task { @MainActor in await scanOlderPage() }
+        return true
+    }
+
+    /// `scanOlder`, returning once the page's matches are in the Feed (tests).
+    func scanOlderPage() async {
+        guard let spill, filter != .all, olderOnDisk > scanRows, !isLoadingOlder, !isLoadingNewer,
+              filteredDepth < Self.filteredReachLimit else { return }
+        isLoadingOlder = true
+        defer {
+            isLoadingOlder = false
+            if pressureWaiting { relieveMemoryPressure() }
+            resumeReturnToNewest()
+        }
+        let looking = filter, from = scanRows
+        let page = await spill.peek(skipping: from, count: spill.pageSize)
+        guard self.spill?.directory == spill.directory, filter == looking, scanRows == from else { return }
+        guard !page.isEmpty else {
+            scanRows = olderOnDisk
+            return
+        }
+        let matches = readBack(page, leaves: true, known: { itemIndex[$0] != nil }).filter { looking.matches($0) && !$0.isDone }
+        // At the cap the scan stops: the page is not taken.
+        guard matches.count <= Self.memoryCap - rowsHeld() else { return }
+        scanRows += page.count
+        guard !matches.isEmpty else { return }
+        scannedIDs.formUnion(matches.map(\.id))
+        // Known, not new: the "N new" pill never counts them.
+        readBackIDs.formUnion(matches.map(\.id))
+        windowLimit = min(Self.memoryCap, max(windowLimit, items.count + matches.count))
+        setItems((items + matches).sorted { $0.createdAt > $1.createdAt })
+    }
+
+    /// The scanned rows leave memory (the filter changed, the Feed returns to its newest): they are on
+    /// disk already; what the person did to them goes with them.
+    private func dropScanned() {
+        scanRows = 0
+        guard !scannedIDs.isEmpty else { return }
+        let ids = scannedIDs
+        scannedIDs = []
+        var done: [String] = []
+        for item in items where ids.contains(item.id) && scanTouched.contains(item.id) {
+            if item.isDone { done.append(item.id) } else { noteAwayUpdate(item) }
+        }
+        scanTouched = []
+        recordEvictedDone(done)
+        let leaving = ids.filter { spilledIDs.contains($0) }
+        guard items.contains(where: { leaving.contains($0.id) && !keepsOutsideWindow($0) }) else { return }
+        items.removeAll { leaving.contains($0.id) && !keepsOutsideWindow($0) }
     }
 
     /// The person nears the top of the window while newer events wait on disk (they read deep in
@@ -1002,12 +1081,13 @@ public final class FeedStore {
     /// person read while it was away.
     /// `arrived`: live events that waited above the window; Mark All as Read marked the ones waiting
     /// then (`markAllRead`), so its time (the Mac's clock, not this phone's) does not judge them.
-    private func readBack(_ page: [FeedItem], arrived: Set<String> = [], known: (String) -> Bool) -> [FeedItem] {
+    /// `leaves`: the rows stay on disk (a scan): the source's newer copies stay noted for when they come back.
+    private func readBack(_ page: [FeedItem], arrived: Set<String> = [], leaves: Bool = false, known: (String) -> Bool) -> [FeedItem] {
         var seen: Set<String> = []
         return page.filter { !known($0.id) && !removedWhileSpilled.contains($0.id) && seen.insert($0.id).inserted }.map { stored in
             var item = stored
-            if let update = awayUpdates.removeValue(forKey: stored.id) {
-                awayUpdateOrder.removeAll { $0 == stored.id }
+            if let update = leaves ? awayUpdates[stored.id] : awayUpdates.removeValue(forKey: stored.id) {
+                if !leaves { awayUpdateOrder.removeAll { $0 == stored.id } }
                 // The source's newer copy, with what the person did to it kept (as `mergeHistory`).
                 item = update
                 item.isRead = stored.isRead || update.isRead
@@ -1071,6 +1151,7 @@ public final class FeedStore {
             returningIDs = []
             wantsNewest = false
         }
+        dropScanned()
         let directory = spill.directory
         let generation = newerGeneration
         let pageSize = newerSpill?.pageSize ?? spill.pageSize
@@ -1278,15 +1359,22 @@ public final class FeedStore {
         readIDs = next
         readMarks?.save(next)
     }
+    /// The list's offset is at its top (`FeedListController.syncAtTop`): a filter chosen there shows
+    /// from the Feed's newest.
+    @ObservationIgnored public var listAtOffsetTop = true
     /// Called after every change (live mode saves the Feed with `FeedArchive`).
     @ObservationIgnored public var onItemsChange: (@MainActor ([FeedItem]) -> Void)?
     public var filter: FeedFilter = .all {
         didSet {
             guard filter != oldValue else { return }
+            // The last filter's scanned matches go (they are on disk); the new one reads its own.
+            dropScanned()
             refreshDerived()
-            // A filter shows from the Feed's newest, as the shipped one did with every event in memory:
-            // deep in history, the head goes in above the window now and the return to the newest runs.
-            if newerOnDisk > 0 {
+            // A filter chosen at the list's top shows from the Feed's newest, as the shipped one did with
+            // every event in memory: deep in history, the head goes in above the window now and the return
+            // to the newest runs. Off the top the reader keeps their row (as shipped) and newer pages come
+            // as they scroll up.
+            if newerOnDisk > 0, listAtOffsetTop {
                 showHead()
                 restoreWindow()
             }
@@ -1783,6 +1871,7 @@ public final class FeedStore {
         guard let index = itemIndex[id] else { return }
         var item = items[index]
         body(&item)
+        if scannedIDs.contains(id), item != items[index] { scanTouched.insert(id) }
         // An unchanged item is not written (no re-render, no save).
         if item != items[index] { items[index] = item }
     }

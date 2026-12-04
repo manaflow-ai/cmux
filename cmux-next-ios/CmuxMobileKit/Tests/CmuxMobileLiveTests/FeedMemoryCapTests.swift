@@ -509,18 +509,38 @@ import Testing
         #expect(!store.updateAway(FeedSpillTests.item(99_999)), "a reply for an event the Feed never held was kept")
     }
 
-    /// 5,000 events, nine in ten matching the filter (`.finished`; every tenth fails).
-    static func mostlyMatching(_ count: Int) -> FeedStore {
+    /// `count` events; those `fails` picks fail (the `.errors` filter), the rest finish (`.finished`).
+    static func mixed(_ count: Int, fails: (Int) -> Bool) -> FeedStore {
         let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
         store.useSpill(FeedSpillTests.spill())
         for start in stride(from: 0, to: count, by: 500) {
             store.mergeHistory((start..<min(count, start + 500)).map { index in
                 var item = FeedSpillTests.item(index, bytes: 64)
-                if index % 10 == 0 { item.kind = .failed }
+                if fails(index) { item.kind = .failed }
                 return item
             })
         }
         return store
+    }
+
+    /// Nine in ten matching `.finished`: every tenth event fails.
+    static func mostlyMatching(_ count: Int) -> FeedStore { mixed(count) { $0 % 10 == 0 } }
+
+    /// What the list asks for as the filtered Feed's last rows show (`requestEdgePages`), the reader
+    /// on its last rows: a page that fits, else a slide keeping `reach` rows above the reader, else a
+    /// scan. False once nothing more comes.
+    static func readFilteredEnd(_ store: FeedStore, reach: Int = 305) async -> Bool {
+        func state() -> [Int] { [store.olderOnDisk, store.items.count, store.visibleItems.count, store.filteredDepth] }
+        let before = state()
+        let rows = store.visibleItems
+        let reader = max(0, rows.count - 5)
+        if store.olderPageFits {
+            await store.loadOlderPage()
+        } else if reader - reach >= 0 {
+            await store.loadOlderPage(keepingFrom: rows[reader - reach].createdAt)
+        }
+        if state() == before { await store.scanOlderPage() }
+        return state() != before
     }
 
     /// A filter most events match, read to its end and back as the list reads it (a page as the last
@@ -538,19 +558,14 @@ import Testing
         // Down: the reader at the list's end.
         while steps < 200 {
             steps += 1
-            let rows = store.visibleItems, before = (store.olderOnDisk, rows.last?.id)
-            let reader = max(0, rows.count - 5)
-            if store.olderPageFits {
-                await store.loadOlderPage()
-            } else if reader - reach >= 0 {
-                await store.loadOlderPage(keepingFrom: rows[reader - reach].createdAt)
-            }
+            let rows = store.visibleItems
+            let more = await Self.readFilteredEnd(store, reach: reach)
             #expect(Self.isOneRun(store.visibleItems, skipping: failed), "the filtered rows broke at step \(steps)")
             // The reader's rows stay.
             #expect(rows.suffix(5).allSatisfy { row in store.visibleItems.contains { $0.id == row.id } })
             seen.formUnion(store.visibleItems.map(\.id))
             held = max(held, store.rowsHeld())
-            if (store.olderOnDisk, store.visibleItems.last?.id) == before { break }
+            if !more { break }
         }
         #expect(store.visibleItems.last?.id == "e\(count - FeedStore.filteredReachLimit + 1)")
         #expect(seen == shipped, "the filter showed \(seen.subtracting(shipped).count) rows shipped did not and missed \(shipped.subtracting(seen).count)")
@@ -587,5 +602,57 @@ import Testing
         #expect(store.visibleItems.first?.id == "e2999")
         #expect(Self.isOneRun(store.visibleItems, skipping: Set(stride(from: 0, to: 3000, by: 10))))
         #expect(store.rowsHeld() <= Self.cap)
+    }
+
+    /// A filter with few matches (one event in a hundred fails; 20 of them in the newest 2,000, all on
+    /// one screen): the window cannot slide, so the matches further back are read from disk and kept
+    /// below it. It shows what the shipped Feed showed, every match among the newest
+    /// `filteredReachLimit` events, while it holds at most the cap; the filter cleared, the Feed is
+    /// one run from its newest again and every event is still on disk, once.
+    @Test func aFilterWithFewMatchesShowsWhatShippedShowedWithinTheCap() async {
+        let count = 3000
+        let fails = { (index: Int) in index % 100 == 7 }
+        let store = Self.mixed(count, fails: fails)
+        defer { store.useSpill(nil) }
+        store.filter = .errors
+        var held = store.rowsHeld(), steps = 0
+        while steps < 300, await Self.readFilteredEnd(store) {
+            steps += 1
+            held = max(held, store.rowsHeld())
+        }
+        let shipped = (count - FeedStore.filteredReachLimit..<count).reversed().filter(fails).map { "e\($0)" }
+        #expect(store.visibleItems.map(\.id) == shipped)
+        #expect(held <= Self.cap, "a filtered Feed held \(held) rows")
+        #expect(!store.scannedIDs.isEmpty, "the filter read no match past the window")
+
+        store.filter = .all
+        #expect(store.scannedIDs.isEmpty)
+        #expect(Self.isOneRun(store.items))
+        #expect(store.items.first?.id == "e\(count - 1)")
+        var seen = Set(store.items.map(\.id))
+        steps = 0
+        while store.olderOnDisk > 0, steps < 300 {
+            steps += 1
+            await store.loadOlderPage()
+            #expect(Self.isOneRun(store.items), "the Feed broke at step \(steps)")
+            seen.formUnion(store.items.map(\.id))
+        }
+        #expect(seen.count == count)
+    }
+
+    /// A filter that matches nothing reads as far back as the shipped one did and shows no row
+    /// ("No matching events"), within the cap.
+    @Test func aFilterWithNoMatchReadsAsFarAsShippedAndShowsNone() async {
+        let store = Self.mixed(3000) { _ in false }
+        defer { store.useSpill(nil) }
+        store.filter = .errors
+        var held = store.rowsHeld(), steps = 0
+        while steps < 300, await Self.readFilteredEnd(store) {
+            steps += 1
+            held = max(held, store.rowsHeld())
+        }
+        #expect(store.visibleItems.isEmpty)
+        #expect(store.filteredDepth == FeedStore.filteredReachLimit)
+        #expect(held <= Self.cap)
     }
 }

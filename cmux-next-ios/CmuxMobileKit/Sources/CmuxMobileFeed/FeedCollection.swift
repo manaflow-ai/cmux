@@ -1815,6 +1815,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let collectionView else { return control.atTop }
         // The true top only (FEED-15): a reader a few points below it keeps their row when rows arrive.
         let atOffsetTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
+        store.listAtOffsetTop = atOffsetTop
         // While newer events wait on disk (the reader went deep, MEM-CAP) the list's first row is not
         // the Feed's top: a page read back there lands above the reader with their row kept, the pill
         // keeps counting arrivals, and only a jump (`finishJump`) returns the Feed to its newest.
@@ -2222,6 +2223,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
            store.loadOlder(keepingFrom: bound) {
             #if DEBUG
             logEdge("slide from row \(first - reach)")
+            #endif
+            return
+        }
+        // A filter whose window cannot slide (its matches are on screen): the page's matches come in
+        // below it and the page stays on disk.
+        if nearEnd, store.filter != .all, store.scanOlder() {
+            #if DEBUG
+            logEdge("scan old=\(store.olderOnDisk)")
             #endif
             return
         }
