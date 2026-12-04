@@ -12,7 +12,10 @@ import SwiftUI
 /// a terminal's key row and keyboard, a browser's address field. The Mac makes its tab meanwhile;
 /// when it comes, it takes the local tab's place: the page, its composer and its row stay the same
 /// views (`TabsKitTab.viewID`), so nothing on screen moves. What was typed or sent meanwhile goes
-/// to the Mac's tab then. If the Mac refuses, the tab says so and offers Try Again.
+/// to the Mac's tab then. If the Mac refuses, nothing is drawn over the tab (Aziz, I37: no card,
+/// alert or toast): a chat stays a new chat, ready to type, as a failed start leaves the Mac's New
+/// Tab page; what was sent comes back to its composer with the Mac's reason, and Send asks again.
+/// A terminal the Mac refused closes; a browser tab stays this phone's page (I17).
 ///
 /// Only with the paged strip (Settings › Horizontal Tabs) and `devswitch.tabs.newTabNow` on (the
 /// default); off, a pick waits for the Mac as before.
@@ -33,6 +36,10 @@ extension WorkspaceTabsSource {
         var from: String?
         /// Prompts sent to the chat before the Mac's chat existed, in order.
         var prompts: [(text: String, attachments: [AgentAttachment])] = []
+        /// The chat's local source (a chat), which gives prompts back on a refusal.
+        var chat: PendingTabAgentSource?
+        /// Whether the Mac is being asked for the tab now (a refused chat's next send asks again).
+        var asking = false
         /// A browser address the person went to before the Mac's tab existed (a streamed page
         /// loads it on the Mac then; a local page already loaded it).
         var address: String?
@@ -86,7 +93,14 @@ extension WorkspaceTabsSource {
                 id: id, name: "New session", harness: tab.harness ?? "claude", agentName: tab.title,
                 cwd: workspace.directory, workspaceTitle: workspace.title, macName: macName, branch: workspace.branch,
                 status: .idle, macID: workspace.macID))
-            source.onPrompt = { [weak self] text, attachments in self?.newTabsNow[id]?.prompts.append((text, attachments)) }
+            source.onPrompt = { [weak self] text, attachments in
+                guard let self, self.newTabsNow[id] != nil else { return }
+                self.newTabsNow[id]?.prompts.append((text, attachments))
+                // The Mac refused the chat before: this send asks again, as the Mac's New Tab page
+                // starts its chat on Send.
+                if self.newTabsNow[id]?.asking == false { self.askMac(for: id) }
+            }
+            newTabsNow[id]?.chat = source
             sessions.adopt(AgentChatStore(source: source), id: id, macID: workspace.macID)
             surface(id).composerFocused = true
         case .browser:
@@ -102,26 +116,48 @@ extension WorkspaceTabsSource {
         return id
     }
 
-    /// Asks the Mac for the local tab `id`'s tab; binds it when it comes, or marks the tab failed.
+    /// Asks the Mac for the local tab `id`'s tab; binds it when it comes, else ``refusedNewTabNow(_:reason:)``.
     func askMac(for id: String) {
-        guard let pending = newTabsNow[id] else { return }
-        newTabNowFailures[id] = nil
+        guard let pending = newTabsNow[id], !pending.asking else { return }
+        newTabsNow[id]?.asking = true
+        newTabNowRefusals[id] = nil
         Task { @MainActor [weak self] in
             guard let self else { return }
             let made = await self.requestTab(pending.option, openingAs: id)
             guard self.newTabsNow[id] != nil else { return }
-            // The Mac's reason when it gave one (`requestTab` put it there), else a plain line.
-            if made == nil, self.newTabNowFailures[id] == nil {
-                self.newTabNowFailures[id] = "\(self.macName) didn't open this tab."
+            self.newTabsNow[id]?.asking = false
+            if made == nil {
+                // The Mac's reason when it gave one (`requestTab` put it there), else a plain line.
+                let reason = self.newTabNowRefusals.removeValue(forKey: id) ?? "\(self.macName) didn't start this chat."
+                self.refusedNewTabNow(id, reason: reason)
             }
         }
     }
 
-    /// The person gave up on a tab the Mac refused: it closes, and the tab it was picked over shows.
+    /// The Mac did not make the local tab `id`'s tab. Nothing is drawn over it: a chat gives what
+    /// was sent back to its composer with `reason` (its one line over the composer, as the Mac's New
+    /// Tab page shows a failed start) and stays ready to type, its next send asking again; a
+    /// terminal closes and the tab it was picked over shows; a browser stays this phone's page.
+    func refusedNewTabNow(_ id: String, reason: String) {
+        guard let pending = newTabsNow[id] else { return }
+        tabsLog.error("new tab \(id, privacy: .public) refused on \(self.macName, privacy: .public): \(reason, privacy: .public)")
+        CmuxMobileTheme.standard.haptics.error()
+        switch pending.tab.kind {
+        case .agent:
+            newTabsNow[id]?.prompts = []
+            pending.chat?.giveBack(reason: reason)
+        case .terminal:
+            dropNewTabNow(id)
+        default:
+            break
+        }
+    }
+
+    /// A tab opened here closes before the Mac made it, and the tab it was picked over shows.
     func dropNewTabNow(_ id: String) {
         guard let pending = newTabsNow.removeValue(forKey: id) else { return }
         newTabsNowOrder.removeAll { $0 == id }
-        newTabNowFailures[id] = nil
+        newTabNowRefusals[id] = nil
         if newTabsNow.isEmpty { newTabsNowBaseline = nil }
         surfacesDrop(id)
         if selectedTabID == id { selectedTabID = pending.from }
@@ -132,7 +168,7 @@ extension WorkspaceTabsSource {
     func bindNewTabNow(_ id: String, to tab: WorkspaceTab) {
         guard let pending = newTabsNow.removeValue(forKey: id) else { return }
         newTabsNowOrder.removeAll { $0 == id }
-        newTabNowFailures[id] = nil
+        newTabNowRefusals[id] = nil
         let real = tab.id
         newTabViewIDs[real] = id
         if let from = pending.from { newTabPanes[real] = from }
@@ -204,9 +240,6 @@ extension WorkspaceTabsSource {
         return true
     }
 
-    /// Why the Mac didn't open the local tab `id` (nil: it is opening, or it is not a local tab).
-    func newTabNowFailure(_ id: String) -> String? { newTabNowFailures[id] }
-
     /// A browser address the person went to while the tab waited: kept for the Mac's tab.
     func noteNewTabAddress(_ id: String, _ text: String) {
         newTabsNow[id]?.address = text
@@ -252,7 +285,7 @@ extension WorkspaceTabsSource {
                     tabsLog.notice("newtab-probe went to \(address, privacy: .public) on \(id, privacy: .public) before its Mac made it")
                 }
                 for _ in 0..<120 where self.newTabsNow[id] != nil { try? await Task.sleep(for: .milliseconds(250)) }
-                tabsLog.notice("newtab-probe \(kind, privacy: .public) \(self.newTabsNow[id] == nil ? "bound" : "still here only", privacy: .public); refused: \(self.newTabNowFailures[id] ?? "no", privacy: .public)")
+                tabsLog.notice("newtab-probe \(kind, privacy: .public) \(self.newTabsNow[id] == nil ? "bound" : "still here only", privacy: .public); asking: \(self.newTabsNow[id]?.asking == true, privacy: .public)")
                 try? await Task.sleep(for: .seconds(5))
             }
             tabsLog.notice("newtab-probe end")
@@ -276,37 +309,4 @@ extension WorkspaceTabsSource {
     }
 }
 
-/// What a local tab shows while the Mac refuses it: why, Try Again and Close, over the page.
-struct NewTabNowFailure: View {
-    let source: WorkspaceTabsSource
-    let tabID: String
-
-    var body: some View {
-        if let message = source.newTabNowFailure(tabID) {
-            VStack(spacing: 12) {
-                Text(message)
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("newTabNow.reason")
-                HStack(spacing: 12) {
-                    // Bordered, not prominent: the app's tint is white in dark mode, and a prominent
-                    // button's label disappeared on it.
-                    // retry-prompt-ok: asks the Mac to open the tab again, a new tab on the Mac (a side effect)
-                    Button("Try Again", systemImage: "arrow.clockwise") { source.askMac(for: tabID) }
-                        .buttonStyle(.bordered)
-                        .fontWeight(.semibold)
-                        .accessibilityIdentifier("newTabNow.retry")
-                    Button("Close", role: .cancel) { source.dropNewTabNow(tabID) }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("newTabNow.close")
-                }
-            }
-            .padding(20)
-            .background(.regularMaterial, in: .rect(cornerRadius: 16))
-            .padding(24)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("newTabNow.failure")
-        }
-    }
-}
 #endif
