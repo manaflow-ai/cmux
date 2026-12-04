@@ -38,5 +38,6 @@ extension DevSwitches {
         .browserKeybar,
         .stressMockAgents,
         .settingsAppearanceCards,
+        .debugLinkOverlay,
     ]
 }

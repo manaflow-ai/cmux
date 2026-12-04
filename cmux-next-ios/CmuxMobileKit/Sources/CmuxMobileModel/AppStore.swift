@@ -126,6 +126,12 @@ public final class AppStore {
     public var macLinkStatus: [String: String] = [:]
     /// Raw connection and service details, shown only in Settings diagnostics.
     public var macLinkDiagnostics: [String: String] = [:]
+    /// Each connected Mac's live link report (path, round trip, keystroke echo), refreshed about once a
+    /// second while a view that shows it is on screen (``followLinkReports()``). Empty in mock mode
+    /// unless a DEBUG capture fills it.
+    public var macLinkReport: [String: MacLinkReport] = [:]
+    /// Reads every connected Mac's report into ``macLinkReport`` (the live coordinator sets it).
+    @ObservationIgnored public var readLinkReports: (@MainActor () -> Void)?
     /// Live mode: where each Mac's workspaces came from (cached, live, ...).
     /// Empty states read this, never `workspaces` alone (`macDataPhase`).
     public var macData: [String: MacDataMachine] = [:]
