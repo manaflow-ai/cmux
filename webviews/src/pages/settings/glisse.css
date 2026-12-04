@@ -200,3 +200,15 @@
     background-color: var(--lg-surface);
   }
 }
+
+/* cmux's own Reduce Transparency (the host's data-reduce-transparency, also off when the system's is):
+   no frost behind the pop-ups, the menus or the thumbs; the menu takes a solid surface. */
+:root[data-reduce-transparency] .settings :is(.select, .ui-select).glisse-select .ui-select-button,
+:root[data-reduce-transparency] .ui-popup.ui-select-popup.glisse-menu,
+:root[data-reduce-transparency] .settings :is(.lg-switch-thumb, .lg-slider-thumb, .lg-glass) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-reduce-transparency] .ui-popup.ui-select-popup.glisse-menu {
+  background-color: var(--surface-popup, Canvas);
+}

@@ -189,11 +189,13 @@ export const Slider: ForwardRefExoticComponent<SliderProps & RefAttributes<HTMLI
     };
     // The first lift is readied ahead of the first press, on a copy (see rehearse).
     const ready = (rehearsal.current = rehearse(root, () => held || input.disabled));
-    const ends = ["pointerup", "pointercancel", "lostpointercapture", "blur"] as const;
+    // WebKit ends a range drag with mouseup and change and may send no pointerup (cmux).
+    const ends = ["pointerup", "pointercancel", "lostpointercapture", "blur", "mouseup", "change"] as const;
 
     input.addEventListener("pointerdown", hold);
     ends.forEach((type) => input.addEventListener(type, release));
     window.addEventListener("pointerup", release);
+    window.addEventListener("mouseup", release);
     return () => {
       lift.stop();
       rehearsal.current = null;
@@ -204,6 +206,7 @@ export const Slider: ForwardRefExoticComponent<SliderProps & RefAttributes<HTMLI
       input.removeEventListener("pointerdown", hold);
       ends.forEach((type) => input.removeEventListener(type, release));
       window.removeEventListener("pointerup", release);
+      window.removeEventListener("mouseup", release);
     };
   }, []);
 

@@ -24,6 +24,10 @@ Keep edits small and list each here, so a later sync from upstream stays easy.
    Settings write that holds the page's main thread right after a click then freezes neither (cmux
    #74176: the knob slid while the track stopped at a dim navy, then snapped). Drags still follow
    the springs frame by frame, as upstream.
+4. `switch.tsx`: a press focuses the switch (its `preventDefault` skipped a button's focus), and a
+   key press clears a click-guard that a swipe or a cancelled press left set, so Space still toggles.
+5. `slider.tsx`: the lift also ends on `mouseup` and `change`; WebKit may end a range drag without a
+   `pointerup`, which left the thumb lifted.
 
 ## Where cmux uses it
 

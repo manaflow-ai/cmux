@@ -65,7 +65,9 @@ export function GlisseSegmented({
           ),
         }))}
         value={value}
-        onValueChange={onChange}
+        onValueChange={(next) => {
+          if (next !== value) onChange(next);
+        }}
       />
     </fieldset>
   );

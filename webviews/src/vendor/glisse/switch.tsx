@@ -227,6 +227,8 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
     const down = (event: PointerEvent) => {
       if (!event.isPrimary || event.button !== 0 || el.disabled) return;
       event.preventDefault();
+      // preventDefault also skips the focus a press gives a button (cmux).
+      el.focus({ preventScroll: true });
       ignoreClick = false;
       const box = el.getBoundingClientRect();
       gesture = {
@@ -284,6 +286,12 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       settle();
     };
 
+    // A gesture that ended with no click after it (a swipe, a cancel) must not
+    // eat the next click a key makes (cmux).
+    const key = () => {
+      ignoreClick = false;
+    };
+
     const click = () => {
       if (ignoreClick) ignoreClick = false;
       else if (!el.disabled) latest.current.setChecked(!latest.current.checked);
@@ -296,6 +304,7 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
     el.addEventListener("lostpointercapture", cancel);
     el.addEventListener("touchmove", keep, { passive: false });
     el.addEventListener("click", click);
+    el.addEventListener("keydown", key);
     return () => {
       springs.current = null;
       rehearsal.current = null;
@@ -310,6 +319,7 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       el.removeEventListener("lostpointercapture", cancel);
       el.removeEventListener("touchmove", keep);
       el.removeEventListener("click", click);
+      el.removeEventListener("keydown", key);
     };
   }, []);
 
