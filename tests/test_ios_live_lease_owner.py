@@ -152,8 +152,9 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertEqual(r.returncode, 3, f"{r.stdout}\n{r.stderr}")
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no test run here", r.stderr)
         self.assertFalse((hosts / "full" / "ios-live" / "slots" / "1" / "tests").exists())
-        # The client passes IOS_LIVE_MIN_FREE_GIB to the host, which keeps it in host.conf for its supervisor.
-        r = self.call("b", "lease", "take", IOS_LIVE_OWNER="c/x", IOS_LIVE_MIN_FREE_GIB="10", **env)
+        # The client passes IOS_LIVE_MIN_FREE_GIB to the host, which keeps it in host.conf for its supervisor. (A cold
+        # slot there also needs IOS_LIVE_COLD_SLOT_GIB over that floor, the disk cap: 0 here, so the floor alone decides.)
+        r = self.call("b", "lease", "take", IOS_LIVE_OWNER="c/x", IOS_LIVE_MIN_FREE_GIB="10", IOS_LIVE_COLD_SLOT_GIB="0", **env)
         self.assertEqual(r.stdout.strip().splitlines()[-1], "full/2", r.stderr)
         self.assertIn("min_free_gib=10", (hosts / "full" / "ios-live" / "host.conf").read_text().split())
         # That caller's lower floor does not carry over: the holder's next test run, with no floor of its own, is still
@@ -173,8 +174,15 @@ class IosLiveLeaseOwner(unittest.TestCase):
         conf = lambda: (self.host_home / "ios-live" / "host.conf").read_text().split()  # noqa: E731
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
         self.assertEqual(conf(), ["slots=6", "warm_slots=2", "warm_every=1800", "min_free_gib=40"])
+        # The env may lower them, never raise them past 2 slots or under 1800 s: the supervisor (version 6 on) keeps to
+        # those whatever host.conf says, so the client sends what will happen.
         self.ok("a", "lease", "take", IOS_LIVE_WARM_SLOTS="4", IOS_LIVE_WARM_EVERY="900", **env)
-        self.assertEqual(conf(), ["slots=6", "warm_slots=4", "warm_every=900", "min_free_gib=40"])
+        self.assertEqual(conf(), ["slots=6", "warm_slots=2", "warm_every=1800", "min_free_gib=40"])
+        self.ok("a", "lease", "take", IOS_LIVE_WARM_SLOTS="1", IOS_LIVE_WARM_EVERY="3600", **env)
+        self.assertEqual(conf(), ["slots=6", "warm_slots=1", "warm_every=3600", "min_free_gib=40"])
+        bad = self.call("a", "lease", "take", IOS_LIVE_WARM_SLOTS="x", **env)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bad IOS_LIVE_WARM_SLOTS x", bad.stderr)
         self.ok("a", "lease", "take", **dict(env, IOS_LIVE_SLOTS_PER_HOST="1"))  # one slot: one warm
         self.assertEqual(conf(), ["slots=1", "warm_slots=1", "warm_every=1800", "min_free_gib=40"])
         self.ok("b", "lease", "take", IOS_LIVE_PREVIEW_HOSTS="0", **env)
