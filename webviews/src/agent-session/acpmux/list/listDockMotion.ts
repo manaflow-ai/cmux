@@ -1,0 +1,129 @@
+// What moves the anchored list's rows with the bottom stack on a clock that is not the engine's.
+// The engine places the rows over the stack's reach in the pass that hears of it, so a stack that
+// changes height would move every row of a view that follows in one frame. Two changes ease instead,
+// as on the shipped list (VirtualTranscript's dock effect), each with the thread's `translate` alone
+// on top of the engine's final layout: no height the engine reads changes, and nothing here writes an offset.
+// - The prompt field's growth (composer/fieldGrowth.ts): the field draws from the height it showed to
+//   its text's height on its own short motion. The stack is measured as it is once the field lands,
+//   once, as the motion starts, and the rows start where they were drawn and go home on the field's
+//   curve and clock. So the rows rest the same distance over the composer on every frame, and no
+//   frame of the motion measures or renders again. A typed edit's growth can start in the field's own
+//   observer, after the stack's observer heard of the field at its text's height: taken then, the
+//   rows led the field by a line for one frame (agent-pane-queue-scroll-bottom, "a new line in the
+//   composer": a gap of 78.75 px against the 56 px rest gap). The stack's observer leaves a change a
+//   growth is still to claim to the growth's event, which comes in the same round.
+// - The stack's own change of height (an ask that comes or goes, the composer's card with no edit):
+//   the room takes the new height at once, and the rows glide home on the fold's clock.
+// The running tray, the queue and an ask that folds move on clocks of their own, frame by frame: the
+// room takes each frame's height and the rows ride with it, with no glide on top.
+// Scrolled up, the room stays as it was (listStackRoom.ts), so no row moved and nothing plays.
+
+import {
+  FIELD_GROWTH_EVENT,
+  type FieldGrowthEvent,
+  growthPendingIn,
+  growthTranslate,
+} from "../composer/fieldGrowthEvent";
+import { TRAY_GHOST } from "../subagents/trayMotionModel";
+import { playRoomGiven } from "./useListTailRoom";
+
+/// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
+/// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
+export type DockMotion = { resized: () => void; toGrow: () => number; stop: () => void };
+
+/**
+ * Watches `dock` for what moves the rows of `view` with it. `measure(toGrow)` measures the stack and
+ * draws the list over it before it returns (useListView.ts `useListDock`).
+ */
+export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (toGrow: number) => void): DockMotion {
+  const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
+  /// The field whose growth plays, and the height it lands on.
+  let growth: { field: HTMLElement; to: number } | undefined;
+  /// The rows' move with the field.
+  let rise: Animation | undefined;
+  const toGrow = () => {
+    if (!growth) return 0;
+    if (growth.field.isConnected && growth.field.getAnimations().length > 0)
+      return growth.to - growth.field.getBoundingClientRect().height;
+    growth = undefined;
+    // A motion cut short (Reduce Motion turned on, the chat left) lands the rows with the field.
+    rise?.cancel();
+    rise = undefined;
+    return 0;
+  };
+  // The parts that move on clocks of their own, at the heights last drawn.
+  const ownClock = () => [
+    dock.querySelector(`:scope > .acpmux-running-tray:not(.${TRAY_GHOST})`)?.getBoundingClientRect().height ?? 0,
+    dock.querySelector(".acpmux-composer-queue")?.getBoundingClientRect().height ?? 0,
+  ];
+  let ownClockDrawn = ownClock();
+  const ownClockMoved = () => {
+    const now = ownClock();
+    const moved = now.some((height, part) => Math.abs(height - ownClockDrawn[part]!) >= 0.5);
+    ownClockDrawn = now;
+    return moved;
+  };
+  const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
+  let waited = 0;
+  const resized = () => {
+    // An edit's growth is still to start: its event takes this change, on the field's curve. One no
+    // growth claims by the next frame is taken then.
+    if (!growth && growthPendingIn(dock)) {
+      if (!waited)
+        waited = requestAnimationFrame(() => {
+          waited = 0;
+          if (!growth) resized();
+        });
+      return;
+    }
+    const rows = thread();
+    const own = ownClockMoved();
+    if (!rows || growth || own || asksFolding()) return measure(toGrow());
+    const before = rows.getBoundingClientRect().top;
+    measure(0);
+    // The rows the room moved start where they were drawn and glide home, one move for all of them.
+    // A second change in the glide adds its own move, so the rows never jump.
+    playRoomGiven(rows, rows.getBoundingClientRect().top - before);
+  };
+  const grew = (event: Event) => {
+    const { detail, target } = event as FieldGrowthEvent;
+    if (!(target instanceof HTMLElement)) return;
+    // A send cleared the prompt: nothing here claims its shrink, so the field lands at once, and the
+    // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
+    if (detail.outside) return;
+    growth = { field: target, to: detail.to };
+    // After the edit's own task (the editor's update, the composer's render), before the frame.
+    queueMicrotask(() => {
+      const rows = thread();
+      if (!rows || growth?.field !== target) return;
+      const before = rows.getBoundingClientRect().top;
+      rise?.cancel();
+      rise = undefined;
+      measure(toGrow());
+      // Where the rows lie against where they were drawn: they start there and go home.
+      const delta = before - rows.getBoundingClientRect().top;
+      if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
+      const move = rows.animate(growthTranslate(detail, delta), {
+        duration: detail.duration,
+        easing: detail.progress ? "linear" : detail.easing,
+        composite: "add",
+      });
+      if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
+      rise = move;
+      move.addEventListener("finish", () => {
+        if (rise === move) rise = undefined;
+      });
+    });
+  };
+  dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+  return {
+    resized,
+    toGrow,
+    stop: () => {
+      dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      if (waited) cancelAnimationFrame(waited);
+      rise?.cancel();
+      growth = undefined;
+    },
+  };
+}

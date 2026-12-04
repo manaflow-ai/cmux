@@ -133,6 +133,8 @@ proto.getBoundingClientRect = function (this: HTMLElement) {
   }
   const row = this.closest<HTMLElement>(".acpmux-row");
   const view = this.closest<HTMLElement>(".acpmux-scroll");
+  // The thread is drawn at its `top` under the view's offset, and each row at its own under that.
+  if (view && this.classList.contains("acpmux-thread")) return box(px(this.style.top) - view.scrollTop, 0);
   const thread = row?.closest<HTMLElement>(".acpmux-thread");
   const top = row && view ? px(row.style.top) + px(row.style.marginTop) + px(thread?.style.top) - view.scrollTop : 0;
   return box(top, row === this ? (drawn.get(row.dataset.rowId ?? "") ?? ROW) : isScroller(this) ? VIEW : 0);
@@ -149,6 +151,8 @@ const { restRoom } = await import("../model");
 const { SNAPSHOT_HOST_TAG, SNAPSHOT_SHOWN_GLOBAL } = await import("../chatSnapshot/shared");
 const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
+const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
+const { foldMotion, foldMs } = await import("../conversation/fold");
 
 afterAll(async () => {
   dom.window.location.hash = "";
@@ -177,13 +181,18 @@ const REST = restRoom();
 /// is under a px off it (the rows' heights do not sum to a whole px).
 const offBy = (gap: number, want: number) => Math.abs(gap - want);
 
-type Parts = { tray?: number; notice?: number; queue?: number; card?: number };
+type Parts = { tray?: number; notice?: number; queue?: number; card?: number; ask?: number };
 type Props = {
   rows: AcpmuxRow[];
   working?: boolean;
   dockPending?: boolean;
   jumpButton?: boolean;
   queueWithdrawn?: readonly string[];
+  /// The queue's snapshot: the prompts that wait, drawn or not.
+  queueIds?: readonly string[];
+  sends?: number;
+  /// Another chat than the case's own.
+  sessionId?: string;
 };
 
 /// A bottom stack as the pane draws it (bottomStack.css): the running tray with its header's
@@ -211,25 +220,42 @@ function makeStack(parts: Parts) {
   const composer = doc.createElement("form");
   composer.className = "acpmux-composer";
   const card = part("acpmux-composer-box", parts.card ?? 88);
+  // The prompt field in the card: the card is the field and 48 px around it.
+  const field = part("acpmux-md-field", (parts.card ?? 88) - 48);
+  card.append(field);
   composer.append(queue, card);
-  dock.append(tray, composer);
+  // An ask over the composer (a permission card, a question).
+  const asks = part("acpmux-asks-stack", parts.ask ?? 0);
+  dock.append(tray, asks, composer);
   if (parts.notice) dock.insertBefore(notice, composer);
   doc.body.append(dock);
-  /// The stack resized: its observers hear it, as in the frame a browser lays it out.
-  const resized = () =>
-    act(async () => {
-      for (const callback of observers.get(dock) ?? [])
-        callback([{ target: dock, contentRect: { height: partHeight(dock) } }]);
-    });
+  /// The stack's observers hear of its size, as in the round of the frame a browser lays it out in.
+  const hear = () => {
+    for (const callback of observers.get(dock) ?? [])
+      callback([{ target: dock, contentRect: { height: partHeight(dock) } }]);
+  };
+  /// The stack resized: its observers hear it.
+  const resized = () => act(async () => hear());
   return {
     dock,
     header,
+    field,
+    hear,
+    /// The card and its field draw `height` px high, with no observer told yet.
+    draw: (height: number) => {
+      card.dataset.height = String(height);
+      field.dataset.height = String(height - 48);
+    },
     height: () => partHeight(dock),
     /// Sets the parts' heights, as the stack changes on its own.
     set: async (next: Parts) => {
       if (next.tray !== undefined) tray.dataset.height = String(next.tray);
       if (next.queue !== undefined) filler.dataset.height = String(next.queue);
-      if (next.card !== undefined) card.dataset.height = String(next.card);
+      if (next.card !== undefined) {
+        card.dataset.height = String(next.card);
+        field.dataset.height = String(next.card - 48);
+      }
+      if (next.ask !== undefined) asks.dataset.height = String(next.ask);
       if (next.notice !== undefined) {
         notice.dataset.height = String(next.notice);
         if (next.notice > 0) dock.insertBefore(notice, composer);
@@ -249,8 +275,87 @@ function makeStack(parts: Parts) {
       queue.querySelector(`[data-prompt-id="${id}"]`)?.remove();
       await resized();
     },
+    /// The queue as drawn from now, with no observer told: a card for each of `cards` (`height` px
+    /// high), the prompts its fold hides (ComposerQueue `data-folded-ids`), and its filler's height.
+    drawQueue: (cards: readonly string[], height: number, folded: readonly string[] = [], fill = 0) => {
+      for (const card of queue.querySelectorAll(".acpmux-queued")) card.remove();
+      for (const id of cards) {
+        const card = part("acpmux-queued", height);
+        card.dataset.promptId = id;
+        queue.append(card);
+      }
+      if (folded.length > 0) queue.dataset.foldedIds = folded.join(" ");
+      else delete queue.dataset.foldedIds;
+      filler.dataset.height = String(fill);
+    },
   };
 }
+
+type Play = {
+  from: string | undefined;
+  to: string | undefined;
+  duration: unknown;
+  easing: unknown;
+  composite: unknown;
+  startTime: number | null;
+};
+/// The motions the thread plays from now: jsdom plays none, so each is noted where a list starts it,
+/// with its first and last `translate`. A motion a list scrubs itself (paused, filled) counts the same.
+function playsOnThread() {
+  const list: Play[] = [];
+  const noted = new Map<object, Play>();
+  (proto as unknown as { animate: unknown }).animate = function (
+    this: HTMLElement,
+    keyframes: { translate?: string }[],
+    options: { duration?: unknown; easing?: unknown; composite?: unknown },
+  ) {
+    const play: Play = {
+      from: keyframes[0]?.translate,
+      to: keyframes.at(-1)?.translate,
+      duration: options.duration,
+      easing: options.easing,
+      composite: options.composite,
+      startTime: null,
+    };
+    const animation = {
+      currentTime: 0,
+      playState: "running",
+      finished: Promise.resolve(),
+      effect: { getComputedTiming: () => ({ progress: 0 }) },
+      get startTime() {
+        return play.startTime;
+      },
+      set startTime(value: number | null) {
+        play.startTime = value;
+      },
+      cancel() {},
+      pause() {},
+      play() {},
+      finish() {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    noted.set(animation, play);
+    if (this.classList.contains("acpmux-thread")) list.push(play);
+    return animation;
+  };
+  return { list, stop: () => void delete (proto as unknown as { animate?: unknown }).animate };
+}
+/// The prompt field's growth motion starts (composer/fieldGrowth.ts): it draws from the height it shows
+/// to `to` px, and tells what moves with it.
+function fieldGrows(field: HTMLElement, to: number) {
+  const motion = { startTime: 1234 } as unknown as Animation;
+  (field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => [motion];
+  field.dispatchEvent(
+    new dom.window.CustomEvent(FIELD_GROWTH_EVENT, {
+      bubbles: true,
+      detail: { to, easing: "ease-out", duration: 60, animation: motion },
+    }),
+  );
+}
+/// The field's motion ended.
+const fieldRests = (field: HTMLElement) =>
+  void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
 
 for (const list of ["shipped", "anchored"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
@@ -267,11 +372,11 @@ for (const list of ["shipped", "anchored"] as const) {
         root.render(
           <VirtualTranscript
             streams
-            sessionId={`${list}-${name}`}
             expanded={new Set()}
             onToggleActivity={() => {}}
             dock={stack.dock}
             {...props}
+            sessionId={props.sessionId ?? `${list}-${name}`}
           />,
         ),
       );
@@ -559,8 +664,119 @@ for (const list of ["shipped", "anchored"] as const) {
         const rest = chat.gap();
         await chat.stack.unqueue("q1");
         expect(chat.gap()).toBeCloseTo(rest + 34, 0);
-        // fixed-wait: past both lists' waits for the prompt's row (HELD_ROOM_QUIET_MS here, FLOOR_HOLD_MS 1000 ms on the shipped list).
+        // fixed-wait: past the wait for the prompt's row, 1000 ms on both lists (FLOOR_HOLD_MS, listStackRoom.ts SENT_ROOM_MS).
         await act(async () => new Promise((resolve) => setTimeout(resolve, 1250)));
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    // https://github.com/manaflow-ai/cmux/pull/24182, agent-pane-queue-scroll-bottom "run elsewhere":
+    // a queue change that changes no size runs no size observer.
+    test("a prompt the queue's fold hides, run by another client, keeps no room when the stack shrinks next", async () => {
+      const chat = await mount("queue-folded-run", { card: 110 }, { rows: history, working: true });
+      try {
+        chat.stack.drawQueue(["q1"], 34, ["q2"]);
+        await act(async () => chat.stack.hear());
+        await chat.render({ queueIds: ["q1", "q2"] });
+        const rest = chat.gap();
+        // Another client runs q2: the fold hides one prompt less, and the stack is as tall as it was.
+        chat.stack.drawQueue(["q1"], 34);
+        await chat.render({ queueIds: ["q1"] });
+        // The frames of that change pass: a size change later is not that prompt's card leaving.
+        await mountedSettled(dom.window);
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        // A line of the draft deleted: the stack shrinks, and no card left it.
+        await chat.stack.set({ card: 88 });
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("a card in an opened queue of capped height, run by another client, keeps no room when the queue closes", async () => {
+      const chat = await mount("queue-capped-run", {}, { rows: history, working: true });
+      try {
+        chat.stack.drawQueue(["q1", "q2"], 34);
+        await act(async () => chat.stack.hear());
+        await chat.render({ queueIds: ["q1", "q2"] });
+        const rest = chat.gap();
+        // Another client runs q2: its card leaves, and the list keeps its capped height.
+        chat.stack.drawQueue(["q1"], 34, [], 34);
+        await chat.render({ queueIds: ["q1"] });
+        // The frames of that change pass: a size change later is not that prompt's card leaving.
+        await mountedSettled(dom.window);
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        // The queue closes to its one card.
+        await chat.stack.set({ queue: 0 });
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("in a chat switched to, the last chat's queue keeps no room, and neither does a prompt withdrawn there", async () => {
+      const chat = await mount("queue-switch", {}, { rows: history, working: true });
+      try {
+        chat.stack.drawQueue(["q1", "q2"], 34);
+        await act(async () => chat.stack.hear());
+        await chat.render({ queueIds: ["q1", "q2"] });
+        const rest = chat.gap();
+        // The other chat, idle, with one queued prompt: the pane draws its stack in the commit that
+        // draws its rows, and the stack's observer hears of the size after.
+        const other = history.map((each) => ({ ...each, id: `o-${each.id}` }));
+        chat.stack.drawQueue(["b1"], 34);
+        await chat.render({ rows: other, working: false, queueIds: ["b1"], sessionId: `${list}-queue-switch-other` });
+        await act(async () => chat.stack.hear());
+        await mountedSettled(dom.window);
+        expect(offBy(chat.gap(), rest)).toBeLessThan(1);
+        expect(chat.under()).toBe(0);
+        // Its prompt withdrawn: acpmux's record, then the queue without it.
+        await chat.render({ queueWithdrawn: ["b1"] });
+        chat.stack.drawQueue([], 34);
+        await chat.render({ queueIds: [] });
+        await act(async () => chat.stack.hear());
+        expect(offBy(chat.gap(), rest)).toBeLessThan(1);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    // agent-pane-stream-jitter "queue first": acpmux's queue update can come before its
+    // `queue_removed` record. The card left as one whose prompt is on its way.
+    test("a card that left before its prompt was withdrawn: the rows come down when the record comes", async () => {
+      const chat = await mount("queue-withdrawn-late", {}, { rows: history });
+      try {
+        await chat.stack.queue("q1", 34);
+        const rest = chat.gap();
+        await chat.stack.unqueue("q1");
+        expect(chat.gap()).toBeCloseTo(rest + 34, 0);
+        await chat.render({ queueWithdrawn: ["q1"] });
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    // agent-pane-stream-jitter "deleted while the turn runs a tool": nothing streams to fill the room.
+    test("a prompt withdrawn while the turn runs a tool: its card's room goes within the short wait", async () => {
+      const chat = await mount("queue-withdrawn-running", {}, { rows: history, working: true });
+      try {
+        await chat.stack.queue("q1", 34);
+        const rest = chat.gap();
+        const before = chat.tops();
+        await chat.render({ queueWithdrawn: ["q1"] });
+        await chat.stack.unqueue("q1");
+        // Kept for the reply that may stream into it: no row moves with the card.
+        expect(moved(before, chat.tops())).toEqual([]);
+        // fixed-wait: past the wait for a withdrawn prompt's room (WITHDRAWN_HOLD_MS, listStackRoom.ts WITHDRAWN_ROOM_MS: 250 ms), well short of a sent prompt's 1000 ms.
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
         expect(chat.gap()).toBeCloseTo(rest, 0);
         expect(chat.under()).toBe(0);
       } finally {
@@ -613,5 +829,303 @@ for (const list of ["shipped", "anchored"] as const) {
         await chat.unmount();
       }
     });
+
+    test("a send clears a tall composer card: its lines stay under the rows, and the prompt's row moves them once", async () => {
+      const chat = await mount("send-cleared", { card: 201 }, { rows: history, sends: 0 });
+      try {
+        const rest = chat.gap();
+        const before = chat.tops();
+        await chat.render({ sends: 1 });
+        // The card clears in a pass of its own, before the prompt's row comes.
+        await chat.stack.set({ card: 88 });
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(chat.gap()).toBeCloseTo(rest + 113, 0);
+        // No wait gives the lines back: the prompt's row does.
+        await quiet();
+        expect(moved(before, chat.tops())).toEqual([]);
+        drawn.set("sent", 170);
+        await chat.render({ rows: [...history, row("sent", "user", { text: "Six lines of a prompt." })] });
+        const rose = [...chat.tops()].flatMap(([id, top]) => (before.has(id) ? [top - before.get(id)!] : []));
+        // One move, up, by the row less the lines: never down.
+        expect(rose.filter((by) => by > 0.5)).toEqual([]);
+        expect(new Set(rose.map((by) => Math.round(by))).size).toBe(1);
+        expect(Math.min(...rose)).toBeGreaterThan(-170);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("the prompt's row first, the cleared card after: no row comes down, and the reply fills the room", async () => {
+      const chat = await mount("send-row-first", { card: 201 }, { rows: history, sends: 0 });
+      try {
+        const rows = [...history, row("sent", "user", { text: "Six lines of a prompt." })];
+        await chat.render({ sends: 1, rows });
+        const before = chat.tops();
+        await chat.stack.set({ card: 88 });
+        expect(moved(before, chat.tops())).toEqual([]);
+        // The reply's first row comes into the room the lines left.
+        await chat.render({ rows: [...rows, row("reply", "assistant", { text: "On it." })] });
+        const after = chat.tops();
+        expect(moved(before, after).filter((line) => !line.includes(" -"))).toEqual([]);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("a composer card that shrinks with no send brings the rows down at once", async () => {
+      const chat = await mount("card-shrinks", { card: 201 }, { rows: history });
+      try {
+        const rest = chat.gap();
+        await chat.stack.set({ card: 88 });
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("scrolled up, a composer that grows or shrinks a line moves no row and no scrollbar", async () => {
+      const chat = await mount("up-composer", { card: 110 }, { rows: history });
+      try {
+        await chat.wheelBy(-600);
+        const before = chat.tops();
+        const place = () => [chat.scroller().scrollTop, chat.scroller().scrollHeight];
+        const was = place();
+        for (const card of [132, 154, 110, 88]) {
+          await chat.stack.set({ card });
+          expect(moved(before, chat.tops())).toEqual([]);
+          expect(place()).toEqual(was);
+        }
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("scrolled up near the end, a composer that shrinks does not bring the view down", async () => {
+      const chat = await mount("up-near-end", { card: 201 }, { rows: history });
+      try {
+        await chat.wheelBy(-30);
+        const before = chat.tops();
+        const top = chat.scroller().scrollTop;
+        // Less room under the rows would end the content over the view's foot: the offset would be clamped.
+        await chat.stack.set({ card: 88 });
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(chat.scroller().scrollTop).toBe(top);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("back at the end, the room a shrunken composer left stays until rows grow into it", async () => {
+      const chat = await mount("up-and-back", { card: 201 }, { rows: history, working: true });
+      try {
+        const rest = chat.gap();
+        await chat.wheelBy(-300);
+        await chat.stack.set({ card: 88 });
+        await chat.wheelBy(300);
+        expect(chat.under()).toBe(0);
+        expect(chat.gap()).toBeCloseTo(rest + 113, 0);
+        const before = chat.tops();
+        // The still view's timer leaves it: the reader came back to it.
+        await quiet();
+        expect(moved(before, chat.tops())).toEqual([]);
+        // The reply grows into it: no row over it moves.
+        await chat.grow("h39", ROW + 40);
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(chat.gap()).toBeCloseTo(rest + 73, 0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("back at the end over a composer that grew meanwhile, the last row rests over it", async () => {
+      const chat = await mount("up-and-back-grown", { card: 88 }, { rows: history });
+      try {
+        const rest = chat.gap();
+        await chat.wheelBy(-300);
+        await chat.stack.set({ card: 154 });
+        await chat.wheelBy(300);
+        // The end is further down now: the reader's next scroll, or Jump to latest, reaches it.
+        await chat.wheelBy(200);
+        expect(chat.under()).toBe(0);
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("the prompt field grows a line: the room takes its end height once, and the rows go home on the field's curve", async () => {
+      const chat = await mount("field-grows", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      try {
+        const rest = chat.gap();
+        const before = chat.tops();
+        // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
+        await act(async () => fieldGrows(chat.stack.field, 62));
+        const placed = chat.tops();
+        // The rows are placed over the stack as it is once the field lands, and start where they were drawn.
+        expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        expect(plays.list).toEqual([
+          { from: "0 22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+        ]);
+        // A frame of the motion: the field draws taller, and nothing is placed again.
+        await chat.stack.set({ card: 100 });
+        expect(moved(placed, chat.tops())).toEqual([]);
+        // It lands: the last row rests the rest gap over the taller composer.
+        fieldRests(chat.stack.field);
+        await chat.stack.set({ card: 110 });
+        expect(moved(placed, chat.tops())).toEqual([]);
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        // A line deleted: the same, down.
+        await act(async () => fieldGrows(chat.stack.field, 40));
+        expect(new Set(moved(placed, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["22px"]));
+        expect(plays.list.slice(1)).toEqual([
+          { from: "0 -22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+        ]);
+      } finally {
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    test("the stack's observer hears of a new line before the field's motion starts: no row moves until it does", async () => {
+      const chat = await mount("field-observer-first", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      const field = chat.stack.field;
+      try {
+        const before = chat.tops();
+        let early: string[] = ["not read"];
+        await act(async () => {
+          // The edit laid the field out at its text's height; its growth starts in its own observer,
+          // which this round tells after the stack's.
+          markGrowthPending(field, true);
+          chat.stack.draw(110);
+          chat.stack.hear();
+          early = moved(before, chat.tops());
+          // The field's observer, in the same round: its motion starts from the height it showed.
+          markGrowthPending(field, false);
+          chat.stack.draw(88);
+          fieldGrows(field, 62);
+        });
+        // Taken at the text's height, the rows led the field by the line for a frame.
+        expect(early).toEqual([]);
+        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 22px", "0 0px"]]);
+      } finally {
+        markGrowthPending(field, false);
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    test("an ask that comes over the composer: the room takes it at once, and the rows glide home on the fold's clock", async () => {
+      const chat = await mount("ask", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      // The glide plays only with motion on.
+      delete doc.documentElement.dataset.agentMotion;
+      try {
+        const rest = chat.gap();
+        const before = chat.tops();
+        const thread = chat.scroller().querySelector<HTMLElement>(".acpmux-thread")!;
+        const glide = {
+          duration: foldMs(thread),
+          easing: foldMotion.easing(thread),
+          composite: "add",
+          startTime: null,
+        };
+        expect(glide.duration).toBeGreaterThan(0);
+        await chat.stack.set({ ask: 60 });
+        const placed = chat.tops();
+        expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-60px"]));
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(plays.list).toEqual([{ from: "0 60px", to: "0 0", ...glide }]);
+        // The running tray moves on a clock of its own: its line takes its room in the frame, with no glide.
+        await chat.stack.set({ tray: 32 });
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(plays.list.length).toBe(1);
+      } finally {
+        doc.documentElement.dataset.agentMotion = "off";
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    test("an ask that goes: the rows come down at once, and glide home from where they were drawn", async () => {
+      const chat = await mount("ask-goes", { card: 88, ask: 60 }, { rows: history });
+      const plays = playsOnThread();
+      delete doc.documentElement.dataset.agentMotion;
+      try {
+        const rest = chat.gap();
+        const before = chat.tops();
+        const thread = chat.scroller().querySelector<HTMLElement>(".acpmux-thread")!;
+        await chat.stack.set({ ask: 0 });
+        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["60px"]));
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(plays.list).toEqual([
+          {
+            from: "0 -60px",
+            to: "0 0",
+            duration: foldMs(thread),
+            easing: foldMotion.easing(thread),
+            composite: "add",
+            startTime: null,
+          },
+        ]);
+      } finally {
+        doc.documentElement.dataset.agentMotion = "off";
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    test("scrolled up, a new line or an ask moves no row and plays nothing", async () => {
+      const chat = await mount("up-motion", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      delete doc.documentElement.dataset.agentMotion;
+      try {
+        await chat.wheelBy(-600);
+        const before = chat.tops();
+        const place = () => [chat.scroller().scrollTop, chat.scroller().scrollHeight];
+        const was = place();
+        await act(async () => fieldGrows(chat.stack.field, 62));
+        fieldRests(chat.stack.field);
+        await chat.stack.set({ card: 110 });
+        await chat.stack.set({ ask: 60 });
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(place()).toEqual(was);
+        expect(plays.list).toEqual([]);
+      } finally {
+        doc.documentElement.dataset.agentMotion = "off";
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    // A draft typed while the view follows, then sent. The shipped list draws the composer's growth as a
+    // lift, and at the send its motion transaction holds the rows where they are drawn until the prompt's
+    // row lands (motionTransaction.ts, `expect("send")`): a translate, which this page's boxes do not
+    // show, so only the anchored list is read here. It keeps the lines as room, as for a draft that was
+    // there when the view began to follow (the case above, on both lists).
+    test.skipIf(list === "shipped")(
+      "a draft typed at the latest row and sent: the cleared card's lines stay under the rows",
+      async () => {
+        const chat = await mount("typed-sent", { card: 88 }, { rows: history, sends: 0 });
+        try {
+          const rest = chat.gap();
+          await chat.stack.set({ card: 201 });
+          expect(chat.gap()).toBeCloseTo(rest, 0);
+          const before = chat.tops();
+          await chat.render({ sends: 1 });
+          await chat.stack.set({ card: 88 });
+          expect(moved(before, chat.tops())).toEqual([]);
+          expect(chat.gap()).toBeCloseTo(rest + 113, 0);
+          expect(chat.under()).toBe(0);
+        } finally {
+          await chat.unmount();
+        }
+      },
+    );
   });
 }

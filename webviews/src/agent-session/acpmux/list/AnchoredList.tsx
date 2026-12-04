@@ -163,7 +163,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
 
   // The view: the scroller's box, the bottom stack's reach, the column the look gives the rows.
   const box = useListBox(scroller);
-  const stack = useListDock(dock, scroller);
+  const stack = useListDock(dock, scroller, sessionId, queueIds);
   // The rows beside the stack stay in sight (conversation/useBesideStack.ts).
   useBesideStack(dock, scroller, TRAY_GHOST);
   const { scale: chatScale } = useChatSizing();
@@ -181,7 +181,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // reader's toggle in the running tray, and the room the chat's saved copy took for its stack.
   useTrayToggle(dock, engine);
   const copyDock = useCopyDock(dockPending, restExtra);
-  const queued = useQueued(stack.queued, queueIds);
+  const queued = useQueued(stack, sessionId, queueIds);
 
   // The rows' estimate, then the engine's frame for it: the placed rows and the mounted window.
   const [estimator] = useState(() => new ListEstimator());
@@ -223,6 +223,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         restExtra,
         dockTray: stack.tray,
         dockNotice: stack.notice,
+        dockCard: stack.card,
+        sends,
         copyDock,
         queued,
         queueWithdrawn,
@@ -251,6 +253,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       restExtra,
       stack.tray,
       stack.notice,
+      stack.card,
+      sends,
       copyDock,
       queued,
       queueWithdrawn,

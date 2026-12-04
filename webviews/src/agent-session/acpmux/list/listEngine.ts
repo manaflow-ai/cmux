@@ -54,6 +54,9 @@ import {
   stackRoomFor,
   stackTaken,
   stackToggled,
+  grewInView,
+  promptCame,
+  stackTrayGiven,
 } from "./listStackRoom";
 import { type TailRoom, TAIL_ROOM_QUIET_MS, tailRoomFor } from "./listTailRoom";
 
@@ -108,6 +111,10 @@ export type ListInput = {
   dockTray?: number;
   dockNotice?: number;
   copyDock?: number;
+  /// Of the stack's reach, the composer card's height, and the sends the pane has counted: the lines
+  /// a send's cleared card gives back stay under the rows (listStackRoom.ts `cleared`). Not given: none.
+  dockCard?: number;
+  sends?: number;
   /// The prompts that wait in the stack's queue, and the ones withdrawn from it: a card that leaves
   /// for a prompt on its way keeps its room for that prompt's row (listStackRoom.ts `sent`).
   queued?: readonly string[];
@@ -383,6 +390,8 @@ export class ListEngine {
   /// back or toggled since (`stackChanged`), the next pass makes its frame anew, as for `tailStale`.
   private stack: StackBase | undefined;
   private tailTimer: unknown;
+  /// The wait for the room kept for a sent prompt's row to end (`stackSoon`).
+  private stackTimer: unknown;
   private readonly roomWatchers = new Set<(dropped: number) => void>();
   /// The chat has drawn rows: its opening place (`ListInput.openAt`) is taken, or was not loaded.
   /// A first frame with no rows (the chat still reads) opens nothing.
@@ -597,6 +606,8 @@ export class ListEngine {
     this.clock.cancelTimer(this.slackTimer);
     this.clock.cancelTimer(this.tailTimer);
     this.tailTimer = undefined;
+    this.clock.cancelTimer(this.stackTimer);
+    this.stackTimer = undefined;
     this.clock.cancelTimer(this.newerAsk.again);
     this.newerAsk = { busy: false };
   }
@@ -1164,6 +1175,8 @@ export class ListEngine {
     this.stack = undefined;
     this.clock.cancelTimer(this.tailTimer);
     this.tailTimer = undefined;
+    this.clock.cancelTimer(this.stackTimer);
+    this.stackTimer = undefined;
     this.footed = false;
     this.opened = false;
     this.sweepAt = SWEEP_MIN;
@@ -1483,6 +1496,7 @@ export class ListEngine {
       tray: input.dockTray ?? 0,
       notice: input.dockNotice ?? 0,
       copy: input.copyDock ?? 0,
+      card: input.dockCard ?? 0,
       queued: input.queued,
     };
   }
@@ -1495,15 +1509,56 @@ export class ListEngine {
     const follows =
       known && this.opened ? this.pinned : !(input.openAt && indexOfId(input.rows, input.openAt.rowId, 0) >= 0);
     const last = input.rows.at(-1);
+    // Only the rows the reader sees count as grown: a page of older rows over the view moves none.
+    const rowsGrew =
+      before && before.placement !== placement
+        ? grewInView(
+            {
+              rows: before.input.rows,
+              geometry: before.placement.layout.geometry,
+              end: before.placement.layout.totalHeight,
+              viewTop: this.offset - before.room.above - before.origin,
+            },
+            { rows: input.rows, geometry: placement.layout.geometry, end: placement.layout.totalHeight },
+          )
+        : 0;
     return stackRoomFor(known ? this.stack : undefined, this.stackParts(input), {
       follows,
       running: input.running === true,
       lineLast: last !== undefined && isLiveLine(last),
-      rowsGrew: before ? placement.layout.totalHeight - before.placement.layout.totalHeight : 0,
+      rowsGrew,
       restExtra: input.restExtra,
+      now: this.clock.now(),
+      sends: input.sends ?? 0,
+      promptCame: before !== undefined && before.input.rows !== input.rows && promptCame(before.input.rows, input.rows),
       landed: (id) => promptLanded(input.rows, id),
       withdrawn: (id) => input.queueWithdrawn?.includes(id) === true,
     });
+  }
+
+  /// The room kept for a sent prompt's row goes when its wait ends (`StackRoom.until`): a pass then,
+  /// with no other change to make one. The rows come down to rest over the room that is theirs, and
+  /// the watchers hear how far, as for the room a still view gives back (`giveTailRoomBack`).
+  private stackSoon(current: ListFrame) {
+    if (this.stackTimer !== undefined) this.clock.cancelTimer(this.stackTimer);
+    this.stackTimer = undefined;
+    const until = current.stack.until;
+    if (until === undefined) return;
+    this.stackTimer = this.clock.timer(
+      () => {
+        this.stackTimer = undefined;
+        const now = this.current;
+        // A view out of sight keeps its frame: the pass that shows it reads the time itself.
+        if (!this.scroller || !now || this.released || this.hidden) return;
+        const before = now.origin - this.offset;
+        this.tailStale = true;
+        this.passes += 1;
+        this.pass(undefined, false);
+        const dropped = (this.current?.origin ?? now.origin) - this.offset - before;
+        if (this.pinned && Math.abs(dropped) >= 0.5) for (const watcher of this.roomWatchers) watcher(dropped);
+      },
+      Math.max(0, until - this.clock.now()),
+    );
   }
 
   /// What the room has taken of the stack is `next` from now: the next pass makes its frame anew, and
@@ -1534,6 +1589,8 @@ export class ListEngine {
     if (!(wheel.deltaY > 0) || !this.pinned || !current || current.stack.opened <= 0.5 || this.released) return;
     this.pinned = false;
     this.anchor = anchorAt(current.layout.geometry, current.input.rows, this.offset - current.room.above);
+    // A view that does not follow keeps its room as it was: the tray is taken into it here.
+    if (this.stack) this.stackChanged(stackTrayGiven(this.stack, this.stackParts(current.input)));
     this.tailStale = true;
     this.passes += 1;
     this.pass(undefined, false, true);
@@ -1861,6 +1918,7 @@ export class ListEngine {
     this.olderTrack.held = current.older;
     this.roomStale = false;
     this.tailSoon(before, current);
+    this.stackSoon(current);
     if (current.foot > 0 && input.rows.length > 0) this.footed = true;
     if (next && this.heights.size > this.sweepAt) this.sweep(input.rows);
     this.write(drawn, current, read?.gaps === true, byReader);
