@@ -539,6 +539,10 @@ test("an account out of usage or turned off says so, with its reset and the ways
 /// errorKind `daemon.login_session_ended`): signing in cannot help, so the card offers no Sign in.
 test("a daemon cut off from an ended macOS login is not a sign-in", () => {
   const message =
-    "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon restart` in a terminal: either starts acpmux in the login you are in now. Your chats and their agents are kept.";
-  expect(failureKind(message)).toBe("other");
+    "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon shutdown --end-agents` in a terminal and send your message again: acpmux then starts in the login you are in now. Your chats are kept.";
+  // No sign-in kind takes it, by its words or by the turn's `errorCode` (finish.rs). The card's own
+  // kind for it lands separately, so this checks only what it must never be.
+  const signIn = ["auth", "subscription-login", "invalid-key", "cloud-auth-expired", "proxy-auth"];
+  expect(signIn).not.toContain(failureKind(message));
+  expect(signIn).not.toContain(failureKind(message, undefined, "daemon.login_session_ended"));
 });

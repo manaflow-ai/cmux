@@ -47,7 +47,29 @@ fn an_asid_outside_the_security_context_or_none_reads_as_unknown() {
         "gui/501 = {\n\tasid = 1\n\tsecurity context = {\n\t\tuid = 501\n\t}\n\tasid = 2\n}\n";
     assert_eq!(domain_session_id(outside), None, "only the security context's asid counts");
     assert_eq!(domain_session_id(""), None);
-    assert_eq!(domain_session_id("security context = {\n\tasid = x\n}\n"), None);
+    let unparsed = DOMAIN_PRINT.replace("asid = 103876", "asid = x");
+    assert_eq!(domain_session_id(&unparsed), None, "an asid that is not a number");
+}
+
+/// Only the domain's own block, closed, with one asid: launchd output this does not expect
+/// reads as unknown, never as another session.
+#[test]
+fn a_nested_cut_off_or_doubled_context_reads_as_unknown() {
+    let nested =
+        "gui/501 = {\n\tendpoints = {\n\t\tsecurity context = {\n\t\t\tasid = 7\n\t\t}\n\t}\n}\n";
+    assert_eq!(domain_session_id(nested), None, "a block one level deeper is not the domain's");
+    let cut = DOMAIN_PRINT.split("\t}\n").next().unwrap_or_default();
+    assert!(cut.contains("asid = 103876"));
+    assert_eq!(domain_session_id(cut), None, "a block that never closes");
+    let doubled =
+        DOMAIN_PRINT.replace("\t\tasid = 103876\n", "\t\tasid = 103876\n\t\tasid = 100024\n");
+    assert_eq!(domain_session_id(&doubled), None, "two asids");
+    let deeper = DOMAIN_PRINT.replace("\t\tuid = 501\n", "\t\tinner = {\n\t\t\tasid = 9\n\t\t}\n");
+    assert_eq!(
+        domain_session_id(&deeper),
+        Some(103876),
+        "an asid in a nested block is not counted"
+    );
 }
 
 #[test]
@@ -77,11 +99,47 @@ fn an_ended_session_also_shows_as_codexs_preferences_error_and_the_keychain_refu
     assert!(!says_session_lost("HTTP 503: overloaded"));
 }
 
-/// The live check answers the same within its reuse window, and leaves that answer for
-/// `daemon status` to read without asking launchd itself.
+/// One check is kept for 30 s: a burst of failing turns asks launchd once. Then it is read again.
 #[test]
-fn the_live_check_is_reused_and_left_for_status() {
-    let first = ended();
-    assert_eq!(ended(), first);
-    assert_eq!(last_ended(), Some(first));
+fn a_check_is_reused_for_its_window_then_read_again() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    forget_checked();
+    let t0 = std::time::Instant::now();
+    let reads = std::cell::Cell::new(0);
+    let read = |ids: (Option<u32>, Option<u32>)| {
+        let reads = &reads;
+        move || {
+            reads.set(reads.get() + 1);
+            ids
+        }
+    };
+    let ended = Some(Ended { daemon: 100024, login: 103876 });
+    assert_eq!(ended_with(t0, 1, read((Some(100024), Some(103876)))), ended);
+    let within = t0 + std::time::Duration::from_secs(29);
+    assert_eq!(ended_with(within, 2, read((Some(1), Some(1)))), ended, "reused");
+    assert_eq!(reads.get(), 1);
+    assert_eq!(last_checked().map(|c| (c.at_ms, c.ended)), Some((1, ended)));
+    let after = t0 + std::time::Duration::from_secs(31);
+    assert_eq!(ended_with(after, 3, read((Some(1), Some(1)))), None, "read again");
+    assert_eq!(reads.get(), 2);
+    assert_eq!(last_checked().map(|c| (c.at_ms, c.ended)), Some((3, None)));
+    forget_checked();
 }
+
+/// An answer that could not read both sessions is never kept: status would show it as a
+/// current login, and the next failing turn would not look again.
+#[test]
+fn an_unread_session_is_not_kept() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    forget_checked();
+    let t0 = std::time::Instant::now();
+    assert_eq!(ended_with(t0, 1, || (Some(100024), None)), None);
+    assert_eq!(ended_with(t0, 1, || (None, Some(103876))), None);
+    assert_eq!(last_checked(), None);
+    let ended = ended_with(t0, 2, || (Some(100024), Some(103876)));
+    assert_eq!(ended, Some(Ended { daemon: 100024, login: 103876 }), "the next turn looks again");
+    forget_checked();
+}
+
+/// The kept answer is process-wide: tests that touch it run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());

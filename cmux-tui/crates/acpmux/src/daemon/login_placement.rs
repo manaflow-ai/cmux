@@ -163,7 +163,8 @@ pub(crate) fn ended_login_line(ended: &serde_json::Value) -> Option<String> {
     Some(format!(
         "keychain: unreadable: this daemon runs in a macOS login that ended (session {daemon}; \
          the login now is session {login}), so its agents cannot read the login keychain or \
-         your preferences. Fix: quit and reopen cmux, or `acpmux daemon restart` in a terminal"
+         your preferences. Fix: quit and reopen cmux, or `acpmux daemon shutdown --end-agents` in a \
+         terminal (the agents run in the ended login too)"
     ))
 }
 

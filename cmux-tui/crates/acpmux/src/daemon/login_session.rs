@@ -37,26 +37,51 @@ pub(crate) fn in_login_session() -> Option<bool> {
     (status == 0).then_some(attributes & HAS_GRAPHIC_ACCESS != 0)
 }
 
-/// This process's security session id (the audit session id), None when it cannot be read.
-fn own_session_id() -> Option<u32> {
+/// This process's security session id (the audit session id) when that session has graphic
+/// access: a GUI login, current or ended. None for an ssh session (no graphic access; its
+/// keychain gap is `in_login_session`'s false, with its own fix) and when it cannot be read.
+/// `daemon status` reports it (`guiSession`): the app hands off a daemon whose GUI login is not
+/// its own, and keeps one an ssh login started.
+pub(crate) fn own_gui_session_id() -> Option<u32> {
     let mut id = 0u32;
     let mut attributes = 0u32;
     // SAFETY: both out pointers are valid for the call.
     let status = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut id, &mut attributes) };
-    (status == 0).then_some(id)
+    (status == 0 && attributes & HAS_GRAPHIC_ACCESS != 0).then_some(id)
 }
 
 /// The audit session id in `launchctl print gui/<uid>`'s `security context` block
-/// (`asid = 103876`): the login now at the screen.
+/// (`asid = 103876`): the login now at the screen. Only the domain's own block counts (one
+/// level in), only once it closes, and only with exactly one `asid`: a nested or cut-off
+/// block reads as unknown.
 pub(crate) fn domain_session_id(print: &str) -> Option<u32> {
-    let mut in_context = false;
+    let mut depth = 0usize;
+    // The depth the domain's security context opened at, and the asids read inside it.
+    let mut context: Option<(usize, Vec<&str>)> = None;
     for line in print.lines().map(str::trim) {
-        if line.starts_with("security context") {
-            in_context = true;
-        } else if in_context && line == "}" {
-            return None;
-        } else if in_context && let Some(asid) = line.strip_prefix("asid = ") {
-            return asid.trim().parse().ok();
+        if line == "}" {
+            if let Some((at, asids)) = &context
+                && *at == depth
+            {
+                return match asids.as_slice() {
+                    [one] => one.parse().ok(),
+                    _ => None,
+                };
+            }
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        if let Some((at, asids)) = &mut context
+            && depth == *at
+            && let Some(asid) = line.strip_prefix("asid = ")
+        {
+            asids.push(asid.trim());
+        }
+        if line.ends_with('{') {
+            depth += 1;
+            if depth == 2 && context.is_none() && line.starts_with("security context") {
+                context = Some((depth, Vec::new()));
+            }
         }
     }
     None
@@ -82,9 +107,20 @@ pub(crate) fn ended_verdict(daemon: Option<u32>, login: Option<u32>) -> Option<E
 /// How long one answer of [`ended`] is reused: a burst of failing turns asks launchd once.
 const ENDED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The last answer of [`ended`] and when it was read.
-static LAST_ENDED: std::sync::Mutex<Option<(std::time::Instant, Option<Ended>)>> =
-    std::sync::Mutex::new(None);
+/// A known answer of [`ended`]: when it was read (for reuse, and as Unix ms for `daemon
+/// status`) and what it found. An answer that could not be read is never kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub(crate) at: std::time::Instant,
+    pub(crate) at_ms: u64,
+    pub(crate) ended: Option<Ended>,
+}
+
+/// Held for a whole check, so concurrent failing turns run one `launchctl` and the rest reuse it.
+static CHECKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The last known answer. Its own lock, held only to copy: `daemon status` reads it from the
+/// runtime and never waits on a check in flight.
+static LAST: std::sync::Mutex<Option<Checked>> = std::sync::Mutex::new(None);
 
 /// Whether this daemon outlived the macOS login it started in (a WindowServer crash or a log
 /// out ends the login; the daemon keeps running in the ended session, where its agents read
@@ -94,23 +130,51 @@ static LAST_ENDED: std::sync::Mutex<Option<(std::time::Instant, Option<Ended>)>>
 /// Asked only after a failure that may come from it, never at rest; one `launchctl print`,
 /// reused for [`ENDED_FOR`]. Blocking: call it off the runtime.
 pub(crate) fn ended() -> Option<Ended> {
-    let now = std::time::Instant::now();
-    let mut last = LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, answer)) = *last
-        && now.saturating_duration_since(at) < ENDED_FOR
-    {
-        return answer;
-    }
-    let login = gui_domain_print(&gui_domain()).as_deref().and_then(domain_session_id);
-    let answer = ended_verdict(own_session_id(), login);
-    *last = Some((now, answer));
-    answer
+    // Tests never read this machine's login: a hub test's failing turn would run `launchctl`
+    // and write the kept answer the reuse tests check (`ended_with` is what they test).
+    #[cfg(test)]
+    return None;
+    #[cfg(not(test))]
+    ended_with(std::time::Instant::now(), crate::store::now_ms(), || {
+        // A daemon outside a GUI login (an ssh login) has no login to have outlived: no
+        // `launchctl` for it, on every failing turn.
+        let Some(own) = own_gui_session_id() else { return (None, None) };
+        let login = gui_domain_print(&gui_domain()).as_deref().and_then(domain_session_id);
+        (Some(own), login)
+    })
 }
 
-/// The last answer of [`ended`] when one was read, without asking again: `daemon status`
-/// reports it and never runs `launchctl` itself (the app reads the status on every lookup).
-pub(crate) fn last_ended() -> Option<Option<Ended>> {
-    LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).map(|(_, answer)| answer)
+/// [`ended`] at `now` with the two session ids from `read` (this daemon's GUI session, the
+/// login at the screen), for tests. Both must read for an answer to be kept.
+pub(crate) fn ended_with(
+    now: std::time::Instant,
+    now_ms: u64,
+    read: impl FnOnce() -> (Option<u32>, Option<u32>),
+) -> Option<Ended> {
+    let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = |c: &Checked| now.saturating_duration_since(c.at) < ENDED_FOR;
+    if let Some(kept) = last_checked().filter(fresh) {
+        return kept.ended;
+    }
+    let (daemon, login) = read();
+    let ended = ended_verdict(daemon, login);
+    if daemon.is_some() && login.is_some() {
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Checked { at: now, at_ms: now_ms, ended });
+    }
+    ended
+}
+
+/// The last known answer of [`ended`], without asking again: `daemon status` reports it and
+/// never runs `launchctl` itself (the app reads the status on every lookup).
+pub(crate) fn last_checked() -> Option<Checked> {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Forgets the kept answer (tests: each starts from no check).
+#[cfg(test)]
+pub(crate) fn forget_checked() {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Whether an agent's error is one an ended login session causes besides "Not logged in":

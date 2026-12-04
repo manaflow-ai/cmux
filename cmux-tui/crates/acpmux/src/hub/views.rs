@@ -1419,8 +1419,11 @@ impl Hub {
             // (`daemon/login_session.rs`); absent elsewhere.
             "loginSession": daemon_login_session(),
             // macOS: what the last health check after a failed turn found (`login_session::ended`):
-            // the ended login's sessions, false, or null before any check. Never asked here.
+            // the ended login's sessions, `{ended: false}`, or null before any check. Never asked here.
             "loginSessionEnded": daemon_login_session_ended(),
+            // macOS: the GUI login this daemon runs in (its audit session id), null for an ssh
+            // login. The app hands off a daemon whose GUI login is not the app's own.
+            "guiSession": daemon_gui_session(),
             "ownHome": crate::daemon::login_placement::own_home(
                 &crate::config::home(),
                 &crate::config::default_home()
@@ -1625,13 +1628,27 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
-/// `{"daemonSession", "loginSession"}` when the last health check found this daemon's login
-/// ended, `false` when it found the login current, null before any check and off macOS.
+/// The audit session id of the GUI login this daemon runs in, current or ended; null for an ssh
+/// login, when it cannot be read, and off macOS. One `SessionGetInfo` call, no subprocess.
+fn daemon_gui_session() -> Value {
+    #[cfg(target_os = "macos")]
+    return crate::daemon::login_session::own_gui_session_id().map_or(Value::Null, |id| json!(id));
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
+/// `{"daemonSession", "loginSession", "checkedAtMs"}` when the last health check found this
+/// daemon's login ended, `{"ended": false, "checkedAtMs"}` when it found the login current,
+/// null before any check that could read both sessions, and off macOS.
 fn daemon_login_session_ended() -> Value {
     #[cfg(target_os = "macos")]
-    return match crate::daemon::login_session::last_ended() {
-        Some(Some(ended)) => json!({"daemonSession": ended.daemon, "loginSession": ended.login}),
-        Some(None) => Value::Bool(false),
+    return match crate::daemon::login_session::last_checked() {
+        Some(c) => match c.ended {
+            Some(e) => {
+                json!({"daemonSession": e.daemon, "loginSession": e.login, "checkedAtMs": c.at_ms})
+            }
+            None => json!({"ended": false, "checkedAtMs": c.at_ms}),
+        },
         None => Value::Null,
     };
     #[cfg(not(target_os = "macos"))]

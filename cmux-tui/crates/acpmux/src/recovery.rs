@@ -111,8 +111,74 @@ pub mod kind {
 }
 
 /// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`].
-pub const LOGIN_SESSION_ENDED_RECOVERY: &str = "Quit and reopen cmux, or run `acpmux daemon restart` \
-     in a terminal: either starts acpmux in the login you are in now. Your chats and their agents are kept.";
+/// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`], with the command for this daemon.
+/// Not `acpmux daemon restart`: it execs in place, same pid, still in the ended login. Not a
+/// plain shutdown either: it keeps the agent hosts, which run in the ended login too, for the
+/// next daemon to adopt. After it cmux starts a new daemon, in its own login, at the next request.
+pub fn login_session_ended_recovery() -> String {
+    format!(
+        "Quit and reopen cmux, or run `{}` in a terminal and send your message again: acpmux then \
+         starts in the login you are in now. Your chats are kept.",
+        shutdown_command(
+            &crate::config::home(),
+            &crate::config::default_home(),
+            std::env::current_exe().ok().as_deref()
+        )
+    )
+}
+
+/// `acpmux daemon shutdown --end-agents` for the daemon of `home`: a cmux build with a home of
+/// its own (a NIGHTLY, a tagged build) names that home and its own binary, since the `acpmux` on
+/// PATH stops the default home's daemon.
+pub(crate) fn shutdown_command(home: &Path, default: &Path, exe: Option<&Path>) -> String {
+    const ARGS: &str = "daemon shutdown --end-agents";
+    match exe {
+        Some(exe) if home != default => format!(
+            "ACPMUX_HOME={} {} {ARGS}",
+            shell_quote(&home.to_string_lossy()),
+            shell_quote(&exe.to_string_lossy())
+        ),
+        _ => format!("acpmux {ARGS}"),
+    }
+}
+
+/// `text` as one POSIX shell word: as is when it needs no quoting, else in single quotes.
+fn shell_quote(text: &str) -> String {
+    if !text.is_empty()
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=:@".contains(&b))
+    {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The agent's own words for `e`: what it said before [`login_session_ended`] replaced them,
+/// else the message. A turn's streamed error chunks are matched by these.
+pub fn agent_words(e: &RpcError) -> &str {
+    is_login_session_ended(e)
+        .then(|| e.data.as_ref()?["details"]["agentMessage"].as_str())
+        .flatten()
+        .unwrap_or(e.message.as_str())
+}
+
+/// A failed turn's card fields (`turn_result`'s `errorText`, `errorCode`, `errorSource`) follow
+/// a cause acpmux found in place of what the agent said in-band: the card shows `errorText`
+/// first, and Codex's own text ("Failed to synchronize managed preferences") would hide the
+/// restart this needs. Its streamed chunks stay hidden (`errorChunkSeqs`, matched by
+/// [`agent_words`]); the agent's text is in `details`.
+pub fn follow_retyped_cause(e: &RpcError, fields: &mut Map<String, Value>) {
+    if is_login_session_ended(e) {
+        fields.insert("errorText".into(), json!(e.message));
+        fields.insert("errorCode".into(), json!(kind::LOGIN_SESSION_ENDED));
+        fields.insert("errorSource".into(), json!("acpmux"));
+    }
+}
+
+/// Whether `e` was retyped by [`login_session_ended`].
+pub fn is_login_session_ended(e: &RpcError) -> bool {
+    e.data.as_ref().and_then(|d| d.get("errorKind")).and_then(Value::as_str)
+        == Some(kind::LOGIN_SESSION_ENDED)
+}
 
 /// Types `e` as [`kind::LOGIN_SESSION_ENDED`] and says why in its message, replacing a sign-in
 /// failure's kind and text: the agent was not signed out, its daemon was cut off from the login.
@@ -121,14 +187,17 @@ pub const LOGIN_SESSION_ENDED_RECOVERY: &str = "Quit and reopen cmux, or run `ac
 /// message's words (webviews `failureCopy.ts`), and "Please run /login" would offer Sign in.
 pub fn login_session_ended(e: &mut RpcError, daemon: u32, login: u32) {
     let said = std::mem::take(&mut e.message);
+    let recovery = login_session_ended_recovery();
     e.message = format!(
         "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this \
-         agent cannot read your keychain or your preferences. {LOGIN_SESSION_ENDED_RECOVERY}"
+         agent cannot read your keychain or your preferences. {recovery}"
     );
     object_data(e);
     let Some(Value::Object(data)) = &mut e.data else { return };
+    // A start typed as a sign-in carried `agent.sign_in_required`, which shows Sign in.
+    data.remove("reason");
     data.insert("errorKind".into(), json!(kind::LOGIN_SESSION_ENDED));
-    data.insert("recovery".into(), json!(LOGIN_SESSION_ENDED_RECOVERY));
+    data.insert("recovery".into(), json!(recovery));
     data.insert(
         "details".into(),
         json!({"daemonSession": daemon, "loginSession": login, "agentMessage": said}),

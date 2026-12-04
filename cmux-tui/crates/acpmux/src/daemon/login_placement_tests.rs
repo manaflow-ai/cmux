@@ -208,11 +208,15 @@ fn status_names_an_ended_login_and_its_fix() {
             .expect("an ended login has a line");
     assert!(line.contains("100024") && line.contains("103876"), "{line}");
     assert!(line.contains("quit and reopen cmux"), "{line}");
-    assert!(line.contains("acpmux daemon restart"), "{line}");
+    assert!(line.contains("acpmux daemon shutdown --end-agents"), "{line}");
+    assert!(
+        !line.contains("daemon restart"),
+        "a restart execs in place, still in the ended login: {line}"
+    );
     assert_eq!(
-        ended_login_line(&serde_json::Value::Bool(false)),
+        ended_login_line(&serde_json::json!({"ended": false, "checkedAtMs": 1})),
         None,
-        "a current login says nothing"
+        "a current login says nothing (the shape `hub/views.rs` reports)"
     );
     assert_eq!(ended_login_line(&serde_json::Value::Null), None, "before any check, nothing");
     assert_eq!(ended_login_line(&serde_json::json!({"daemonSession": 1})), None);
