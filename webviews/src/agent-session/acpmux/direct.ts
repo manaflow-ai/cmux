@@ -34,6 +34,7 @@ import { CACHE_EXPIRY_REASON, isCacheCompaction } from "./conversation/cacheComp
 import type { SwitchPort } from "./harnessSwitch";
 import { OlderPageDelay } from "./conversation/olderPageDelay";
 import { answeredBy, promptAuthor, queuedAuthor, type Participant } from "./multiplayer/participants";
+import { TurnPreviews, previewFromEvents, turnPreviewParams } from "./direct/turnPreviews";
 import type {
   AcpmuxActivity,
   AcpmuxModelCall,
@@ -17146,6 +17147,29 @@ export class AcpmuxDirectClient {
     const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
     const count = Number(summary?.turnCount ?? 0);
     return count > 0 ? count : undefined;
+  }
+
+  /// The open chat's reply previews read for turns the prompt index carried none for (RFD 0199 4b).
+  private turnPreviewCache?: { sessionId: string; previews: TurnPreviews };
+
+  /// The start of the reply to the prompt at SEQ, for the rail's card on a turn whose reply is not
+  /// held and that the index carried no reply head for (an older daemon): one bounded page after SEQ,
+  /// kept in a per-chat LRU (direct/turnPreviews.ts). Undefined when it cannot be read.
+  loadTurnPreview(seq: number): Promise<string | undefined> {
+    const sessionId = this.selectedSessionId;
+    if (!sessionId || !Number.isSafeInteger(seq) || seq < 0) return Promise.resolve(undefined);
+    let cache = this.turnPreviewCache;
+    if (cache?.sessionId !== sessionId) {
+      cache = {
+        sessionId,
+        previews: new TurnPreviews(async (at) => {
+          const result = await this.typed("_acpmux/events", turnPreviewParams(sessionId, at));
+          return previewFromEvents(result, at) || undefined;
+        }),
+      };
+      this.turnPreviewCache = cache;
+    }
+    return cache.previews.load(seq);
   }
 
   /// The rail's ask for the prompt index, from a hover or click on a pending tick (ThreadMinimap
