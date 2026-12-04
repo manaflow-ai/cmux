@@ -301,6 +301,19 @@ impl Hub {
         Ok(bg_view(&dir, &record, LIST_TAIL))
     }
 
+    /// [`Self::bg_prune_ended`] over every chat's folder, once at the daemon's start: a chat that
+    /// never starts a task again (an old coordinator's, 8,594 tasks) is still listed by every
+    /// look over the chats.
+    pub(super) fn bg_prune_every_folder(&self) -> usize {
+        let Ok(folders) = std::fs::read_dir(crate::config::home().join("bg")) else { return 0 };
+        let now = unix_ms_now();
+        folders
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| self.bg_prune_ended(&e.path(), now))
+            .sum()
+    }
+
     /// Removes the files of a folder's oldest ended tasks past [`BG_KEEP_ENDED`]: a task whose
     /// runner is gone, whose end was told (its `.notified` mark, or it asked for no message), that
     /// ended more than [`BG_PRUNE_AFTER_MS`] ago, and that is no workflow's (a `.claim`: its id is
