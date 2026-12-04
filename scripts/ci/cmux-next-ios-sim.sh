@@ -860,9 +860,17 @@ enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
 simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
 cleanup() {
-  local result=$? enospc_line=""
+  local result=$? enospc_line="" enospc_said=0
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
-  if [[ -n "${enospc_watch:-}" ]]; then kill "$enospc_watch" 2>/dev/null || true; wait "$enospc_watch" 2>/dev/null || true; fi
+  # The full-disk watch's verdict (ios_sim_enospc.py), asked before anything here frees space: the simulator set this
+  # removes can be the space that ran out, and a scan after it found a disk with room (review of cmux#74521: the step
+  # the watch stopped exited 143, not 75). 28: it stopped the step for a full disk (it outlives the stop and answers
+  # this kill with 28); 27: a volume was nearly full at some read; else 0.
+  if [[ -n "${enospc_watch:-}" ]]; then
+    kill "$enospc_watch" 2>/dev/null || true
+    wait "$enospc_watch" 2>/dev/null || enospc_said=$?
+  fi
+  local enospc_low=""; [[ "$enospc_said" != 27 ]] || enospc_low=1
   if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
     note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
     if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
@@ -929,14 +937,19 @@ cleanup() {
     fi
   fi
   # A full disk is the host's, never the change's verdict (2026-12-04: on cmux10s-mac-mini a UI test's app install found
-  # no space and xcodebuild retried it for 3490 s with no test run). A failed step whose logs or simctl install say so,
-  # or whose volume is all but full (ios_sim_enospc.py: "No space left on device", ENOSPC, "App installation failed" for
-  # storage or space, under 64 MiB free; its watch, started below, stops the step at the first sign) exits 75, the
-  # no-verdict exit the SwiftPM fetch uses. The controller reads 75 as no verdict, and this line's "No space left on
-  # device" as the host's disk_full class (build-fleet's fleet_alerts.go infraSignatures): host evidence, so the step
-  # runs again on another host once that host is held. Guard: tests/test_ios_sim_enospc.py.
-  if [[ "$result" -ne 0 && -n "${work:-}" && -d "${work:-}" ]] && enospc_line="$(printf '%s\n' "${simctl_install_err:-}" |
-    python3 -I scripts/ci/ios_sim_enospc.py scan - "$work" 2>/dev/null)"; then
+  # no space and xcodebuild retried it for 3490 s with no test run). A failed step exits 75, the no-verdict exit the
+  # SwiftPM fetch uses, when the full-disk watch stopped it (28 above), or when its own logs or its last simctl install
+  # say the disk is full (ios_sim_enospc.py FULL_DISK: "No space left on device", NSPOSIXErrorDomain code 28, the
+  # installer's "not enough storage") while a volume was nearly full (27 above, or now). The controller reads 75 as no
+  # verdict, and this line's "No space left on device" as the host's disk_full class (build-fleet's fleet_alerts.go
+  # infraSignatures): host evidence toward holding the host. Guard: tests/test_ios_sim_enospc.py.
+  if [[ "$result" -ne 0 && "$enospc_said" == 28 ]]; then
+    enospc_line="the full-disk watch stopped the step (its ios_sim_enospc line above)"
+  elif [[ "$result" -ne 0 && -n "${work:-}" && -d "${work:-}" ]]; then
+    enospc_line="$(printf '%s\n' "${simctl_install_err:-}" | python3 -I scripts/ci/ios_sim_enospc.py scan \
+      ${enospc_low:+--low} --volume "${HOME:-/}" - "$work" 2>/dev/null)" || enospc_line=""
+  fi
+  if [[ -n "$enospc_line" ]]; then
     note "- host fault: the disk is full (No space left on device): $enospc_line. No verdict (exit 75): run it again on a host with room" || true
     result=75
   fi
@@ -959,11 +972,12 @@ trap cleanup EXIT
 # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
 trap 'exit 143' TERM
 trap 'exit 130' INT
-# The full-disk watch (cleanup above): reads the step's logs in $work and its volume's free space every 5 s, and at the
-# first full-disk line (or two reads under 64 MiB free) stops the step's processes and the step (SIGTERM: exit 143, then
-# cleanup makes it 75), so a retry loop on a full disk (an xcodebuild app install, 3490 s) ends in seconds. It ends by
-# itself when the step does.
-python3 -I scripts/ci/ios_sim_enospc.py watch --dir "$work" --pid $$ &
+# The full-disk watch (cleanup above): every 5 s it reads the run's own logs ($work/*.log) and the free space of $work's
+# volume and of $HOME's (the default simulator device set's), and at a full-disk line while a volume is nearly full (or
+# two reads under 64 MiB free) stops the step's processes and the step (SIGTERM: exit 143, which cleanup makes 75), so
+# a retry loop on a full disk (an xcodebuild app install, 3490 s) ends in seconds. It lives until cleanup asks for its
+# verdict, or the step ends.
+python3 -I scripts/ci/ios_sim_enospc.py watch --dir "$work" --volume "${HOME:-/}" --pid $$ &
 enospc_watch=$!
 
 # sim_create NAME DEVICE_TYPE RUNTIME [SET]: every simulator this step makes, printed as its UDID and

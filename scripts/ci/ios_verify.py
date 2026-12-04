@@ -431,6 +431,7 @@ SLOT_TEST_S = int(os.environ.get("IOS_VERIFY_SLOT_TEST_S") or 2700)
 # A slot step's exits that are no verdict on the change, as the build-fleet controller reads a simulator step's
 # (sim_stop_on_red.go simNoVerdictExits): 69 and 75 the script's own (75: SwiftPM never resolved, or a full disk,
 # scripts/ci/ios_sim_enospc.py), 124 a timeout, 137 and 143 a kill. Such a shard goes to the fleet, never "fail".
+# scripts/ci/ios_sim_run.py SLOT_NO_VERDICT is the same set.
 SLOT_NO_VERDICT = {69, 75, 124, 137, 143}
 SLOT_LEAVE_S = int(os.environ.get("IOS_VERIFY_SLOT_LEAVE_S") or 600)
 

@@ -129,6 +129,9 @@ public struct TabsKitTabFeatures: OptionSet, Hashable, Sendable {
     public static let addressEditing = TabsKitTabFeatures(rawValue: 1 << 2)
     /// The page menu glyph at the capsule's leading end.
     public static let pageMenu = TabsKitTabFeatures(rawValue: 1 << 3)
+    /// With the paged strip in the top bar, the source's accessory row draws the page's ‹ ›
+    /// (a browser's bottom row: `[‹ ›] [address] [keyboard]`), so the kit draws no Thumb Dock.
+    public static let accessoryHistory = TabsKitTabFeatures(rawValue: 1 << 4)
 
     /// Everything a web page has.
     public static let web: TabsKitTabFeatures = [.history, .reload, .addressEditing, .pageMenu]
