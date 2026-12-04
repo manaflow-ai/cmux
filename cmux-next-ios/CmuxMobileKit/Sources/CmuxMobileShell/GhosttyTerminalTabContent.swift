@@ -364,20 +364,20 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// placeholder's in place (`slots`), and what was typed goes to it.
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
-        guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
         // The Mac's tab can have a host of its own already: the list shows the Mac's tab as soon as
         // the local one stops waiting, and its card is prepared then, on the Mac's session. The
         // local tab's page is the one on screen, so that host goes and the local host takes the id.
         // Kept, the local host stood under an id marked live: its "Connecting…" page was never
         // offered the Mac's session, nothing attached, and Retry had nothing to retry (Aziz,
         // 2026-12-03: "why can't I connect to a terminal from my build rn").
-        if let early = hosts.removeValue(forKey: id) {
+        if provisionalID != id, hosts[provisionalID] != nil, let early = hosts.removeValue(forKey: id) {
             early.model.session.stop()
             liveTabs.remove(id)
             stopWatching(id)
             cardViews[id] = nil
             warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
         }
+        guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
         if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
