@@ -1,7 +1,7 @@
 # Throwaway benchmark (lane/ns-bench only; never merged). Times the NEXT NIGHTLY's
 # Release compile (nightly-next-train.yml's build job: check-release-compile.sh --nightly)
 # and the iOS CI build (CmuxMobileLinkFFI.xcframework + CmuxMobileKit build-for-testing)
-# on Namespace's largest macOS shape, cold then warm from a Namespace cache volume.
+# on Namespace's largest macOS shape this account gets (6x14; 12x28 never scheduled), cold then warm from a Namespace cache volume.
 name: ns-bench (throwaway)
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   mac-cold:
     name: mac release compile (cold)
-    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-mac-release, nscloud-cache-size-50gb]
+    runs-on: [nscloud-macos-tahoe-latest-arm64-6x14-with-cache, nscloud-cache-tag-cmux-next-mac-release]
     timeout-minutes: 120
     env:
       BENCH_BACK: "24"
@@ -38,13 +38,13 @@ jobs:
       - name: Select Xcode
         run: |
           if ! ./scripts/select-ci-xcode.sh; then
-            app="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | head -1)"
+            app="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app /Applications/Xcode_26.4.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | head -1)"
             echo "pool pin missing; using $app"
-            CMUX_CI_XCODE_APP="$app" ./scripts/select-ci-xcode.sh
+            CMUX_CI_XCODE_ALLOW_BELOW_FLOOR=1 CMUX_CI_XCODE_APP="$app" ./scripts/select-ci-xcode.sh
           fi
       - name: Cache volume
         run: |
-          root="${NSC_CACHE_PATH:-/cache}"
+          root="/Volumes/cache"
           sudo mkdir -p "$root/bench" && sudo chown -R "$(id -u)" "$root/bench"
           mkdir -p "$root/bench/swiftpm-caches" "$root/bench/swiftpm-config" "$HOME/Library/Caches"
           rm -rf "$HOME/Library/Caches/org.swift.swiftpm"; ln -s "$root/bench/swiftpm-caches" "$HOME/Library/Caches/org.swift.swiftpm"
@@ -63,13 +63,13 @@ jobs:
         if: always()
         run: |
           echo "job wall (from Host step): $(( $(date -u +%s) - $(cat "$RUNNER_TEMP/job-start") )) s" | tee -a "$GITHUB_STEP_SUMMARY"
-          du -sh "${NSC_CACHE_PATH:-/cache}/bench"/* 2>/dev/null || true
+          du -sh "/Volumes/cache/bench"/* 2>/dev/null || true
 
   mac-warm:
     name: mac release compile (warm)
     needs: mac-cold
     if: ${{ !cancelled() }}
-    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-mac-release, nscloud-cache-size-50gb]
+    runs-on: [nscloud-macos-tahoe-latest-arm64-6x14-with-cache, nscloud-cache-tag-cmux-next-mac-release]
     timeout-minutes: 120
     env:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
@@ -77,7 +77,7 @@ jobs:
 
   ios-cold:
     name: ios build (cold)
-    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-ios-build, nscloud-cache-size-50gb]
+    runs-on: [nscloud-macos-tahoe-latest-arm64-6x14-with-cache, nscloud-cache-tag-cmux-next-ios-build]
     timeout-minutes: 120
     env:
       BENCH_BACK: "24"
@@ -97,13 +97,13 @@ jobs:
       - name: Select Xcode
         run: |
           if ! ./scripts/select-ci-xcode.sh; then
-            app="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | head -1)"
+            app="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app /Applications/Xcode_26.4.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | head -1)"
             echo "pool pin missing; using $app"
-            CMUX_CI_XCODE_APP="$app" ./scripts/select-ci-xcode.sh
+            CMUX_CI_XCODE_ALLOW_BELOW_FLOOR=1 CMUX_CI_XCODE_APP="$app" ./scripts/select-ci-xcode.sh
           fi
       - name: Cache volume
         run: |
-          root="${NSC_CACHE_PATH:-/cache}"
+          root="/Volumes/cache"
           sudo mkdir -p "$root/bench" && sudo chown -R "$(id -u)" "$root/bench"
           mkdir -p "$root/bench/cargo-target" "$root/bench/swiftpm-caches" "$HOME/Library/Caches"
           rm -rf "$HOME/Library/Caches/org.swift.swiftpm"; ln -s "$root/bench/swiftpm-caches" "$HOME/Library/Caches/org.swift.swiftpm"
@@ -114,7 +114,7 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Build CmuxMobileLinkFFI.xcframework
         env:
-          JOBS: "12"
+          JOBS: "6"
         run: |
           start=$(date +%s)
           bash cmux-next-ios/rust/scripts/build-xcframework.sh
@@ -135,6 +135,6 @@ jobs:
     name: ios build (warm)
     needs: ios-cold
     if: ${{ !cancelled() }}
-    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-ios-build, nscloud-cache-size-50gb]
+    runs-on: [nscloud-macos-tahoe-latest-arm64-6x14-with-cache, nscloud-cache-tag-cmux-next-ios-build]
     timeout-minutes: 120
     steps: *ios_steps
