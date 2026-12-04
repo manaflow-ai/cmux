@@ -29,6 +29,7 @@ import {
   type FileAnnotation,
 } from "./fileAnnotationStore";
 import { L } from "./strings";
+import "../../annotations/viewerAnnotations.css";
 
 type Candidate = { rect: DOMRect; text: string; startOffset: number; endOffset: number; lines?: [number, number] };
 

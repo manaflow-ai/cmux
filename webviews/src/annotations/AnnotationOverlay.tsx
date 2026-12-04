@@ -13,10 +13,9 @@ import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { unionOf, visibleRects } from "./annotationAnchor";
+import { HALF, spreadMarkers } from "./markerLayout";
 import "./annotations.css";
 
-const MARKER = 25;
-const HALF = MARKER / 2;
 const EDITOR_WIDTH = 294;
 const FIELD_INSET = 16;
 let canvas: HTMLCanvasElement | undefined;
@@ -113,14 +112,7 @@ function placeMarkers<A extends OverlayAnnotation>(
     if (y < clip.top || y > clip.bottom) return;
     out.push({ id: annotation.id, number: annotation.number ?? index + 1, x, y, selection: unionOf(rects), range });
   });
-  // Markers on the same spot spread sideways in half-marker steps.
-  const taken = new Map<string, number>();
-  for (const marker of out) {
-    const key = `${Math.round(marker.x)}:${Math.round(marker.y)}`;
-    const count = taken.get(key) ?? 0;
-    taken.set(key, count + 1);
-    if (count) marker.x = Math.min(width - 28.5, Math.max(28.5, marker.x + count * HALF));
-  }
+  spreadMarkers(out, width);
   return out;
 }
 

@@ -65,7 +65,16 @@ function OverlayStage({ editing, comment }: Props) {
   };
   return (
     <div
-      style={{ padding: "150px 40px 40px", font: "14px/22px -apple-system, sans-serif", color: "var(--agent-text)" }}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "flex-end",
+        boxSizing: "border-box",
+        height: "100%",
+        padding: "32px",
+        font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
+        color: "var(--agent-text)",
+      }}
     >
       <p ref={root} style={{ margin: 0, maxWidth: 520 }}>
         {TEXT}
