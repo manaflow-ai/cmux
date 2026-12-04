@@ -2689,6 +2689,9 @@ export type SettingsOps = {
   "cmux.settings.reset_keys": [Mutation<{ keys: string[] }>, HistoryMutationResult];
   /** Native: spaces, machines and browser profiles from the app's live stores. */
   "cmux.settings.host.lists": [Record<string, never>, HostLists];
+  /** Native: Back to App while Settings has the app sidebar (`window.settingsPresentation` "sidebar"): the
+   * window leaves its Settings top page. `left` is false when no window showed Settings on top. */
+  "cmux.settings.leave": [Record<string, never>, { left: boolean }];
   /** Native: each channel's recent builds, read on demand (Settings > Updates). */
   "cmux.settings.channels.state": [{ ring?: string }, ChannelsState];
   /** Native: Go Back: restarts once into a kept slower-channel build (person's gesture only). */

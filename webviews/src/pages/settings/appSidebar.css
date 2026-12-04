@@ -1,0 +1,41 @@
+/*
+ * Settings in the app sidebar (`window.settingsPresentation` "sidebar", #74454 prototype, as Capy draws
+ * its settings). While Settings has the window's sidebar column, the host sets
+ * `data-settings-sidebar="taken"` on <html> (WindowController.applySettingsSidebar): the window's own
+ * sidebar steps aside, the page fills the window under the traffic lights' row, and the section list
+ * stands where the workspace list was, with Back to App first. After refined.css, so these win.
+ */
+
+/* Back to App shows only then: a Settings tab or a Full Window page has the app sidebar beside it. */
+.settings .section-link.sidebar-back {
+  display: none;
+}
+
+:root[data-settings-sidebar="taken"] .settings .section-link.sidebar-back {
+  display: flex;
+  flex: none;
+  cursor: default;
+  font: inherit;
+}
+
+/* The list starts right under the traffic lights' row, as the workspace list does under the sidebar
+   header, not at the content column's heading line. */
+:root[data-settings-sidebar="taken"] .settings > .sidebar {
+  padding-top: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"][data-settings-sidebar="taken"] .settings > .sidebar {
+  padding-top: var(--ds-space-1);
+}
+
+/* A hairline between Back and the search field: leaving and searching read as two things. */
+:root[data-settings-sidebar="taken"] .settings .section-link.sidebar-back {
+  margin-bottom: var(--ds-space-1);
+  padding-bottom: var(--ds-space-2);
+  border-bottom: 1px solid var(--polish-divider, var(--border));
+  border-radius: 0;
+}
+
+:root[data-settings-sidebar="taken"] .settings .section-link.sidebar-back > .section-link-content {
+  border-radius: var(--ds-radius-md);
+}
