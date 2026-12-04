@@ -59,6 +59,11 @@ final class TerminalKeyboardTUIResizeUITests: XCTestCase {
         try runKeyboardRounds(phase: "kbclauderealstream", name: "claude-real-stream-light", arguments: ["-CmuxMobileTerminalDemoLight"])
     }
 
+    @MainActor
+    func testTheKeyboardResizesVimOncePerToggleInLightMode() throws {
+        try runKeyboardRounds(phase: "kbtui", name: "vim-light", arguments: ["-CmuxMobileTerminalDemoLight"])
+    }
+
     /// A shell keeps its rows: the keyboard covers the bottom of its
     /// document, which scrolls.
     @MainActor
@@ -67,8 +72,17 @@ final class TerminalKeyboardTUIResizeUITests: XCTestCase {
     }
 
     @MainActor
+    func testTheKeyboardNeverResizesAShellInLightMode() throws {
+        try runKeyboardRounds(phase: "kbshell", name: "shell-light", arguments: ["-CmuxMobileTerminalDemoShell", "codes", "-CmuxMobileTerminalDemoLight"],
+                              fullScreen: false)
+    }
+
+    @MainActor
     private func runKeyboardRounds(phase: String, name: String, arguments: [String] = [], fullScreen: Bool = true) throws {
         XCUIDevice.shared.orientation = .portrait
+        // The phone's look follows the terminal's theme: dark with the dark
+        // theme, light with the light one (the Mac's Solarized Light).
+        XCUIDevice.shared.appearance = arguments.contains("-CmuxMobileTerminalDemoLight") ? .light : .dark
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
