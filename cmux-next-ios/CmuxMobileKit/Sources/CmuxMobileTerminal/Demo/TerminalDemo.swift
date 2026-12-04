@@ -154,6 +154,7 @@ final class TerminalDemoDriver {
         if selected.contains("kbclaude") { await keyboardOverTUI(command: "claude") }
         if selected.contains("kbshell") { await keyboardOverShell() }
         if selected.contains("historyfling") { await historyFling() }
+        if selected.contains("artifactsflood") { await artifactsFlood() }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
@@ -530,6 +531,21 @@ final class TerminalDemoDriver {
         await wait(1.5)
         model.controller?.hideKeyboard()
         await wait(1.5)
+    }
+
+    /// PROOF HARNESS (grids-mem-cap, not for merge): `find N` (`-CmuxMobileTerminalDemoPaths N`, 0 runs
+    /// nothing past the intro), then the Files and Links sheet held open; `demoNote` is `flood.open COUNT`.
+    private func artifactsFlood() async {
+        let count = UserDefaults.standard.integer(forKey: "CmuxMobileTerminalDemoPaths")
+        if count > 0 {
+            mark("find \(count)")
+            model.composerText = "find \(count)"
+            model.send()
+            await wait(Double(count) / 300 + 4)
+        }
+        model.showArtifacts = true
+        await wait(2)
+        note("flood.open \(model.artifacts.count)")
     }
 
     private func artifacts() async {

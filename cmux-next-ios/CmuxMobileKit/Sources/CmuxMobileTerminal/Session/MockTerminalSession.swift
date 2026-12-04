@@ -402,6 +402,11 @@ public final class MockTerminalSession: TerminalSession {
             let rows = (older + 1...older + shown).map(row)
             heldBack = ((1...older).map(row), rows, delay)
             write(rows.map { $0 + "\r\n" }.joined())
+        case "find":
+            // PROOF HARNESS (grids-mem-cap, not for merge): `find N` prints N distinct paths, 50 a write,
+            // as `find .` over a large tree does, for the Artifacts browser's MEM-CAP captures.
+            let count = max(1, parts.count > 1 ? Int(parts[1]) ?? 1200 : 1200)
+            try await stream((0..<count).lazy.map { "src/module\($0 / 100)/file\($0).swift" }, lineDelay: 1, batch: 50)
         case "clear": write("\u{1B}[H\u{1B}[2J")
         case "echo": write(parts.dropFirst().joined(separator: " ") + "\r\n")
         case "cat": try await stream(MockOutput.file(named: parts.dropFirst().first ?? ""))
