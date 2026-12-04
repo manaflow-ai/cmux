@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47292683274",
+  "recorded_at": "2026-12-04T08:28:27Z",
+  "reason": "cmux-tui bf3ed7cfd11d changes the image's cmux-tui (pinned 6af5b4204754)",
+  "dry_run": false,
+  "cmux_tui": "bf3ed7cfd11d73f726fa1322ccafc6c110f839b6",
+  "fixes": [
+    {
+      "sha": "86b2d6f6b358363c9cc4ec2cecd87ff4cc9d7f37",
+      "mergedAt": "2026-12-03T20:49:25-08:00",
+      "subject": "Cloud: carry git's saved GitHub login when gh has none, so a first Cloud workspace just works (#74020)"
+    },
+    {
+      "sha": "37e9f8bb04e6172787ca735629baaabf376455dc",
+      "mergedAt": "2026-12-03T20:48:36-08:00",
+      "subject": "fix(cloud): a Claude start waits for its model route on a claimed spare (#72031)"
+    },
+    {
+      "sha": "15aa2bdea39491f2a07b59bbf5cc37ed107885db",
+      "mergedAt": "2026-12-03T20:47:26-08:00",
+      "subject": "Cloud chats reconnect: the daemon no longer aborts at attach, and the chat says the link's true state (#74112)"
+    },
+    {
+      "sha": "c11614698e77b716a993770b1ef7b9b99d0b2cd5",
+      "mergedAt": "2026-12-03T20:45:07-08:00",
+      "subject": "cloud chat --wait: answer a turn that already ended at once, not 22.7 s later (#74087)"
+    },
+    {
+      "sha": "21d6e0860bfa952fc029cb76ecc30812307f054f",
+      "mergedAt": "2026-12-04T04:43:15Z",
+      "subject": "chore(next): base autofix at ce2965c8cbfa"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T08:28:27Z",
+    "snapshot_id": "sh-98ca88476efa42f39bed2f992c2e5766",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47292683274): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ebfb35615af0b1f764ed5fc134dcbde4afd17ddb",
+    "image": "cloud-native-auto-bf3ed7cf-47292683274-1",
+    "revision": "ci-47292683274-1",
+    "at": "2026-12-04T08:28:27Z"
+  },
+  "rolled_back": false
+}
