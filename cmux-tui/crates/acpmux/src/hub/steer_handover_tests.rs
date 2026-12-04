@@ -200,9 +200,27 @@ async fn stop_ends_a_turn_a_steer_took_over() {
         until_written(&hub, &session, "keep going").await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!running.is_finished(), "{kind}");
+        let stopped = std::time::Instant::now();
         hub.cancel(&session).await.unwrap();
         let answer = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+        let took = stopped.elapsed();
+        let log: Vec<String> = hub
+            .events(&session.id, 0, 100_000)
+            .unwrap()
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {} {}",
+                    r.dir,
+                    r.kind,
+                    r.msg.to_string().chars().take(160).collect::<String>()
+                )
+            })
+            .collect();
+        // Stop ends it at once, never through acpmux's forced end (`cancel.rs` `CANCEL_GRACE`).
+        assert!(took < Duration::from_secs(5), "{kind}: Stop took {took:?}\n{}", log.join("\n"));
         assert_eq!(answer["stopReason"], "cancelled", "{kind}: {answer}");
+        assert!(answer.pointer("/_meta/acpmux/cancelForced").is_none(), "{kind}: {answer}");
         let _ = tokio::time::timeout(WAIT, steered).await.unwrap().unwrap();
         assert!(session.turn().is_none(), "{kind}");
         assert!(style(&session).is_none_or(|s| !s.pending()), "{kind}");
