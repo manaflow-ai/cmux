@@ -390,4 +390,24 @@ struct TerminalChatHandOffTests {
         #expect(!TerminalChatRules.lineEnded(last: earlier, before: earlier))
         #expect(TerminalChatRules.lineEnded(last: refused, before: earlier))
     }
+
+    /// Background work the person agreed to stop is waited for by nothing, so the terminal takes the chat's cell at
+    /// once, as for an idle chat (beside the chat it showed as a second tab for a second). Such a chat reads as
+    /// working with no turn open. An open turn is always waited for, and so is background work nobody agreed to stop
+    /// (a scripted run without `confirm`).
+    @Test func aHandOffWaitsForATurnOrForBackgroundWorkThePersonDidNotAgreeToStop() {
+        #expect(!TerminalChatRules.waits(busy: false, backgroundWork: false, stops: false, turn: false))
+        #expect(TerminalChatRules.waits(busy: true, backgroundWork: true, stops: false, turn: false))
+        #expect(!TerminalChatRules.waits(busy: true, backgroundWork: true, stops: true, turn: false))
+        #expect(TerminalChatRules.waits(busy: true, backgroundWork: true, stops: true, turn: true))
+        #expect(TerminalChatRules.waits(busy: true, backgroundWork: false, stops: false, turn: true))
+    }
+
+    /// A chat with a background subagent and no turn open: acpmux's `status` is `ready` while its lane works.
+    @Test func aLaneWithBackgroundWorkAloneHasNoTurnOpen() throws {
+        let row: (String) -> [String: Any] = { ["sessionId": "s1", "status": $0, "workingBelow": true, "lane": ["state": "working"]] }
+        #expect(try #require(AgentActivityLane.of(summary: row("ready"))).inTurn == false)
+        #expect(try #require(AgentActivityLane.of(summary: row("running"))).inTurn)
+        #expect(try #require(AgentActivityLane.of(summary: row("waiting"))).inTurn)
+    }
 }

@@ -115,7 +115,7 @@ enum TerminalChatHandler {
                     do {
                         if stopsWork, try asks(invocation, about: .stopsWork, on: tab, services: services) { return nil }
                         let plan = try handOver(harness: harness, session: session, chat: (pane, id), tab: tab, stopsWork: stopsWork && invocation.isConfirmed,
-                                                waits: again.busy || again.backgroundWork, invocation: invocation, services: services)
+                                                waits: TerminalChatRules.waits(busy: again.busy, backgroundWork: again.backgroundWork, stops: stopsWork && invocation.isConfirmed, turn: services.agentLanes.turnOpen(of: tabs.session(of: tab.id))), invocation: invocation, services: services)
                         if let typed = plan.typed { return await typed() }
                         return await opened(plan.open(), key: key, run: tabs.session(of: tab.id) ?? "", services: services)
                     } catch let refusal as ActionFailure { return "\(refusal.message)" } catch { return ActionWorkFailure("switch to terminal", error) }
@@ -127,7 +127,7 @@ enum TerminalChatHandler {
             // Background work ends with the chat's agent: the person says so first, or the hand-off waits for it.
             if stopsWork, try asks(invocation, about: .stopsWork, on: tab, services: services) { return .done }
             return try resume(harness: harness, session: session, chat: (pane, id), tab: tab, stopsWork: stopsWork && invocation.isConfirmed,
-                              waits: read.facts.busy || read.facts.backgroundWork, invocation: invocation, services: services)
+                              waits: TerminalChatRules.waits(busy: read.facts.busy, backgroundWork: read.facts.backgroundWork, stops: stopsWork && invocation.isConfirmed, turn: services.agentLanes.turnOpen(of: tabs.session(of: tab.id))), invocation: invocation, services: services)
         case .toTerminal?:
             if let key { tabs.terminalHandOffs[key] = nil } // a terminal reports the session: any hand-off is over
             // Showing it is a view change; a headless run leaves the user's focus alone.

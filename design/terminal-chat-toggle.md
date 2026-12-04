@@ -111,11 +111,11 @@ terminal and its chat hand the conversation over and never share it. The rule is
   - Not covered: a terminal the person opened stays beside its chat.
 - **Switch to Terminal** on the chat: the chat's agent stops and a new terminal resumes the conversation. The
   chat's run stays in acpmux.
-  - An idle chat (no turn, no background work): the terminal opens in the chat's slot and the chat's tab closes
+  - An idle chat (no turn, and no background work or work the person agreed to stop in the sheet): the terminal opens in the chat's slot and the chat's tab closes
     in the same step, so the strip never shows two tabs. If the resume line ends there without the conversation (it was refused), or the terminal closes
     first, the chat's tab comes back right after it at once. A shell that tells nothing of its commands gets
     60 s instead.
-  - A chat that runs a turn or background work: the terminal opens right after the chat and waits for it. The
+  - A chat that runs a turn, or background work nobody agreed to stop (a scripted run without `confirm`): the terminal opens right after the chat and waits for it. The
     chat's tab closes once the terminal holds the conversation (acpmux's `held: terminal`), not before, so the
     person sees the turn end where it started.
 - **Switch to Chat** on that terminal: acpmux ends the terminal's agent and the chat's run takes the

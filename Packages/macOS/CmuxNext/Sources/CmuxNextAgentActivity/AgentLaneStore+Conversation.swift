@@ -8,4 +8,10 @@ extension AgentLaneStore {
             .sorted { $0.id < $1.id }
         return (having.first { $0.watches } ?? having.first)?.id
     }
+
+    /// Whether run `run` has a turn open: its agent runs one, or waits on the person (a permission, a question).
+    /// Background work alone (a subagent, a command) keeps its lane `working` with no turn open.
+    public func turnOpen(of run: String?) -> Bool {
+        run.flatMap { lane($0) }.map { $0.inTurn || $0.state == .input } ?? false
+    }
 }

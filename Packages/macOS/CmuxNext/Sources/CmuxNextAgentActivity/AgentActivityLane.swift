@@ -85,6 +85,9 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     /// Work runs below the session that ends with its agent (acpmux `workingBelow`): a process the agent started
     /// in the background, a background subagent, a sub-session at work. Switch to Terminal asks before it ends it.
     public let workingBelow: Bool
+    /// The session's agent runs a turn or waits on the person in one (acpmux `status` `running` or `waiting`).
+    /// Background work alone keeps `state` at `working` with no turn open.
+    public let inTurn: Bool
     /// A terminal holds the session's conversation (acpmux tags the chat `held: terminal` while it only shows a
     /// conversation the terminal process it handed it to runs). Switch to Terminal then shows that terminal.
     public let heldByTerminal: Bool
@@ -101,11 +104,12 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                 turnPrompt: String? = nil, turnActivity: String? = nil,
                 chiefChildren: String? = nil, chiefParticipant: String? = nil,
                 agentSession: String? = nil, shortName: String? = nil, branch: String? = nil, workingBelow: Bool = false,
-                heldByTerminal: Bool = false, watches: Bool = false) {
+                heldByTerminal: Bool = false, watches: Bool = false, inTurn: Bool = false) {
         self.id = id
         self.watches = watches || heldByTerminal
         self.branch = branch
         self.workingBelow = workingBelow
+        self.inTurn = inTurn
         self.heldByTerminal = heldByTerminal
         self.agentSession = agentSession
         self.shortName = shortName
@@ -179,7 +183,8 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                                  branch: nonEmpty(summary["gitBranch"]), workingBelow: summary["workingBelow"] as? Bool ?? false,
                                  heldByTerminal: nonEmpty(summary["watching"]) != nil
                                      && (summary["tags"] as? [String: Any])?["held"] as? String == "terminal",
-                                 watches: nonEmpty(summary["watching"]) != nil)
+                                 watches: nonEmpty(summary["watching"]) != nil,
+                                 inTurn: ["running", "waiting"].contains(summary["status"] as? String ?? ""))
     }
 
     /// A summary's epoch-milliseconds field as a date; nil when absent or not a number.

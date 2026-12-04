@@ -66,4 +66,11 @@ public nonisolated enum TerminalChatRules {
     /// now, `before` the one it had when the line was typed. The line becomes the agent, so it ends only when the
     /// resume was refused or the agent is over. A shell that still reads its start files has finished nothing.
     public static func lineEnded<Command: Equatable>(last: Command?, before: Command?) -> Bool { last != nil && last != before }
+
+    /// Whether a hand-off to a terminal waits for the chat, so the chat's tab stays until the terminal holds the
+    /// conversation: the chat works (`busy`: a turn, or background work, which keeps a chat working with no turn
+    /// open) and the person did not agree to stop that work. Work stopped by agreement (`stops`) is waited for by
+    /// nothing, as for an idle chat: the terminal takes the chat's cell at once, unless a turn is open (`turn`)
+    /// (measured 2026-12-04: beside the chat it showed as a second tab, with a shell's title, for 1.07 s).
+    public static func waits(busy: Bool, backgroundWork: Bool, stops: Bool, turn: Bool) -> Bool { stops ? turn : busy || backgroundWork }
 }
