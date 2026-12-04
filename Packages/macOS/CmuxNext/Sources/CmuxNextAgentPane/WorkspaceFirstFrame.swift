@@ -53,7 +53,10 @@ public struct WorkspaceFirstFrame {
     /// shows at once, in the key's frame.
     public func awaits(resized: Bool, prerendered: Bool = false) -> Bool {
         guard !prerendered else { return false }
-        return !UnpaintedPages(in: root).pages.isEmpty || resized && !DrawnPages(in: root).pages.isEmpty
+        if !UnpaintedPages(in: root).pages.isEmpty { return true }
+        let drawn = DrawnPages(in: root).pages
+        // At the size it was parked at it shows at once, unless a page dropped its frame while parked (in-tree Chromium).
+        return resized ? !drawn.isEmpty : drawn.contains { $0.dropsFrameWhileParked }
     }
 
     /// Runs `body` once every unpainted page painted and every drawn one drew at the size it shows at.
@@ -64,7 +67,7 @@ public struct WorkspaceFirstFrame {
     /// a burst of presses costs what one does (cmux#44329). It is not marked again here: a hidden view keeps the mark,
     /// and every later pass of the window walked each hidden workspace so marked.
     public func whenReady(_ body: @escaping () -> Void) {
-        var left = 2
+        var left = 3
         let one = {
             left -= 1
             if left == 0 { body() }
@@ -72,6 +75,7 @@ public struct WorkspaceFirstFrame {
         let drawn = DrawnPages(in: root)
         UnpaintedPages(in: root).whenPainted(one)
         drawn.whenRedrawn(one)
+        drawn.whenFramesShown(one)
         guard !drawn.pages.isEmpty else { return }
         root.layoutSubtreeIfNeeded()
         drawn.layoutDone() // a terminal whose size went with that layout waits for its frame; one at its size answers

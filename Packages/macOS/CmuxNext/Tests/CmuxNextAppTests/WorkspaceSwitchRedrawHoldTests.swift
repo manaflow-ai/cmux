@@ -31,6 +31,31 @@ import Testing
         }
     }
 
+    /// An in-tree Chromium page (`AgentPaneView` with `InTreePages` active): told hidden while its workspace was
+    /// parked, Chromium dropped its frame, so shown again at the same size it shows nothing until it draws one.
+    final class FrameDroppingPage: NSView, WorkspacePageRedrawing {
+        var hasDrawnFrame = true
+        var dropsFrameWhileParked = true
+        private var redrawn: [() -> Void] = []
+        private var frames: [() -> Void] = []
+        private(set) var askedForFrame = 0
+        func whenRedrawn(_ body: @escaping () -> Void) { redrawn.append(body) }
+        func revealLayoutDone() {
+            let callbacks = redrawn
+            redrawn = []
+            callbacks.forEach { $0() } // at the size it drew at: nothing to redraw
+        }
+        func whenFrameShown(_ body: @escaping () -> Void) {
+            askedForFrame += 1
+            frames.append(body)
+        }
+        func drawFrame() {
+            let callbacks = frames
+            frames = []
+            callbacks.forEach { $0() }
+        }
+    }
+
     /// A terminal's surface (`TerminalSurfaceView`, ask-c98cbfb7bb): it learns its new size from the reveal's layout,
     /// and answers after it, at once when its frame at that size already shows, else when that frame lands.
     final class LaidOutPage: NSView, WorkspacePageRedrawing {
@@ -126,6 +151,43 @@ import Testing
         try #require(a.frame.size == host.bounds.size, "parked at \(a.frame), host \(host.frame) bounds \(host.bounds)")
         root.show(a)
         #expect(first.asked == 0)
+        #expect(a.alphaValue == 1)
+        #expect(b.isHidden)
+    }
+
+    /// 2026-12-03: "my whole screen flashes gray" on every workspace switch and New Tab, since in-tree Chromium pages
+    /// went on by default. A workspace shown again at the size it was parked at showed at once, but its in-tree
+    /// pages had dropped their frames while parked: the first frames back were the panes' bare ground. The window
+    /// keeps the outgoing workspace until those pages drew.
+    @Test func aWorkspaceWhosePagesDroppedTheirFramesWaitsForThemAtTheSameSize() throws {
+        let (window, root) = Self.root()
+        defer { window.close() }
+        let first = FrameDroppingPage(), second = DrawnPage()
+        let a = Self.workspace(first), b = Self.workspace(second)
+        Self.show(a, in: root)
+        Self.show(b, in: root)
+        try #require(a.frame.size == b.frame.size, "parked at \(a.frame.size), shown at \(b.frame.size)")
+        root.show(a)
+        #expect(first.askedForFrame == 1, "A's page is asked for a frame while shown")
+        #expect(a.alphaValue == 0, "A stays out of sight until its page drew: no frame of bare ground")
+        #expect(!b.isHidden, "B stays on screen meanwhile")
+        first.drawFrame()
+        #expect(a.alphaValue == 1)
+        #expect(b.isHidden)
+    }
+
+    /// A page that keeps its frame while parked (WebKit, child-window Chromium) still shows at once at the same size.
+    @Test func aPageThatKeepsItsFrameWhileParkedHoldsNoSwitchAtTheSameSize() throws {
+        let (window, root) = Self.root()
+        defer { window.close() }
+        let first = FrameDroppingPage(), second = DrawnPage()
+        first.dropsFrameWhileParked = false
+        let a = Self.workspace(first), b = Self.workspace(second)
+        Self.show(a, in: root)
+        Self.show(b, in: root)
+        try #require(a.frame.size == b.frame.size)
+        root.show(a)
+        #expect(first.askedForFrame == 0)
         #expect(a.alphaValue == 1)
         #expect(b.isHidden)
     }

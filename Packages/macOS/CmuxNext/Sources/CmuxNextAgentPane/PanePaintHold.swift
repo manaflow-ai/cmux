@@ -303,6 +303,12 @@ public final class PanePaintHold {
 extension AgentPaneView: WorkspacePageRedrawing {
     public var hasDrawnFrame: Bool { model.hasPainted }
     public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
+    /// An in-tree Chromium page was told it is hidden while its workspace was parked, and Chromium dropped its frame.
+    public var dropsFrameWhileParked: Bool { page?.showsChromium == true && InTreePages.shared.isActive }
+    public func whenFrameShown(_ body: @escaping () -> Void) {
+        guard dropsFrameWhileParked, let page else { return body() }
+        page.afterNextFrame(body)
+    }
 }
 
 /// The pages that drew before in `root`'s shown part: not in a hidden tab or pane, not in a column
@@ -333,6 +339,20 @@ public struct DrawnPages {
         guard left > 0 else { return body() }
         for page in pages {
             page.whenRedrawn {
+                left -= 1
+                if left == 0 { body() }
+            }
+        }
+    }
+
+    /// Runs `body` once every page that dropped its frame while parked (``WorkspacePageRedrawing/dropsFrameWhileParked``)
+    /// drew one while shown (now with none).
+    public func whenFramesShown(_ body: @escaping () -> Void) {
+        let dropped = pages.filter(\.dropsFrameWhileParked)
+        var left = dropped.count
+        guard left > 0 else { return body() }
+        for page in dropped {
+            page.whenFrameShown {
                 left -= 1
                 if left == 0 { body() }
             }
