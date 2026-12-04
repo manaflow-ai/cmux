@@ -344,7 +344,7 @@ public final class TerminalHostView: NSView {
         addSubview(surfaceView, positioned: .below, relativeTo: nil)
         current = surfaceView
         old?.removeFromSuperview()
-        followScrollbar(of: surfaceView)
+        surfaceScrollbarDidChange(surfaceView)
         // Beside the surface the host shows the program's own background when it set one (``programBackgroundDidChange(_:)``).
         if surfaceView.session?.model.backgroundOverride != nil || old?.session?.model.backgroundOverride != nil { paintBackground() }
     }
@@ -356,17 +356,11 @@ public final class TerminalHostView: NSView {
         paintBackground()
     }
 
-    /// Shows the surface's scrollbar state (Ghostty's scrollbar action) on the scroller, now and on
-    /// every change, while the surface is the current one.
-    private func followScrollbar(of surfaceView: TerminalSurfaceView) {
+    /// Shows the surface's scrollbar state (Ghostty's scrollbar action) on the scroller while the surface is the
+    /// current one: at its install, and from each scrollbar action of that surface (`applyAction`), its only writer.
+    func surfaceScrollbarDidChange(_ surfaceView: TerminalSurfaceView) {
         guard current === surfaceView, let model = surfaceView.session?.model else { return }
-        let bar = withObservationTracking { model.scrollbar } onChange: { [weak self, weak surfaceView] in
-            Task { @MainActor in
-                guard let self, let surfaceView else { return }
-                self.followScrollbar(of: surfaceView)
-            }
-        }
-        showScrollbar(bar)
+        showScrollbar(model.scrollbar)
     }
 
     /// Shows `bar` on the scroller. With none built yet, it is built on the first move through the
