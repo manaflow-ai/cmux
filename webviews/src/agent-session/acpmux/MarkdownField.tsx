@@ -1181,12 +1181,27 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         editorView.dispatch(editorView.state.tr.replaceSelection(slice).scrollIntoView());
         return true;
       };
+      // A key no input method took (`isImeKeyEvent` false) while the field still holds a composition
+      // means the composition ended and its `compositionend` never reached the field (WebKit ends
+      // one on a node the editor has replaced; macOS inline predictions). Left open, ProseMirror
+      // dropped every key into its keymaps (Shift-Return, Backspace) and `beforeinput` refused each
+      // line break, until the next composition (Lawrence, 2026-12-03: "shift enter in chat gui seems
+      // to be broken"). The field gets the end it missed, then the key is the person's: neither
+      // after-composition guard takes it. prosemirror-view 1.43 ends its own the same way.
+      const endLostComposition = (editorView: EditorView, event: KeyboardEvent) => {
+        if (isImeKeyEvent(event) || (!composing.current && !editorView.composing)) return;
+        editorView.dom.dispatchEvent(new CompositionEvent("compositionend", { data: "" }));
+        compositionEndedAt = -Infinity;
+        const guard = (editorView as unknown as { input?: { compositionEndedAt?: number } }).input;
+        if (guard) guard.compositionEndedAt = -2e8;
+      };
       const composerKeys = $prose(
         () =>
           new Plugin({
             props: {
               handleDOMEvents: {
                 keydown: (_view, event) => {
+                  endLostComposition(_view, event);
                   // A key ends the paste before it; what it types is its own step.
                   endPasteStep(_view, pasteStep.current);
                   joinsStep.current = false;
