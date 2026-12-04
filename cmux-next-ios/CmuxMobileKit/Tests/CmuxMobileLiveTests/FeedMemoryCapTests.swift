@@ -508,4 +508,84 @@ import Testing
         #expect(store.item(id: "e2400")?.markdown == "the whole reply")
         #expect(!store.updateAway(FeedSpillTests.item(99_999)), "a reply for an event the Feed never held was kept")
     }
+
+    /// 5,000 events, nine in ten matching the filter (`.finished`; every tenth fails).
+    static func mostlyMatching(_ count: Int) -> FeedStore {
+        let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
+        store.useSpill(FeedSpillTests.spill())
+        for start in stride(from: 0, to: count, by: 500) {
+            store.mergeHistory((start..<min(count, start + 500)).map { index in
+                var item = FeedSpillTests.item(index, bytes: 64)
+                if index % 10 == 0 { item.kind = .failed }
+                return item
+            })
+        }
+        return store
+    }
+
+    /// A filter most events match, read to its end and back as the list reads it (a page as the last
+    /// rows show; the reader's rows and `reach` rows past them never leave): it shows what the shipped
+    /// Feed showed, every match among the newest `filteredReachLimit` events, each once and in order,
+    /// while it holds at most the cap; back at its top it shows the newest again.
+    @Test func aFilterMostEventsMatchReadsAsFarAsShippedWithinTheCap() async {
+        let count = 5000, reach = 305
+        let store = Self.mostlyMatching(count)
+        defer { store.useSpill(nil) }
+        store.filter = .finished
+        let failed = Set(stride(from: 0, to: count, by: 10))
+        let shipped = Set((count - FeedStore.filteredReachLimit..<count).filter { !failed.contains($0) }.map { "e\($0)" })
+        var seen = Set(store.visibleItems.map(\.id)), held = store.rowsHeld(), steps = 0
+        // Down: the reader at the list's end.
+        while steps < 200 {
+            steps += 1
+            let rows = store.visibleItems, before = (store.olderOnDisk, rows.last?.id)
+            let reader = max(0, rows.count - 5)
+            if store.olderPageFits {
+                await store.loadOlderPage()
+            } else if reader - reach >= 0 {
+                await store.loadOlderPage(keepingFrom: rows[reader - reach].createdAt)
+            }
+            #expect(Self.isOneRun(store.visibleItems, skipping: failed), "the filtered rows broke at step \(steps)")
+            // The reader's rows stay.
+            #expect(rows.suffix(5).allSatisfy { row in store.visibleItems.contains { $0.id == row.id } })
+            seen.formUnion(store.visibleItems.map(\.id))
+            held = max(held, store.rowsHeld())
+            if (store.olderOnDisk, store.visibleItems.last?.id) == before { break }
+        }
+        #expect(store.visibleItems.last?.id == "e\(count - FeedStore.filteredReachLimit + 1)")
+        #expect(seen == shipped, "the filter showed \(seen.subtracting(shipped).count) rows shipped did not and missed \(shipped.subtracting(seen).count)")
+        #expect(store.newerOnDisk > 0, "the filtered window did not slide")
+        // Up: the reader at the window's top.
+        steps = 0
+        while store.newerOnDisk > 0, steps < 200 {
+            steps += 1
+            let rows = store.visibleItems
+            let last = min(rows.count - 1, 10)
+            await store.loadNewerPage(keepingThrough: last + reach < rows.count ? rows[last + reach].createdAt : nil)
+            #expect(Self.isOneRun(store.visibleItems, skipping: failed), "the filtered rows broke going up at step \(steps)")
+            held = max(held, store.rowsHeld())
+        }
+        #expect(store.newerOnDisk == 0)
+        #expect(store.visibleItems.first?.id == "e\(count - 1)")
+        #expect(held <= Self.cap, "a filtered Feed held \(held) rows")
+    }
+
+    /// A filter chosen while the reader is deep shows from the Feed's newest at once, as the shipped
+    /// one did with every event in memory: the head goes in above the window, then the newest return.
+    @Test func aFilterChosenWhileDeepShowsTheNewest() async {
+        let store = Self.mostlyMatching(3000)
+        defer { store.useSpill(nil) }
+        for _ in 0..<6 { await store.loadOlderPage() }
+        #expect(store.newerOnDisk > 0)
+        store.filter = .finished
+        #expect(store.visibleItems.first?.id == "e2999")
+        let deadline = Date().addingTimeInterval(10)
+        while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.newerOnDisk == 0)
+        #expect(store.visibleItems.first?.id == "e2999")
+        #expect(Self.isOneRun(store.visibleItems, skipping: Set(stride(from: 0, to: 3000, by: 10))))
+        #expect(store.rowsHeld() <= Self.cap)
+    }
 }

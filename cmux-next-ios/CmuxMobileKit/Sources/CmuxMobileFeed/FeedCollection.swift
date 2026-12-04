@@ -2186,12 +2186,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
         let rows = view.numberOfRows(inSection: 1)
         guard rows > 0 else { return }
-        // A filtered Feed reads its end as the shipped one does: a page as its last rows show.
-        guard store.filter == .all else {
-            if end >= rows - Self.loadOlderLead { store.loadOlder() }
-            return
-        }
-        let nearEnd = end >= rows - Self.readAhead
+        // A filtered Feed reads its end as the shipped one did: a page as one of its last rows comes
+        // on screen (a page with no match shows no row and asks for none), up to `filteredReachLimit`
+        // events back; its window slides as the whole Feed's does. A request skipped while the list
+        // was behind asks again.
+        let nearEnd = store.filter == .all ? end >= rows - Self.readAhead
+            : end >= rows - Self.loadOlderLead && (!atRest || edgeSkipped)
         // A page that grows the window without sliding it moves nothing above the reader.
         if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
             if store.loadOlder() {

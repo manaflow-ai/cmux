@@ -291,9 +291,12 @@ public final class FeedStore {
     /// The window now: `memoryLimit`, raised to `memoryCap` while the person reads rows brought back
     /// from the spill (`loadOlder`), back to `memoryLimit` when they return to the top (`restoreWindow`).
     @ObservationIgnored private var windowLimit = FeedStore.memoryLimit
-    /// How many events a filtered Feed holds at most while it reads older ones from disk: the cap.
-    /// A filtered Feed does not slide (its top and end are often both on screen); it stops there.
-    public static let filteredReachLimit = FeedStore.memoryCap
+    /// How far back from the Feed's newest a filtered Feed reads older events, as the shipped Feed
+    /// did (a filter with few matches reaches its end at once). Its window slides as the whole Feed's
+    /// does (`loadOlder`), so it holds at most `memoryCap` rows on the way.
+    public static let filteredReachLimit = 2000
+    /// How many events lie from the Feed's newest to the window's end: what a filter has read.
+    var filteredDepth: Int { items.count + newerOnDisk }
     /// What a memory warning trims the Feed to (`relieveMemoryPressure`).
     public static let pressureLimit = 100
     /// Where events that leave the window go, while the app runs: scrolling to the end brings
@@ -847,8 +850,10 @@ public final class FeedStore {
     @discardableResult
     public func loadOlder(slides: Bool = true, keepingFrom anchor: Date? = nil) -> Bool {
         guard spill != nil, olderOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return false }
-        if filter != .all || !slides {
-            guard items.count < Self.filteredReachLimit else { return false }
+        if !slides {
+            guard items.count < Self.memoryCap else { return false }
+        } else if filter != .all, filteredDepth >= Self.filteredReachLimit {
+            return false
         } else if let anchor, pageRoom(droppable: { $0.createdAt > anchor }) <= 0 {
             return false
         }
@@ -864,9 +869,9 @@ public final class FeedStore {
     /// `loadOlder`, returning once the page is in the Feed (tests).
     func loadOlderPage(slides: Bool = true, keepingFrom anchor: Date? = nil) async {
         guard let spill, olderOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return }
-        let slides = slides && filter == .all
-        // A filter with few matches reaches its end at once: it reads at most this far back.
-        guard slides || items.count < Self.filteredReachLimit else { return }
+        // A filter with few matches reaches its end at once: it reads at most as far back as shipped.
+        // A window that does not slide (tests) stops at the cap.
+        guard slides ? filter == .all || filteredDepth < Self.filteredReachLimit : items.count < Self.memoryCap else { return }
         let room = slides ? anchor.map { anchor in pageRoom { $0.createdAt > anchor } } ?? Int.max : Int.max
         guard room > 0 else { return }
         isLoadingOlder = true
@@ -909,7 +914,7 @@ public final class FeedStore {
                 windowLimit = Self.slideCap
                 next = droppingNewest(next, to: Self.slideCap, keepingFrom: anchor)
             } else {
-                // A filtered (or short) Feed stops at the cap: the page's oldest rows go back to disk.
+                // A window that does not slide stops at the cap: the page's oldest rows go back to disk.
                 windowLimit = min(Self.memoryCap, max(windowLimit, next.count))
             }
             setItems(next)
@@ -1276,7 +1281,16 @@ public final class FeedStore {
     /// Called after every change (live mode saves the Feed with `FeedArchive`).
     @ObservationIgnored public var onItemsChange: (@MainActor ([FeedItem]) -> Void)?
     public var filter: FeedFilter = .all {
-        didSet { if filter != oldValue { refreshDerived() } }
+        didSet {
+            guard filter != oldValue else { return }
+            refreshDerived()
+            // A filter shows from the Feed's newest, as the shipped one did with every event in memory:
+            // deep in history, the head goes in above the window now and the return to the newest runs.
+            if newerOnDisk > 0 {
+                showHead()
+                restoreWindow()
+            }
+        }
     }
     /// Whether the Mac's events have been read on the current link. Until
     /// then an empty Feed is unknown, not empty (live mode starts at
