@@ -45,8 +45,9 @@ extension WorkspaceTabsSource {
     /// between two panes; a chip of another pane opens that tab, and with it that pane. The
     /// overview's pane filter does not apply: it picks which panes the grid shows. A tab opened
     /// here that the layout does not list yet is in the pane of the tab it was picked over
-    /// (+NewTabNow), after that pane's tabs, as the Mac puts a new tab. A workspace its Mac has
-    /// not laid out yet shows the grid's tabs; a tab no pane lists (screen sharing) comes last.
+    /// (+NewTabNow), after that pane's tabs, as the Mac puts a new tab; picked over another such
+    /// tab, it is in that tab's pane. A workspace its Mac has not laid out yet shows the grid's
+    /// tabs; a tab no pane lists (screen sharing) comes last, so no tab of the grid is left out.
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
         let listed = tabs
         let panes = layout?.panes ?? []
@@ -57,16 +58,30 @@ extension WorkspaceTabsSource {
         strip.reserveCapacity(listed.count)
         var seen = Set<String>()
         for pane in panes {
-            let opened = newTabsOpened(over: pane.tabIDs).filter { !laidOut.contains($0) }
-            for tabID in pane.tabIDs + opened where seen.insert(tabID).inserted {
+            for tabID in pane.tabIDs + openedHere(over: pane.tabIDs, laidOut: laidOut) where seen.insert(tabID).inserted {
                 guard var tab = byID[tabID] else { continue }
                 tab.stripGroup = "pane-\(pane.id)"
                 strip.append(tab)
             }
         }
         guard !strip.isEmpty else { return listed }
+        for tab in listed where seen.insert(tab.id).inserted { strip.append(tab) }
         if !seen.contains(id), let tab = byID[id] { strip.append(tab) }
         return strip
+    }
+
+    /// The tabs opened here that the layout does not list yet whose pane is `paneTabs`' pane: the
+    /// ones picked over one of its tabs, then the ones picked over those, in the order they opened.
+    private func openedHere(over paneTabs: [String], laidOut: Set<String>) -> [String] {
+        var opened: [String] = []
+        var over = paneTabs
+        var known = Set(paneTabs)
+        while true {
+            let more = newTabsOpened(over: over).filter { !laidOut.contains($0) && known.insert($0).inserted }
+            guard !more.isEmpty else { return opened }
+            opened += more
+            over += more
+        }
     }
 
 

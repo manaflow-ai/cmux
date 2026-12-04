@@ -118,7 +118,9 @@ final class PagedTabLandingUITests: XCTestCase {
         let picks = probePicks(app).count
         let tapped = Date()
         app.buttons["tabs.newTabMenu.agent"].tap()
-        let field = app.textViews["chat.composer.field"]
+        // The new chat's composer, the one with the keyboard: a neighboring agent tab's page is
+        // live beside it (`tabs.liveNeighbors`) with a composer of its own.
+        let field = app.textViews.matching(NSPredicate(format: "identifier == 'chat.composer.field' AND hasKeyboardFocus == true")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 2), "the new chat's composer")
         let prompt = "typed before the Mac made this chat"
         field.typeText(prompt)

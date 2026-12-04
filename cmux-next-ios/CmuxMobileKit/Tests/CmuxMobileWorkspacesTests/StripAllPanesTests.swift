@@ -52,5 +52,26 @@ import CmuxMobileAgentChat
             "t-strip-solo", "t-strip-new", "t-strip-git",
         ])
     }
+
+    /// Tabs opened here that the Mac has not laid out yet: one picked over the third pane's tab
+    /// sits after that pane's tabs, one picked over that new tab sits after it (the same pane),
+    /// and a tab no pane lists still has a chip, at the end. No tab of the grid is left out.
+    @Test func tabsOpenedHereStayInThePaneTheyWerePickedIn() throws {
+        let (store, source) = make()
+        var workspace = try #require(store.workspace(id: "ws-strip"))
+        workspace.tabs += [WorkspaceTab(id: "t-here-1", kind: .terminal, title: "zsh", subtitle: "~"),
+                           WorkspaceTab(id: "t-here-2", kind: .terminal, title: "zsh", subtitle: "~"),
+                           WorkspaceTab(id: "t-unlisted", kind: .terminal, title: "screen", subtitle: "~")]
+        store.replaceWorkspaces(macID: workspace.macID, with: store.workspaces.filter { $0.macID == workspace.macID }.map {
+            $0.id == workspace.id ? workspace : $0
+        })
+        source.newTabPanes["t-here-1"] = "t-strip-git"
+        source.newTabPanes["t-here-2"] = "t-here-1"
+        source.refreshTabs()
+        let strip = source.stripTabs(for: "t-here-2")
+        #expect(strip.map(\.id) == Self.order + ["t-here-1", "t-here-2", "t-unlisted"])
+        #expect(strip.suffix(3).map(\.stripGroup) == ["pane-3", "pane-3", nil])
+        #expect(Set(strip.map(\.id)) == Set(source.tabs.map(\.id)))
+    }
 }
 #endif
