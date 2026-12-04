@@ -97,14 +97,20 @@ public final class CloudAutoSignals {
 
     /// Asks Rust what Auto does with one chat now, on the daemon's `host_pressure` verdict (raw JSON; nil when no
     /// daemon answered, which moves nothing for memory or battery).
-    public func decide(_ chat: Chat, session: String, nowMs: UInt64, own: Own, verdict: Data?) -> Answer? {
+    public nonisolated static func decide(_ chat: Chat, session: String, nowMs: UInt64, own: Own, verdict: Data?) -> Answer? {
         struct Request: Encodable { var mode: String, chat: Chat, session: String, nowMs: UInt64, own: Own, verdict: RawJSON? }
         let request = Request(mode: "auto", chat: chat, session: session, nowMs: nowMs, own: own, verdict: verdict.map(RawJSON.init))
         return CloudMoveCore().call("place_auto", request, as: Answer.self)
     }
 
+    /// Rust's answer for each Auto chat of one pass, asked off the main thread (RFD 0226: a bridge call the main thread
+    /// would wait on is async); in the order given.
+    @concurrent public nonisolated static func decide(_ chats: [(Chat, String)], nowMs: UInt64, own: Own, verdict: Data?) async -> [Answer?] {
+        chats.map { decide($0.0, session: $0.1, nowMs: nowMs, own: own, verdict: verdict) }
+    }
+
     /// A JSON value passed through as it came.
-    struct RawJSON: Encodable {
+    nonisolated struct RawJSON: Encodable {
         let data: Data
         func encode(to encoder: any Encoder) throws {
             var container = encoder.singleValueContainer()
