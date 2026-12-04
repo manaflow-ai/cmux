@@ -282,7 +282,7 @@ final class PaneCommitMotion {
         let mover = changes.first(where: { $0.host.pane == single }) ?? changes[0]
         let others = act == .unzoom ? coming + staying.map(\.host).filter { $0 !== mover.host } : leaving
         let one = act == .zoom || act == .unzoom, layered = act == .close || (one && (changes.count == 1 || mover.host.pane == single))
-        cut(layered ? others : [], by: one ? [mover] : changes, still: !one, act.spring)
+        cut(layered ? others : [], by: one ? [mover] : changes, still: !one, spring) // the panes' spring: a camera's, at a split
         for change in changes {
             // Before its layers move: a terminal keeps its last whole picture from this frame to the motion's end.
             if let rider = change.host.content.paneCommitMotionRider {
