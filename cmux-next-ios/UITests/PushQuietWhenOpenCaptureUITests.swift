@@ -50,12 +50,12 @@ final class PushQuietWhenOpenCaptureUITests: UIStateCaptureCase {
         Scene(group: "Push quiet when open", id: id, args: ["-cmux-mobile-demo", demo],
               env: ["CMUX_MOBILE_DEV_SERVICE_PUSH": push, "CMUX_MOBILE_DEV_SERVICE_PUSH_AFTER": "8"], settle: 1,
               reach: { app in
-                  C.allowNotifications()
+                  PushQuietWhenOpenCaptureUITests.allowNotifications()
                   // The chat's composer, open or collapsed: the chat is on screen.
                   let composer = app.descendants(matching: .any)
                       .matching(NSPredicate(format: "identifier IN %@", ["chat.composer.field", "agentChat.composer.collapsed"])).firstMatch
                   guard composer.waitForExistence(timeout: 20) else { return "no open chat" }
-                  let shown = C.banner(agent, timeout: 16)
+                  let shown = PushQuietWhenOpenCaptureUITests.banner(agent, timeout: 16)
                   print("PUSH-QUIET \(id) banner=\(shown)")
                   return nil
               })
