@@ -1,7 +1,7 @@
 use super::*;
 
 fn askers() -> Vec<Asker> {
-    let mut out = vec![Asker::Person];
+    let mut out = vec![Asker::Person, Asker::Unnamed];
     for own_chat in [true, false] {
         for auto_cloud in [true, false] {
             for enabled in [true, false] {
@@ -12,7 +12,7 @@ fn askers() -> Vec<Asker> {
     out
 }
 
-/// Every from × to × asker (person; agent × own chat × AutoCloud setting × kill switch).
+/// Every from × to × asker (person; a shell naming no chat; agent × own chat × AutoCloud setting × kill switch).
 #[test]
 fn chat_move_consent_matrix() {
     let mut cells = 0;
