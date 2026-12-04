@@ -332,3 +332,25 @@ fn stdin_prompt_paths_read_from_the_already_open_stdin() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn select_cli_uses_sibling_cmux_when_daemon_and_env_cli_are_absent() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("acpmux-sibling-cli-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sibling = dir.join("cmux");
+    std::fs::write(
+        &sibling,
+        "#!/bin/sh
+exit 0
+",
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&sibling).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&sibling, perms).unwrap();
+    let stale = dir.join("missing-cmux");
+    assert_eq!(select_cli_with(Some(&stale), None, Some(&sibling)), sibling);
+    let _ = std::fs::remove_dir_all(&dir);
+}

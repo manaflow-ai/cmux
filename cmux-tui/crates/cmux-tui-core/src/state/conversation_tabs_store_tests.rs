@@ -105,3 +105,20 @@ fn agent_session_tabs_downgrade_without_their_record() {
     assert_eq!(all["tabs"][1]["extra"]["conversation"]["owner"], "local");
     assert_eq!(all["tabs"][0]["extra"], json!({"pinned": true}));
 }
+
+#[test]
+fn agent_session_accepts_peer_qualified_ids_and_rejects_traversal() {
+    let record = |session: &str| ConversationTabRecord::AgentSession {
+        host: "install:mac-1".into(),
+        session: Some(session.into()),
+        harness: Some("antigravity".into()),
+        host_name: None,
+    };
+    assert!(record("peer-a/01a23218-e0f0-71ec-8266-276b94531eea").validate().is_ok());
+    assert!(record("host.local/sess_1:2").validate().is_ok());
+    for bad in ["../abc", "./abc", "/abc", "abc/", "a/b/c", "a b/c", "a/b c", ""] {
+        assert!(record(bad).validate().is_err(), "accepted {bad:?}");
+    }
+    let over_128 = format!("peer-a/{}", "a".repeat(124));
+    assert!(record(&over_128).validate().is_err());
+}

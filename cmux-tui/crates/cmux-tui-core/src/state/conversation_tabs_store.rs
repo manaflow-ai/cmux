@@ -175,9 +175,14 @@ pub(crate) fn validate_harness(harness: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn validate_session(session: &str) -> anyhow::Result<()> {
+    let valid = token(session, 128, b"_.:-")
+        || (session.len() <= 128
+            && session.split_once('/').is_some_and(|(peer, id)| {
+                peer != "." && peer != ".." && token(peer, 128, b"_.-") && token(id, 128, b"_.:-")
+            }));
     anyhow::ensure!(
-        token(session, 128, b"_.:-"),
-        "bad request: session must be 1 to 128 letters, digits or '_', '.', ':', '-'"
+        valid,
+        "bad request: session must be 1 to 128 letters, digits or '_', '.', ':', '-' (optionally <peer>/<session>)"
     );
     Ok(())
 }

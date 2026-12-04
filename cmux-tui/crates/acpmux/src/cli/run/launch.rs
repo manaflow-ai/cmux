@@ -529,10 +529,28 @@ fn run_bounded(path: &Path, args: &[&str], deadline: Option<Instant>) -> std::io
     Ok(Output { status: done.status, stdout: done.stdout, stderr: done.stderr })
 }
 
+fn sibling_cli_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = if cfg!(windows) { "cmux.exe" } else { "cmux" };
+    Some(exe.parent()?.join(bin))
+}
+
 fn select_cli(daemon_cli_path: Option<&Path>, env_cli_path: Option<&std::ffi::OsStr>) -> PathBuf {
-    for path in [daemon_cli_path.map(Path::to_path_buf), env_cli_path.map(PathBuf::from)]
-        .into_iter()
-        .flatten()
+    select_cli_with(daemon_cli_path, env_cli_path, sibling_cli_path().as_deref())
+}
+
+fn select_cli_with(
+    daemon_cli_path: Option<&Path>,
+    env_cli_path: Option<&std::ffi::OsStr>,
+    sibling_cli: Option<&Path>,
+) -> PathBuf {
+    for path in [
+        daemon_cli_path.map(Path::to_path_buf),
+        env_cli_path.map(PathBuf::from),
+        sibling_cli.map(PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
     {
         if is_executable_file(&path) {
             return path;

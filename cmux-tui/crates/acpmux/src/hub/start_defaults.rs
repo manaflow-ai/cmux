@@ -560,4 +560,22 @@ mod pending_effort_tests {
         drop(meta);
         assert!(hub.session_summary(&session).get("pendingEffort").is_none());
     }
+
+    #[tokio::test]
+    async fn session_summary_reports_antigravity_thought_level_effort() {
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "agy-effort", "name": "agy-effort",
+            "harness": "antigravity", "cwd": "/tmp", "status": crate::store::SessionStatus::Ready,
+            "createdAt": 1, "updatedAt": 1,
+            "configOptions": [
+                {"id": "model", "category": "model", "currentValue": "gemini-4-neon"},
+                {"id": "thought_level", "category": "thought_level", "currentValue": "high"}
+            ]
+        }))
+        .unwrap();
+        let session = hub.make_session(meta);
+        assert_eq!(hub.session_summary(&session)["effort"], "high");
+        assert_eq!(hub.session_detail(&session)["effort"], "high");
+    }
 }
