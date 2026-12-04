@@ -305,15 +305,21 @@ class DialFlagsTest(unittest.TestCase):
         script = (ROOT / "scripts/ci/mobile-old-phones.sh").read_text()
         return next(line for line in script.splitlines() if line.startswith("dial_has()"))
 
-    def test_dial_has_reads_the_flag_out_of_the_binary(self):
+    def test_dial_has_asks_the_binary(self):
+        # The messages cmux-mobile-dial's parse() prints: an unknown flag, else the missing --token-file.
         import subprocess
         with tempfile.TemporaryDirectory() as d:
             new, old = Path(d) / "new", Path(d) / "old"
-            new.write_bytes(b"\x00\x01--base-url--token-file--device-file--hold-seconds\x00")
-            old.write_bytes(b"\x00\x01--base-url--token-file--daemon\x00")
+            new.write_text('#!/usr/bin/env bash\necho "Error: --token-file is required" >&2; exit 1\n')
+            old.write_text('#!/usr/bin/env bash\n'
+                           'case "$1" in --device-file|--hold-seconds) echo "Error: unknown argument $1" >&2; exit 1;; esac\n'
+                           'echo "Error: --token-file is required" >&2; exit 1\n')
+            new.chmod(0o755)
+            old.chmod(0o755)
             for binary, flag, want in ((new, "--device-file", 0), (new, "--hold-seconds", 0),
                                        (old, "--device-file", 1), (old, "--hold-seconds", 1)):
-                r = subprocess.run(["bash", "-c", f'{self.dial_has()}\ndial_has "$1" "$2"', "_", str(binary), flag])
+                r = subprocess.run(["bash", "-c", f'here={ROOT / "scripts/ci"}\n{self.dial_has()}\ndial_has "$1" "$2"',
+                                    "_", str(binary), flag])
                 self.assertEqual(r.returncode, want, (binary.name, flag))
 
     def test_the_script_never_passes_device_file_unchecked(self):

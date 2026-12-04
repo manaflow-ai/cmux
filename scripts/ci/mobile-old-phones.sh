@@ -65,10 +65,11 @@ fresh_token() {  # writes a fresh access token to $work/token (0600)
 api_delete() { curl -sS -o /dev/null --max-time 15 -X DELETE -H "authorization: Bearer $(cat "$work/token")" "$base/v1/devices/$1" || true; }
 # A phone build's dial parses only the flags its own tree has. #73277 put the phone app and its Mac host
 # back on the 2026-11-22 tree, whose cmux-mobile-dial has no --device-file and no --hold-seconds, so every
-# build shipped since answered "unknown argument --device-file" and every leg read FAIL (run 47270292901).
-# dial_has reads the flag out of the built binary (its argument match keeps the literal), so a cached
-# binary answers too.
-dial_has() { grep -aqF -- "$2" "$1"; }
+# build shipped since answered "unknown argument --device-file" and every leg read FAIL (run 47270292901).# dial_has asks the built binary: the dial parses every argument before it reads the token file, so a flag
+# it does not know answers "unknown argument FLAG" at once and a known one fails later, on the missing
+# --token-file, with no network. (Grepping the binary for the literal missed --hold-seconds in a dial that
+# parses it: the compiler folds short match literals into integer compares.)
+dial_has() { local out; out=$(bash "$here/timeout.sh" 10 "$1" "$2" 0 2>&1 </dev/null || true); [[ "$out" != *"unknown argument $2"* ]]; }
 # The phone devices a dial without --device-file registered itself (each named cmux-mobile-dial): listed
 # before and after that dial, the new ones are this run's and are deleted on exit like the rest.
 dial_devices() {
