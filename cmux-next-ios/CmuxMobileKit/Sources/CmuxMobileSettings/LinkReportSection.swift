@@ -1,0 +1,115 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxMobileModel
+import SwiftUI
+
+private let theme = CmuxMobileTheme.standard
+
+/// Settings → Transport → Connection: for each connected Mac, the path its link rides (Direct LAN,
+/// Tailnet, TURN relay, …), the round trip and the keystroke-to-echo latency, read once a second
+/// while the section is on screen (``AppStore/followLinkReports(every:)``).
+struct LinkReportSection: View {
+    let store: AppStore
+
+    var body: some View {
+        Section {
+            if store.macLinkReport.isEmpty {
+                Text(String(localized: "mobile.link.notConnected", defaultValue: "Not connected to a Mac.", bundle: .module))
+                    .foregroundStyle(theme.colors.label2)
+                    .accessibilityIdentifier("settings.transport.connection.none")
+            } else {
+                // visible-only: at most MacLinkReport.shownMacsCap rows (connected Macs, a handful).
+                ForEach(macIDs, id: \.self) { macID in
+                    if let report = store.macLinkReport[macID] {
+                        LinkReportRows(macName: macName(macID), report: report, showsMacName: macIDs.count > 1)
+                            .accessibilityIdentifier("settings.transport.connection.\(report.path.rawValue)")
+                    }
+                }
+            }
+        } header: {
+            Text(String(localized: "mobile.link.section", defaultValue: "Connection", bundle: .module))
+        } footer: {
+            Text(String(localized: "mobile.link.footer", defaultValue: "Updates live while this page is open. A direct path reaches your Mac without a relay. A TURN or HTTPS relay carries each keystroke through a server, which adds delay.", bundle: .module))
+        }
+        .task { await store.followLinkReports() }
+    }
+
+    /// The connected Macs, by name, at most ``MacLinkReport/shownMacsCap``.
+    private var macIDs: [String] {
+        Array(store.macLinkReport.keys
+            .sorted { macName($0).localizedStandardCompare(macName($1)) == .orderedAscending }
+            .prefix(MacLinkReport.shownMacsCap))
+    }
+
+    private func macName(_ macID: String) -> String {
+        store.teams.lazy.flatMap(\.macs).first(where: { $0.id == macID })?.name ?? String(localized: "Mac")
+    }
+}
+
+/// One Mac's rows: path, round trip, keystroke echo and the candidate pair.
+private struct LinkReportRows: View {
+    let macName: String
+    let report: MacLinkReport
+    let showsMacName: Bool
+
+    var body: some View {
+        if showsMacName {
+            Text(verbatim: macName)
+                .font(theme.type.rowTitle)
+                .foregroundStyle(theme.colors.label)
+        }
+        row(String(localized: "mobile.link.row.path", defaultValue: "Path", bundle: .module)) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(pathColor)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(verbatim: report.path.title)
+            }
+        }
+        row(String(localized: "mobile.link.row.roundTrip", defaultValue: "Round trip", bundle: .module)) {
+            Text(verbatim: measured(report.rttMillis, median: report.rttP50Millis) ?? measuring)
+        }
+        row(String(localized: "mobile.link.row.echo", defaultValue: "Keystroke echo", bundle: .module)) {
+            Text(verbatim: report.echoSamples > 0
+                ? measured(report.echoMillis, median: report.echoP50Millis) ?? measuring
+                : String(localized: "mobile.link.noEcho", defaultValue: "No keystrokes yet", bundle: .module))
+        }
+        row(String(localized: "mobile.link.row.candidates", defaultValue: "Candidates", bundle: .module)) {
+            Text(verbatim: [report.transportTitle, report.candidates].compactMap(\.self).joined(separator: " · "))
+        }
+    }
+
+    /// Green on a direct path, yellow on a relay, grey with none.
+    private var pathColor: Color {
+        if report.path.isDirect { return theme.colors.success.color }
+        return report.path == .none ? theme.colors.label3.color : theme.colors.warning.color
+    }
+
+    private var measuring: String {
+        String(localized: "mobile.link.measuring", defaultValue: "Measuring…", bundle: .module)
+    }
+
+    /// `9 ms (median 11 ms)`; just `9 ms` with no median yet, nil with nothing measured.
+    private func measured(_ last: UInt32?, median: UInt32?) -> String? {
+        guard let last else { return median.map(MacLinkReport.millis) }
+        let now = MacLinkReport.millis(last)
+        guard let median else { return now }
+        let mid = MacLinkReport.millis(median)
+        return String(localized: "mobile.link.withMedian", defaultValue: "\(now) (median \(mid))", bundle: .module)
+    }
+
+    private func row(_ title: String, @ViewBuilder value: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            Text(verbatim: title)
+                .foregroundStyle(theme.colors.label)
+            Spacer(minLength: 8)
+            value()
+                .font(theme.type.body.monospacedDigit())
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif

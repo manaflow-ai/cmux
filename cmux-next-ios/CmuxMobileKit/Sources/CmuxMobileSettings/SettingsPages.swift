@@ -501,8 +501,8 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Transport: the path each connected Mac's link rides now (``LinkReportSection``), and how
+/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
 struct TransportPage: View {
     let settings: SettingsStore
     let store: AppStore
@@ -524,6 +524,8 @@ struct TransportPage: View {
     var body: some View {
         @Bindable var settings = settings
         List {
+            // Each connected Mac's path, round trip and keystroke echo, live while the page shows.
+            LinkReportSection(store: store)
             Section {
                 ForEach(TransportKind.allCases) { kind in
                     Button {

@@ -811,6 +811,23 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed link report for Settings → Transport → Connection and the DEV link overlay:
+            // a path name (`-cmux-mobile-link-report-demo turn`), `fresh` (linked, nothing measured yet)
+            // or `two` (a second Mac on TURN beside one on the LAN). Never a real link's numbers.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                let macs = store.activeTeam?.macs ?? []
+                switch demo {
+                case "fresh":
+                    if let mac = macs.first {
+                        store.macLinkReport[mac.id] = MacLinkReport(transport: "wireguard", path: .directLAN,
+                                                                    localCandidate: "host", remoteCandidate: "host")
+                    }
+                case "two":
+                    for (mac, path) in zip(macs, [MacLinkReport.Path.directLAN, .turn]) { store.macLinkReport[mac.id] = .demo(path) }
+                default:
+                    if let mac = macs.first, let path = MacLinkReport.Path(rawValue: demo) { store.macLinkReport[mac.id] = .demo(path) }
+                }
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -835,6 +852,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))
