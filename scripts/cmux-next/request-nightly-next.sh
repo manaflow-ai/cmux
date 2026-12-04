@@ -587,6 +587,33 @@ ffi_pin_current() { # <sha>
   return 1
 }
 
+# The golden compile (Leo, 2026-12-04: "cant we just pick a golden compileable ... why couldnt we fail faster
+# there?"): #74123 merged at 03:22Z, the promote took the tip at 03:24Z, and the nightly's Release compile
+# (Xcode 27.2) failed at 03:34Z on a Swift error the build fleet's check (Xcode 26.6 labels, covered/superseded
+# verdicts) had passed. nightly-golden-compile.yml compiles every feat-cmux-next push in Release on the
+# nightly's own Xcode/SDK, with its swift defines, size-optimization settings and app-ffi-op-pin check, and
+# records a `nightly-golden/compile` commit status (state success: golden) plus the fast-forward-only ref
+# refs/golden/compile. A candidate is promoted only with a success status of its own: red or not yet compiled is
+# passed over for the newest older commit that has one. A commit whose tree has no golden workflow is not held to
+# it (the walk reaches only commits pushed before it landed). NIGHTLY_NEXT_GOLDEN=0 turns it off.
+golden_reason=""
+golden_compiled() { # <sha>: 0 golden or not held to it, 1 red, 3 no compile yet
+  golden_reason=""
+  [[ "${NIGHTLY_NEXT_GOLDEN:-1}" != 0 ]] || return 0
+  git cat-file -e "$1:.github/workflows/nightly-golden-compile.yml" 2>/dev/null || return 0
+  local state
+  state="$(gh api "repos/$repo/commits/$1/statuses?per_page=100" \
+    --jq '[.[] | select(.context == "nightly-golden/compile")][0] | (.state // "") + " " + (.description // "")' 2>/dev/null)" \
+    || { golden_reason="the golden compile status could not be read"; return 3; }
+  case "$state" in
+    success*) golden_reason="golden: it compiled in Release on the nightly's Xcode"; return 0 ;;
+    failure*|error*) golden_reason="its golden Release compile failed (${state#* })"; return 1 ;;
+    pending*) golden_reason="its golden Release compile is running"; return 3 ;;
+  esac
+  golden_reason="no golden Release compile of it yet"
+  return 3
+}
+
 # request <sha>: 0 = requested or already on nightly-next, 1 = not promotable
 # (no gate, stale strings), 2 = the dispatch itself failed (an API error) or
 # the promoting run has no node to check the strings with (the caller exits 1).
@@ -608,6 +635,14 @@ request() { # <sha>
   # whose pinned CCmuxAppFFI lags the FFI sources its Swift calls, after a Mac mini's checkout and setup.
   if ! ffi_pin_current "$1"; then
     echo "not promoting ${1:0:12}: $ffi_pin_reason; an older commit whose pin carries its FFI sources is promoted, and the re-pin (app-ffi-release.yml, docs/ci/app-ffi-release.md) makes a later one promotable"
+    return 1
+  fi
+  # The golden compile: only a commit the nightly's own Xcode compiled in Release is promoted.
+  local golden_rc=0
+  golden_compiled "$1" || golden_rc=$?
+  if (( golden_rc != 0 )); then
+    echo "not promoting ${1:0:12}: $golden_reason; the newest older commit with a golden compile is promoted"
+    precheck_refused=1
     return 1
   fi
   # The precheck, before anything that costs more (the strings check checks out a worktree).
