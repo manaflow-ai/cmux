@@ -4,9 +4,9 @@
     prune_ci_scratch_artifacts.py --repo OWNER/NAME [--delete] [--max-deletes N] [--max-age-days D]
 
 Queries only the producer workflows (`ci.yml`, `ci-macos.yml`, `auto-resume-nightly-notarization.yml`)
-instead of the repository-wide artifact list. Keeps the newest live artifact per workflow and per
-artifact name (and per scratch prefix when no fresher artifact exists), and skips any artifact from
-a release or tag run. Uses GITHUB_TOKEN (`actions: write`) so it spends none of the fleet login quota.
+using a bounded `created=since..cutoff` range so high-frequency workflows (hundreds of runs/day)
+jump straight to >1d runs without burning pages on fresh runs. Keeps the newest live artifact per
+workflow and per name/prefix, and skips any release or tag runs. Uses GITHUB_TOKEN (`actions: write`).
 """
 from __future__ import annotations
 
@@ -74,9 +74,18 @@ class GitHub:
             self.remaining = int(remaining)
         return json.loads(body) if body else None
 
-    def workflow_runs(self, workflow: str, since: dt.datetime, *, max_pages: int = 4) -> list[dict]:
+    def workflow_runs(
+        self,
+        workflow: str,
+        since: dt.datetime,
+        until: dt.datetime | None = None,
+        *,
+        max_pages: int = 4,
+    ) -> list[dict]:
+        """List runs for `workflow` in `[since, until]` (or `>= since` when `until` is None)."""
         runs: list[dict] = []
-        created_q = ">=" + since.strftime("%Y-%m-%d")
+        fmt = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+        created_q = f"{fmt(since)}..{fmt(until)}" if until is not None else f">={fmt(since)}"
         for page in range(1, max_pages + 1):
             try:
                 data = self.request(
@@ -175,59 +184,79 @@ def prune_scratch(
     newest_by_prefix: dict[str, tuple[dt.datetime, int]] = {}
     name_counts: dict[str, int] = {}
 
+    def record_run_artifacts(workflow: str, run: dict) -> bool:
+        try:
+            arts = api.run_artifacts(run["id"])
+        except Unavailable as err:
+            rid = run["id"]
+            print(f"stopping on run {rid}: {err}", file=sys.stderr)
+            summary["capped"] = True
+            return False
+        for art in arts:
+            if art.get("expired") or expiring(art, now):
+                continue
+            name = str(art.get("name") or "")
+            prefix = matching_prefix(name)
+            if prefix is None:
+                continue
+            ts = parse_ts(art["created_at"])
+            aid = int(art["id"])
+            prev_wf = newest_by_wf.get(workflow)
+            if prev_wf is None or ts > prev_wf[0]:
+                newest_by_wf[workflow] = (ts, aid)
+            prev_nm = newest_by_name.get(name)
+            if prev_nm is None or ts > prev_nm[0]:
+                newest_by_name[name] = (ts, aid)
+            prev_px = newest_by_prefix.get(prefix)
+            if prev_px is None or ts > prev_px[0]:
+                newest_by_prefix[prefix] = (ts, aid)
+            name_counts[name] = name_counts.get(name, 0) + 1
+            if ts < cutoff:
+                seen_artifacts[aid] = (prefix, art)
+        return True
+
     for workflow in workflows:
         if low_quota(api):
             summary["capped"] = True
             break
+        # 1. Check up to 5 newest runs in [cutoff, now] so fresh artifacts protect newest_by_wf/prefix.
         try:
-            runs = api.workflow_runs(workflow, since)
+            fresh_runs = api.workflow_runs(workflow, cutoff, None, max_pages=1)
         except Unavailable as err:
-            print(f"stopping on {workflow}: {err}", file=sys.stderr)
+            print(f"stopping on {workflow} fresh: {err}", file=sys.stderr)
+            summary["capped"] = True
+            break
+        for run in sorted(fresh_runs, key=lambda r: parse_ts(r["created_at"]), reverse=True)[:5]:
+            if low_quota(api):
+                summary["capped"] = True
+                break
+            if is_release_or_tag_run(run):
+                continue
+            if not record_run_artifacts(workflow, run):
+                break
+
+        if summary["capped"] or low_quota(api):
+            break
+
+        # 2. Jump directly to runs in [since, cutoff] so high-volume workflows (200+/day) reach >1d runs on page 1.
+        try:
+            old_runs = api.workflow_runs(workflow, since, cutoff, max_pages=4)
+        except Unavailable as err:
+            print(f"stopping on {workflow} old: {err}", file=sys.stderr)
             summary["capped"] = True
             break
 
-        runs_sorted = sorted(runs, key=lambda r: parse_ts(r["created_at"]), reverse=True)
-        fresh_checked = 0
-        for run in runs_sorted:
+        for run in sorted(old_runs, key=lambda r: parse_ts(r["created_at"]), reverse=True):
             if low_quota(api):
                 summary["capped"] = True
                 break
             if is_release_or_tag_run(run):
                 summary["skipped_release"] += 1
                 continue
-            run_ts = parse_ts(run["created_at"])
-            if run_ts >= cutoff:
-                if fresh_checked >= 5:
-                    continue
-                fresh_checked += 1
-            try:
-                arts = api.run_artifacts(run["id"])
-            except Unavailable as err:
-                rid = run["id"]
-                print(f"stopping on run {rid}: {err}", file=sys.stderr)
-                summary["capped"] = True
+            if parse_ts(run["created_at"]) >= cutoff:
+                continue
+            if not record_run_artifacts(workflow, run):
                 break
-            for art in arts:
-                if art.get("expired") or expiring(art, now):
-                    continue
-                name = str(art.get("name") or "")
-                prefix = matching_prefix(name)
-                if prefix is None:
-                    continue
-                ts = parse_ts(art["created_at"])
-                aid = int(art["id"])
-                prev_wf = newest_by_wf.get(workflow)
-                if prev_wf is None or ts > prev_wf[0]:
-                    newest_by_wf[workflow] = (ts, aid)
-                prev_nm = newest_by_name.get(name)
-                if prev_nm is None or ts > prev_nm[0]:
-                    newest_by_name[name] = (ts, aid)
-                prev_px = newest_by_prefix.get(prefix)
-                if prev_px is None or ts > prev_px[0]:
-                    newest_by_prefix[prefix] = (ts, aid)
-                name_counts[name] = name_counts.get(name, 0) + 1
-                if ts < cutoff:
-                    seen_artifacts[aid] = (prefix, art)
 
     protected = {aid for _, aid in newest_by_wf.values()} | {aid for _, aid in newest_by_prefix.values()}
     for name, (_, aid) in newest_by_name.items():

@@ -37,10 +37,20 @@ class FakeAPI:
         self.runs_by_wf = runs_by_wf
         self.arts_by_run = arts_by_run
         self.deleted = []
+        self.queries = []
         self.remaining = None
 
-    def workflow_runs(self, workflow, since):
-        return list(self.runs_by_wf.get(workflow, []))
+    def workflow_runs(self, workflow, since, until=None, *, max_pages=4):
+        self.queries.append((workflow, since, until, max_pages))
+        out = []
+        for run in self.runs_by_wf.get(workflow, []):
+            ts = mod.parse_ts(run["created_at"])
+            if ts < since:
+                continue
+            if until is not None and ts > until:
+                continue
+            out.append(run)
+        return out
 
     def run_artifacts(self, run_id):
         return list(self.arts_by_run.get(run_id, []))
@@ -80,6 +90,8 @@ class ScratchPruneTests(unittest.TestCase):
         self.assertEqual(api.deleted, [103, 102, 202])
         self.assertEqual(summary["kept_newest"], 1)
         self.assertEqual(summary["skipped_release"], 2)
+        # Verify bounded old-runs query passed until=cutoff
+        self.assertTrue(any(wf == "ci.yml" and until is not None for wf, _, until, _ in api.queries))
 
     def test_dry_run_deletes_nothing(self):
         api = FakeAPI(
