@@ -54,19 +54,22 @@ export class ListFrameGuard {
     read: (node: HTMLElement) => void,
     private readonly watch?: GuardWatch,
     /// Whether the guard reads on though the offset stands still (a step from here would show no row).
+    /// Asked at each of the guard's frames, not at its reads: a frame longer than the idle time
+    /// (a page of history that lands) would end the guard between two reads.
     keep?: () => boolean,
   ) {
     this.guard = new FrameGuard({
       read: () => {
         const scroller = node();
         if (!scroller) return;
-        if (scroller.scrollTop !== this.seen || keep?.()) this.guard.moved();
+        if (scroller.scrollTop !== this.seen) this.guard.moved();
         read(scroller);
         // What the read left, also an offset it wrote: that write is no move.
         this.seen = scroller.scrollTop;
       },
       node: () => (watch ? watch.target() : node()),
       idleMs: SCROLL_GUARD_IDLE_MS,
+      keep,
       now: clock.now,
       requestFrame: clock.frame,
       cancelFrame: clock.cancelFrame,

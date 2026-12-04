@@ -2189,6 +2189,19 @@ describe("room above the loaded rows for older history", () => {
     for (let frame = 0; frame < 200; frame += 1) rig.advance(16);
     expect(rig.pendingFrames).toBe(0);
   });
+
+  test("frames longer than the guard's idle time do not end it for a view left at the loaded top", () => {
+    const rig = loaded();
+    rig.scroll(-20_000, false);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    // Two frames of 300 ms each (a page of history that lands on a slow machine), then the step.
+    rig.advance(300);
+    rig.advance(300);
+    rig.scroller.readerScroll(-2400);
+    rig.advance(16);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    expect(rig.screenY("row-100")).toBe(16);
+  });
 });
 
 describe("the offset read before each frame paints (the frame guard)", () => {
@@ -3011,6 +3024,19 @@ describe("a jump to a row its commit draws (a rail jump to history just read)", 
     rig.engine.pin();
     rig.update({ rows: makeRows(101) });
     expect(rig.engine.following).toBe(true);
+  });
+
+  test("the landing draws the rows around the view: the history over it comes after the landing's frames", () => {
+    const rig = makeRig({ rows: makeRows(40, 360) });
+    rig.render();
+    rig.update({ rows: makeRows(400) }, () => expect(rig.engine.aimRow("row-200", UNDER)).toBe(true));
+    expect(rig.screenY("row-200")).toBe(35);
+    const landed = rig.mountedIds().length;
+    for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+    expect(rig.mountedIds().length).toBe(landed);
+    for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
+    expect(rig.mountedIds().length).toBeGreaterThan(landed);
+    expect(rig.screenY("row-200")).toBe(35);
   });
 
   test("asked for before the page lands, it holds over commits that do not draw the row", () => {

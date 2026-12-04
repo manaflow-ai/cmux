@@ -725,6 +725,8 @@ export class ListEngine {
     this.pinned = false;
     this.delta = 0;
     this.anchor = this.anchorFor(frame, aim.id, index, aim.under, aim.within, true);
+    // A cut, as `land`'s: its frames draw the rows around the view, and the history over it comes after.
+    this.landed = this.clock.now();
     return true;
   }
 
@@ -1452,19 +1454,21 @@ export class ListEngine {
     });
   }
 
-  /// The least offset the view takes in `frame`: the loaded rows' top while room is held above them
-  /// (the reader stops there until a page lands), and 0 while the scrollbar's thumb is in their hand.
-  /// The reader left the view within a view of the room held for older history: their next step up
-  /// enters it, and a step with no input before it (a thumb moved on after a pause, a scroll a frame
-  /// callback wrote) was painted there with no row until its scroll event. The guard reads on for
-  /// `ROOM_GUARD_MS` after their last move (test/transcript-scroll-no-blank.test.ts "drag").
+  /// The reader's scroll stopped at the loaded rows' top, against the room held for older history:
+  /// any next step up enters the room, and a step with no input before it (a thumb moved on after a
+  /// pause, a scroll a frame callback wrote) was painted there with no row until its scroll event.
+  /// The guard reads on for `ROOM_GUARD_MS` after their last move
+  /// (test/transcript-scroll-no-blank.test.ts "drag"). Only at the rows' top itself: a view that
+  /// rests lower holds rows over it, and a guard kept there ran through every jump near the top.
   private atRoom(): boolean {
     const current = this.current;
     if (!current || this.hidden || this.released || !this.movedWithin(ROOM_GUARD_MS)) return false;
     const room = current.older.room;
-    return room > 0 && this.offset - room < current.input.viewHeight;
+    return room > 0 && this.offset - room < 0.5;
   }
 
+  /// The least offset the view takes in `frame`: the loaded rows' top while room is held above them
+  /// (the reader stops there until a page lands), and 0 while the scrollbar's thumb is in their hand.
   private floorOf(frame: ListFrame): number {
     return this.olderTrack.dragged === undefined ? frame.older.room : 0;
   }
