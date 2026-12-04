@@ -83,16 +83,24 @@ describe("journey-production's Claude login", () => {
 })
 
 /**
- * The six-hourly real-model journey (cloud-journey-prod.yml, also in the cmux-next-cloud-journey environment) feeds
- * the cloud-journey-first-text-production probe; on the shared login its runs became quota skips (run 44649399953),
- * so it takes the same journey login first. The stub leg still gets no Claude login.
+ * The hourly production journey (cloud-journey-prod.yml) runs only on the model stub on the claimed machine (#70065;
+ * Leo, 2026-11-30: "id rather we just remove all the true calls to models"): no row calls a real model, so its journey
+ * step takes no Claude login and no model secret at all. A real-model row coming back would need the journey's own
+ * login first (CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN): the shared one ran out of quota (run 44649399953).
  */
 describe("cloud-journey-prod's Claude login", () => {
-  it("prefers the journey's own login on the real leg only", () => {
-    const prod = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/cloud-journey-prod.yml"), "utf8")) as any
+  const prod = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/cloud-journey-prod.yml"), "utf8")) as any
+
+  it("every row runs on the model stub", () => {
+    const rows = prod.jobs.journey.strategy.matrix.include as any[]
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.filter((r) => r.model !== "stub")).toEqual([])
+  })
+
+  it("the journey step passes no Claude login or model secret", () => {
     const step = (prod.jobs.journey.steps as any[]).find((s) => s.id === "journey")
-    expect(step.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(
-      "${{ matrix.agent == 'claude' && matrix.model == 'real' && (secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN) || '' }}",
-    )
+    const env = (step.env ?? {}) as Record<string, string>
+    expect(Object.keys(env).filter((k) => /OAUTH|CODEX_AUTH|ANTHROPIC|OPENAI/.test(k))).toEqual([])
+    expect(Object.values(env).filter((v) => /secrets\.(\w*OAUTH\w*|CODEX_AUTH\w*|ANTHROPIC\w*|OPENAI\w*)/.test(String(v)))).toEqual([])
   })
 })

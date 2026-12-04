@@ -48,13 +48,21 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         link.target?.macID == macID && link.phase.isConnected && sync.isBound && sync.macID == macID
     }
 
+    /// Whether this Mac can start an agent chat: its acpmux hub is attached and either ready or
+    /// still connecting/rebinding (``startAgentSession`` waits up to `acpmux.readyGrace` via
+    /// ``readyAgents()``). Only a missing hub or an explicitly failed hub drops agents.
+    private var canStartAgents: Bool {
+        guard let acpmux else { return false }
+        return acpmux.isReady || acpmux.lastError == nil
+    }
+
     /// Recent Directories are the folders of this Mac's workspaces (and the ones used here):
     /// the new workspace's terminal changes to it with `cd`, as the person would type, since
     /// the phone never sends a working directory (`cwd`) to the daemon.
     public func options(on macID: String) -> WorkspaceCreationOptions {
         // A plain tap opens at the Mac's default folder, as its New Workspace does. The
         // agent entry ("", the Mac's default agent) is New Agent Chat in a folder.
-        WorkspaceCreationOptions(directories: true, agents: acpmux?.isReady == true ? [""] : [], browser: true,
+        WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
                                  cloneFromGit: false, tapUsesLastDirectory: false)
     }
 

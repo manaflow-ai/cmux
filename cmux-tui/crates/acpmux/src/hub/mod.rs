@@ -264,6 +264,7 @@ mod native_history_chain;
 pub(crate) mod native_messaging;
 mod new_request;
 pub mod no_session;
+mod not_waiting;
 mod offer_results;
 mod offers;
 pub(crate) mod op_once;
@@ -700,43 +701,7 @@ use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
-/// A status [`Hub::set_status`] writes: every [`SessionStatus`] but Waiting, which only
-/// [`Hub::set_waiting`] writes, with its [`WaitReason`]. A type of its own, so a Waiting with no
-/// reason does not compile (goal cloud-chat-waiting-always-explained).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotWaiting {
-    Idle,
-    Ready,
-    Running,
-    Disconnected,
-    Closed,
-}
-
-impl From<NotWaiting> for SessionStatus {
-    fn from(s: NotWaiting) -> Self {
-        match s {
-            NotWaiting::Idle => Self::Idle,
-            NotWaiting::Ready => Self::Ready,
-            NotWaiting::Running => Self::Running,
-            NotWaiting::Disconnected => Self::Disconnected,
-            NotWaiting::Closed => Self::Closed,
-        }
-    }
-}
-
-impl NotWaiting {
-    /// `status` as one [`Hub::set_status`] writes; None for Waiting.
-    pub(crate) fn of(status: SessionStatus) -> Option<Self> {
-        Some(match status {
-            SessionStatus::Idle => Self::Idle,
-            SessionStatus::Ready => Self::Ready,
-            SessionStatus::Running => Self::Running,
-            SessionStatus::Disconnected => Self::Disconnected,
-            SessionStatus::Closed => Self::Closed,
-            SessionStatus::Waiting => return None,
-        })
-    }
-}
+pub(crate) use not_waiting::NotWaiting;
 
 impl WaitReason {
     /// What a chat asked `request` (a permission request) waits for: a question when it carries
@@ -1166,6 +1131,8 @@ pub struct Hub {
     /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
     #[cfg(feature = "hub-carrier")]
     pub(crate) machine_routes: crate::machine_routes::Routes,
+    /// The texts scripts on this daemon sent to other machines' sessions (`server/script_fanout.rs`).
+    pub(crate) script_fanout: StdMutex<crate::server::script_fanout::Fanout>,
     /// Each peer's last-known-good path (`peer_last_good.rs`), beside the peer caches.
     pub(crate) peer_paths: Arc<crate::peer_last_good::LastGood>,
     /// The daemon's store, read through each fork's referenced history (`store/fork_view.rs`).
@@ -1894,6 +1861,7 @@ impl Hub {
             hub_carrier_websocket: std::sync::OnceLock::new(),
             #[cfg(feature = "hub-carrier")]
             machine_routes: Default::default(),
+            script_fanout: Default::default(),
             peer_paths,
             store: Box::new(crate::store::ForkView::new(store)),
             mailbox,
