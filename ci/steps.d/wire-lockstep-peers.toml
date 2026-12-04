@@ -12,6 +12,9 @@ title = "Old and new peers talk in both directions"
 about = "acpmux, cmux-remote, cmux-mobile-link and the relay frame run their new code against a peer that knows only the PR base's messages, both ways, and fail on a message the other side never listed; each protocol's wire manifest matches its code"
 needs = ["rust"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
   "cmux-tui/spec/wire/**",
   "cmux-tui/crates/cmux-wire-lockstep/**",
   "cmux-tui/crates/acpmux/spec/**",
@@ -30,6 +33,8 @@ run = '''
 export CMUX_WIRE_BASE_DIR="$(mktemp -d)"
 cd cmux-tui
 # Do not run peer tests against a partial export: missing base files fall back to the head.
+# The linux job's slot is memory-capped: one cargo job per 6 GiB, the giant rustc one at a time (tests/test_ci_steps_giant_cargo_mem.py).
+source "$(git rev-parse --show-toplevel)/scripts/ci/cargo-mem-env.sh"
 cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$CMUX_WIRE_BASE_DIR" || exit $?
 rc=0
 cargo test --locked -p cmux-remote-protocol --lib wire_lockstep || rc=1

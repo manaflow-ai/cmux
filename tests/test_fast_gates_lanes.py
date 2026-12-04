@@ -20,10 +20,16 @@ fast_gates = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fast_gates)
 
 
-def sleeper(seconds: float, marker: Path | None = None, wait_for: Path | None = None) -> list[str]:
-    """A gate that sleeps, optionally fails unless WAIT_FOR exists, then writes MARKER."""
+def sleeper(seconds: float, marker: Path | None = None, wait_for: Path | None = None,
+            span: Path | None = None) -> list[str]:
+    """A gate that sleeps, optionally fails unless WAIT_FOR exists, then writes MARKER. With SPAN it writes its
+    start and end times there (time.time(), one per line), so a test reads overlap from the gates, not the wall."""
     code = "import sys, time, pathlib\n"
+    if span is not None:
+        code += f"start = time.time()\n"
     code += f"time.sleep({seconds})\n"
+    if span is not None:
+        code += f"pathlib.Path({str(span)!r}).write_text(f'{{start}}\\n{{time.time()}}\\n')\n"
     if wait_for is not None:
         code += f"sys.exit(0 if pathlib.Path({str(wait_for)!r}).exists() else 7)\n"
     if marker is not None:
@@ -69,17 +75,19 @@ class GateLanes(unittest.TestCase):
             work = Path(tmp)
             lint_done = work / "lint.done"
             lanes = fast_gates.gate_lanes([
-                ("web lint", sleeper(0.6, marker=lint_done)),
-                ("crash-class rules", sleeper(1.0)),
+                ("web lint", sleeper(0.6, marker=lint_done, span=work / "lint.span")),
+                ("crash-class rules", sleeper(1.0, span=work / "crash.span")),
                 ("webviews checks", sleeper(0.1, wait_for=lint_done)),
             ])
-            started = time.monotonic()
             results = fast_gates.run_gate_batch(lanes, work, None, work / "logs")
-            wall = time.monotonic() - started
+            lint = [float(t) for t in (work / "lint.span").read_text().split()]
+            crash = [float(t) for t in (work / "crash.span").read_text().split()]
         self.assertEqual({name: result[0] for name, result in results.items()},
                          {"web lint": 0, "crash-class rules": 0, "webviews checks": 0})
-        # Side by side: about max(1.0, 0.6 + 0.1), not the 1.7 s sum.
-        self.assertLess(wall, 1.5, wall)
+        # Side by side: the two lanes' gates ran at the same time. Read from the gates' own start and end times, not
+        # the wall clock: a loaded Linux runner took 2.5 s for this batch (PR 74056, 2026-12-04) while still overlapping.
+        self.assertLess(crash[0], lint[1], "crash-class rules started only after web lint ended")
+        self.assertLess(lint[0], crash[1], "web lint started only after crash-class rules ended")
 
     def test_deadline_stops_running_gates_and_skips_the_rest_of_a_lane(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

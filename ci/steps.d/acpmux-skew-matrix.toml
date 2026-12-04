@@ -13,6 +13,9 @@ title = "acpmux and cmux n/n-1"
 about = "the shipped NEXT nightly's acpmux answers this tree's cmux, and this tree's acpmux answers the nightly's cmux, one prompt each"
 needs = ["rust", "zig"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
   "cmux-tui/**",
   "ghostty-next",
   "scripts/cmux-next/acpmux-skew-matrix.py",
@@ -31,6 +34,8 @@ export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
 unset CMUX_ZIG ZIG
 # The last feat-cmux-next push's build (read only; a miss builds cold).
 ../scripts/ci/cmux-tui-test-target.sh restore
+# The linux job's slot is memory-capped: one cargo job per 6 GiB, the giant rustc one at a time (tests/test_ci_steps_giant_cargo_mem.py).
+source "$(git rev-parse --show-toplevel)/scripts/ci/cargo-mem-env.sh"
 cargo build --locked -p cmux-tui --bin cmux-tui -p acpmux --bin acpmux
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 cd "$root"

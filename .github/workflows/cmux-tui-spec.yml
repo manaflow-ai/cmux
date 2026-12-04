@@ -2236,8 +2236,9 @@ jobs:
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
           workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
-          # v2: holds the frame work contracts' test build too (v1 entries are clippy-only and hit exactly, so never re-saved).
-          prefix="cmux-tui-spec-clippy-cargo-v2-$workspace-"
+          # v3: holds the frame work contracts' test build on every save (v1 and v2 entries could be clippy-only and hit
+          # exactly, so never re-saved).
+          prefix="cmux-tui-spec-clippy-cargo-v3-$workspace-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -2414,7 +2415,10 @@ jobs:
         run: |
           set -o pipefail
           run_acpmux=1 run_tui=1
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+          # A feat-cmux-next run saves the R2 target the pull requests restore, under a key of the lockfile and toolchain
+          # only: an entry saved without this build is hit exactly and never saved again, so every pull request built
+          # cold and ran out of its budget (PR 74056, job 144910584990, 2026-12-04). Only a pull request skips by path.
+          if [[ "$EVENT_NAME" == pull_request && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
             && changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD); then
             { python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/acpmux-tui <<<"$changed" \
               || python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/acpmux <<<"$changed"; } || run_acpmux=0

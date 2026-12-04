@@ -3055,6 +3055,9 @@ inputs = [
   "scripts/ci/playwright-apt-deps.sh*",
   "scripts/ci/web_subareas.py",
   "scripts/ci/cmux-tui-test-target.sh",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
   "scripts/ci/r2-cache.sh",
   "scripts/blacksmith-testbox-source-mtimes.py",
   "scripts/tests/test_pr_scoped_webviews_checks.py",
@@ -3074,6 +3077,9 @@ cd cmux-tui
 set -o pipefail
 restore_log="$(mktemp)" cargo_log="$(mktemp)"
 ../scripts/ci/cmux-tui-test-target.sh restore | tee "$restore_log"
+# A capped runner slot (memory.max 8G, cmux-cargo-jobs jobs=2) SIGKILLed acpmux's lib rustc twice beside another
+# crate (PR 74056, job 144921549666, 2026-12-04): one job per 6 GiB and the giant crates one at a time.
+source "$root/scripts/ci/cargo-mem-env.sh"
 # No incremental state: it only fills the disk (No space left writing dep-graph.part.bin, #53426).
 CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux 2>&1 | tee "$cargo_log"
 # A hit should leave third-party crates fresh (a registry crate's Compiling line names no path). Many of them
