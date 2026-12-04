@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import importlib.util
+import urllib.error
 import unittest
 from pathlib import Path
 
@@ -62,6 +64,50 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(len(objects), 2)
         # An early stop must not read as a full census.
         self.assertFalse(complete)
+
+    def test_a_cut_short_page_is_fetched_again(self):
+        # Storage maintenance / Census (binaries), 2026-11-30: one IncompleteRead
+        # 23 min into the walk failed the whole census.
+        pages = {
+            None: page([("v1/macos-arm64/objects/a.tar.zst", 10, days_ago(1))], token="t1"),
+            "t1": page([("v1/macos-arm64/objects/b.tar.zst", 20, days_ago(2))]),
+        }
+        calls, sleeps = [], []
+
+        def lister(endpoint, bucket, token):
+            calls.append(token)
+            if token == "t1" and calls.count("t1") == 1:
+                raise http.client.IncompleteRead(b"x" * 10, 90)
+            return pages[token]
+
+        objects, complete = census.collect(
+            "https://r2.example", "cache", lister=lister, sleep=sleeps.append)
+        self.assertEqual(calls, [None, "t1", "t1"])
+        self.assertEqual([item["size"] for item in objects], [10, 20])
+        self.assertTrue(complete)
+        self.assertEqual(len(sleeps), 1)
+
+    def test_a_persistent_transient_failure_still_fails_after_its_attempts(self):
+        calls = []
+
+        def lister(endpoint, bucket, token):
+            calls.append(token)
+            raise urllib.error.HTTPError("u", 503, "busy", {}, None)
+
+        with self.assertRaises(urllib.error.HTTPError):
+            census.collect("https://r2.example", "cache", lister=lister, sleep=lambda _s: None)
+        self.assertEqual(len(calls), census.PAGE_ATTEMPTS)
+
+    def test_a_refused_key_is_not_retried(self):
+        calls = []
+
+        def lister(endpoint, bucket, token):
+            calls.append(token)
+            raise urllib.error.HTTPError("u", 403, "denied", {}, None)
+
+        with self.assertRaises(urllib.error.HTTPError):
+            census.collect("https://r2.example", "cache", lister=lister, sleep=lambda _s: None)
+        self.assertEqual(calls, [None])
 
     def test_truncated_page_without_a_token_terminates(self):
         body = page([("v1/macos-arm64/objects/a.tar.zst", 1, days_ago(1))], token="x")
