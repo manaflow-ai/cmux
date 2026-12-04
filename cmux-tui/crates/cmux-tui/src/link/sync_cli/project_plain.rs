@@ -573,7 +573,13 @@ fn stream_tracked_kept(
     let mut dirs = HashSet::new();
     for repo in repos {
         let repo_path = if repo.is_empty() { folder.to_path_buf() } else { folder.join(repo) };
+        // `--cached` arrives in index order, an unmerged path once per stage: list it once.
+        let mut last: Option<Vec<u8>> = None;
         let _ = git_listing(&repo_path, &["ls-files", "-z", "--cached"], &mut |raw| {
+            if last.as_deref() == Some(raw.as_slice()) {
+                return Ok(());
+            }
+            last = Some(raw.clone());
             let Ok(name) = std::str::from_utf8(&raw) else {
                 return Ok(());
             };
