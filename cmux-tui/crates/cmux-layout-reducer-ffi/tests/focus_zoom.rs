@@ -11,6 +11,7 @@ use cmux_layout_reducer_ffi::focus::{
     CmuxFocusColumn, CmuxFocusEvent, CmuxFocusPane, CmuxFocusReply, CmuxFocusStr, CmuxFocusTab,
     CmuxFocusTopology, Focus, cmux_focus_free, cmux_focus_import_json, cmux_focus_new,
     cmux_focus_recent_panes, cmux_focus_send, cmux_focus_set_topology,
+    cmux_focus_topology_features,
 };
 use serde_json::Value;
 
@@ -394,6 +395,13 @@ fn a_floating_pane_is_still_a_focus_target() {
     Wire::of(&floating).send_to(handle.0);
     handle.event(0, "f");
     assert_eq!(handle.focused(), Some("f"));
+}
+
+/// The library announces the hidden columns: bit 0 of `cmux_focus_topology_features`, which the
+/// app reads before it sends a flagged column.
+#[test]
+fn the_library_announces_hidden_columns() {
+    assert_eq!(cmux_focus_topology_features() & 1, 1, "bit 0, CMUX_FOCUS_TOPOLOGY_HIDDEN_COLUMNS");
 }
 
 /// The decode refuses a `reserved` other than 0 or 1, a hidden pane that is also listed or
