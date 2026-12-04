@@ -51,7 +51,7 @@ extension SidebarListViewComponents {
         if spliced == nil, removed == nil, page == nil { listWork.walked(layout.rows.count) }
         // Focus belongs to a displayed disclosure, so a structural reload clears it before
         // row reuse can configure the same view for a later fold.
-        if let key = focusedFold, layout.row(for: key) == nil {
+        if let key = focusedFold, layout.position(of: key) == nil {
             SidebarGroupKeys(list: self).setFocus(nil)
         }
         splice = spliced.map { SidebarListSplice(inserted: [$0.row]) }
@@ -223,7 +223,7 @@ extension SidebarListViewComponents {
         // A new workspace row (Cmd-N, a script, another client) opens only with ui.animations.newWorkspace on (hq-1d).
         // An unpinned workspace's row is no new workspace: it arrives as a pin does (`SidebarPinMove`), with motion on.
         let insertsWorkspace = splice.map { $0.inserted.contains { !pins.moves($0) } }
-            ?? layout.rows.contains { if case .workspace = $0.key { old.row(for: $0.key) == nil && !pins.moves($0.key) } else { false } }
+            ?? layout.rows.indices.contains { if case .workspace = layout.rows[$0].key { old.position(of: layout.rows[$0].key) == nil && !pins.moves(layout.rows[$0].key) } else { false } }
         let animate = !adopting && animated && !old.rows.isEmpty && (!insertsWorkspace || Motion.sidebar.animates(.newWorkspace, in: window))
         // New rows open from their run's top, so only the rows below move. A row still opening that the next update
         // only pushes (Cmd-N held: each new workspace lands at the top and pushes the ones still opening down) keeps
@@ -247,7 +247,7 @@ extension SidebarListViewComponents {
         // (`settleOpenings`), and a row no longer listed has none.
         let opensRows = animate && Motion.sidebar.animatesMovement(in: window) && window != nil && Motion.canAnimate(in: self)
         if opensRows {
-            openingRows = openingRows.filter { $0.value.until > now && layout.row(for: $0.key) != nil }
+            openingRows = openingRows.filter { $0.value.until > now && layout.position(of: $0.key) != nil }
         } else {
             settleOpenings()
         }
@@ -268,7 +268,7 @@ extension SidebarListViewComponents {
             // A new row outside the rows drawn now before a reveal jump does not open (``apply(_:animated:newRowsInPlace:)``).
             // A splice's new rows are its added ones; any other change walks every row for the new ones.
             let candidates = splice.map { ($0.inserted + reopened).compactMap { layout.row(for: $0) } } ?? layout.rows
-            for row in candidates where !pins.moves(row.key) && ((old.row(for: row.key) == nil && (!newRowsInPlace || frame(for: row).intersects(realize)))
+            for row in candidates where !pins.moves(row.key) && ((old.position(of: row.key) == nil && (!newRowsInPlace || frame(for: row).intersects(realize)))
                 || reopened.contains(row.key)) { openingRows[row.key] = opening } // only animated applies open rows (hq-1d)
         } else {
             // A row this change moves while still opening stands at its new slot: it must not keep an earlier insert's
@@ -288,7 +288,7 @@ extension SidebarListViewComponents {
                 where !view.isHidden && !active.contains(ObjectIdentifier(view)) {
                 recycle(view)
             }
-            for (key, view) in rowViews where layout.row(for: key) == nil {
+            for (key, view) in rowViews where layout.position(of: key) == nil {
                 rowViews[key] = nil
                 recycle(view)
             }
@@ -320,9 +320,9 @@ extension SidebarListViewComponents {
             // A row new to the layout, one that moved by itself, or one still opening that scrolls in with no view
             // (it opens in place, as `RowMotion.place` opens one on a scroll).
             // An unpinned workspace's row never opens: it stands at its slot and fades in (`SidebarRegionEnterMotion`).
-            let arrives = animate && existing == nil && old.row(for: row.key) == nil && pins.moves(row.key)
+            let arrives = animate && existing == nil && old.position(of: row.key) == nil && pins.moves(row.key)
             let opens = animate && existing == nil && !arrives
-                && (old.row(for: row.key) == nil || reopened.contains(row.key) || openingRows[row.key] != nil)
+                && (old.position(of: row.key) == nil || reopened.contains(row.key) || openingRows[row.key] != nil)
             if existing == nil || opens {
                 // The start state never animates: a recycled view shows no
                 // frame of its previous row (cx-bqm6).
@@ -346,7 +346,7 @@ extension SidebarListViewComponents {
             // as a new one, so it never draws over a block that a move raised (scroll realization skips this).
             if existing == nil { addSubview(view, positioned: .above, relativeTo: decorations); rowViews[row.key] = view }
             // Adopting: a row new to the list fades in at its slot (adoptRows), one only scrolled in shows at once.
-            if adopting, existing == nil { view.alphaValue = old.row(for: row.key) == nil ? 0 : 1 }
+            if adopting, existing == nil { view.alphaValue = old.position(of: row.key) == nil ? 0 : 1 }
             if suppressed.contains(row.key) {
                 view.frame = target
                 view.alphaValue = 0
@@ -364,12 +364,12 @@ extension SidebarListViewComponents {
         // An empty section's placeholder and the section's rows hand off at
         // once, both ways, so neither fades out under the other.
         let returning = splice != nil ? [] : Set(layout.rows.compactMap { row -> SectionID? in
-            guard case let .emptySection(section) = row.key, old.row(for: row.key) == nil else { return nil }
+            guard case let .emptySection(section) = row.key, old.position(of: row.key) == nil else { return nil }
             return section
         })
         // So do an empty group's row and the group's last member.
         let emptied = splice != nil ? [] : Set(layout.rows.compactMap { row -> GroupID? in
-            guard case let .emptyGroup(group) = row.key, old.row(for: row.key) == nil else { return nil }
+            guard case let .emptyGroup(group) = row.key, old.position(of: row.key) == nil else { return nil }
             return group
         })
         var leaving: [(SidebarRowView, NSRect)] = []
@@ -483,7 +483,7 @@ extension SidebarListViewComponents {
     func opensOnlyNewWorkspaces(_ layout: SidebarLayout, from old: SidebarLayout) -> Bool {
         var known: Set<WorkspaceID>?
         for row in layout.rows {
-            guard case let .workspace(id) = row.key, old.row(for: row.key) == nil else { continue }
+            guard case let .workspace(id) = row.key, old.position(of: row.key) == nil else { continue }
             if known == nil { known = Set(appliedSections.flatMap(\.workspaces).map(\.id)) }
             if known?.contains(id) == true { return false }
         }

@@ -45,7 +45,7 @@ import AppKit
     /// Shift-Tab (`flags`: the event's command, option, shift and control).
     /// False leaves the key to the workspace-only behavior and the window.
     func handle(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
-        if let key = list.focusedFold, list.displayed.row(for: key) == nil { setFocus(nil) }
+        if let key = list.focusedFold, list.displayed.position(of: key) == nil { setFocus(nil) }
         if event.specialKey == .backTab || event.specialKey == .tab, flags == .shift { return tab(forward: false) }
         guard flags.isEmpty else { return false }
         if event.keyCode == 49 { return space() } // Space

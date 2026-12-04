@@ -57,7 +57,7 @@ extension SidebarListViewComponents {
         let range = layout.rowIndices(from: realize.minY, to: realize.maxY)
         // An opened group adds workspace rows: they open only with ui.animations.newWorkspace on, as in `apply` (hq-1d).
         let opensWorkspaces = range.contains { index in
-            if case .workspace = layout.rows[index].key { old.row(for: layout.rows[index].key) == nil } else { false }
+            if case .workspace = layout.rows[index].key { old.position(of: layout.rows[index].key) == nil } else { false }
         }
         // Only the user's own fold moves on the spring; another client's shows in one step (calm-sidebar-movement).
         let animate = model.followsUserIntent && (!opensWorkspaces || Motion.sidebar.animates(.newWorkspace, in: window))

@@ -182,10 +182,10 @@ struct SidebarGroupEditing {
     /// so the group moves once instead of leaving and arriving again.
     func adoptReidentified(from old: SidebarLayout, to new: SidebarLayout) {
         for row in new.rows {
-            guard case let .group(id) = row.key, old.row(for: row.key) == nil, list.rowViews[row.key] == nil,
+            guard case let .group(id) = row.key, old.position(of: row.key) == nil, list.rowViews[row.key] == nil,
                   let members = list.groups[id].map({ Set($0.workspaces.map(\.id)) }), !members.isEmpty else { continue }
             let previous = old.rows.first { candidate in
-                guard case let .group(oldID) = candidate.key, new.row(for: candidate.key) == nil, list.rowViews[candidate.key] != nil else { return false }
+                guard case let .group(oldID) = candidate.key, new.position(of: candidate.key) == nil, list.rowViews[candidate.key] != nil else { return false }
                 return old.rows.contains { member in
                     guard member.group == oldID, case let .workspace(workspace) = member.key else { return false }
                     return members.contains(workspace)
