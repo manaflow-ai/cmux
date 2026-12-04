@@ -80,6 +80,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     working = false,
     jumpButton = false,
     needsYou,
+    loadTurnPreview,
     dock,
     loading = false,
     afterLatest,
@@ -368,6 +369,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       working={working}
       onJumpLatest={onJumpLatest}
       needsYou={needsYou}
+      loadTurnPreview={loadTurnPreview}
     />
   );
 }
