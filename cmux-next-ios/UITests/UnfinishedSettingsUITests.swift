@@ -47,8 +47,15 @@ final class UnfinishedSettingsUITests: XCTestCase {
             XCTAssertTrue(sizing.waitForExistence(timeout: 10), "\(look): Terminal page\n\(terminal.debugDescription)")
             pause(1)
             attach(terminal, "hidden-\(look)-terminal")
-            let named = terminal.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Screen Sharing"))
-            XCTAssertEqual(named.count, 0, "\(look): nothing on the Terminal page reads Screen Sharing\n\(terminal.debugDescription)")
+            // VoiceOver stops on the row (a button whose label combines its children), not on the
+            // icon inside it, so the row's label is what it reads. XCUITest still lists the icon
+            // under the row, hidden or not, so the icon itself is not what this checks.
+            XCTAssertEqual(sizing.label, "Terminal Size When Shared", "\(look): VoiceOver reads the row's title only")
+            let screenSharing = NSPredicate(format: "label CONTAINS[c] %@", "Screen Sharing")
+            for kind in [XCUIElement.ElementType.button, .switch, .cell, .staticText, .link] {
+                let named = terminal.descendants(matching: kind).matching(screenSharing)
+                XCTAssertEqual(named.count, 0, "\(look): no \(kind.rawValue) on the Terminal page reads Screen Sharing\n\(terminal.debugDescription)")
+            }
             terminal.terminate()
 
             // A WebRTC choice saved before v1: the picker has no WebRTC and WireGuard is chosen.
