@@ -4,15 +4,40 @@
 
 # sim_reduce_motion UDID [SET]: Reduce Motion on in a booted simulator (its own com.apple.Accessibility
 # domain, never the host's), then read back inside it; prints the value read, fails unless it is 1.
+# A just-made iPhone can lose the write: step d948731902b3 (aws-m4pro-7, a stock iPhone 17 Pro made on a
+# SIMWARM_MISS) read back 0 right after it, and failed before any test ran. So the write and its read-back
+# repeat until the read gives 1, at most sim_reduce_motion_attempts times, sim_reduce_motion_pause seconds
+# apart; a first read of 1 returns at once, as before. A late 1 and a failure (with the attempts and the last
+# value) are reported on stderr.
+sim_reduce_motion_attempts=10
+sim_reduce_motion_pause=2
 sim_reduce_motion() {
-  local udid=$1 set=${2:-} value
+  local udid=$1 set=${2:-} value="" attempt=0 status
   local c=(xcrun simctl)
   [[ -z "$set" ]] || c+=(--set "$set")
-  "${c[@]}" spawn "$udid" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true || return 1
-  "${c[@]}" spawn "$udid" notifyutil -p com.apple.accessibility.reduce.motion.status >/dev/null 2>&1 || true
-  value="$("${c[@]}" spawn "$udid" defaults read com.apple.Accessibility ReduceMotionEnabled 2>&1)" || true
+  while ((attempt < sim_reduce_motion_attempts)); do
+    ((attempt == 0)) || sleep "$sim_reduce_motion_pause"
+    attempt=$((attempt + 1))
+    status=0
+    "${c[@]}" spawn "$udid" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true || status=$?
+    if ((status == 0)); then
+      "${c[@]}" spawn "$udid" notifyutil -p com.apple.accessibility.reduce.motion.status >/dev/null 2>&1 || true
+      value="$("${c[@]}" spawn "$udid" defaults read com.apple.Accessibility ReduceMotionEnabled 2>&1)" || true
+    else
+      value="defaults write exited $status"
+    fi
+    if [[ "$value" == 1 ]]; then
+      ((attempt == 1)) ||
+        printf 'sim_reduce_motion: ReduceMotionEnabled read back 1 on attempt %s of %s\n' \
+          "$attempt" "$sim_reduce_motion_attempts" >&2
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done
+  printf "sim_reduce_motion: ReduceMotionEnabled never read back 1 in %s: %s attempts (write, then read back), %s s apart; last value: '%s'\n" \
+    "$udid" "$attempt" "$sim_reduce_motion_pause" "$value" >&2
   printf '%s\n' "$value"
-  [[ "$value" == 1 ]]
+  return 1
 }
 
 # reduce_motion_app_verdict LOG: what the app's DEBUG launch line (CmuxMobileApp.init) in LOG says
