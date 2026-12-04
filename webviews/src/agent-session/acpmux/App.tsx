@@ -588,6 +588,7 @@ import {
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
+  useAutoCloudLab,
   useChangesPillOn,
   useChatDisplay,
   useChatMinimap,
@@ -4696,7 +4697,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  const autoOffered = cloudOfferable && !onOtherMachinePage;
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
+  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  const autoCloudLab = useAutoCloudLab();
+  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage;
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);
