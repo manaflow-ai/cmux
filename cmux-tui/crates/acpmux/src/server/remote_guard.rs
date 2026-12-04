@@ -571,9 +571,13 @@ async fn check_inner(
     // What the Mac's mobile host refuses a phone by its own rule (cmux-mobile-host
     // `acpmux_policy.rs`: a mode that does not ask, a chat in one) it sends marked when the
     // phone presented its own credential: it runs only when that phone's Full-access setting
-    // covers it (`device`, from `full_access_device`). The mark only narrows.
+    // covers it (`device`, from `full_access_device`). The mark only narrows. A phone served with
+    // the Mac app's rules (`pairing.rs` `origin_of`: its setting is on, or the connection would
+    // have ended) passes it, as the app's pane would: an older mobile host still marks.
+    let app_phone = origin == super::Origin::LocalApp && auth == super::ConnAuth::Device;
     if params.pointer("/_meta/acpmux/requireFullAccess").and_then(Value::as_bool) == Some(true)
         && device.is_none()
+        && !app_phone
     {
         return Err(RpcError::new(
             -32000,

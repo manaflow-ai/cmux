@@ -819,9 +819,13 @@ impl Conn {
             )
     }
 
-    /// Whether this connection is the person (`hub/person.rs`).
+    /// Whether this connection is the person (`hub/person.rs`): it proved the person key, or it
+    /// is a paired phone served with the Mac app's rules ([`Self::app_phone`]). Only the person
+    /// issues a phone's credential and its Full-access setting is the person's own choice, so the
+    /// phone stands where the app's proven pane does: it answers approvals and picks any mode
+    /// (owner-approved, Aziz 2026-12-03: the phone's agent chat is the Mac app's, one to one).
     pub(super) fn is_person(&self) -> bool {
-        self.person.load(Ordering::SeqCst) && !self.is_trigger()
+        (self.person.load(Ordering::SeqCst) || self.app_phone()) && !self.is_trigger()
     }
 
     pub(super) fn is_trigger(&self) -> bool {
@@ -833,7 +837,7 @@ impl Conn {
     /// deliveries while retaining its trigger principal.
     pub(super) fn admit_trigger(&self, scope: TriggerScope) -> Result<(), RpcError> {
         let mut current = self.trigger.lock_or_recover();
-        if self.person.load(Ordering::SeqCst) {
+        if self.person.load(Ordering::SeqCst) || self.app_phone() {
             return Err(RpcError::new(-32001, "a person connection cannot become a trigger"));
         }
         match current.as_ref() {

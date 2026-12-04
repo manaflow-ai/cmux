@@ -143,6 +143,15 @@ impl Client {
         }
     }
 
+    /// Whether the daemon ended this connection within ten seconds.
+    async fn closed(&mut self) -> bool {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.1.recv().await.is_some() {}
+        })
+        .await
+        .is_ok()
+    }
+
     async fn new_on(&mut self, d: &Path, harness: &str) -> Value {
         self.call(
             "session/new",
@@ -232,9 +241,9 @@ async fn issue_phone(person: &mut Client, name: &str) -> (String, String) {
     (id, r["result"]["token"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned())
 }
 
-/// What the Mac's mobile host sends for a phone's request its own phone
-/// filter refuses (cmux-mobile-host `acpmux_policy.rs`): run it only when a
-/// paired device's Full-access setting covers it.
+/// What an older Mac mobile host sent for a phone's request its own phone filter refused
+/// (cmux-mobile-host `acpmux_policy.rs`; the filter is gone, the mark still narrows): run it
+/// only when a paired device's Full-access setting covers it.
 fn marked(mut params: Value) -> Value {
     params["_meta"] = json!({"acpmux": {"requireFullAccess": true}});
     params
@@ -510,46 +519,62 @@ async fn only_the_person_turns_the_setting_on_for_a_client_machine() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A phone pairs with the Mac app, whose mobile host (cmux-mobile-host)
-/// splices the phone's `acpmux` channel to this daemon. With the phone's own
-/// `phone` credential in place of the shared dashboard token, the connection
-/// is still the Web's (remote, every Web rule), but it names that phone, so
-/// the per-device setting covers it. A new phone starts with it on; once the
-/// person turns it off, the phone is refused Full access; on again, it is
-/// allowed. A request the mobile host marks (what its phone filter refused
-/// before) runs only when the setting covers it, whatever the chat.
+/// A phone pairs with the Mac app, whose mobile host (cmux-mobile-host) splices the phone's
+/// `acpmux` channel to this daemon with the phone's own `phone` credential. A new phone starts
+/// with its Full-access setting on, and with it on the phone is served with the Mac app's own
+/// rules (`appRules`, `pairing.rs` `origin_of`; Aziz, 2026-12-03: the phone's agent chat is the
+/// Mac app's, one to one): it picks any mode on any chat, as the app's pane does, and a request
+/// an older mobile host marks passes. Once the person turns the setting off, its open connection
+/// ends and the next one is the Web's (remote, every Web rule, `appRules` false): it is refused
+/// Full access, and a marked request runs only when the setting covers it. On again, the app's.
 #[tokio::test]
-async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_with_it() {
+async fn a_paired_phone_has_the_apps_rules_with_its_setting_and_the_webs_without_it() {
     let d = dir("phone");
     let hub = hub(&d);
     let mut person = Client::person(&hub).await;
     let (id, token) = issue_phone(&mut person, "phone-a").await;
     let (other_id, other_token) = issue_phone(&mut person, "phone-b").await;
     let mut phone = Client::device(&hub, &token, false);
-    let mut other = Client::device(&hub, &other_token, false);
-    // A phone the person paired is on by default.
+    // A phone the person paired is on by default, with the app's rules.
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
-    assert_eq!(init["result"]["_meta"]["acpmux"]["fullAccess"], true, "on by default: {init}");
+    let meta = &init["result"]["_meta"]["acpmux"];
+    assert_eq!(
+        (&meta["fullAccess"], &meta["appRules"]),
+        (&json!(true), &json!(true)),
+        "on by default: {init}"
+    );
     assert!(hub.pairing.full_access(&id) && hub.pairing.full_access(&other_id));
+    let mut local = Client::new(&hub, Origin::Local, ConnAuth::LocalSocket);
+    let mac = bridge_chat(&mut local, &d).await;
+    assert_ne!(mode_now(&hub, &mac), "ask");
+    let own = bridge_chat(&mut phone, &d).await;
+    let r = phone.call("session/set_mode", full_access(&own)).await;
+    assert!(r.get("error").is_none(), "the app's rules, its own chat: {r}");
+    assert_eq!(mode_now(&hub, &own), "agent-full-access");
+    for chat in [&own, &mac] {
+        let r = phone.call("session/prompt", marked(prompt(chat))).await;
+        assert_eq!(r["result"]["stopReason"], "end_turn", "the app's rules, {chat}: {r}");
+    }
     for phone_id in [&id, &other_id] {
         assert!(set_full_access(&mut person, phone_id, false).await.get("error").is_none());
     }
+    assert!(phone.closed().await, "turning the setting off ends the phone's connection");
+    let mut phone = Client::device(&hub, &token, false);
+    let mut other = Client::device(&hub, &other_token, false);
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     let meta = &init["result"]["_meta"]["acpmux"];
     assert_eq!(meta["origin"], "remote", "served as the Web, not as a peer: {init}");
     assert_eq!((&meta["auth"], &meta["fullAccess"]), (&json!("device"), &json!(false)), "{init}");
+    assert_eq!(meta["appRules"], false, "{init}");
     let s = bridge_chat(&mut phone, &d).await;
     let r = phone.call("session/set_mode", full_access(&s)).await;
     assert!(held(&r), "setting off: {r}");
     // A chat started on the Mac, out of the asking modes: the shared token may
     // prompt it, but not with the mark, and neither may a phone without the setting.
-    let mut local = Client::new(&hub, Origin::Local, ConnAuth::LocalSocket);
-    let mac = bridge_chat(&mut local, &d).await;
-    assert_ne!(mode_now(&hub, &mac), "ask");
     let mut web = Client::new(&hub, Origin::Web, ConnAuth::ListenerToken);
     let r = web.call("session/prompt", prompt(&mac)).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "the shared token, unmarked: {r}");
-    // A brief steer (the mobile host cannot see its chat's mode, so it always marks one).
+    // A brief steer (an older mobile host cannot see its chat's mode, so it always marks one).
     let steer = json!({"briefId": "b-none", "text": "go"});
     for (who, c) in [("the shared token", &mut web), ("setting off", &mut phone)] {
         let r = c.call("session/prompt", marked(prompt(&mac))).await;
@@ -560,8 +585,11 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
         assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "{who}: {r}");
     }
     assert!(set_full_access(&mut person, &id, true).await.get("error").is_none());
+    assert!(phone.closed().await, "turning it on again ends the Web-rules connection");
+    let mut phone = Client::device(&hub, &token, false);
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
-    assert_eq!(init["result"]["_meta"]["acpmux"]["fullAccess"], true, "{init}");
+    let meta = &init["result"]["_meta"]["acpmux"];
+    assert_eq!((&meta["fullAccess"], &meta["appRules"]), (&json!(true), &json!(true)), "{init}");
     let r = phone.call("session/set_mode", marked(full_access(&s))).await;
     assert!(r.get("error").is_none(), "setting on: {r}");
     assert_eq!(mode_now(&hub, &s), "agent-full-access");
@@ -577,8 +605,6 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     assert!(held(&r), "the other phone: {r}");
     let r = other.call("session/prompt", marked(prompt(&mac))).await;
     assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "the other phone: {r}");
-    let r = other.call("session/prompt", prompt(&s)).await;
-    assert_eq!(r["error"]["data"]["reason"], "remote.full_access_device", "the other phone: {r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -590,9 +616,11 @@ async fn canonical_fork_boundaries_keep_the_phones_full_access_requirement() {
     let hub = hub(&d);
     let mut person = Client::person(&hub).await;
     let (device, token) = issue_phone(&mut person, "fork-phone").await;
-    let mut phone = Client::device(&hub, &token, false);
+    // Off, so the phone is held to the Web's rules (with it on it has the app's, which no mark
+    // narrows): its connection, made after, is the Web's.
     assert!(set_full_access(&mut person, &device, false).await.get("error").is_none());
     assert!(!hub.pairing.full_access(&device));
+    let mut phone = Client::device(&hub, &token, false);
     let mut local = Client::new(&hub, Origin::Local, ConnAuth::LocalSocket);
     let source = compared_bridge_chat(&mut local, &mut person, &d, "bridge").await;
     assert_ne!(mode_now(&hub, &source), "ask");
@@ -653,7 +681,7 @@ async fn a_compared_bridge_chat_owes_no_answer_once_its_prompts_answer() {
 /// it names the device the setting covers, so an agent on this Mac must not
 /// hold one. Issuing it again for the same phone (the Mac app does at each
 /// launch, holding it in memory only) ends the old credential and keeps the
-/// setting.
+/// setting. Its open connection ends with it.
 #[tokio::test]
 async fn only_the_person_issues_a_phone_credential_and_a_new_one_ends_the_old() {
     let d = dir("phone-issue");
@@ -677,8 +705,7 @@ async fn only_the_person_issues_a_phone_credential_and_a_new_one_ends_the_old() 
     assert!(hub.pairing.device_for(&old_token).is_none(), "the old credential ended");
     assert!(hub.pairing.full_access(&new_id), "the setting moved to the new credential");
     assert!(!hub.pairing.full_access(&old_id));
-    let r = old.call("session/prompt", prompt(&s)).await;
-    assert_eq!(r["error"]["data"]["reason"], "remote.full_access_device", "the old one: {r}");
+    assert!(old.closed().await, "the old credential's connection ended");
     let mut phone = Client::device(&hub, &new_token, false);
     let r = phone.call("session/prompt", marked(prompt(&s))).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "the new one: {r}");

@@ -541,14 +541,27 @@ impl Pairing {
     /// A phone's open connections end, so it reconnects under the rules the new setting gives
     /// (the Mac app's with it on, the Web's with it off: `server/pairing.rs` `origin_of`).
     pub fn set_full_access(&self, key: &str, on: bool) -> Result<Device, RpcError> {
-        let device = self.change(|s| s.set_full_access(key, on))?;
-        *self
-            .access_epochs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(device.id.clone())
-            .or_insert(0) += 1;
-        self.revoked.send_modify(|n| *n += 1);
+        let mut was = false;
+        let device = self.change(|s| {
+            was = s
+                .devices
+                .iter()
+                .find(|d| (d.id == key || d.name == key) && d.revoked_ms.is_none())
+                .is_some_and(Device::grants_full_access);
+            s.set_full_access(key, on)
+        })?;
+        // Only a phone's rules follow the setting (`Self::app_rules`): when it changes, its open
+        // connections end so the next one has the new rules. A client machine's setting is read
+        // per request.
+        if device.role == Role::Phone && device.grants_full_access() != was {
+            *self
+                .access_epochs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(device.id.clone())
+                .or_insert(0) += 1;
+            self.revoked.send_modify(|n| *n += 1);
+        }
         Ok(device)
     }
 
