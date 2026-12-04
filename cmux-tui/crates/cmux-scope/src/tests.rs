@@ -192,3 +192,53 @@ async fn a_child_task_spawned_after_the_parent_closed_is_aborted() {
     assert!(ended.is_cancelled(), "{ended}");
     drop(child);
 }
+
+/// A task stuck inside one poll (a blocking call on a worker, the stall `polling.rs` names) is
+/// read by name from another thread while it is stuck, and is gone once its poll returns.
+#[test]
+fn a_task_stuck_in_its_poll_is_named_from_another_thread() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("test-worker")
+        .build()
+        .expect("runtime");
+    let scope = runtime.block_on(async { Scope::new("test") });
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let task = scope.spawn_named("holds-the-worker", async move {
+        inside.send(()).expect("send");
+        // Blocks the worker inside this one poll, as a blocking read on the runtime does.
+        held.recv().expect("release");
+    });
+    entered.recv().expect("entered");
+    std::thread::sleep(Duration::from_millis(50));
+    let stuck = polling::polling_now();
+    let named = stuck.iter().find(|p| &*p.name == "holds-the-worker").expect("named");
+    assert_eq!(named.thread, "test-worker");
+    assert!(named.for_ >= Duration::from_millis(50), "{:?}", named.for_);
+    release.send(()).expect("release");
+    runtime.block_on(task).expect("joined");
+    assert!(
+        polling::polling_now().iter().all(|p| &*p.name != "holds-the-worker"),
+        "a finished poll is not named"
+    );
+    let report = runtime.block_on(scope.close(Duration::from_secs(1)));
+    assert!(report.joined(), "{report}");
+}
+
+/// A name inside a name wins while the inner future is polled; the outer one comes back after.
+#[test]
+fn an_inner_name_wins_while_it_is_polled() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    runtime.block_on(polling::named(Arc::from("outer"), async {
+        polling::named(Arc::from("inner"), async {
+            let now = polling::polling_now();
+            assert!(now.iter().any(|p| &*p.name == "inner"), "{now:?}");
+            assert!(now.iter().all(|p| &*p.name != "outer"), "{now:?}");
+        })
+        .await;
+        let now = polling::polling_now();
+        assert!(now.iter().any(|p| &*p.name == "outer"), "{now:?}");
+    }));
+    assert!(polling::polling_now().iter().all(|p| &*p.name != "outer"));
+}

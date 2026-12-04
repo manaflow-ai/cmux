@@ -461,3 +461,57 @@ fn the_exit_bound_reads_its_override() {
     #[cfg(unix)]
     assert!(STALL_EXIT > crate::daemon::hung_holder::SERVING_STALL * 2);
 }
+
+/// 2026-12-04: a 17 s freeze whose stripped capture named nothing. The stall's first line names
+/// the polls a thread is stuck inside, longest first, and leaves the short ones out.
+#[test]
+fn a_stall_names_the_polls_threads_are_stuck_inside() {
+    let poll = |name: &str, ms: u64| cmux_scope::polling::Polled {
+        thread: "tokio-rt-worker".into(),
+        name: std::sync::Arc::from(name),
+        for_: Duration::from_millis(ms),
+    };
+    assert_eq!(stuck_polls(&[]), "none named");
+    assert_eq!(stuck_polls(&[poll("rpc session/list", 100)]), "none named");
+    let named = stuck_polls(&[poll("rpc session/list", 12_300), poll("auto-activate-follow", 600)]);
+    assert_eq!(
+        named,
+        "rpc session/list on tokio-rt-worker for 12.3s; auto-activate-follow on tokio-rt-worker for 0.6s"
+    );
+    let many: Vec<_> = (0..20).map(|i| poll("t", 1_000 + i)).collect();
+    assert_eq!(stuck_polls(&many).matches("; ").count(), STUCK_NAMED - 1);
+}
+
+/// The page-in count reads on the platforms the daemon runs on, and only grows.
+#[test]
+fn page_ins_read_and_grow() {
+    let first = page_ins().expect("getrusage");
+    let second = page_ins().expect("getrusage");
+    assert!(second >= first);
+}
+
+/// A worker that blocks inside a named poll is named by the stall line's reader from the watch's
+/// own thread while it is blocked, as a worker stuck on a page-in or a std lock would be.
+#[test]
+fn a_worker_blocked_in_a_named_poll_is_named_while_blocked() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("tokio-rt-worker")
+        .build()
+        .expect("runtime");
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let task = runtime.spawn(cmux_scope::polling::named(
+        std::sync::Arc::from("rpc test/blocks"),
+        async move {
+            inside.send(()).expect("send");
+            held.recv().expect("release");
+        },
+    ));
+    entered.recv().expect("entered");
+    std::thread::sleep(STUCK_POLL + Duration::from_millis(100));
+    let line = stuck_polls(&cmux_scope::polling::polling_now());
+    release.send(()).expect("release");
+    runtime.block_on(task).expect("joined");
+    assert!(line.contains("rpc test/blocks on tokio-rt-worker for "), "{line}");
+}
