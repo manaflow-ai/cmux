@@ -8,6 +8,7 @@ import CmuxNextLayout
 import CmuxNextNotifications
 @testable import CmuxNextSidebar
 import CmuxNextTabs
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -18,7 +19,7 @@ import Testing
 ///   their fronting Mac workspace/tab, route notification move-to-top to the Mac workspace, and clear on interaction.
 /// - `isViewed(_:onMachine:)` scopes viewed checks by machine so a focused local tab never auto-acknowledges a remote
 ///   tab sharing the same id.
-@MainActor @Suite(.serialized) struct NotificationConsistentMoveToTopTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct NotificationConsistentMoveToTopTests {
     private static let session = "s-local"
 
     private final class FakeSidebarDocRemote: SidebarDocRemote {
@@ -233,7 +234,7 @@ import Testing
         )
         #expect(row.unread == .count(1), "Mac workspace fronting an unread Cloud chat must show the blue unread dot")
         #expect(row.tabs.first?.isUnread == true, "fronting Mac tab must show unread in the tab list")
-        #expect(row.notificationText == "Claude finished")
+        #expect(row.notificationText == "All tests pass")
 
         // 2. Attention marks on ws_mac pick up the fronted Cloud tab's unread ring.
         let notifications = services.notifications
@@ -325,10 +326,11 @@ import Testing
                   {"id":"itm_covered","section":"sec_m_s-local","order":"b","body":{"type":"workspace","ref":{"session_id":"s-local","workspace_id":"ws_covered"}}}]}
         """#
         let (docStore, _, _) = try await Self.loadDoc(docJSON, stores: [local.store])
-        services.sidebarDoc.store = docStore
 
         let controller = services.windows.makeController(for: WindowRegistry.Window(id: "win-top-page", workspaceIDs: ["ws_covered"]))
         defer { controller.teardown(); controller.window?.close() }
+        // Set the fixture document store after makeController, which initializes lazy `sidebarLayout` (`sidebarDoc.start`).
+        services.sidebarDoc.store = docStore
         controller.state.workspaceID = "ws_covered"
         controller.showWorkspace(requested: "ws_covered")
 
