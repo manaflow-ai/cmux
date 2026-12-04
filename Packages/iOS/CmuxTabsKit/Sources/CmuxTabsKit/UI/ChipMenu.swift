@@ -41,9 +41,8 @@ struct ChipMenuAnchor: UIViewRepresentable {
         var groups: () -> [[TabsKitMenuItem]] = { [] }
         var onPresented: (Bool) -> Void = { _ in }
         var lastRequest = 0
-        private var shown = false
-        /// The newest request's number: a check that outlived its request does nothing.
-        private var attempt = 0
+        /// The native menu against the caller's own: one per tap, never both (`ChipMenuRace`).
+        private var race = ChipMenuRace()
 
         init() {
             super.init(frame: .zero)
@@ -63,32 +62,47 @@ struct ChipMenuAnchor: UIViewRepresentable {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        /// Presents the menu from the chip (`performPrimaryAction`, iOS 17.4); a menu that did not
-        /// come up within a moment reports false, so the tap is never lost.
+        /// Presents the menu from the chip (`performPrimaryAction`, iOS 17.4); a menu UIKit has not
+        /// asked for within a moment reports false, so the tap is never lost.
         func present() {
             guard window != nil, !groups().isEmpty else { return onPresented(false) }
-            shown = false
-            attempt += 1
-            let mine = attempt
+            let tap = race.begin()
             // Interactive only for the menu's own presentation and life (see the type's note).
             isUserInteractionEnabled = true
             performPrimaryAction()
             Task { @MainActor [weak self] in
-                // Bounded: one check, a moment after the tap.
                 try? await Task.sleep(for: .milliseconds(350))
-                guard let self, self.attempt == mine, !self.shown else { return }
+                guard let self, self.race.deadline(tap) else { return }
                 self.isUserInteractionEnabled = false
                 self.onPresented(false)
             }
         }
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            // Asked after the caller's own menu opened: no second menu over it.
+            guard race.configurationRequested() else { return nil }
+            return super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location)
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                              willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                              animator: (any UIContextMenuInteractionAnimating)?) {
             super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
-            guard !shown else { return }
-            shown = true
-            onPresented(true)
+            switch race.willDisplay() {
+            case .shown:
+                onPresented(true)
+            case .close:
+                // Refused above; a menu UIKit configured from elsewhere still never stays over the
+                // caller's. Closed once up: UIKit ignores a dismissal during its own presentation.
+                if let animator {
+                    animator.addCompletion { interaction.dismissMenu() }
+                } else {
+                    DispatchQueue.main.async { interaction.dismissMenu() }
+                }
+            case .ignore:
+                break
+            }
         }
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
