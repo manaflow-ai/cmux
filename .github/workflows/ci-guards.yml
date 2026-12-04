@@ -322,6 +322,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_chat_proof_failure_evidence.py
 
+      - name: Validate the Cloud composer first-token bench
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_composer_first_token.py
+
       - name: Validate the cmux login GitHub Action (OIDC exchange, RFD 0183)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_login_action.py
