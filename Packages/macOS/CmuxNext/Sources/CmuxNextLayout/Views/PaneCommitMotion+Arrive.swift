@@ -90,21 +90,21 @@ extension PaneCommitMotion {
     }
 
     /// The move of each divider line of `screen` from where it showed before the act (`frames`), or, for a new line,
-    /// from the edge of the pane that comes beside it.
-    static func lines(on screen: ScreenContentView, from frames: [ObjectIdentifier: CGRect], changes: [Change]) -> [(CALayer, CGPoint, CGSize)] {
+    /// from the edge of the pane that comes beside it (that change is the line's last value).
+    static func lines(on screen: ScreenContentView, from frames: [ObjectIdentifier: CGRect], changes: [Change]) -> [(CALayer, CGPoint, CGSize, Change?)] {
         screen.dividerViews.values.compactMap { view in
             guard !view.isHidden, let layer = view.layer else { return nil }
             let new = layer.frame
             guard let old = frames[ObjectIdentifier(view)] else {
-                return changes.lazy.compactMap { Self.edge(of: $0, at: new) }.first.map { (layer, $0, .zero) }
+                return changes.lazy.compactMap { change in Self.edge(of: change, at: new).map { (change, $0) } }.first.map { (layer, $0.1, CGSize.zero, Optional($0.0)) }
             }
-            return old == new ? nil : (layer, CGPoint(x: old.minX - new.minX, y: old.minY - new.minY), CGSize(width: old.width - new.width, height: old.height - new.height))
+            return old == new ? nil : (layer, CGPoint(x: old.minX - new.minX, y: old.minY - new.minY), CGSize(width: old.width - new.width, height: old.height - new.height), nil)
         }
     }
 
     /// Every layer move of an act on one spring: each pane's, its ring's and its clip's, the ground beside it, and the
     /// lines'. `unzooms`: the host whose clip shows an unzoom's last frame.
-    func layerMoves(_ changes: [Change], lines: [(CALayer, CGPoint, CGSize)], unzooms: PaneHostView?) -> @MainActor (MotionSpring) -> Void {
+    func layerMoves(_ changes: [Change], lines: [(CALayer, CGPoint, CGSize, Change?)], unzooms: PaneHostView?) -> @MainActor (MotionSpring) -> Void {
         { [weak self] spring in
             guard let self else { return }
             for change in changes {
@@ -116,7 +116,10 @@ extension PaneCommitMotion {
                 // After the clip's move: a clip that moves takes the ground strips in, under its content.
                 showGround(beside: change)
             }
-            for (layer, origin, size) in lines { move(layer, spring, origin: origin, size: size) }
+            for (layer, origin, size, comes) in lines {
+                move(layer, spring, origin: origin, size: size)
+                if let comes { followOnNewLine(layer, of: comes) }
+            }
         }
     }
 
@@ -279,6 +282,21 @@ extension PaneCommitMotion {
             for each in (ring?.sublayers ?? []) + (clip.map { [$0] } ?? []) { follow(edges, on: each, origin: .zero, size: moves.size) }
         }
         for each in [layer] + (ring.map { [$0] + ($0.sublayers ?? []) } ?? []) + (clip.map { [$0] } ?? []) { hideWhileNarrowerThanNothing(each) }
+    }
+
+    /// A new divider line on an edge of `change`'s coming pane takes that edge's in-flight moves, as it takes the pane's
+    /// own move (``lines(on:from:changes:)``): it shows on the pane's drawn edge, not on its place at rest. A line that
+    /// was there keeps the moves that it had.
+    func followOnNewLine(_ line: CALayer, of change: Change) {
+        guard let host = change.host.layer else { return }
+        let frame = line.frame, new = change.new, across = frame.height >= frame.width, anchor = host.anchorPoint
+        let leading = across ? abs(frame.midX - new.minX) <= abs(frame.midX - new.maxX) : abs(frame.midY - new.minY) <= abs(frame.midY - new.maxY)
+        for act in Self.inFlight(on: host, current: serial).sorted(by: { $0.key < $1.key }) {
+            let (p, s) = (act.value.position, act.value.size)
+            let shift = across ? p.x - anchor.x * s.width + (leading ? 0 : s.width) : p.y - anchor.y * s.height + (leading ? 0 : s.height)
+            follow(InFlightEdges(act: act.key, source: act.value.source, layer: host), on: line,
+                   origin: across ? CGPoint(x: shift, y: 0) : CGPoint(x: 0, y: shift), size: .zero)
+        }
     }
 
     /// Hides `layer` while the size moves on it (this act's and the in-flight ones that it took) together make it narrower
