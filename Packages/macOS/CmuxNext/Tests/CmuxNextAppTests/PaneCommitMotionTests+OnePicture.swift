@@ -95,8 +95,12 @@ extension PaneCommitMotionTests {
 
     /// Every mix of the acts in flight on `screen`'s pane hosts, each act at 0, 0.5 or 1 of its way.
     static func mixes(on screen: ScreenContentView) -> [[String: CGFloat]] {
-        let acts = Set(hosts(of: screen).values.compactMap(\.layer).flatMap { ($0.animationKeys() ?? []).compactMap(act(of:)) }).sorted()
-        return acts.reduce([[:]]) { mixes, act in mixes.flatMap { mix in [0, 0.5, 1].map { mix.merging([act: $0]) { $1 } } } }
+        let acts = Set(hosts(of: screen).values.compactMap(\.layer).flatMap { ($0.animationKeys() ?? []).compactMap { Self.act(of: $0) } }).sorted()
+        var mixes: [[String: CGFloat]] = [[:]]
+        for act in acts {
+            mixes = mixes.flatMap { mix in ([0, 0.5, 1] as [CGFloat]).map { part in mix.merging([act: part]) { _, new in new } } }
+        }
+        return mixes
     }
 
     /// Expects one picture at each point at every mix of the acts in flight: the area that two panes draw is no more
@@ -207,6 +211,16 @@ extension PaneCommitMotionTests {
         #expect(closed.isHidden, "after the motion's end the pane that the close took out still shows")
     }
 
+    /// The layouts of two acts back to back (at rest, after the first act, after the second) and the panes they take out.
+    static func twoActs(_ acts: String) -> (start: [LayoutScreen], first: [LayoutScreen], second: [LayoutScreen], leaving: [PaneID]) {
+        let screen = { (ids: [PaneID]) in Commit.screen(row(ids)) }
+        switch acts {
+        case "close, then close": return (screen(["a", "b", "c", "d"]), screen(["a", "c", "d"]), screen(["a", "d"]), ["b", "c"])
+        case "split, then close": return (screen(["a", "c"]), screen(["a", "b", "c"]), screen(["a", "c"]), ["b"])
+        default: return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), ["b"])
+        }
+    }
+
     /// Two acts back to back: a second key while the first act's panes move (the second close two frames after the
     /// first; a close in a split's move; a split in a close's move). In the frame that shows the second act, each hole
     /// is where its pane is at every place of both acts' moves (the from values of the masks' animations against the
@@ -214,15 +228,7 @@ extension PaneCommitMotionTests {
     /// motion takes every hole away.
     @Test(arguments: ["close, then close", "split, then close", "close, then split"])
     func aSecondActInTheMotionKeepsOnePictureAtEachPoint(_ acts: String) throws {
-        let start: [LayoutScreen], first: [LayoutScreen], second: [LayoutScreen], leaving: [PaneID]
-        switch acts {
-        case "close, then close":
-            (start, first, second, leaving) = (Commit.screen(Self.row(["a", "b", "c", "d"])), Commit.screen(Self.row(["a", "c", "d"])), Commit.screen(Self.row(["a", "d"])), ["b", "c"])
-        case "split, then close":
-            (start, first, second, leaving) = (Commit.screen(Self.row(["a", "c"])), Commit.screen(Self.row(["a", "b", "c"])), Commit.screen(Self.row(["a", "c"])), ["b"])
-        default:
-            (start, first, second, leaving) = (Commit.screen(Self.row(["a", "b", "c"])), Commit.screen(Self.row(["a", "c"])), Commit.screen(Self.row(["a", "d", "c"])), ["b"])
-        }
+        let (start, first, second, leaving) = Self.twoActs(acts)
         let (harness, screen) = try Self.resting(start, focused: "a")
         defer { harness.window.closeAfterTest() }
         Self.show(first, in: harness, frames: 2)

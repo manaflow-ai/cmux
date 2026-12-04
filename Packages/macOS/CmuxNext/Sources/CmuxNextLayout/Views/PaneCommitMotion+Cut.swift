@@ -50,6 +50,11 @@ extension PaneCommitMotion {
             // The mask's coordinates: the clip's, less its bounds origin, at the rest place of the pane under.
             let shift = host.clipView.convert(CGPoint.zero, from: screen)
             func local(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: shift.x - clip.bounds.minX, dy: shift.y - clip.bounds.minY) }
+            // The first mask sits on the clip at the clip's bounds, or under the clip's rounded mask at its origin: that
+            // mask's coordinates are the clip's less its bounds origin too (`+ClipMask`). Each other mask is at the origin
+            // of the one before.
+            let top = clip.mask.flatMap { $0.name == Self.clipMaskName ? $0 : nil } ?? clip
+            let size = CGRect(origin: .zero, size: clip.bounds.size)
             var masks: [PaneHoleMaskLayer] = []
             for change in movers + placed + above where change.host !== host {
                 guard let over = change.host.layer else { continue }
@@ -66,7 +71,7 @@ extension PaneCommitMotion {
                 let mask = had.removeValue(forKey: ObjectIdentifier(change.host)) ?? PaneHoleMaskLayer()
                 mask.cutter = ObjectIdentifier(change.host)
                 let rest = local(change.new)
-                mask.place(masks.isEmpty ? clip.bounds : CGRect(origin: .zero, size: clip.bounds.size), hole: rest,
+                mask.place(masks.isEmpty && top === clip ? clip.bounds : size, hole: rest,
                            reach: Self.reach(of: rest, moves.values))
                 for (act, move) in moves {
                     mask.moveHole(by: move.origin, size: move.size) { part, origin, size in
@@ -85,8 +90,6 @@ extension PaneCommitMotion {
                 continue
             }
             for (mask, next) in zip(masks, masks.dropFirst().map { Optional($0) } + [nil]) where mask.mask !== next { mask.mask = next }
-            // The first mask sits on the clip, or under the clip's rounded mask, whose coordinates are the clip's.
-            let top = clip.mask.flatMap { $0.name == Self.clipMaskName ? $0 : nil } ?? clip
             if top.mask !== first { top.mask = first }
             cuts[ObjectIdentifier(host)] = host
         }
