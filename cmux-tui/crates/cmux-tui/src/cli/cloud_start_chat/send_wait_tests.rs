@@ -241,3 +241,104 @@ fn a_wait_for_the_start_is_known_by_what_it_printed_or_its_timeout() {
     );
     assert!(!waited_for_start(&polled("@@wait 0\n")), "a read without the step");
 }
+
+/// Runs a wait read's `script` in `sh` against a stand-in machine whose newest turn is `newest` (none: no turn yet)
+/// and whose `acp wait --until running` blocks `start_wait_s` seconds before it times out (exit 3), as the
+/// machine's does when no turn starts. Answers the stand-in's log of its calls, the stdout and the wall time.
+#[cfg(unix)]
+fn run_wait_read(
+    script: &str,
+    newest: Option<u64>,
+    start_wait_s: u64,
+) -> (String, String, Duration) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().display().to_string();
+    let guest_bin = dir.path().join("home/.cmux/bin");
+    std::fs::create_dir_all(&guest_bin).unwrap();
+    // The machine's own pretty-printed history (keys sorted, nested objects): its turn's `seq` among them.
+    let history = match newest {
+        Some(seq) => format!(
+            "{{\n  \"sessionId\": \"sess-1\",\n  \"turns\": [\n    {{\n      \"agentStart\": {{\n        \"readyMs\": 2241\n      }},\n      \"seq\": {seq},\n      \"status\": \"completed\"\n    }}\n  ]\n}}"
+        ),
+        None => "{\n  \"sessionId\": \"sess-1\",\n  \"turns\": []\n}".to_owned(),
+    };
+    // `acp history --json` ends its JSON with a newline, as the machine's does.
+    std::fs::write(dir.path().join("history"), format!("{history}\n")).unwrap();
+    let cmux_tui = format!(
+        "#!/bin/sh\n\
+         echo \"$*\" >> '{root}/log'\n\
+         case \"$2\" in\n\
+         history) cat '{root}/history' ;;\n\
+         wait) case \"$*\" in *--until*) sleep {start_wait_s}; exit 3 ;; esac ;;\n\
+         last) echo '{{\"sessionId\":\"sess-1\",\"replies\":[\"5\"]}}' ;;\n\
+         esac\n"
+    );
+    let tool = guest_bin.join("cmux-tui");
+    std::fs::write(&tool, cmux_tui).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let began = std::time::Instant::now();
+    let ran = cmux_process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{GUEST_PRELUDE}{script}"))
+        .env("HOME", dir.path().join("home"))
+        .output()
+        .unwrap();
+    let took = began.elapsed();
+    let log = std::fs::read_to_string(dir.path().join("log")).unwrap_or_default();
+    (log, String::from_utf8_lossy(&ran.stdout).into_owned(), took)
+}
+
+/// cmux#73990: the link wait gave up after the sent turn had already run whole, and the exec read's
+/// `acp wait --until running` then blocked its whole 20 s slice on a turn that never started again: every
+/// `cmux chat --on vm --wait` answered 22.7 s after its reply. A read whose history already shows a turn after the
+/// send's baseline skips the start wait, and answers that turn in the time of its reads (budget: 2 s here, where
+/// the stand-in's start wait alone would take 20).
+#[cfg(unix)]
+#[test]
+fn a_read_after_the_sent_turn_already_ended_answers_it_without_waiting_for_a_start() {
+    let script = turn_wait_script("sess-1", 20, false, 3);
+    let (log, stdout, took) = run_wait_read(&script, Some(4), 20);
+    assert!(!log.contains("--until running"), "no start wait: {log}");
+    assert!(took < Duration::from_secs(2), "answered in {took:?}: {log}");
+    let polled = sections(&stdout);
+    assert!(waited_for_start(&polled), "read again at once, never after a pause: {stdout}");
+    assert_eq!(last_turn(polled.get("history")).map(|turn| turn.seq), Some(4), "{stdout}");
+    assert_eq!(polled.get("lastexit").map(|code| code.trim()), Some("0"), "{stdout}");
+}
+
+/// The history shows only the turn before the send (or none, a fresh chat): the read still waits for the sent
+/// turn to start, so the turn before it is never the answer.
+#[cfg(unix)]
+#[test]
+fn a_read_before_the_sent_turn_started_still_waits_for_its_start() {
+    for (newest, baseline) in [(Some(3), 3), (None, 0)] {
+        let script = turn_wait_script("sess-1", 20, false, baseline);
+        let (log, stdout, _) = run_wait_read(&script, newest, 0);
+        assert!(log.contains("acp wait sess-1 --timeout 20 --until running"), "{log}");
+        assert!(stdout.contains("@@startedexit 3"), "{stdout}");
+    }
+}
+
+/// The whole wait of a fresh chat whose link could not be read, after its turn ended: one exec read answers it,
+/// with no start wait in it.
+#[test]
+fn a_fresh_chat_s_exec_wait_answers_an_ended_turn_in_one_read() {
+    let ended = "@@startedexit 0\n@@started\nsess-1 seen\n@@wait 0\n@@history\n\
+                 {\"turns\":[{\"seq\":1,\"status\":\"completed\",\"endedAt\":12}]}\n\
+                 @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"hi\"]}\n@@lastexit 0\n";
+    let mut fake = Fake::new(vec![exec_out(ended)]);
+    let answer = json!({"machine_id": "vm-1", "session_id": "sess-1"});
+    let began = fake.now();
+    let deadline = Deadline::of(&existing(true), began);
+    let Outcome::Done(answer) =
+        wait_turn(&mut fake, &existing(true), "vm-1", "sess-1", (0, None, None), answer, deadline)
+    else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["reply"], "hi", "{answer}");
+    assert_eq!(fake.ran.len(), 1, "{:?}", fake.ran);
+    assert_eq!(fake.paused, Duration::ZERO);
+    let read = script(&fake.ran[0]);
+    assert!(read.contains("-gt 0 ]; then o='sess-1 seen'"), "{read}");
+}

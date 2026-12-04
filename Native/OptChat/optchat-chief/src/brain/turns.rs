@@ -514,6 +514,7 @@ impl Brain {
         self.phase = Phase::Running;
         self.stop_wanted = false;
         self.length_refused = false;
+        self.length_refused_send = None;
         self.turn_spawned.clear();
         self.turn_said = false;
         self.tool_stopped = false;
@@ -1593,6 +1594,9 @@ impl Brain {
             return;
         }
         self.cuts = 0;
+        // A send the length gate refused and the turn never sent again
+        // (it stopped, or a new message cut it short) posts now, as is.
+        self.post_refused_send();
         // A wake run its cost limit stopped ends like a Chief stop: nothing
         // more posts, no failure (memory.rs `end_wake_run` notes it).
         if outcome.budget_stopped.is_some() {
