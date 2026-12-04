@@ -473,7 +473,7 @@ public final class AgentChatsModel {
     // MARK: Search (CHATS-SEARCH)
 
     /// How long typing pauses before its words are sent to the Mac: a word typed in a burst asks once.
-    static let typingPause: Duration = .milliseconds(200)
+    nonisolated static let typingPause: Duration = .milliseconds(200)
 
     /// The search the list shows (its words, or the Archived scope); nil for the plain Chats list.
     var shownSearch: AgentChatSearch? { AgentChatSearch(query: query, scope: scope) }
@@ -876,6 +876,9 @@ struct AgentChatsList: View {
             }
         }
         .listStyle(.insetGrouped)
+        // On the list itself, before the overlay: set after it, the id named the empty state and the
+        // search's failure too, and hid their own ids (agentChats.empty, agentChats.searchFailed).
+        .accessibilityIdentifier("agentChats.list")
         .overlay {
             // "No Results" only once the Mac answered none (or for the whole list held, on a Mac that
             // can't search): never from the rows held while the Mac is asked or can't be reached.
@@ -900,7 +903,6 @@ struct AgentChatsList: View {
             }
         }
         .refreshable { await model.load(pulled: true) }
-        .accessibilityIdentifier("agentChats.list")
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }
     }
