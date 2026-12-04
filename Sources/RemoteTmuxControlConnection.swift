@@ -185,6 +185,12 @@ final class RemoteTmuxControlConnection {
     /// `.unanswered` on any stream reset so an awaiting coordinator never hangs.
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
     var rawQueryTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// Waits out a raw query's timeout, given in seconds. Cancelling the waiting task ends the wait.
+    /// Tests swap in a clock they move by hand, so a stream that stays silent for minutes costs
+    /// no wall-clock time.
+    var rawQueryTimeoutWait: @MainActor (Double) async -> Void = { seconds in
+        await RemoteTmuxRetryDelay.wait(milliseconds: Int(max(0, seconds) * 1_000))
+    }
     /// `true` when this connection is the multiplexer's shared per-host view stream
     /// (a hidden `cmux-view-*` session with other sessions' windows linked in), rather
     /// than a dedicated per-session connection. Enables the host-wide session-digest
@@ -345,6 +351,10 @@ final class RemoteTmuxControlConnection {
     /// When the current spawn last produced output or was started. Read by ``attachProgress(now:)``.
     var lastTransportOutputAt: ContinuousClock.Instant?
     var transportLiveness = RemoteTmuxTransportLivenessState()
+    /// When the stream stopped answering, for a transport that is left to resume it by itself (see
+    /// ``handleUnansweredStream(cause:)``). Nil while the stream is answering. Cleared by the next
+    /// byte the transport delivers, and by tearing the process down.
+    private(set) var unansweredSince: ContinuousClock.Instant?
     /// Set the first time the pre-control region looks like an unanswered prompt, and never unset for
     /// this process.
     ///
@@ -1089,6 +1099,7 @@ final class RemoteTmuxControlConnection {
         processGeneration &+= 1
         // The liveness check watched this process; its probe and last output do not carry over.
         transportLiveness.policy = RemoteTmuxTransportLiveness()
+        unansweredSince = nil
         ingestTask?.cancel()
         ingestTask = nil
         stderrTask?.cancel()
@@ -1276,6 +1287,7 @@ final class RemoteTmuxControlConnection {
     /// check reads the parser's unterminated tail, and a test that brings its own parser would not
     /// exercise it.
     func ingest(_ data: Data) {
+        if let since = unansweredSince { noteStreamAnsweringAgain(since: since) }
         for message in parser.feed(data) {
             handle(message)
         }
@@ -1475,6 +1487,49 @@ final class RemoteTmuxControlConnection {
         awaitingInteractiveAuth = false
         connectionState = .reconnecting
         scheduleReconnectAttempt()
+    }
+
+    /// Decides what to do about a connected stream that has stopped answering, such as a query that
+    /// asked to reconnect on timeout and timed out.
+    ///
+    /// A transport that resumes its own stream across a network outage is left alone (see
+    /// ``RemoteTmuxTransportProfile/keepsStreamAcrossNetworkOutages``). Its client is already
+    /// reconnecting, and what was sent in the meantime is replayed in order once it is back, so
+    /// the command queue stays aligned with the replies and resumes where it stopped. Replacing it
+    /// would discard that and, behind a broker that wants a security-key tap, ask for a new tap on
+    /// every attempt. The process exiting still ends the stream and starts the usual reconnect.
+    ///
+    /// Any other transport is replaced, as it always was.
+    func handleUnansweredStream(cause: String) {
+        guard connectionState == .connected else { return }
+        guard transportProfile.keepsStreamAcrossNetworkOutages else {
+            record(cause)
+            beginReconnecting()
+            return
+        }
+        record("\(cause) waiting-for-transport")
+        #if DEBUG
+        cmuxDebugLog(
+            "remote.stall.wait host=\(host.destination) cause=\(cause) pending=\(pendingCommands.count)")
+        #endif
+        if unansweredSince == nil { unansweredSince = .now }
+    }
+
+    /// The transport delivered something after the stream had stopped answering, so it is back.
+    ///
+    /// A caller whose query timed out in the meantime already got `.unanswered`, and the late reply
+    /// is dropped when it reaches that query's place in line. The view stream's reconcile is the
+    /// caller that matters: its answer is gone, and the notification that started it is not sent
+    /// again, so a window made just before the outage would stay unlinked until something else
+    /// changed. Ask for a fresh reconcile instead.
+    private func noteStreamAnsweringAgain(since: ContinuousClock.Instant) {
+        unansweredSince = nil
+        let seconds = Int(since.duration(to: .now).components.seconds)
+        record("stream-answering-again after=\(seconds)s")
+        #if DEBUG
+        cmuxDebugLog("remote.stall.resumed host=\(host.destination) after=\(seconds)s")
+        #endif
+        if isSharedViewStream { observers.notifyTopologyChanged() }
     }
 
     /// Resumes reconnecting after the user completed an interactive login.

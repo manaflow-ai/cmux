@@ -176,6 +176,35 @@ struct GitHubPullRequestRequestTests {
         #expect(requests[4].value(forHTTPHeaderField: "If-None-Match") == nil)
     }
 
+    @Test func revalidatedEndpointIsNotTheOneEvicted() async {
+        let firstEndpoint = "repos/manaflow-ai/cmux/pulls?head=manaflow-ai:first"
+        let secondEndpoint = "repos/manaflow-ai/cmux/pulls?head=manaflow-ai:second"
+        let thirdEndpoint = "repos/manaflow-ai/cmux/pulls?head=manaflow-ai:third"
+        GitHubPullRequestStubURLProtocol.reset(stubs: [
+            .init(statusCode: 200, headers: ["ETag": "\"first\""], data: Data("[{\"number\":1}]".utf8)),
+            .init(statusCode: 200, headers: ["ETag": "\"second\""], data: Data("[{\"number\":2}]".utf8)),
+            .init(statusCode: 304),
+            .init(statusCode: 200, headers: ["ETag": "\"third\""], data: Data("[]".utf8)),
+            .init(statusCode: 304),
+            .init(statusCode: 200, headers: ["ETag": "\"second\""], data: Data("[{\"number\":2}]".utf8)),
+        ])
+        let coordinator = GitHubPullRequestRequestCoordinator(
+            session: makeSession(),
+            maximumCachedResponseCount: 2
+        )
+
+        // first, second, first again (304: now the most recent), third (evicts second, not first).
+        for endpoint in [firstEndpoint, secondEndpoint, firstEndpoint, thirdEndpoint, firstEndpoint, secondEndpoint] {
+            _ = await coordinator.response(endpoint: endpoint, authHeader: "Bearer test-token")
+        }
+
+        let requests = GitHubPullRequestStubURLProtocol.capturedRequests()
+        #expect(requests.count == 6)
+        #expect(requests[2].value(forHTTPHeaderField: "If-None-Match") == "\"first\"")
+        #expect(requests[4].value(forHTTPHeaderField: "If-None-Match") == "\"first\"")
+        #expect(requests[5].value(forHTTPHeaderField: "If-None-Match") == nil)
+    }
+
     @Test func inFlightNotModifiedUsesTheBodyThatSuppliedItsETag() async throws {
         let originalBody = Data("[{\"number\":8175}]".utf8)
         GitHubPullRequestStubURLProtocol.reset(stubs: [

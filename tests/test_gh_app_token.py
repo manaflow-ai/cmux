@@ -27,6 +27,8 @@ SCRIPT = ROOT / "scripts" / "ci" / "gh_app_token.sh"
 BUDGET = ROOT / "scripts" / "ci" / "gh_budget_wait.sh"
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 TICK = ROOT / ".github" / "workflows" / "nightly-next-tick.yml"
+# Unstick steps that dispatch a workflow as the cmux-bot App (cron_dispatch_token_lint.py), by the id of their mint.
+UNSTICK_APP_DISPATCH_STEPS = {"Re-ask a stalled app FFI re-pin": "repin-dispatch-token"}
 APP, FALLBACK = "ghs_app", "ghs_actions"
 
 # The fake gh logs the token of each call. A token with refusals left in $FAKE_STATE/<token> fails
@@ -394,8 +396,19 @@ class TickWiringTests(unittest.TestCase):
             env = step.get("env", {})
             if "GH_TOKEN" in env:
                 self.assertGreater(i, budget, step.get("name"))
-                # The wrapper routes only github.token's calls, and the writes need it.
-                self.assertEqual(env["GH_TOKEN"], "${{ github.token }}", step.get("name"))
+                # The wrapper routes only github.token's calls, and the writes need it. A workflow dispatch is the
+                # exception: scripts/ci/cron_dispatch_token_lint.py sends it as its own cmux-bot write token, with
+                # github.token only when that mint fails (the stalled app FFI re-pin step).
+                if step.get("name") in UNSTICK_APP_DISPATCH_STEPS:
+                    mint_id = UNSTICK_APP_DISPATCH_STEPS[step["name"]]
+                    self.assertEqual(env["GH_TOKEN"], f"${{{{ steps.{mint_id}.outputs.token || github.token }}}}",
+                                     step.get("name"))
+                    dispatch_mint = next(s for s in steps if s.get("id") == mint_id)
+                    self.assertLess(steps.index(dispatch_mint), i)
+                    self.assertEqual(dispatch_mint["with"]["permission-actions"], "write")
+                    self.assertTrue(dispatch_mint["continue-on-error"])
+                else:
+                    self.assertEqual(env["GH_TOKEN"], "${{ github.token }}", step.get("name"))
                 self.assertEqual(env.get("GH_BUDGET_WAIT_ATTEMPTS"), "1", step.get("name"))
                 self.assertEqual(env.get("GH_APP_TOKEN_ATTEMPTS"), "1", step.get("name"))
 

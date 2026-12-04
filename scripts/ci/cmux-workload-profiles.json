@@ -45,7 +45,8 @@
           "required": true
         }
       ],
-      "environment_class": "isolated-build"
+      "environment_class": "isolated-build",
+      "submodules": "frozen"
     },
     {
       "id": "cmux.macos.dev-check",
@@ -83,7 +84,8 @@
           "required": true
         }
       ],
-      "environment_class": "isolated-build"
+      "environment_class": "isolated-build",
+      "submodules": "frozen"
     },
     {
       "id": "cmux.macos.app-host-test-shard",
@@ -131,7 +133,8 @@
         }
       ],
       "artifacts": [],
-      "environment_class": "isolated-console-test"
+      "environment_class": "isolated-console-test",
+      "submodules": "frozen"
     },
     {
       "id": "cmux.ci.guard",
@@ -164,7 +167,8 @@
       "parameters": {},
       "runtime_inputs": [],
       "artifacts": [],
-      "environment_class": "isolated-portable"
+      "environment_class": "isolated-portable",
+      "submodules": "unread"
     }
   ]
 }
