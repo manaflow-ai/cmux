@@ -278,6 +278,8 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
         if placement == .external { externalMetricsChanged() }
+        // The chat engines bench measures the transcript from its first frame, under the push.
+        ChatBench.attach(self)
     }
 
     override func viewDidAppear(_ animated: Bool) {
