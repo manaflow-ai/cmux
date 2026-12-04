@@ -1545,7 +1545,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     eval "set -- $(cat "$tdir/args")"
     rc=0
     signin_env=()  # pair-e2e signs both apps in with the host's agent session (cmux-ci run --sign-in agent's file)
-    [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file")
+    # CMUX_CI_SIGNIN_SHARED: the session is the host's, not the run's, so pair-e2e's teardown must not sign it out.
+    [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file" "CMUX_CI_SIGNIN_SHARED=1")
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
