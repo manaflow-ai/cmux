@@ -27,8 +27,6 @@ struct ScreenFrameInput {
     /// A layout change reconciled that no pass has begun to show. The pass that shows it brings along what follows the
     /// panes (``ScreenContentView/beginShowingChange()``): the docks' backdrops, the stacking order, the rings and dims.
     var changeIsUnshown = false
-    /// That change adds one pane (a split): the pass that shows it lets a right split's picture go after its slide.
-    var showsSplit = false
     /// That change is a timed transition (a split, a close, a zoom, an unzoom): the pass that shows it is its first
     /// frame (`ScreenContentView+FrameTiming`). The panes from before it: the ones it adds are the others.
     var timedChange: TransitionFrameLog.Transition?

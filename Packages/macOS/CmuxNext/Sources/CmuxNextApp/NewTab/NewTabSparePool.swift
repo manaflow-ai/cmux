@@ -67,9 +67,9 @@ final class NewTabSparePool {
     private var wantsNative: Bool { services.settings?.snapshot.nativeNewTabPage == true }
 
     /// Makes the native spare now, parked in the target window (no-op when the setting is off, a
-    /// spare is parked or no window is the target). The warm timer calls it; tests call it directly.
+    /// spare is parked, held empty, pressured, or no window is the target). The warm timer calls it; tests call it directly.
     func warmNative() {
-        guard wantsNative, nativeSpare == nil, !pressured, let content = target?.contentView else { return }
+        guard wantsNative, nativeSpare == nil, !pressured, !held, let content = target?.contentView else { return }
         park(in: content)
         let host = BenchSpans.measure("pool.makeNativeSpare") {
             NativeNewTabView.hosted(NativeNewTabModel(page: NewTabPage.sparePage(services), actions: NativeNewTabActions()))
@@ -277,7 +277,7 @@ final class NewTabSparePool {
         guard lastRecycleRefusal == nil, returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = lastRecycleRefusal ?? "not in the window"; return false }
         BenchSpans.measure("pool.recycle") {
             view.adoptNewTab(NewTabPage.sparePage(services))
-            slot.parked(view)
+            NewTabPageMachine.reserveOmnibarRowHeight(on: view); slot.parked(view)
             view.parkOpenTiming()
         }
         schedulePrepare()
@@ -384,9 +384,9 @@ final class NewTabSparePool {
         if ContinuousClock.now - start > .seconds(1) { webKit.markSlow() } // it held the main thread
         guard let view = made else { return }
         park(in: content)
-        view.frame = parking.bounds
+        NewTabPageMachine.reserveOmnibarRowHeight(on: view); view.frame = parking.bounds
         view.autoresizingMask = [.width, .height]
-        parking.addSubview(view)
+        parking.addSubview(view); view.layoutSubtreeIfNeeded()
         slot.parked(view)
         view.parkOpenTiming() // a spare is no chat's open until a tab takes it
         snapshotParked(view)

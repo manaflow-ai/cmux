@@ -28,8 +28,8 @@ final class CEFPaneHost {
     private var windowTab: CEFTab?
     /// The tab currently shown in `hostView`.
     private(set) weak var visibleTab: CEFTab? { didSet { if let visibleTab { runtime.extensionActionReads.tabShown(visibleTab) } } }
-    /// The tab `present` showed while this host's page window was out of the window (`holdFirstFrameIfAppeared`).
-    private(set) weak var shownWithWindowOut: CEFTab?
+    /// The tab `present` showed while this host's page window was out of the window (`holdFirstFrameIfAppeared`), and any warm same-turn switch tab.
+    private(set) weak var shownWithWindowOut: CEFTab?; private(set) weak var sameTurnSwitch: CEFTab?
     /// The browser this host last made Chromium's active tab (its own
     /// `cmux_tab_activate`, or the window's first tab). Chromium echoes an
     /// activation for it, often after the user has moved on.
@@ -144,7 +144,7 @@ final class CEFPaneHost {
     }
 
     private func applyHostVisibility() {
-        hostVisibilityPending = false
+        hostVisibilityPending = false; sameTurnSwitch = nil
         let hidden = visibleTab.map(Self.hidesHost) ?? true
         if hostView.isHidden != hidden { hostView.isHidden = hidden }
     }
@@ -153,7 +153,7 @@ final class CEFPaneHost {
     func present(_ tab: CEFTab, in container: NSView) {
         lifecycleTrace.record(tab.id, "host-present hidden=\(hostView.isHidden) created=\(tab.browserID != nil)")
         // The fork orders the page window of a hidden host, or of one in no window, out by the end of that turn.
-        let windowOut = hostView.isHidden || hostView.window == nil || hostView.window !== container.window
+        let windowOut = hostView.isHidden || hostView.window == nil || hostView.window !== container.window; sameTurnSwitch = (!windowOut && (hostVisibilityPending || (visibleTab != nil && visibleTab !== tab))) ? tab : nil
         hostView.inTree.willPresent(browser: tab.browserID) // Before the move: another tab's page never shows here.
         if hostView.superview !== container {
             // A direct addSubview moves the view without taking it out of the window: the page's child window is not
@@ -165,8 +165,8 @@ final class CEFPaneHost {
         // The content lifecycle decides visibility; entering a window does not override a hide it applied (a pane
         // parked off screen). Only then may the in-tree container show this tab's own page again.
         hostView.isHidden = Self.hidesHost(tab)
-        hostView.inTree.didPresent(browser: tab.browserID)
         visibleTab = tab
+        hostView.inTree.didPresent(browser: tab.browserID)
         // A page given its address before any pane showed it loads from this frame; its browser comes after it.
         tab.startLoadAwaitingBrowser()
         shownWithWindowOut = windowOut ? tab : nil
@@ -450,7 +450,7 @@ final class CEFPaneHost {
     func removed(_ tab: CEFTab) {
         tabs.removeAll { $0 === tab }
         if windowTab === tab { windowTab = nil }
-        if visibleTab === tab { visibleTab = nil }
+        if visibleTab === tab { visibleTab = nil }; if sameTurnSwitch === tab { sameTurnSwitch = nil }
         if placeholder === tab { placeholder = nil }
         // The resize deadline addresses the page window through a live browser of it.
         hostView.layerHosting.windowBrowsersChanged(tabs.filter { !$0.awaitsWindowMove }.compactMap(\.browserID))

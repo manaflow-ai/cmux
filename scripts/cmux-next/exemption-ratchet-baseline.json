@@ -50,10 +50,9 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TextWeightProbe.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/NSWindow+FirstFrame.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/VoiceRoom/VoiceRoomScreenReader.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ScreenContentView+SnapshotOpen.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityOverlay/DensityOverlayCapture.swift": 1
   },
-  "total": 5
+  "total": 4
  },
  "scroll-writer-ok": {
   "check": "webviews scroll-writer check",

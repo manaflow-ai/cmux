@@ -2,15 +2,16 @@ import AppKit
 import CmuxNextDesign
 
 /// What an unzoom's move puts on its screen: the pane that had the screen closes to its place over the panes that
-/// come back, with its last frame under its moving clip.
+/// come back, with its last frame under its moving clip and its live content hidden until the render-server swap.
 extension PaneCommitMotion {
     /// The identifier of the view that shows an unzoom's last frame.
     static let lastFrameName = "pane.commit.lastFrame"
 
-    /// A pane's last frame, taken before the pane's content heard a new size: the picture, and where it showed in
-    /// the pane's host.
+    /// A pane's last frame, taken before the pane's content heard a new size: the giver view, its picture, and where
+    /// it showed in the pane's host.
     struct Taken {
         let host: PaneHostView
+        let giver: NSView
         let frame: PaneCommitMotionLastFrame
         let rect: CGRect
     }
@@ -18,16 +19,19 @@ extension PaneCommitMotion {
     /// The last frame of `host`'s content as it shows now; nil: the content gives none.
     static func takeLastFrame(of host: PaneHostView) -> Taken? {
         guard let giver = host.content.paneCommitMotionLastFrameGiver, let frame = giver.paneCommitMotionLastFrame else { return nil }
-        return Taken(host: host, frame: frame, rect: host.convert(frame.rect, from: giver))
+        return Taken(host: host, giver: giver, frame: frame, rect: host.convert(frame.rect, from: giver))
     }
 
     /// The pane of `change` closes from its screen's size over the panes that came back (`others`), which show at
     /// their places from this frame. Its host goes above each other pane of its screen until the motion's end.
     /// `last` shows over its content where it showed before, at its old size, not scaled, so the pane's top leading
-    /// corner keeps its picture and the moving clip cuts it: it is in the clip, so the clip's inset and rounded corners
-    /// cut it, not the host's square edge, a padding outside the outline; a content that keeps its own picture has none. The
-    /// rings of the others come with the move, so none shows over the pane at the start.
-    func closeOver(_ change: Change, last: Taken?, others: [PaneHostView], _ token: MotionSpring) {
+    /// corner keeps its picture and the moving clip cuts it. While `last` shows, only `last.giver`'s live layer is
+    /// hidden (`opacity = 0`) in the same disabled-actions transaction so sibling tab-strip chrome stays visible while
+    /// translucent/see-through surfaces never alpha double-draw text over text. Discrete render-server opacity steps
+    /// swap `last` (`1 -> 0`) and `giver` (`0 -> saved`) at `duration` so a stalled main thread never leaves the old
+    /// snapshot up. Returning panes' overlay chrome is masked under the same cutout instead of fading unmasked over
+    /// the shrinking pane.
+    func closeOver(_ change: Change, last: Taken?, others: [PaneHostView], _ token: MotionSpring, duration: TimeInterval) {
         guard let layer = change.host.layer else { return }
         if raised?.host !== change.host {
             lower()
@@ -35,22 +39,39 @@ extension PaneCommitMotion {
         }
         layer.zPosition = 1
         if let last, last.host === change.host {
+            let giver = last.giver
+            if giver.isDescendant(of: change.host) {
+                giver.wantsLayer = true
+                if let giverLayer = giver.layer {
+                    let savedOpacity = giverLayer.opacity
+                    hiddenUnzoomContent = (layer: giverLayer, opacity: savedOpacity)
+                    giverLayer.opacity = 0
+                    addEndOpacityStep(from: 0, to: savedOpacity, after: duration, on: giverLayer)
+                }
+            }
             let clip = change.host.clipView
             let view = PaneLastFrameView(last.frame, frame: clip.convert(last.rect, from: change.host))
             clip.addSubview(view, positioned: .above, relativeTo: nil)
             view.layer?.zPosition = 1
+            if let lastLayer = view.layer {
+                addEndOpacityStep(from: 1, to: 0, after: duration, on: lastLayer, track: false)
+            }
             lastFrame = view
         }
-        for host in others {
-            guard let ring = host.chrome.layer, ring.opacity > 0 else { continue }
-            add("opacity", from: NSNumber(value: -ring.opacity), to: NSNumber(value: Float(0)), on: ring, token)
-        }
+        cutChrome(others, by: change, token, duration: duration)
     }
 
-    /// Takes an unzoom's last frame away: the motion ends, or a second act shows another layout.
+    /// Takes an unzoom's last frame away and restores its hidden live content layer: the motion ends, or a second act
+    /// shows another layout.
     func dropLastFrame() {
+        lastFrame?.layer?.removeAnimation(forKey: Self.endOpacityKey)
         lastFrame?.removeFromSuperview()
         lastFrame = nil
+        if let hidden = hiddenUnzoomContent {
+            hidden.layer.removeAnimation(forKey: Self.endOpacityKey)
+            hidden.layer.opacity = hidden.opacity
+            hiddenUnzoomContent = nil
+        }
     }
 
     /// The pane that an unzoom put above the others gets its `zPosition` back.
@@ -73,7 +94,7 @@ final class PaneLastFrameView: NSView {
         identifier = NSUserInterfaceItemIdentifier(PaneCommitMotion.lastFrameName)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        layer?.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
         layer?.contentsGravity = last.gravity
         layer?.contentsScale = last.scale
         layer?.contents = last.contents

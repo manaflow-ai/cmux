@@ -157,14 +157,18 @@ struct PaneCloseMotionTests {
         #expect(screen.intents.isEmpty)
     }
 
-    /// An accepted close yields to the next snapshot (asked after the close committed): a daemon
-    /// that kept the pane shows it again instead of hiding it for good.
+    /// Pre-settlement snapshots keep hiding the closing pane, while the first snapshot after `settlePaneClose` clears
+    /// the hold so a pane kept by the daemon (concurrent tab add, partial double close, or timeout) is never stuck hidden.
     @Test func aSettledCloseYieldsToTheNextSnapshot() throws {
         let screen = Screen(.splits(Self.row))
         defer { screen.tearDown() }
         let close = try #require(screen.close("p2"))
+        screen.show(Self.row)
+        #expect(screen.model.isClosing("p2"))
+        #expect(screen.model.screens.first?.layout.contains("p2") == false)
         screen.model.settlePaneClose(close)
         screen.show(Self.row)
+        #expect(!screen.model.isClosing("p2"))
         #expect(screen.model.screens.first?.layout.contains("p2") == true)
     }
 

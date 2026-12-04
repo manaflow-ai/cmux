@@ -439,22 +439,16 @@ public final class TerminalHostView: NSView {
     /// snapped split's, close's or zoom's: its grid goes to the program with it (``TerminalSurfaceView``
     /// `followsKeyResize`, RESIZE P0 11). Cleared with ``dropsAheadAtRest``.
     var aheadOfKeyResize = false
-    /// The host's size when its size was drawn ahead of a follow or a snap (``drawAheadOfFollow(nextHostSize:keyPress:)``):
-    /// a layout at this size is not the placement the size waits for, so it does not drop it (RESIZE P0 14: a layout in
-    /// a Reduce Motion key press's own turn dropped the size drawn ahead and sent the old grid back). The placement at a
-    /// new size takes it or drops it; a snap that showed at this size drops it (``aheadOfFollowShown()``). Nil: the
-    /// next layout is the placement at rest (a followed hold ended).
+    /// Host size when a size was drawn ahead (RESIZE P0 14); nil means the next layout is at rest.
     var aheadRestBasis: CGSize?
-    /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``): the surface it shows follows.
+    /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``).
     var followsResizeGesture = false
-    /// How many split, close, zoom or unzoom motions move this host's pane now (``PaneCommitMotionRiding``; two when one
-    /// screen's motion begins it before another's ends): while any does, the surface's grid goes with the size asked of
-    /// Ghostty, and it keeps its last whole picture over a frame of its new size only (``ridesCommitMotion``).
+    /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
+    /// Monotonic token bumped each time a commit motion begins so stale pre-resize frames never unlock it.
+    var commitMotionGeneration: UInt64 = 0
 
-    /// Keeps the surface at `size`, the size it will have when its pane's layout spring lands (a split or a
-    /// close, Lawrence 2026-10-23): the terminal draws its final grid on every frame of the spring and reflows
-    /// once, not once per frame. `anchor`: the edge it rides (the bottom keeps a prompt on the last row in view).
+    /// Keeps the surface at `size` pinned to `anchor` while its pane's layout spring runs (reflows once).
     func holdSurface(size: CGSize, anchor: PaneMotionAnchor) {
         surfaceHold = (size, anchor)
         placeSurface()
@@ -471,10 +465,14 @@ public final class TerminalHostView: NSView {
     private func placeSurface() { // perf-hot: 4ms motion-frame
         guard let current else { return }
         let placement = surfacePlacement
-        current.place(placement.frame, anchor: placement.anchor)
-        // B1 (diag bf2b674a): a size drawn ahead goes only when its hold ended, never on a timer (a spring's next refresh
-        // can come 2 display ticks later, and dropping it then made that refresh wait for its frame again). The final
-        // placement took it if it is the final size; else Ghostty goes back to the view's size.
+        var anchor = placement.anchor
+        if surfaceHold == nil, !surfaceFollowsArea, !followsResizeGesture, !aheadOfKeyResize,
+           !ridesCommitMotion, placement.frame.size != current.bounds.size {
+            anchor = current.frameOwnership.inFlight == placement.frame.size
+                ? current.frameOwnership.anchor : current.motionAnchor(for: placement.frame.size)
+        }
+        current.place(placement.frame, anchor: anchor)
+        // B1 (diag bf2b674a): drop a size drawn ahead only once its hold ends, never on a timer.
         if dropsAheadAtRest, !surfaceFollowsArea, aheadRestBasis != bounds.size {
             (dropsAheadAtRest, aheadOfKeyResize, aheadRestBasis) = (false, false, nil)
             current.dropAhead()

@@ -29,11 +29,55 @@ public final class SidebarDocStore {
     /// `collapsed` from it, so a fold's echo rebuilds nothing (`SidebarDocProjection` keeps the
     /// fold it was built with).
     @ObservationIgnored public private(set) var groupFolds: [String: Bool] = [:]
-    /// The document is loaded and the daemon serves it: the sidebar draws
-    /// it. False keeps the older path.
-    public private(set) var isActive = false
+    /// Sidebar document phase paired with its projection (`!isActive && shown != nil` and `isProvisional && !isActive` are unrepresentable).
+    public nonisolated enum DocPhase: Equatable, Sendable, CustomStringConvertible {
+        case inactive, provisional(SidebarDocProjection?), live(SidebarDocProjection?)
+        public var isActive: Bool { if case .inactive = self { false } else { true } }
+        public var isProvisional: Bool { if case .provisional = self { true } else { false } }
+        public var shown: SidebarDocProjection? { switch self { case .inactive: nil; case .provisional(let p), .live(let p): p } }
+        public var phaseLabel: String {
+            switch self {
+            case .inactive: "inactive"; case .provisional(nil): "provisional.pending"; case .provisional(.some): "provisional"
+            case .live(nil): "live.pending"; case .live(.some): "live"
+            }
+        }
+        public var description: String { phaseLabel }
+    }
+    /// Document fetch lifecycle (`refetchQueued && !isLoading` is unrepresentable).
+    public nonisolated enum LoadPhase: Equatable, Sendable, CustomStringConvertible {
+        case idle, loading(refetchQueued: Bool)
+        public var isLoading: Bool { self != .idle }
+        public var refetchQueued: Bool { self == .loading(refetchQueued: true) }
+        public var phaseLabel: String { switch self { case .idle: "idle"; case .loading(refetchQueued: false): "loading"; case .loading(refetchQueued: true): "loading.refetch_queued" } }
+        public var description: String { phaseLabel }
+    }
+    @ObservationIgnored private var storedDocPhase: DocPhase = .inactive
+    public var docPhase: DocPhase { access(keyPath: \.docPhase); return storedDocPhase }
+    public var isActive: Bool { access(keyPath: \.isActive); return storedDocPhase.isActive }
+    public var isProvisional: Bool { access(keyPath: \.isProvisional); return storedDocPhase.isProvisional }
     /// What the sidebar draws from the document (`show(live:)`); nil while inactive.
-    public internal(set) var shown: SidebarDocProjection? { didSet { shownChanges &+= 1 } }
+    public internal(set) var shown: SidebarDocProjection? {
+        get { access(keyPath: \.shown); return storedDocPhase.shown }
+        set {
+            switch (storedDocPhase, newValue) {
+            case (.inactive, nil): break
+            case (.inactive, let p?): transitionDoc(.live(p))
+            case (.provisional, let p): transitionDoc(.provisional(p))
+            case (.live, let p): transitionDoc(.live(p))
+            }
+        }
+    }
+    private func transitionDoc(_ next: DocPhase) {
+        let prev = storedDocPhase
+        let (activeDiff, provDiff, shownDiff) = (prev.isActive != next.isActive, prev.isProvisional != next.isProvisional, prev.shown != next.shown)
+        guard activeDiff || provDiff || shownDiff else { return }
+        storedDocPhase = next
+        if shownDiff { shownChanges &+= 1 }
+        withMutation(keyPath: \.docPhase) {}
+        if activeDiff { withMutation(keyPath: \.isActive) {} }
+        if provDiff { withMutation(keyPath: \.isProvisional) {} }
+        if shownDiff { withMutation(keyPath: \.shown) {} }
+    }
     /// Counts the changes of `shown`. A window records the count its rows were built at: its rows pass runs a hop
     /// after `show`, so a caught-up document says nothing about one window's rows.
     @ObservationIgnored public private(set) var shownChanges: UInt64 = 0
@@ -106,172 +150,114 @@ public final class SidebarDocStore {
     @ObservationIgnored public var onUndoRefused: @MainActor (AnyObject) -> Void = { _ in }
     /// Set by the App around running an undo step's inverse; each change sent meanwhile carries it to `onUndoable`.
     @ObservationIgnored public var undoOrigin: AnyObject?
-    @ObservationIgnored private(set) var loading = false
+    @ObservationIgnored public private(set) var loadPhase: LoadPhase = .idle
+    var loading: Bool { loadPhase.isLoading }
     /// Changes and adopts sent and not answered yet, and who waits for none (``settled()``).
     @ObservationIgnored var inFlight = 0
     @ObservationIgnored var settledWaiters: [CheckedContinuation<Void, Never>] = []
     /// Runs when someone starts to wait in ``settled()`` (a test seam; the app sets none).
     @ObservationIgnored var onSettledWait: (@MainActor () -> Void)?
-    /// A refetch asked for while one was in flight runs after it.
-    @ObservationIgnored private var refetchAgain = false
-    /// Batches that arrived during a load; replayed after its reply (the mirror drops the stale ones).
-    /// Active stores still apply them immediately, but an older get reply must not erase them.
-    @ObservationIgnored private var earlyBatches: [Data] = []
-    /// The live workspaces and the connected other machines at the last `show` (a remote close is a live ref that left).
-    @ObservationIgnored var lastLive: Set<SidebarDocWorkspaceRef> = []
+    private func queueRefetchIfLoading() { if case .loading = loadPhase { loadPhase = .loading(refetchQueued: true) } }
+    private func finishLoad() -> Bool { let retry = loadPhase.refetchQueued; loadPhase = .idle; return retry }
+    @ObservationIgnored private var earlyBatches: [Data] = [] // batches arrived during a load; replayed after its reply
+    @ObservationIgnored var lastLive: Set<SidebarDocWorkspaceRef> = [] // live workspaces at last `show`
     @ObservationIgnored var lastConnectedRemotes: Set<String> = []
-    /// The projection paired with `lastLive`: presentation-only `reshow` must not erase a departed remote's item
-    /// before `show` sends its close. The workspace leaves, but its ancestor groups stay.
-    @ObservationIgnored var lastLiveProjection: SidebarDocProjection?
-    /// The page icon address last sent for each url item (`storeIconURLs` sends each one once).
-    @ObservationIgnored var requestedIconURLs: [String: String] = [:]
-    /// The last projection (`projection(live:)`), with what it was built over.
+    @ObservationIgnored var lastLiveProjection: SidebarDocProjection? // paired with `lastLive` for presentation-only `reshow`
+    @ObservationIgnored var requestedIconURLs: [String: String] = [:] // page icon URL last sent per url item
     @ObservationIgnored var projectionCache: SidebarDocProjectionCache?
-    /// Changes whose outcome no reply told (all asks unanswered, or answered only after an ask went unanswered: the
-    /// echo may have gone to a closed connection). They stay pending until the next document load, which says where
-    /// the rows really are: the load drops them (cx-ml98q).
-    @ObservationIgnored private var unanswered: Set<String> = []
+    @ObservationIgnored private var unanswered: Set<String> = [] // pending changes settled by next document load (cx-ml98q)
     var unansweredCount: Int { unanswered.count }
-    /// Loads failed in a row while unanswered changes wait (a `sidebar.get` that timed out under the same load).
-    @ObservationIgnored private var failedLoads = 0
-    /// Refs already sent to `sidebar.adopt` this session.
-    @ObservationIgnored private var adopting: Set<SidebarDocWorkspaceRef> = []
-    /// What to run when a fold (`setGroupCollapsed`) is refused, by its key.
+    @ObservationIgnored private var failedLoads = 0 // consecutive failed loads while unanswered changes wait
+    @ObservationIgnored private var adopting: Set<SidebarDocWorkspaceRef> = [] // refs already sent to `sidebar.adopt`
     @ObservationIgnored private var foldRefusals: [String: @MainActor () -> Void] = [:]
-    /// What pending changes write on records (a group's name, color, icon; a new group), drawn over `records` (#26382).
-    @ObservationIgnored private var pendingRecords = SidebarDocPendingRecords()
-
-    /// The records the rows draw: the confirmed ones with the pending changes' writes (`SidebarDocPendingRecords`).
+    @ObservationIgnored private var pendingRecords = SidebarDocPendingRecords() // optimistic record writes (#26382)
     public var shownRecords: SidebarDocRecords { pendingRecords.isEmpty ? records : pendingRecords.applied(to: records) }
-
-    /// The Chief's adds not echoed yet, oldest first, with their keys (`SidebarPendingChief`): what the sidebar draws
-    /// for it until then.
     @ObservationIgnored var pendingChief: [(key: String, add: SidebarPendingChief)] = []
-    /// Those the daemon answered, by key, with the revision that holds each: a load at that revision or later holds
-    /// the change, though the mirror may replay it without dropping it (an undo's put over the same record).
-    @ObservationIgnored var answeredChief: [String: UInt64] = [:]
-    /// The changes the daemon answered whose echo has not come, with the revision that holds each: a load at that
-    /// revision or later holds the change, and the mirror stops replaying it there (an echo sent to a closed
-    /// connection never comes).
-    @ObservationIgnored var answeredKeys: [String: UInt64] = [:]
+    @ObservationIgnored var answeredChief: [String: UInt64] = [:] // revision holding each answered Chief add
+    @ObservationIgnored var answeredKeys: [String: UInt64] = [:] // revision holding each answered intent awaiting echo
 
     /// The records of the document while the sidebar draws it; nil on the older path.
-    public var activeRecords: SidebarDocRecords? { isActive && shown != nil ? records : nil }
+    public var activeRecords: SidebarDocRecords? { shown != nil ? records : nil }
 
-    public init(remote: (any SidebarDocRemote)?, mirror: SidebarMirror = SidebarMirror()) {
-        self.remote = remote
-        self.mirror = mirror
-    }
+    public init(remote: (any SidebarDocRemote)?, mirror: SidebarMirror = SidebarMirror()) { self.remote = remote; self.mirror = mirror }
 
     /// Whether the daemon can use the document at all.
     public var isSupported: Bool { remote?.isAvailable ?? false }
 
-    /// The document shown is the launch snapshot's (`loadProvisional`), not yet the daemon's: the first
-    /// `sidebar.get` replaces it.
-    public private(set) var isProvisional = false
-
-    /// Shows the document the daemon's launch snapshot saved (`sidebar_doc`) before the daemon answers, so
-    /// the pinned band draws in the first sidebar frame instead of after the daemon's restore (seconds on a
-    /// large registry). Only before the first load; a refresh while the daemon is not up keeps it, and
-    /// the daemon's first load replaces it. Changes made meanwhile are refused as before the load
-    /// (the remote is not available). False when not used.
+    /// Shows the launch snapshot's document (`sidebar_doc`) before the daemon answers (only before first load).
     @discardableResult
     public func loadProvisional(_ data: Data) -> Bool {
         guard !isActive, !loading, let records = try? SidebarDocRecords(document: data), mirror.load(data) != nil else { return false }
         self.records = records
         groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
-        isProvisional = true
-        isActive = true
-        bump()
-        return true
+        transitionDoc(.provisional(nil)); bump(); return true
     }
 
-    /// The daemon answered without the document (it does not serve `sidebar-doc-v1`): the launch
-    /// snapshot's document stops showing, and the older path draws.
+    /// The daemon does not serve `sidebar-doc-v1`: drop the launch snapshot's document.
     public func dropProvisional() {
-        guard isProvisional else { return }
-        isProvisional = false
-        isActive = false
-        shown = nil
-        bump()
+        guard case .provisional = storedDocPhase else { return }
+        transitionDoc(.inactive); bump()
     }
 
     // MARK: Following the daemon
 
-    /// Fetches the whole document (the first load, a reconnect, a stream
-    /// snapshot, a revision gap).
+    /// Fetches the whole document (first load, reconnect, stream snapshot, revision gap).
     public func refresh() {
-        if loading { refetchAgain = true; return }
+        if loading { queueRefetchIfLoading(); return }
         guard isSupported, let remote else {
-            // The launch snapshot's document stays until the daemon is up (`dropProvisional` if it never serves one).
-            if isActive, !isSupported, !isProvisional { isActive = false; shown = nil; bump() }
+            // Keep launch snapshot until daemon connects (`dropProvisional` if unsupported).
+            if case .live = storedDocPhase { transitionDoc(.inactive); bump() }
             return
         }
-        loading = true
-        // The load answers the changes unanswered before it was asked for (a later one asks for another load), and holds
-        // the changes answered before it was asked for: a change answered while it is on the way may not be in it.
+        loadPhase = .loading(refetchQueued: false)
+        // The load answers changes unanswered before it was asked for, and holds those answered before it.
         let answering = unanswered, held = pendingRecords.replied
         // task-owner: one sidebar.get; settles the load
         Task { [weak self] in
             defer {
-                self?.loading = false
-                if self?.refetchAgain == true { self?.refetchAgain = false; self?.refresh() }
+                if self?.finishLoad() == true { self?.refresh() }
                 self?.resumeIfSettled()
             }
             guard let data = try? await remote.get(), let records = try? SidebarDocRecords(document: data), let self,
                   let dropped = mirror.load(data) else {
-                // Unanswered changes wait for a load: ask again (a bounded number of times; a reconnect loads anyway).
-                // So does a sidebar with no daemon document yet: a first `sidebar.get` that timed out under the
-                // launch's load (2 s, a 41 GB registry restoring) left the pinned band missing until some later
-                // reconnect, minutes after launch (Lawrence 2026-10-29). Each ask is paced by its own reply or timeout.
-                let firstLoad = self.map { !$0.isActive || $0.isProvisional } ?? false
+                // Retry bounded times for unanswered changes or a timed-out first load under launch load (Lawrence 2026-10-29).
+                let firstLoad = self.map { if case .live = $0.storedDocPhase { false } else { true } } ?? false
                 if let self, !answering.isEmpty || firstLoad, self.failedLoads < (firstLoad ? Self.firstLoadAsks : Self.unsettledAsks) {
-                    self.failedLoads += 1
-                    self.refetchAgain = true
+                    self.failedLoads += 1; self.queueRefetchIfLoading()
                 }
                 return
             }
             self.failedLoads = 0
-            // The document has each unanswered change or never will: it shows as loaded (no replay on top).
-            // So does each answered change at the load's revision or before it (its echo may never come; the sidebar
-            // draws names from the mirror, so a replayed rename would hide a later one), the Chief's too: they stop
-            // replaying. A load older than the answer keeps the change pending.
+            // Settle unanswered changes and answered changes at or before the load's revision so replays stop.
             let caughtUp = Set(self.answeredKeys.filter { $0.value <= records.revision }.keys)
             self.answeredKeys = self.answeredKeys.filter { $0.value > records.revision }
             let settled = answering.union(caughtUp).union(self.answeredChief.filter { $0.value <= records.revision }.keys)
             let rejected = settled.flatMap { mirror.reject($0) }
-            // A Chief change the load holds or the mirror dropped (it no longer applies, on the load or behind a
-            // change put back) is settled; one it replays stays pending.
             let done = settled.union(dropped).union(rejected)
             self.settlePendingChief(done)
-            // The document holds the changes answered before the load was asked for (or never will), and the mirror
-            // no longer replays those it dropped: their rows draw it.
             for key in done.union(held) { self.pendingRecords.remove(key) }
             self.unanswered.subtract(answering)
             self.records = records
             self.groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
-            self.isProvisional = false
-            self.isActive = true
+            if case .live = self.storedDocPhase {} else { self.transitionDoc(.live(self.storedDocPhase.shown)) }
             self.bump()
-            let early = self.earlyBatches
-            self.earlyBatches = []
+            let early = self.earlyBatches; self.earlyBatches = []
             for batch in early { self.applyReceived(batch: batch) }
         }
     }
 
-    /// One `session.events` batch of document changes (JSON, with its
-    /// revision and idempotency key).
+    /// One `session.events` batch of document changes (JSON, with its revision and idempotency key).
     public func receive(batch data: Data) {
         if loading {
             if earlyBatches.count < 512 { earlyBatches.append(data) }
-            else { refetchAgain = true } // A fresh snapshot recovers the tail we could not retain.
+            else { queueRefetchIfLoading() } // A fresh snapshot recovers the tail we could not retain.
         }
         applyReceived(batch: data)
     }
 
     private func applyReceived(batch data: Data) {
         // The launch snapshot's document is not the chain a batch extends: batches wait for the first load.
-        guard isActive, !isProvisional else { return }
+        guard case .live = storedDocPhase else { return }
         // The mirror drops the pending intent with the batch's key in every case: so do its record writes.
         let key = SidebarDocWire.Batch.key(of: data)
         if let key { answeredKeys[key] = nil }
@@ -308,7 +294,7 @@ public final class SidebarDocStore {
     /// Asks the daemon to place live workspaces the document lacks (each once).
     public func adopt(_ refs: [SidebarDocWorkspaceRef]) {
         let fresh = refs.filter { !adopting.contains($0) }
-        guard isActive, !isProvisional, !fresh.isEmpty, let remote else { return } // adopts wait for the daemon's document
+        guard case .live = storedDocPhase, !fresh.isEmpty, let remote else { return } // adopts wait for the daemon's document
         adopting.formUnion(fresh)
         inFlight += 1
         // task-owner: one sidebar.adopt; its batch places the rows. A failed adopt is

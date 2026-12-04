@@ -589,12 +589,12 @@ public final class TerminalSurfaceView: NSView {
         size.columns > 0 && size.rows > 0 ? TerminalGridSize(columns: Int(size.columns), rows: Int(size.rows)) : nil
     }
 
-    /// `ghostty_surface_set_size`, unless Ghostty already has `pixels` (the size a landing shows, the size drawn ahead): a
-    /// second call at the same size would drop the frame Ghostty drew for it.
+    /// `ghostty_surface_set_size`, unless Ghostty already has `pixels` (a second call would drop its drawn frame).
     func setSurfacePixels(_ pixels: NSSize, on surface: ghostty_surface_t) {
         let size = (width: UInt32(pixels.width), height: UInt32(pixels.height))
         guard lastSurfacePixels?.width != size.width || lastSurfacePixels?.height != size.height else { return }
         lastSurfacePixels = size
+        frameOwnership.resizeGeneration &+= 1
         ghostty_surface_set_size(surface, size.width, size.height)
     }
 

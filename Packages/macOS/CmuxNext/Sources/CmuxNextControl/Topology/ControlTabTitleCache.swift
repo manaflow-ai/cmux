@@ -24,13 +24,26 @@ public final class ControlTabTitleCache {
     }
 
     private var entries: [ObjectIdentifier: Entry] = [:]
+    /// Live tracking generation -> its workspace key, so a single stale workspace is located in O(1).
+    private var ownerByGeneration: [UInt64: ObjectIdentifier] = [:]
     /// The workspaces of the last call, in order, and the titles merged from them.
     private var order: [ObjectIdentifier] = []
     private var merged: [String: String] = [:]
+    /// Owning workspace of each unique tab id in ``merged`` (and last winner for ids in ``sharedKeys``).
+    private var keyOwner: [String: ObjectIdentifier] = [:]
+    /// Tab ids present in two or more distinct live workspaces; empty in the normal unique-id case.
+    /// Any edit touching a shared id falls back to ``rebuildMerged()`` so the later workspace always wins.
+    private var sharedKeys: Set<String> = []
     private var nextGeneration: UInt64 = 0
     /// Generations whose tracking fired; written inside the mutation.
     private nonisolated let stale = Mutex<Set<UInt64>>([])
     private let onStale: @MainActor () -> Void
+    /// Full merges of ``merged`` across all entries since creation (tests verify O(1) incremental patches).
+    private(set) var fullRebuilds = 0
+    /// Workspace `build` calls since creation (tests verify only stale or new workspaces recompute).
+    private(set) var workspaceBuilds = 0
+    /// Individual tab-id insertions, updates and evictions applied incrementally to ``merged`` (tests).
+    private(set) var incrementalKeyUpdates = 0
 
     /// `onStale` runs after a kept workspace's titles went stale (the publisher's tracking does not re-read them).
     public init(onStale: @escaping @MainActor () -> Void) {
@@ -40,34 +53,132 @@ public final class ControlTabTitleCache {
     /// The titles of every workspace of `workspaces`, by tab id, as one walk in order would make
     /// them (a later workspace's title wins a shared id). `build` makes one workspace's; it runs
     /// only for a workspace that is new or whose last build read something that changed.
+    /// When the workspace list is unchanged (or changes without shared tab ids), only the stale,
+    /// added or removed workspaces' keys are patched in ``merged`` instead of re-merging every entry.
     public func titles(_ workspaces: [WorkspaceModel], build: (WorkspaceModel) -> [String: String]) -> [String: String] {
         let fired = stale.withLock { set in
             defer { set.removeAll() }
             return set
         }
-        var changed = !order.elementsEqual(workspaces.lazy.map(ObjectIdentifier.init))
+        let orderChanged = order.count != workspaces.count
+            || !order.elementsEqual(workspaces.lazy.map(ObjectIdentifier.init))
+        if !orderChanged {
+            guard !fired.isEmpty else { return merged }
+            var diffs: [(key: ObjectIdentifier, old: [String: String], new: [String: String])] = []
+            for generation in fired {
+                guard let key = ownerByGeneration.removeValue(forKey: generation),
+                      let old = entries[key] else { continue }
+                let fresh = make(old.model, build: build)
+                entries[key] = fresh
+                ownerByGeneration[fresh.generation] = key
+                if fresh.titles != old.titles {
+                    diffs.append((key, old.titles, fresh.titles))
+                }
+            }
+            if !diffs.isEmpty { apply(diffs) }
+            return merged
+        }
+
+        let wasEmpty = entries.isEmpty
+        var nextOrder: [ObjectIdentifier] = []
+        nextOrder.reserveCapacity(workspaces.count)
+        var seen: Set<ObjectIdentifier> = []
+        seen.reserveCapacity(workspaces.count)
+        var diffs: [(key: ObjectIdentifier, old: [String: String], new: [String: String])] = []
         for model in workspaces {
             let key = ObjectIdentifier(model)
-            if let entry = entries[key], entry.model === model, !fired.contains(entry.generation) { continue }
-            entries[key] = make(model, build: build)
-            changed = true
+            nextOrder.append(key)
+            guard seen.insert(key).inserted else { continue }
+            if let existing = entries[key], existing.model === model {
+                guard fired.contains(existing.generation) else { continue }
+                ownerByGeneration.removeValue(forKey: existing.generation)
+                let fresh = make(model, build: build)
+                entries[key] = fresh
+                ownerByGeneration[fresh.generation] = key
+                if !wasEmpty, fresh.titles != existing.titles {
+                    diffs.append((key, existing.titles, fresh.titles))
+                }
+            } else {
+                let old = entries[key]
+                if let old { ownerByGeneration.removeValue(forKey: old.generation) }
+                let fresh = make(model, build: build)
+                entries[key] = fresh
+                ownerByGeneration[fresh.generation] = key
+                let oldTitles = old?.titles ?? [:]
+                if !wasEmpty, fresh.titles != oldTitles {
+                    diffs.append((key, oldTitles, fresh.titles))
+                }
+            }
         }
-        guard changed else { return merged }
-        order = workspaces.map(ObjectIdentifier.init)
-        if entries.count != order.count {
-            let live = Set(order)
-            entries = entries.filter { live.contains($0.key) }
+        if entries.count != seen.count {
+            for key in Array(entries.keys) where !seen.contains(key) {
+                guard let removed = entries.removeValue(forKey: key) else { continue }
+                ownerByGeneration.removeValue(forKey: removed.generation)
+                if !wasEmpty, !removed.titles.isEmpty {
+                    diffs.append((key, removed.titles, [:]))
+                }
+            }
         }
-        var titles: [String: String] = [:]
+        order = nextOrder
+        if wasEmpty || !sharedKeys.isEmpty {
+            rebuildMerged()
+        } else if !diffs.isEmpty {
+            apply(diffs)
+        }
+        return merged
+    }
+
+    private func apply(_ diffs: [(key: ObjectIdentifier, old: [String: String], new: [String: String])]) {
+        // Evict removed keys first so a tab moving between two stale workspaces in the same batch
+        // does not appear as a shared-id collision.
+        for diff in diffs {
+            let newTitles: [String: String] = diff.new
+            for tabID in diff.old.keys where newTitles[tabID] == nil {
+                guard !sharedKeys.contains(tabID) else {
+                    rebuildMerged()
+                    return
+                }
+                merged.removeValue(forKey: tabID)
+                keyOwner.removeValue(forKey: tabID)
+                incrementalKeyUpdates += 1
+            }
+        }
+        for diff in diffs {
+            let previousTitles: [String: String] = diff.old
+            for (tabID, title) in diff.new where previousTitles[tabID] != title {
+                guard !sharedKeys.contains(tabID) else {
+                    rebuildMerged()
+                    return
+                }
+                if let existing = keyOwner[tabID], existing != diff.key {
+                    rebuildMerged()
+                    return
+                }
+                merged[tabID] = title
+                keyOwner[tabID] = diff.key
+                incrementalKeyUpdates += 1
+            }
+        }
+    }
+
+    private func rebuildMerged() {
+        fullRebuilds += 1
+        merged.removeAll(keepingCapacity: true)
+        keyOwner.removeAll(keepingCapacity: true)
+        sharedKeys.removeAll(keepingCapacity: true)
         for key in order {
             guard let entry = entries[key] else { continue }
-            titles.merge(entry.titles) { _, later in later }
+            for (tabID, title) in entry.titles {
+                if let previous = keyOwner.updateValue(key, forKey: tabID), previous != key {
+                    sharedKeys.insert(tabID)
+                }
+                merged[tabID] = title
+            }
         }
-        merged = titles
-        return titles
     }
 
     private func make(_ model: WorkspaceModel, build: (WorkspaceModel) -> [String: String]) -> Entry {
+        workspaceBuilds += 1
         nextGeneration &+= 1
         let generation = nextGeneration
         let titles = withObservationTracking { build(model) } onChange: { [weak self] in

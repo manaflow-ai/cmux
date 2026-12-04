@@ -174,8 +174,8 @@ extension TabContentCache {
         // Whether or not a page is in yet: a page put in later (`takeTabVisibility`) takes the
         // tab's visibility from here.
         shownPages.insert(key)
-        if let entry = browsers[key] { entry.tab.setContentVisible(true) }
         hibernation?.tabDidShow(key)
+        if let entry = browsers[key] { entry.tab.setContentVisible(true) }
     }
 
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
@@ -187,8 +187,7 @@ extension TabContentCache {
         }
         let wasShown = shownPages.remove(key) != nil
         if let entry = browsers[key] {
-            // Only a page that was on screen (one created or restored hidden has nothing worth a thumbnail), only when it navigated or loaded
-            // since its last picture (a plain switch takes none), and never one the hide can leave unanswered (an in-tree page, `picturesAtHide`).
+            // Only a page that was on screen and opts into hide captures (`CEFTab` skips them to avoid main-thread JPEG stalls during tab switches).
             if wasShown, entry.tab.picturesAtHide, !pagePictureIsCurrent(entry, key: key) {
                 capturePagePreview(entry, key: key, token: token)
             }

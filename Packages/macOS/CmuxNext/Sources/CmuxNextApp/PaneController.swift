@@ -482,38 +482,37 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         if !elsewhere { elsewhereNotice = nil }
         let ownsView = guestTerminal?.key == key || elsewhere // not the cache's surface: the ledger never hears of it
-        if case .browser(let entry) = content {
-            (entry.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)")) // its pane's Chromium window
-            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(entry.tab, state: entry.state) }
-        }
-        let morph = AgentPaneView.showOmnibarRow(content, key: key, after: rowBefore, machine: daemon.machineID, services: services) // a New Tab page shows a browser tab's own omnibar row; between the two, the row morphs
-        DebugTabSwitch.mark(self, "content"); if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }
         currentTabKey = key
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
+        // Reveal and thaw before `bindChrome` so `CEFPaneHost.present` sees `isContentHidden == false` and thaws before `tabActivate`.
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
-        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } } // strip + content: one transaction (L4)
-        DebugTabSwitch.mark(self, "stripSync")
-        // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
-        // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,
-        // until the page binds a frame later (Chrome's model: the toolbar is the window's). Showing no content there made
-        // a burst of new tabs show the pane bare (in-tree sweep D8: 28-34 frames without the omnibar row).
-        let awaitsPage = content == nil && key.map { services.cache.pendingBrowsers.contains($0) } == true
-            && view.hostsContent && view.browserChrome.chrome.map { view.content === $0 } == true
-        if awaitsPage {
-            view.browserChrome.chrome?.awaitNewTab()
-        } else {
-            BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
+        var presented = content
+        CATransaction.begin(); CATransaction.setDisableActions(true) // strip pill + omnibar + content mount atomically in one transaction
+        if case .browser(let entry) = content {
+            let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
+            presented = .browser(live)
+            (live.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)"))
+            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
         }
-        morph?.run(in: view); showTerminalHistoryLink(in: content) // the morph once the next row is in the pane
+        let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
+        DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
+        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
+        DebugTabSwitch.mark(self, "stripSync")
+        // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
+        if presented == nil, key.map({ services.cache.pendingBrowsers.contains($0) }) == true, let chrome = view.browserChrome.chrome {
+            chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
+        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
+        CATransaction.commit()
+        morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()
         if shownBefore != key { stoppedDrawing(shownBefore) }
         DebugTabSwitch.mark(self, "view")
         // Terminals come in on their first frame (`LaunchSettle`), or at once with their frame from the last quit or kill (`TerminalLaunchFrames`, which takes over one
         // shown ahead and keeps it on disk); other content is ready once shown, and so is a pane with nothing selected: nothing is coming to it (#36274).
-        if case .terminal(let terminal) = content, let key { launchFrames.show(key, on: terminal.session, in: view.contentHost); launchFrames.keep(key, session: terminal.session, work: services.work) } else { launchFrames.withdrawAhead(in: view.contentHost) }
-        if key == nil { services.launchReveal.markReady(.pane) } else if let content, !content.isTerminal {
+        if case .terminal(let terminal) = presented, let key { launchFrames.show(key, on: terminal.session, in: view.contentHost); launchFrames.keep(key, session: terminal.session, work: services.work) } else { launchFrames.withdrawAhead(in: view.contentHost) }
+        if key == nil { services.launchReveal.markReady(.pane) } else if let presented, !presented.isTerminal {
             services.launchReveal.markReady(.pane)
             // The page may have attached while the pane was alpha-held for launch. AppKit's
             // alpha transition does not reach Chromium's separate child window.
@@ -521,7 +520,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         // What shows changed (a frame after selection; a new page under the pane's one browser chrome counts): focus
         // applies again if this pane has it; a re-show of the same content reports nothing.
-        if workspace?.isParked == false, presentedReport.changes(tab: key, views: [content?.view, view.browserChrome.page(shown: content?.view), view.window], replacing: shownBefore) { BenchSpans.measure("switch.focus") { workspace?.focus.send(.contentPresented(pane: paneKey)) } }
+        if workspace?.isParked == false, presentedReport.changes(tab: key, views: [presented?.view, view.browserChrome.page(shown: presented?.view), view.window], replacing: shownBefore) { BenchSpans.measure("switch.focus") { workspace?.focus.send(.contentPresented(pane: paneKey)) } }
         BenchSpans.measure("switch.invariant") { services.surfaceInvariant.noteChange() }
         BenchSpans.measure("switch.neighbors") { noteNeighbors() }
         windowController?.revalidatePagePresentation() // a page that had the screen was switched away

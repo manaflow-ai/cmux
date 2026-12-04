@@ -77,7 +77,7 @@ final class LayoutViewContext {
     /// A pane's strip clip changed since the last overlay sync (`PaneHostView.setStripClip`): that sync tells the
     /// window once, with its divider lines, and its Chromium pages re-read their clips (`reportInteractiveRects`).
     var stripClipsChanged = false
-    /// Screens whose terminals keep their grids until their panes land (`ScreenContentView.holdsGrids`: nothing sets it now).
+    /// Screens whose terminals keep their grids until their panes land (empty at rest; retained for observer API).
     var gridHoldScreens: Set<ScreenID> = [] {
         didSet { if oldValue.isEmpty != gridHoldScreens.isEmpty { gridHoldDidChange(!gridHoldScreens.isEmpty) } }
     }

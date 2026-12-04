@@ -1,43 +1,155 @@
 import AppKit
 import CmuxNextDesign
+import QuartzCore
 
-/// The panes under a moving pane show only outside it: a zoom's covered panes, an unzoom's panes that come back, and
-/// a close's panes that its one growing neighbour takes the room of.
+/// The panes under moving panes show only outside them: a zoom's covered panes, an unzoom's panes that come back, and
+/// a close's departed panes under one or more growing/shifting neighbours.
 extension PaneCommitMotion {
-    /// Each pane in `under` (under the pane of `change`) shows only outside that pane's rect until the motion's end:
-    /// a mask on its clip (``PaneHoleMaskLayer``) whose hole goes with the pane on `token`. A moving pane whose ground is
-    /// clear hides nothing under it, so the panes under it showed through it (a browser page through a docked Home in
-    /// a glass window). A pane cut by an earlier act keeps its mask and its moves, and this move adds to them; a pane
-    /// that is under no moving pane now loses its cut. The caller disables implicit actions.
-    func cut(_ under: [PaneHostView], by change: Change, _ token: MotionSpring) {
-        let ids = Set(under.map(ObjectIdentifier.init))
-        for (id, host) in cuts where !ids.contains(id) { Self.uncut(host) }
+    /// Each pane in `under` shows only outside every overlapping moving pane in `changes` until the motion's end:
+    /// a chain of ``PaneHoleMaskLayer``s on its clip whose holes move with `changes` on `token`. Single-pane moves use
+    /// one mask layer directly; multi-neighbour moves (such as closing the middle pane of three) chain one mask per
+    /// overlapping neighbour so translucent panes never bleed through any of them. Interrupted acts reuse existing mask
+    /// layers matched by moving host identity (`cutterID`) so additive animations never drift. The caller disables
+    /// implicit actions.
+    func cut(_ under: [PaneHostView], by changes: [Change], _ token: MotionSpring) {
+        let ids = changes.isEmpty ? Set<ObjectIdentifier>() : Set(under.map(ObjectIdentifier.init))
+        for (id, host) in cuts where !ids.contains(id) { Self.uncut(host.clipView.layer) }
         cuts = cuts.filter { ids.contains($0.key) }
-        guard let screen = change.host.superview else { return }
+        guard !changes.isEmpty, let screen = changes[0].host.superview else { return }
+        let activeCutters = Set(
+            screen.subviews.compactMap { $0 as? PaneHostView }
+                .filter { !$0.isHidden && $0.alphaValue > 0 }
+                .map(ObjectIdentifier.init)
+        )
         for host in under {
+            let id = ObjectIdentifier(host)
             guard let clip = host.clipView.layer else { continue }
-            let mask = (clip.mask as? PaneHoleMaskLayer) ?? PaneHoleMaskLayer()
-            // The mask's coordinates: the clip's, less its bounds origin.
+            let hostRect = host.clipView.convert(host.clipView.bounds, to: screen).insetBy(dx: -1, dy: -1)
+            let existing = Self.maskChain(of: clip)
+            let existingByCutter = Dictionary(existing.compactMap { mask in mask.cutterID.map { ($0, mask) } },
+                                              uniquingKeysWith: { first, _ in first })
+            let updated = changes.filter { change in
+                guard change.host !== host else { return false }
+                return existingByCutter[ObjectIdentifier(change.host)] != nil
+                    || change.old.union(change.new).intersects(hostRect)
+            }
+            let updatedIDs = Set(updated.map { ObjectIdentifier($0.host) })
+            let retained = host.isLeaving ? existing.filter { mask in
+                guard let cutterID = mask.cutterID, cutterID != id, !updatedIDs.contains(cutterID) else { return false }
+                return activeCutters.contains(cutterID)
+            } : []
+            guard !updated.isEmpty || !retained.isEmpty else {
+                Self.uncut(clip)
+                cuts[id] = nil
+                continue
+            }
+            if updated.isEmpty && retained.count == existing.count {
+                cuts[id] = host
+                continue
+            }
+            _ = Self.detachMaskChain(from: clip)
             let shift = host.clipView.convert(CGPoint.zero, from: screen)
             func local(_ rect: CGRect) -> CGRect {
                 rect.offsetBy(dx: shift.x - clip.bounds.minX, dy: shift.y - clip.bounds.minY)
             }
-            let hole = local(change.new), old = local(change.old)
-            mask.place(clip.bounds, hole: hole, from: old)
-            if clip.mask !== mask { clip.mask = mask }
-            cuts[ObjectIdentifier(host)] = host
-            mask.moveHole(from: old) { part, origin, size in move(part, token, origin: origin, size: size) }
+            var chain: [PaneHoleMaskLayer] = []
+            chain.reserveCapacity(retained.count + updated.count)
+            for mask in retained {
+                mask.frame = chain.isEmpty ? clip.bounds : CGRect(origin: .zero, size: clip.bounds.size)
+                chain.append(mask)
+            }
+            for change in updated {
+                let cutterID = ObjectIdentifier(change.host)
+                let mask = existingByCutter[cutterID] ?? PaneHoleMaskLayer()
+                mask.cutterID = cutterID
+                let maskBounds = chain.isEmpty ? clip.bounds : CGRect(origin: .zero, size: clip.bounds.size)
+                let hole = local(change.new), old = local(change.old)
+                mask.place(maskBounds, hole: hole, from: old)
+                mask.moveHole(from: old) { part, origin, size in move(part, token, origin: origin, size: size) }
+                chain.append(mask)
+            }
+            for index in 0..<(chain.count - 1) { chain[index].mask = chain[index + 1] }
+            chain.last?.mask = nil
+            if clip.mask !== chain[0] { clip.mask = chain[0] }
+            cuts[id] = host
         }
     }
 
-    /// Each pane under a moving pane shows whole again: the motion ends.
-    func uncutAll() {
-        for host in cuts.values { Self.uncut(host) }
-        cuts = [:]
+    /// Masks returning panes' overlay chrome during an unzoom under the same cutout as their content so borders, rings
+    /// and dims never draw unmasked over a shrinking translucent pane. When a ring carries an exclusion `CAShapeLayer`
+    /// (`PaneOverlayView.setExcluded(_:)`), chains the `PaneHoleMaskLayer` behind `shape.mask`; any other non-hole
+    /// mask falls back to a discrete render-server opacity step until `duration`.
+    func cutChrome(_ others: [PaneHostView], by change: Change, _ token: MotionSpring, duration: TimeInterval) {
+        let ids = Set(others.map(ObjectIdentifier.init))
+        for (id, host) in chromeCuts where !ids.contains(id) { Self.uncut(host.chrome.layer) }
+        chromeCuts = chromeCuts.filter { ids.contains($0.key) }
+        let cutterID = ObjectIdentifier(change.host)
+        for host in others {
+            guard let ring = host.chrome.layer, ring.opacity > 0 else { continue }
+            let target: CALayer
+            if ring.mask == nil || ring.mask is PaneHoleMaskLayer {
+                target = ring
+            } else if let shape = ring.mask as? CAShapeLayer, shape.mask == nil || shape.mask is PaneHoleMaskLayer {
+                target = shape
+            } else {
+                addEndOpacityStep(from: 0, to: ring.opacity, after: duration, on: ring)
+                continue
+            }
+            let existing = Self.detachMaskChain(from: target)
+            let mask = existing.first(where: { $0.cutterID == cutterID }) ?? PaneHoleMaskLayer()
+            mask.cutterID = cutterID
+            let bounds = CGRect(origin: .zero, size: host.bounds.size)
+            let dx = -host.frame.minX, dy = -host.frame.minY
+            let hole = change.new.offsetBy(dx: dx, dy: dy), old = change.old.offsetBy(dx: dx, dy: dy)
+            mask.place(bounds, hole: hole, from: old)
+            mask.moveHole(from: old) { part, origin, size in move(part, token, origin: origin, size: size) }
+            target.mask = mask
+            chromeCuts[ObjectIdentifier(host)] = host
+        }
     }
 
-    private static func uncut(_ host: PaneHostView) {
-        guard let clip = host.clipView.layer, clip.mask is PaneHoleMaskLayer else { return }
-        clip.mask = nil
+    /// Clears overlay chrome cutouts when no unzoom is running.
+    func uncutChrome() {
+        for host in chromeCuts.values { Self.uncut(host.chrome.layer) }
+        chromeCuts = [:]
+    }
+
+    /// Each pane under moving panes (and any masked overlay chrome) shows whole again: the motion ends.
+    func uncutAll() {
+        for host in cuts.values { Self.uncut(host.clipView.layer) }
+        cuts = [:]
+        uncutChrome()
+    }
+
+    private static func maskChain(of layer: CALayer) -> [PaneHoleMaskLayer] {
+        var chain: [PaneHoleMaskLayer] = []
+        var cursor = layer.mask as? PaneHoleMaskLayer
+        while let current = cursor {
+            chain.append(current)
+            cursor = current.mask as? PaneHoleMaskLayer
+        }
+        return chain
+    }
+
+    private static func detachMaskChain(from layer: CALayer) -> [PaneHoleMaskLayer] {
+        var existing: [PaneHoleMaskLayer] = []
+        var cursor = layer.mask as? PaneHoleMaskLayer
+        if cursor != nil { layer.mask = nil }
+        while let current = cursor {
+            let next = current.mask as? PaneHoleMaskLayer
+            current.mask = nil
+            existing.append(current)
+            cursor = next
+        }
+        return existing
+    }
+
+    private static func uncut(_ layer: CALayer?) {
+        guard let layer else { return }
+        if layer.mask is PaneHoleMaskLayer {
+            _ = detachMaskChain(from: layer)
+        } else if let shape = layer.mask as? CAShapeLayer, shape.mask is PaneHoleMaskLayer {
+            _ = detachMaskChain(from: shape)
+        }
     }
 }

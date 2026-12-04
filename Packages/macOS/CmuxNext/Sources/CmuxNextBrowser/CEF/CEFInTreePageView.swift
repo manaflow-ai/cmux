@@ -17,6 +17,10 @@ import QuartzCore
 final class CEFInTreePageView: NSView, InTreePageContainer {
     /// The page's census, from its hosting (set by ``CEFInTreeHosting``).
     var census: () -> (contentInWindow: Bool, widgetDrawing: Int) = { (false, -1) }
+    /// Called when a subview enters an uncovered container (e.g. Chromium's `-inTreeAdopt`).
+    var onSubviewShown: (() -> Void)?
+    /// Called when removing a covered leaving page uncovers the container (`willRemoveSubview`).
+    var onUncoveredByRemoval: (() -> Void)?
     var inTreeCensus: InTreePageCensus {
         let now = census()
         return InTreePageCensus(contentInWindow: now.contentInWindow, widgetDrawing: now.widgetDrawing)
@@ -93,6 +97,7 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
         Self.quietPageLayers(of: subview)
         // An insertion that skips the two `addSubview` forms (`replaceSubview`) ends a cover too.
         uncover(for: subview)
+        if !isHidden { onSubviewShown?() }
     }
 
     /// A page that leaves while this container is hidden (covered, or under a hidden host) hides itself first, so it
@@ -105,7 +110,11 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
         if isHiddenOrHasHiddenAncestor, !subview.isHidden { subview.isHidden = true }
         super.willRemoveSubview(subview)
         // The covered page left: the container holds nothing to cover.
-        if subview === coveredPage { cover(nil) }
+        if subview === coveredPage {
+            let wasHidden = isHidden
+            cover(nil)
+            if wasHidden, !isHidden { onUncoveredByRemoval?() }
+        }
     }
 
     // MARK: Hidden while it holds another tab's page

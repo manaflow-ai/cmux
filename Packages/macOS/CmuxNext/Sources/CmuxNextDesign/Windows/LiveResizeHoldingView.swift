@@ -14,6 +14,8 @@ public import AppKit
 /// AppKit also sets a frame-based subview's frame from its autoresizing-mask constraints in the superview's own
 /// layout pass, which declining `resize(withOldSuperviewSize:)` does not stop (#72708 review).
 open class LiveResizeHoldingView: NSView {
+    nonisolated deinit {}
+
     /// Whether the view keeps its size through a live resize now: parked (``ParkingContainer``) and not hidden.
     open var holdsSizeInLiveResize: Bool { (self as? any ParkingContainer)?.isParkedOffScreen == true && !isHidden }
 

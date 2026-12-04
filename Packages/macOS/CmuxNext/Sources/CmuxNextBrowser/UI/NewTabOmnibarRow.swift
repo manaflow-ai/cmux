@@ -90,6 +90,11 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         chrome.addressBar.focus()
     }
 
+    /// Pixel-grid height of the New Tab omnibar row (`BrowserChromeView.currentToolbarHeight`) for `scale`.
+    public static func toolbarRowHeight(scale: CGFloat) -> CGFloat {
+        OmnibarStyle.toolbarHeight(scale: scale)
+    }
+
     private func press(_ button: BrowserToolbarButton) {
         guard button == .profile || button == .overflow, let anchor = chrome.toolbarButtons.popupAnchor(for: button) else { return }
         actions.press(button, anchor)

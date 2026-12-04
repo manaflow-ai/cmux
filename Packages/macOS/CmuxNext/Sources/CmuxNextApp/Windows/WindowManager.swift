@@ -84,64 +84,39 @@ final class WindowManager {
     var cloudList: (CloudService) -> CloudMachineListFacts = \.listFacts
     /// Windows being closed by the registry (not by the user).
     var programmaticCloses: Set<String> = []
-    private(set) var restored = false
-    /// The launch's layout cache (`LaunchShell.layoutCache`): a window with no saved frame or sidebar opens at its cached ones.
-    var layoutCache: LayoutCacheLaunch?
-    /// The saved windows' read failed for good: no restore places the launch window's claims (``awaitsRestore(_:)``).
-    private(set) var restoreGaveUp = false
-    /// Windows the person closed before `restore` finished, which it must not open again (cx-ghagp).
-    var restoreClosed = RestoreClosedWindows()
-    /// True while `restore` runs.
-    private(set) var restoring = false
-    /// Saved windows the launch makes after the front one, one per turn (cmux-window-rules `restore`, launch piece 7).
-    let deferredWindows = DeferredWindows(afterFrame: { AfterFrameCommit().run($0) })
-    /// The saved window records are not installed (yet, or the launch's read failed: `SavedWindowsRead`):
-    /// they may hold windows this launch does not show, so nothing writes them (#26681). True until
-    /// the launch's records are installed, so neither a window opened while it waits nor a quit before the
-    /// restore started (its flush would write no windows) can replace them.
-    private(set) var savedWindowsUnread = true
+    typealias RestoreStep = WindowRestoreStep
+    typealias RestorePhase = WindowRestorePhase
+    private(set) var restorePhase: RestorePhase = .waitingLaunch
+    var maySaveWindows: Bool { restorePhase == .restored(recordsInstalled: true) }
+    var restored: Bool { switch restorePhase { case .restored, .restoring(.applying): true; default: false } }
+    var restoreGaveUp: Bool { switch restorePhase { case .gaveUp, .restoring(.givingUp): true; default: false } }
+    var restoring: Bool { if case .restoring = restorePhase { true } else { false } }
+    var savedWindowsUnread: Bool { !maySaveWindows }
+    private func transitionRestore(_ next: RestorePhase) { assert(restorePhase.canTransition(to: next), "invalid restore transition \(restorePhase) -> \(next)"); restorePhase = next }
+    var layoutCache: LayoutCacheLaunch? // launch layout cache: fallback frame/sidebar when no saved record exists
+    var restoreClosed = RestoreClosedWindows() // windows closed before restore finished (cx-ghagp)
+    let deferredWindows = DeferredWindows(afterFrame: { AfterFrameCommit().run($0) }) // non-front restored windows, one per turn
     var closedLaunchWindowID: String? { restoreClosed.launchWindowID }
-    /// The windows the previous launch left open, captured at restore (Restore Previous App
-    /// Launch reopens those closed since); nil before restore and when nothing was saved.
-    var previousLaunch: PreviousLaunch?
-    /// The window opened at launch before the saved state loaded: it shows the connecting state
-    /// outside the registry, then becomes the frontmost restored window (or the window of the
-    /// first workspaces). Nil once it is registered.
-    var launchWindowID: String?
+    var previousLaunch: PreviousLaunch? // windows open at previous quit (nil before restore or when empty)
+    var launchWindowID: String? // unregistered launch window until it receives workspaces or closes
     var launchFocus: LaunchFocusChoice? // what the launch window showed from the saved state: the restore keeps a pick made since
-    /// Windows placed by `TestWindowPlacement` so far (cascade ordinal).
-    private var placedWindows = 0
+    private var placedWindows = 0 // cascade ordinal for `TestWindowPlacement`
     private(set) var isTerminating = false
-    /// False in tests: windows are created but never ordered on screen.
-    var ordersWindowsIn = true
+    var ordersWindowsIn = true // false in tests: windows are created off screen
     var reopenCreating = false // a reopen with no window is making one (`reopenOrCreateWindow`): another reopen meanwhile makes none
-    /// Restore finished: windows saved in full screen may enter it.
-    var fullScreenRestoreReady = false
-    /// A restored window is entering full screen (one at a time).
-    var fullScreenRestoreRunning = false
+    var fullScreenRestoreReady = false // restore finished: windows saved in full screen may enter it
+    var fullScreenRestoreRunning = false // a restored window is entering full screen (one at a time)
     var onFirstWindow: ((WindowController) -> Void)?
-    /// A window installed workspace content (links opened at launch wait for it).
-    var onContentDidAppear: ((WindowController) -> Void)?
-    /// One-shot work for a workspace a reveal is still mounting, by window
-    /// id; dropped when the window shows another workspace or closes.
-    private var contentWaiters: [String: [(workspaceID: String, body: () -> Void)]] = [:]
-    /// The incognito session's off-the-record browser profile while any
-    /// incognito window is open (`WindowManager+Incognito`).
-    var incognitoSession: BrowserProfileID?
-    /// The incognito space each incognito window shows (window id to space), deleted with its window.
-    var incognitoSpaces: [String: ProfileID] = [:]
+    var onContentDidAppear: ((WindowController) -> Void)? // window installed workspace content (launch links wait for it)
+    private var contentWaiters: [String: [(workspaceID: String, body: () -> Void)]] = [:] // one-shot waiters per window id
+    var incognitoSession: BrowserProfileID? // off-the-record browser profile while any incognito window is open
+    var incognitoSpaces: [String: ProfileID] = [:] // window id -> space, deleted with its window
     let incognitoSpaceMarks = IncognitoSpaceMarks()
-    /// Workspaces of open incognito windows, closed at the next launch when this run ends without closing them.
     lazy var incognitoLedger = IncognitoWorkspaceLedger.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
-    /// Incognito windows waiting for the ephemeral workspace created for
-    /// them (`WindowManager+Ephemeral`).
-    var pendingEphemeralWindows: [String] = []
-    /// Agent sessions' own incognito profiles and background workspaces (`WindowManager+Incognito`).
+    var pendingEphemeralWindows: [String] = [] // incognito windows awaiting their ephemeral workspace
     lazy var agentIncognito = AgentIncognitoSessions(offTheRecord: services.browserStores.offTheRecord) { [weak self] in await self?.closeAgentWorkspace($0) }
-    /// Incognito window of each tab it lists (`rememberIncognitoTabs`).
-    var incognitoTabHomes: [String: String] = [:]
-    /// Clears what the incognito session kept in memory (omnibar history).
-    var incognitoHistoryReset: (() -> Void)?
+    var incognitoTabHomes: [String: String] = [:] // incognito window of each tab it lists
+    var incognitoHistoryReset: (() -> Void)? // clears in-memory omnibar history for incognito session
 
     init(services: AppServices) {
         self.services = services
@@ -213,15 +188,11 @@ final class WindowManager {
 
     // MARK: Restore
 
-    /// Opens one window at once (from the launch snapshot, else in the
-    /// connecting state, outside the registry), then restores the saved
-    /// windows once the first live snapshot arrives, the launch window
-    /// becoming the frontmost. Creates a workspace only for an empty tree.
+    /// Opens one window at once (launch snapshot or connecting state), then restores saved windows once loaded.
     func restoreWhenLoaded() {
         registry.isLaunching = !restored
         if controllers.isEmpty, !LaunchSnapshotWindow(manager: self).show() {
-            let id = UUID().uuidString.lowercased()
-            launchWindowID = id
+            let id = UUID().uuidString.lowercased(); launchWindowID = id
             makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
                                                       display: services.daemon.launchSnapshotWindows?.lastDisplay))
         }
@@ -232,13 +203,21 @@ final class WindowManager {
         }
     }
 
+    private func finishRestoreIfNeeded() {
+        switch restorePhase {
+        case .restoring(.reading): transitionRestore(.waitingLaunch)
+        case .restoring(.givingUp): transitionRestore(.gaveUp)
+        case .restoring(.applying): transitionRestore(.restored(recordsInstalled: false))
+        case .waitingLaunch, .restored, .gaveUp: break
+        }
+    }
+
     private func restore() async {
         guard !restored, !restoring else { return }
-        restoring = true
+        transitionRestore(.restoring(.reading))
         defer {
-            restoring = false
-            // The feed handoff waited for this classification of incognito workspaces (#31210).
-            services.notifications.feedDriver?.run()
+            finishRestoreIfNeeded()
+            services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
         // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
@@ -252,7 +231,7 @@ final class WindowManager {
         if let stale, launchWindowID == stale.id, !WindowRules().launchKeepsDrawn(shown: stale.state.workspaceID, page: stale.state.page?.rawValue, front: saved.flatMap { saved in
             WindowRegistry(records: saved.windows).frontOpen(where: hasMirroredWorkspace).flatMap { id in saved.windows.first { $0.id == id } } }, isLive: isLive) { stale.state.adopt(WindowRecord(id: stale.id)) }
         // No saved session to tell a first run by: Meet Chief does not start, and Chief's welcome is not held.
-        guard let document = saved else { restoreGaveUp = true; services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
+        guard let document = saved else { transitionRestore(.restoring(.givingUp)); services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
         // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
         // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
         if let home = services.machines.local.connection {
@@ -268,7 +247,7 @@ final class WindowManager {
             restoreClosed.awaiting([first], barrier: barrier)
         }
         guard !Task.isCancelled, !isTerminating else { return }
-        restored = true
+        transitionRestore(.restoring(.applying))
         let restoredRegistry = WindowRegistry(records: document.windows)
         if let launch = PreviousLaunch.restoredNow(restoredRegistry) { previousLaunch = launch }
         let adopted = adoptLaunchWindow(restoredRegistry, records: document.windows)
@@ -344,7 +323,7 @@ final class WindowManager {
             // Then, once per channel: `cmux` in Terminal that would not run this app.
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
-        savedWindowsUnread = false
+        transitionRestore(.restored(recordsInstalled: true))
         recordSaver.scheduleSave()
         deferredWindows.start(make: { [weak self] id in self.flatMap { manager in manager.registry.value.window(id).flatMap { $0.isOpen && manager.controller(for: id) == nil ? manager.makeController(for: $0) : nil } } != nil },
                               stopped: { [weak self] in self?.isTerminating ?? true }, done: { [weak self] in DebugTimings.markLaunch("deferred_windows_restored"); self?.active?.reservedContent.fill() })
@@ -358,15 +337,14 @@ final class WindowManager {
     /// restore installs the returned records. Each attempt uses the current connection's store.
     func readSavedWindows(_ read: SavedWindowsRead = SavedWindowsRead(),
                           load: ((Duration) async throws -> WindowStateDocument)? = nil) async -> WindowStateDocument? {
-        savedWindowsUnread = true
+        if restorePhase == .restored(recordsInstalled: true) { transitionRestore(.restored(recordsInstalled: false)) }
         let daemon = services.daemon
         let load = load ?? { deadline in
             guard let windowState = daemon.windowState else { throw DaemonError.notConnected }
             return try await windowState.load(timeout: deadline)
         }
         switch await read.run(waitUntilReady: { try await daemon.waitForReadySnapshot() }, load) {
-        case .loaded(let saved):
-            return saved
+        case .loaded(let saved): return saved
         case .unread(let error):
             daemon.logger.error("saved windows unread, kept unwritten: \(String(describing: error), privacy: .public)")
             return nil

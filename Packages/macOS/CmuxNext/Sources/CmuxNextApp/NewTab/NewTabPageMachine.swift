@@ -33,6 +33,14 @@ struct NewTabPageMachine {
             ?? pane.flatMap { store.workspace(containing: $0.pane.handle) }
         (cwd, home, remoteFolders) = (selected?.cwd ?? workspace?.firstTabFolder, nil, store.tabFolders)
     }
+
+    /// Reserves `NewTabOmnibarRow`'s toolbar height on a parked spare before its bar view attaches so the spare renders at its exact destination height (`parkedSize == rest.size`).
+    @MainActor static func reserveOmnibarRowHeight(on view: AgentPaneView) {
+        guard view.topBar.view == nil else { return }
+        view.topBar.reserveHeight { [weak view] in
+            NewTabOmnibarRow.toolbarRowHeight(scale: view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        }
+    }
 }
 
 /// The New Tab page's omnibar row (``NewTabOmnibarRow``, a browser tab's own chrome) over the page, and the morph when a
@@ -53,7 +61,7 @@ extension AgentPaneView {
     }
 
     /// Made once per page view; a spare page adopted by another tab, or moved to another machine's pane, follows its tab.
-    private func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
+    func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
         if let row = topBar.view as? NewTabOmnibarRow {
             (row.key, row.machine) = (key, machine)
             row.entry.state.profileBadge = services.cache.profileBadge?(key)

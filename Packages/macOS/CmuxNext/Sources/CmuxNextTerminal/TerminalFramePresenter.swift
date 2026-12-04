@@ -77,8 +77,7 @@ final class TerminalFramePresenter {
         var drawnAhead = 0
         /// Passes that kept a frame of the size only while the program's redraw at its grid was due (``resizeHoldTicks``).
         var programHolds = 0
-        /// Passes that kept a frame of the size only while a split, close, zoom or unzoom moved the pane of a terminal
-        /// (``holdsForCommitMotion(_:requested:at:)``).
+        /// Passes that kept a frame while a split, close, zoom or unzoom moved the pane.
         var motionHolds = 0
         /// Requests with a hold that showed the frame the program drew at their grid.
         var programPresents = 0
@@ -90,27 +89,19 @@ final class TerminalFramePresenter {
     /// What this window's presenter did, cumulative.
     private(set) var stats = Stats()
 
-    private struct Request {
+    struct Request {
         weak var view: TerminalSurfaceView?
         /// The refresh it was made in: its group.
         var epoch: UInt64
-        /// Refreshes a frame of the size only waits for the program's frame at its grid, from the later of `sentEpoch` and
-        /// the view's real send (``TerminalFrameOwnership/gridSentEpoch``), and while that grid waits; 0: none.
         var holdTicks: UInt64 = 0
-        /// The refresh the request's grid went to the program in, as the request knew it (its size's grid may go later:
-        /// ``holdsForProgram(_:of:at:)``).
         var sentEpoch: UInt64 = 0
+        var generation: UInt64 = 0
+        var motionGeneration: UInt64 = 0
 
-        /// Whether the pass keeps `view`'s frame in state `state` for the program's redraw in refresh `epoch`. The bound
-        /// counts from the refresh the program got the grid in (RESIZE P0 23): while the grid waits in the coalescer's
-        /// window (a grid went earlier in its refresh, so it goes at the next one, ``TerminalGridReportCoalescer``) the
-        /// program has nothing to redraw at yet; once it goes, its refresh starts the bound. Counted from the request, a
-        /// coalesced grid had one refresh less than the bound (RESIZE P0 22, trace of film 034647: 2 of 3).
+        /// Whether the pass keeps `view`'s frame in state `state` for the program's redraw in refresh `epoch`.
         func holdsForProgram(_ state: ghostty_host_frame_e, of view: TerminalSurfaceView, at epoch: UInt64) -> Bool {
-            guard state == GHOSTTY_HOST_FRAME_READY else { return false }
-            // A split's, close's, zoom's or unzoom's move: to its end, however long the program takes.
-            if TerminalFramePresenter.holdsForCommitMotion(view, requested: self.epoch, at: epoch) { return true }
-            guard holdTicks > 0 else { return false }
+            if TerminalFramePresenter.holdsForCommitMotion(self, state: state, of: view, at: epoch) { return true }
+            guard state == GHOSTTY_HOST_FRAME_READY, holdTicks > 0 else { return false }
             if view.gridReports.isWaiting { return true }
             let sent = max(sentEpoch, view.frameOwnership.gridSentEpoch ?? sentEpoch)
             return epoch &- sent < holdTicks
@@ -127,7 +118,7 @@ final class TerminalFramePresenter {
     }
 
     private weak var window: NSWindow?
-    private var requests: [ObjectIdentifier: Request] = [:]
+    var requests: [ObjectIdentifier: Request] = [:]
     /// Terminals whose shown size changed outside a present (a first frame, a reveal, a fallback), until their layer
     /// shows the host size.
     private var watched: [ObjectIdentifier: Watch] = [:]
@@ -167,9 +158,10 @@ final class TerminalFramePresenter {
     /// `view` asked Ghostty for a frame at a new size: the next commits present it with its bounds, or keep both.
     /// `holdTicks`: its grid went to the program in refresh `sentEpoch` (now when nil), and a frame of the size only waits
     /// for the program's redraw at that grid until `holdTicks` refreshes after it (``resizeHoldTicks``); 0: no wait.
-    func request(_ view: TerminalSurfaceView, holdTicks: UInt64 = 0, sentEpoch: UInt64? = nil) {
+    func request(_ view: TerminalSurfaceView, holdTicks: UInt64 = 0, sentEpoch: UInt64? = nil, generation: UInt64? = nil, motionGeneration: UInt64? = nil) {
         let id = ObjectIdentifier(view)
-        requests[id] = Request(view: view, epoch: epoch, holdTicks: holdTicks, sentEpoch: sentEpoch ?? epoch)
+        let motion = motionGeneration ?? ((view.superview as? TerminalHostView)?.commitMotionGeneration ?? 0)
+        requests[id] = Request(view: view, epoch: epoch, holdTicks: holdTicks, sentEpoch: sentEpoch ?? epoch, generation: generation ?? view.frameOwnership.resizeGeneration, motionGeneration: motion)
         watched[id] = nil
         armPass()
         client.activate()
@@ -300,7 +292,7 @@ final class TerminalFramePresenter {
             // The program's redraw at the grid that went with this size is due: the old bounds and the program's last frame
             // stay (as for a frame not drawn yet), never the program's last picture clipped or padded at the new size.
             if request.holdsForProgram(state, of: view, at: epoch) {
-                if Self.holdsForCommitMotion(view, requested: request.epoch, at: epoch) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
+                if Self.holdsForCommitMotion(request, state: state, of: view, at: epoch) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
                 continue
             }
             if waitingGroups.contains(request.epoch), age < Self.groupTicks {

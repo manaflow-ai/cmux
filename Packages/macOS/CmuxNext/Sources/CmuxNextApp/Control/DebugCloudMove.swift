@@ -85,7 +85,7 @@ extension DebugCloudMove {
             // Whether each dismissed offer still matches its tab's Retry (a new Retry offers again).
             "dismissed": .array(dismissed.keys.sorted().map { tab in
                 .object(["tab": .string(tab),
-                         "matches_retry": .bool(cloud.moveRetries[tab].map { CloudMoveAsks.fingerprint($0) } == dismissed[tab])])
+                         "matches_retry": .bool(cloud.moveRetries[tab].map(\.fingerprint) == dismissed[tab])])
             }),
         ])
     }
@@ -131,7 +131,7 @@ extension DebugCloudMove {
             CloudMoveAlwaysGrants.store(CloudMoveAlwaysGrants.stored(in: defaults) + [CloudMoveAlwaysGrants.Grant(scope: scope, folder: folder)], in: defaults)
         }
         var dismissed = defaults.dictionary(forKey: CloudMoveAsks.dismissedKey) as? [String: String] ?? [:]
-        dismissed["\(id)-tab-move"] = CloudMoveAsks.fingerprint(.move(machineID: machine))
+        dismissed["\(id)-tab-move"] = CloudMoveRetries.Retry.move(machineID: machine).fingerprint
         defaults.set(dismissed, forKey: CloudMoveAsks.dismissedKey)
     }
 
