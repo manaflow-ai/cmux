@@ -265,12 +265,9 @@ public nonisolated enum EndedLinkRetry {
     }
 
     /// What ``Schedule/reconcile(_:now:jitter:)`` changes: the timers to cancel and the waits to start.
-    struct Plan: Equatable {
+    struct Plan {
         var cancelled: [String] = []
         var scheduled: [(String, Duration)] = []
-        static func == (a: Plan, b: Plan) -> Bool {
-            a.cancelled == b.cancelled && a.scheduled.map(\.0) == b.scheduled.map(\.0) && a.scheduled.map(\.1) == b.scheduled.map(\.1)
-        }
     }
 
     /// Each machine's next retry and its count since the link was last up (main actor only).

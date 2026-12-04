@@ -45,13 +45,13 @@ struct AgentPaneMachineLinkTests {
         let now = Date(timeIntervalSince1970: 1_000)
         var schedule = EndedLinkRetry.Schedule()
         var plan = schedule.reconcile([ended], now: now, jitter: { 0.5 })
-        #expect(plan.scheduled.map(\.0) == ["vm_1"] && plan.scheduled.map(\.1) == [.seconds(5)])
+        #expect(plan.scheduled.map { $0.0 } == ["vm_1"] && plan.scheduled.map { $0.1 } == [.seconds(5)])
         #expect(schedule.stamped(ended).retryAt == now.addingTimeInterval(5))
         #expect(schedule.reconcile([ended, ended], now: now, jitter: { 0.5 }).scheduled.isEmpty, "one retry per machine")
 
         schedule.fired("vm_1")
         plan = schedule.reconcile([ended], now: now, jitter: { 0.5 })
-        #expect(plan.scheduled.map(\.1) == [.seconds(10)], "the next one waits longer")
+        #expect(plan.scheduled.map { $0.1 } == [.seconds(10)], "the next one waits longer")
 
         let connecting = AgentPaneMachineLink.State(machine: "vm_1", link: "connected", words: "", status: "connecting")
         plan = schedule.reconcile([connecting], now: now, jitter: { 0.5 })
@@ -60,7 +60,7 @@ struct AgentPaneMachineLinkTests {
 
         _ = schedule.reconcile([AgentPaneMachineLink.State(machine: "vm_1", link: "connected", words: "", status: "connected")], now: now)
         plan = schedule.reconcile([ended], now: now, jitter: { 0.5 })
-        #expect(plan.scheduled.map(\.1) == [.seconds(5)], "a link that came up starts the backoff over")
+        #expect(plan.scheduled.map { $0.1 } == [.seconds(5)], "a link that came up starts the backoff over")
         #expect(schedule.reconcile([], now: now).cancelled == ["vm_1"], "a machine no chat shows is not retried")
     }
 
