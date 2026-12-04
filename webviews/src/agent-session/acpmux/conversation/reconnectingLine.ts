@@ -31,8 +31,7 @@ export const LiveReconnectingContext = createContext<LiveReconnecting>(undefined
 /// the elapsed time of a link still on its way; `failed` for a link that ended (the line says why it
 /// cannot reach the machine, without the shimmer of something on its way), with `retryAt`, when the
 /// app connects it again, as a countdown.
-/// `detail` is why the link ended, the failed line's tooltip.
-export type LiveLinkProgress = { since?: number; failed?: boolean; retryAt?: number; detail?: string };
+export type LiveLinkProgress = { since?: number; failed?: boolean; retryAt?: number };
 
 export const LiveLinkProgressContext = createContext<LiveLinkProgress | undefined>(undefined);
 
@@ -143,7 +142,7 @@ export function liveLinkWords(line: LiveLinkLine, machineName: string | undefine
     case "waking":
       return machineName ? t("liveLine.waking", { subject: machineName }) : t("liveLine.waking.unnamed");
     case "failed":
-      // Why (the app's reason, which names a click the app now makes itself) is the line's tooltip.
+      // Not the app's reason: it names a Connect click the app now makes itself (AgentPaneMachineLink.swift).
       return machineName ? t("liveLine.unreachable", { subject: machineName }) : t("liveLine.unreachable.unnamed");
     case "reconnecting":
       return liveReconnectingWords(line.cause, machineName, t);
@@ -211,15 +210,14 @@ export function useLiveReconnectingLabel(
   const failed = shows && line.kind === "failed";
   const progressSince = shows && line.kind === "reconnecting" && line.cause !== "thisMac" ? downSince : undefined;
   const retryAt = failed ? state.machineLink?.retryAt : undefined;
-  const detail = failed && line.kind === "failed" ? line.detail : undefined;
   const progress = useMemo<LiveLinkProgress | undefined>(
     () =>
       failed
-        ? { failed: true, ...(retryAt !== undefined ? { retryAt } : {}), ...(detail ? { detail } : {}) }
+        ? { failed: true, ...(retryAt !== undefined ? { retryAt } : {}) }
         : progressSince !== undefined
           ? { since: progressSince }
           : undefined,
-    [failed, retryAt, detail, progressSince],
+    [failed, retryAt, progressSince],
   );
   return { label, progress };
 }

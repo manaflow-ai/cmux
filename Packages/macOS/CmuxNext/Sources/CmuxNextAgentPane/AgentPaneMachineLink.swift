@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 import CmuxNextCompat
 import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// The agent pane's side of the machine-state feed (Leo, 2026-10-28: "you just get a little green
 /// dot ... as if you were working on your own computer, but now it's remote"). A chat on another
@@ -71,6 +71,10 @@ public final class AgentPaneMachineLink {
     /// Connects machine `id`'s ended link again without waking a paused machine (a Cloud machine's
     /// ``EndedLinkRetry``); the App wires it, and a machine it does not retry ignores it.
     public var retryEnded: @MainActor (String) -> Void = { _ in }
+    /// Whether ``retryEnded`` connects machine `id`'s ended link (a Cloud machine whose link the app
+    /// ended): no other ended link gets a retry time, so the page never counts down to a retry that
+    /// does nothing (an SSH host, a Cloud machine whose start failed).
+    public var retriesEnded: @MainActor (String) -> Bool = { _ in false }
     /// How long a chat waits for its machine to come back before its call fails as it did.
     public var budget: Duration = .seconds(45)
     /// The ended links' retries (``EndedLinkRetry``): each one due, and how many ran since the link was last up.
@@ -135,7 +139,7 @@ public final class AgentPaneMachineLink {
             for await read in reads {
                 guard let self, !read.isEmpty else { return }
                 // A shown chat's ended link connects again on its own, on a backoff (cmux#74023).
-                reconcileRetries(read.compactMap { $0.1 })
+                reconcileRetries(read.compactMap { $0.1 }.filter { !$0.ended || retriesEnded($0.machine) })
                 let schedule = retries
                 let pages = read.map { page in (page.0, page.1.map { schedule.stamped($0) }) }
                 for (view, state) in pages where last[ObjectIdentifier(view)] != .some(state) {

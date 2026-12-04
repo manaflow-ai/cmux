@@ -13,6 +13,7 @@ import { WaitingOnContext } from "./waitingOn";
 import { LiveLinkProgressContext, LiveReconnectingContext } from "./reconnectingLine";
 import { setChatDisplay } from "../chatDisplay";
 import { WRITING_MS } from "./thinkingModel";
+import { CONNECTION_QUIET_MS } from "../../../ui/lasting";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -445,38 +446,45 @@ test("under a Working for header, Reconnecting is said once: the header says it,
 // cmux#74023: the line never says it reconnects when nothing does. A link on its way counts how long it
 // has tried; one the app ended says it cannot reach the machine, plainly, with why as its tooltip and
 // the time until the app connects it again on its own; no Retry for the person to click.
-test("a link on its way counts its time and an ended one counts down to the app's own retry", () => {
-  const T0 = 1_000_000;
-  act(() =>
-    root!.render(
-      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-11… the connection dropped">
-        <LiveLinkProgressContext.Provider value={{ since: Date.now() - 42_400 }}>
-          <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
-        </LiveLinkProgressContext.Provider>
-      </LiveReconnectingContext.Provider>,
-    ),
-  );
-  let line = container.querySelector(".cv-worked")!;
-  expect(line.hasAttribute("data-reconnecting")).toBe(true);
-  expect(line.querySelector(".is-shimmer")).not.toBeNull();
-  expect(line.querySelector(".cv-worked__time")?.textContent).toBe("42s");
+test("a link on its way counts its time and an ended one counts down to the app's own retry once it lasts", async () => {
+  jest.useFakeTimers();
+  try {
+    const T0 = 1_000_000;
+    act(() =>
+      root!.render(
+        <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-11… the connection dropped">
+          <LiveLinkProgressContext.Provider value={{ since: Date.now() - 42_400 }}>
+            <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
+          </LiveLinkProgressContext.Provider>
+        </LiveReconnectingContext.Provider>,
+      ),
+    );
+    let line = container.querySelector(".cv-worked")!;
+    expect(line.hasAttribute("data-reconnecting")).toBe(true);
+    expect(line.querySelector(".is-shimmer")).not.toBeNull();
+    expect(line.querySelector(".cv-worked__time")?.textContent).toBe("42s");
 
-  act(() =>
-    root!.render(
+    const ended = () => (
       <LiveReconnectingContext.Provider value="Can't reach cloud-chats-11">
-        <LiveLinkProgressContext.Provider
-          value={{ failed: true, retryAt: Date.now() + 25_400, detail: "The machine's connection isn't ready yet" }}
-        >
+        <LiveLinkProgressContext.Provider value={{ failed: true, retryAt: Date.now() + 25_400 }}>
           <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
         </LiveLinkProgressContext.Provider>
-      </LiveReconnectingContext.Provider>,
-    ),
-  );
-  line = container.querySelector(".cv-worked")!;
-  const failed = line.querySelector("[data-link-failed]")!;
-  expect(failed.textContent).toContain("Can't reach cloud-chats-11");
-  expect(failed.querySelector(".cv-worked__time")?.textContent).toBe("Retrying in 25s");
-  expect(failed.getAttribute("title")).toBe("The machine's connection isn't ready yet");
-  expect(line.querySelector(".is-shimmer")).toBeNull();
-  expect(line.querySelector("button")).toBeNull();
+      </LiveReconnectingContext.Provider>
+    );
+    act(() => root!.render(ended()));
+    line = container.querySelector(".cv-worked")!;
+    let failed = line.querySelector("[data-link-failed]")!;
+    expect(failed.textContent).toContain("Can't reach cloud-chats-11");
+    // The countdown is a connection state the person can do nothing about: it waits CONNECTION_QUIET_MS.
+    expect(failed.querySelector(".cv-worked__time")).toBeNull();
+    await act(async () => void jest.advanceTimersByTime(CONNECTION_QUIET_MS));
+    act(() => root!.render(ended()));
+    failed = container.querySelector(".cv-worked [data-link-failed]")!;
+    expect(failed.querySelector(".cv-worked__time")?.textContent).toBe("Retrying in 25s");
+    expect(failed.hasAttribute("title")).toBe(false);
+    expect(container.querySelector(".cv-worked .is-shimmer")).toBeNull();
+    expect(container.querySelector(".cv-worked button")).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
 });
