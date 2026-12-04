@@ -26,7 +26,7 @@ struct AgentIncomingCard: View {
 
     /// A message a Chief's turn sent this chat (acpmux `fromChief`), as the person asked (CMUX-51: "if
     /// sent from chief, make it a blue bubble (not from me)"): a blue bubble at the right, under the
-    /// Chief's own name and a "Chief" tag, so it never reads as the person's grey bubble. Its sender
+    /// Chief's own name and a "Chief" tag (only once: none when the name says Chief), so it never reads as the person's grey bubble. Its sender
     /// is said in words too (the line and the accessibility label), not by colour alone.
     private func chiefBubble(_ message: AgentIncoming.Message) -> some View {
         let name = message.sender
@@ -40,7 +40,7 @@ struct AgentIncomingCard: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                AgentIncomingChip(label: "Chief")
+                if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
                 if incoming.edited { AgentIncomingChip(label: "edited") }
                 Text(at, style: .time)
                     .font(.caption)
@@ -63,7 +63,7 @@ struct AgentIncomingCard: View {
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.8 }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("From Chief \(name): \(message.text)"))
+        .accessibilityLabel(incoming.tag == nil ? Text("From \(name): \(message.text)") : Text("From Chief \(name): \(message.text)"))
         .accessibilityIdentifier("agent-chat.chief-bubble")
     }
 
@@ -131,7 +131,7 @@ struct AgentIncomingCard: View {
             } label: {
                 headerLine(chevron: allOpen).contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .accessibilityHint(allOpen ? "Closes every message" : "Opens every message")
         } else {
             headerLine(chevron: nil)
@@ -143,7 +143,7 @@ struct AgentIncomingCard: View {
             // One sender, however many messages: its family's mark and its own badge, in the tone of
             // its session id (the Mac's), else its name.
             let one = incoming.oneSenderKey.flatMap { _ in incoming.messages.first }
-            AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey ?? "messages", assignedTone: one?.tone, size: 16)
+            AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey, assignedTone: one?.tone, size: 16)
             Group {
                 if incoming.messages.count != 1 {
                     Text("\(incoming.messages.count) messages")
@@ -158,7 +158,7 @@ struct AgentIncomingCard: View {
                 .truncationMode(.middle)
             // acpmux could not verify who sent it (Leo, 2026-11-05: "why is it sending it as if it
             // were me?"): never the person's.
-            AgentIncomingChip(label: incoming.unverified ? "unverified" : "agent")
+            if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
             if incoming.edited { AgentIncomingChip(label: "edited") }
             Spacer(minLength: 4)
             Text(at, style: .time)
@@ -200,7 +200,7 @@ struct AgentIncomingCard: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
                 MarkdownView(markdown: message.text, margin: 0)
@@ -224,6 +224,17 @@ struct AgentIncomingCard: View {
 /// overflow on the first agent message it laid out (TestFlight 20261110000821, 2026-11-09). The
 /// Chief's bubble kept two such `tag("…")` calls after the helper was gone, which compiled the same
 /// way and crashed the chat when it scrolled up to a Chief's message (AgentHistoryScrollUITests).
+extension AgentIncoming.Tag {
+    /// The capsule's word.
+    var label: LocalizedStringKey {
+        switch self {
+        case .chief: "Chief"
+        case .unverified: "unverified"
+        case .agent: "agent"
+        }
+    }
+}
+
 struct AgentIncomingChip: View {
     let label: LocalizedStringKey
 

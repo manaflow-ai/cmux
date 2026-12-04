@@ -67,6 +67,25 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
         return seen.count > 3 ? "\(seen.prefix(3).joined(separator: ", ")) +\(seen.count - 3)" : seen.joined(separator: ", ")
     }
 
+    /// The small capsule after the sender's name, in the card's header or over a Chief's bubble.
+    public enum Tag: Sendable, Equatable {
+        case chief, unverified, agent
+    }
+
+    /// The header's capsule, or nil when the name before it already says it: a Chief named "Chief"
+    /// read "Chief Chief" (Aziz, 2026-12-04: "chief is mentioned twice in the message row, keep it only
+    /// once"), and a sender acpmux could not name reads "Unverified sender", not with "unverified" again.
+    public var tag: Tag? {
+        if chief != nil { return Self.says(messages.first?.sender ?? "", "chief") ? nil : .chief }
+        if unverified { return messages.count == 1 && senders.isEmpty ? nil : .unverified }
+        return messages.count == 1 && Self.says(senders, "agent") ? nil : .agent
+    }
+
+    /// Whether `name` has `word` as a word of its own, in any case ("Chief", "Leo's chief"; not "mischief").
+    static func says(_ name: String, _ word: String) -> Bool {
+        name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0 == word }
+    }
+
     /// The one sender every message is from, by its tone key, or nil when two sessions sent them
     /// (even under one name).
     public var oneSenderKey: String? {

@@ -89,9 +89,11 @@ public struct CodeCard: View {
             Button {
                 copy()
             } label: {
+                // 13 pt, the language glyph's size: at 15 it stood out of the header (Aziz, 2026-12-04:
+                // "the copy button could benefit from being smaller"); the 44 pt target stays.
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 15))
-                    .contentTransition(.symbolEffect(.replace))
+                    .font(.system(size: 13))
+                    .copyMorphTransition()
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
                     .padding(-6)
@@ -103,7 +105,9 @@ public struct CodeCard: View {
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .frame(height: 40)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in new }
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
+            new && CmuxMobileTheme.standard.haptics.isEnabled
+        }
     }
 
     private var isShell: Bool {
@@ -120,10 +124,11 @@ public struct CodeCard: View {
 
     private func copy() {
         UIPasteboard.general.string = code
-        withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = true }
+        // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+        withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = false }
+            try? await Task.sleep(for: CopyMorph.hold)
+            withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
         }
     }
 }
