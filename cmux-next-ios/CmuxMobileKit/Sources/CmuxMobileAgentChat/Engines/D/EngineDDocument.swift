@@ -67,7 +67,6 @@ final class EngineDDocument {
         layoutManager = textView.textLayoutManager!
         tail = EngineDAttachment(rowID: EngineDAttachment.tailID, document: nil)
         tail.fixedHeight = 24
-        tail.allowsTextAttachmentView = false
         tail.document = self
         MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
         store.shown(by: self)
@@ -118,6 +117,7 @@ final class EngineDDocument {
     }
 
     private func clear() {
+        for attachment in attachments.values { attachment.rowView?.removeFromSuperview() }
         ids = []
         lengths = []
         starts = []
@@ -300,6 +300,7 @@ final class EngineDDocument {
     private func rowLength(_ id: String) -> Int { lastBuiltLength[id] ?? 0 }
 
     private func forget(_ id: String) {
+        attachments[id]?.rowView?.removeFromSuperview()
         rows[id] = nil
         inline[id] = nil
         folds[id] = nil
@@ -320,6 +321,7 @@ final class EngineDDocument {
         let text: NSAttributedString
         if let inlineText = inlineText(row) {
             inline[row.id] = true
+            attachments[row.id]?.rowView?.removeFromSuperview()
             attachments[row.id] = nil
             text = inlineText
         } else {
@@ -447,6 +449,39 @@ final class EngineDDocument {
         attachment.rowView = view
         if let row = rows[attachment.rowID] { render(view, row: row, attachment: attachment) }
         return view
+    }
+
+    /// Puts each card laid out in `rect` (content coordinates) at its attachment's frame in the text
+    /// view, after every layout pass; cards more than a screen away are taken out (their views stay
+    /// with their attachments, so coming back costs no rebuild). Card views sit under the text view's
+    /// own text (nothing overlaps: a card's paragraph is its attachment alone).
+    func placeCards(in rect: CGRect) {
+        let inset = textView.textContainerInset
+        let margin = EngineDTextView.margin
+        var placed: Set<ObjectIdentifier> = []
+        let start = layoutManager.textLayoutFragment(for: CGPoint(x: 1, y: max(0, rect.minY - inset.top)))?.rangeInElement.location
+            ?? layoutManager.textViewportLayoutController.viewportRange?.location
+        if let start {
+            _ = layoutManager.enumerateTextLayoutFragments(from: start, options: []) { fragment in
+                let frame = fragment.layoutFragmentFrame.offsetBy(dx: margin, dy: inset.top)
+                guard frame.minY <= rect.maxY else { return false }
+                guard let id = self.rowID(at: fragment.rangeInElement.location), let attachment = self.attachments[id],
+                      let range = self.textRange(of: id) else { return true }
+                let local = fragment.frameForTextAttachment(at: range.location)
+                guard local.height > 0 else { return true }
+                let view = self.view(for: attachment)
+                let target = CGRect(x: frame.minX, y: frame.minY + local.minY,
+                                    width: self.layouts.environment?.width ?? local.width, height: local.height)
+                if view.superview !== self.textView { self.textView.insertSubview(view, at: 0) }
+                if view.frame != target { view.frame = target }
+                placed.insert(ObjectIdentifier(view))
+                return true
+            }
+        }
+        for attachment in attachments.values {
+            guard let view = attachment.rowView, view.superview != nil, !placed.contains(ObjectIdentifier(view)) else { continue }
+            if !view.frame.intersects(rect) { view.removeFromSuperview() }
+        }
     }
 
     private func render(_ view: EngineDRowView, row: ChatRow, attachment: EngineDAttachment) {

@@ -72,6 +72,9 @@ final class EngineDTextView: UITextView {
             pendingAnchor = nil
             restore(anchor)
         }
+        // The cards around what shows, at their attachments' frames in this pass (a screen above
+        // and below, so a scroll never reveals a card that is not there yet).
+        document?.placeCards(in: bounds.insetBy(dx: 0, dy: -bounds.height))
         didLayout()
     }
 
