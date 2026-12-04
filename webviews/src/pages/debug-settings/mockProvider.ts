@@ -21,6 +21,8 @@ export interface MockTunable {
   help: string;
   control: TunableControl;
   default: TunableValue;
+  /** Read only at launch: the row says it needs a relaunch. */
+  launch?: boolean;
 }
 
 export interface MockSection {
@@ -327,6 +329,7 @@ export class MockDebugTunablesProvider implements PageClient {
       changed: !same(value, tunable.default),
       value_text: display(value, tunable.control),
       default_text: `Default: ${display(tunable.default, tunable.control)}`,
+      ...(tunable.launch ? { relaunch_text: "Needs a relaunch" } : {}),
     };
   }
 

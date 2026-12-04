@@ -31,4 +31,6 @@ nonisolated struct CEFAdoptionLedger: Equatable, Sendable {
 nonisolated struct Orphan: Equatable, Sendable {
     var browser: Int32
     var window: Int32
+    /// Where the page that opened it sent it (`CEFCreatedBy.url`), when the shim matched one.
+    var url: String?
 }

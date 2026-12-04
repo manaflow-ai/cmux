@@ -270,7 +270,6 @@ public final class FeedStore {
     private func derivedPass() {
         derivedRuns += 1
         refreshDerived()
-        if !items.isEmpty { markKnown() }
         onItemsChange?(items)
     }
 
@@ -472,7 +471,7 @@ public final class FeedStore {
         // In time order, newest first, as `items` is, for every filter: an open ask sits at its
         // own time like any event, and one that closes keeps its place in that order (Aziz,
         // 2026-11-29: no pinned Needs you group; the Needs you chip and the tab's badge find the
-        // open ones). Closed, it no longer keeps its own row: FeedStacks may fold it with its chat.
+        // open ones).
         let visible = items.filter {
             !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
         }
@@ -544,12 +543,6 @@ public final class FeedStore {
     }
     /// Called after every change (live mode saves the Feed with `FeedArchive`).
     @ObservationIgnored public var onItemsChange: (@MainActor ([FeedItem]) -> Void)?
-    /// Called once when the live source has answered, including an empty Feed. The archive
-    /// uses this to remember that an empty result is known, so a relaunch does not show a
-    /// spinner while waiting for a list that was already read.
-    @ObservationIgnored public var onKnownData: (@MainActor () -> Void)?
-    /// The live source or an account archive has answered at least once this run.
-    public private(set) var hasKnownData = false
     public var filter: FeedFilter = .all {
         didSet { if filter != oldValue { refreshDerived() } }
     }
@@ -600,31 +593,10 @@ public final class FeedStore {
             if read.contains(item.id) { item.isRead = true }
             return item
         }
-        hasKnownData = !items.isEmpty
         self.answersLocally = answersLocally
         reindex()
         refreshDerived()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
-    }
-
-    /// Marks even an empty live result as known. This is separate from `items` because an
-    /// empty reply does not change the array and therefore does not trigger `onItemsChange`.
-    public func markKnown() {
-        guard !hasKnownData else { return }
-        hasKnownData = true
-        // The lists go with the flag: a frame's derived pass still waiting would show the empty
-        // state ("No events") for that frame under a known Feed.
-        flushDerived()
-        onKnownData?()
-    }
-
-    /// Starts a new account/team Feed source before its snapshot or live reply
-    /// arrives. The rows are replaced separately so an uncached team can show
-    /// its first-load placeholder without inheriting the previous team's state.
-    public func resetKnownData() {
-        hasKnownData = false
-        evictedDoneIDs = []
-        refreshError = nil
     }
 
     /// Pull to refresh: re-reads the Mac's sessions and open asks through
@@ -764,13 +736,11 @@ public final class FeedStore {
     /// deleted by the caller); nothing is saved for it any more.
     public func clearForSignOut() {
         onItemsChange = nil
-        onKnownData = nil
         actions = nil
         // Signed out: the emptied Feed shows at once, and no frame's pass is left for it.
         derivedScheduler = nil
         derivedScheduled = false
         replaceAll([])
-        hasKnownData = false
         useSpill(nil)
         evictedDoneIDs = []
         useReadMarks(nil)
@@ -929,9 +899,7 @@ public final class FeedStore {
     /// Shown on a permission card while its Allow is signed and sent to the Mac.
     public static let sendingAllow = "Sending…"
 
-    /// `settled`: called once an Allow went out (true) or failed (false), for a haptic that
-    /// confirms the outcome rather than the tap; never called for a Deny.
-    public func respond(_ id: String, option: ACPPermissionOption, settled: (@MainActor (Bool) -> Void)? = nil) {
+    public func respond(_ id: String, option: ACPPermissionOption) {
         if let actions, let item = item(id: id), case .permission(let request) = item.kind {
             guard item.pending == nil else { return }
             let attempt = item.attempt + 1
@@ -953,10 +921,8 @@ public final class FeedStore {
                         $0.resolution = Self.allowedText(option.name)
                         $0.isRead = true
                     }
-                    settled?(true)
                 } catch {
                     if actions.isAlreadyAnswered(error) { return settleAnsweredElsewhere(id, attempt: attempt) }
-                    if option.isAllow { settled?(false) }
                     mutate(id) {
                         guard $0.attempt == attempt else { return }
                         $0.pending = nil
@@ -976,12 +942,10 @@ public final class FeedStore {
                 try? await Task.sleep(for: delay)
                 mutate(id) { $0.pending = nil }
                 applyRespond(id, option: option)
-                settled?(true)
             }
             return
         }
         applyRespond(id, option: option)
-        if option.isAllow { settled?(true) }
     }
 
     /// The card's line after an Allow: the option's own words when they say more than

@@ -2130,6 +2130,12 @@ export interface ProcessInfoRequest extends CmuxRequestBase {
 }
 
 /** Protocol v12; authority: control. */
+export interface ProgramResumeRecordsRequest extends CmuxRequestBase {
+  cmd: "program-resume-records";
+  "terminal_id"?: (string) | null;
+}
+
+/** Protocol v12; authority: control. */
 export interface PutBlobRequest extends CmuxRequestBase {
   cmd: "put-blob";
   "data": string;
@@ -3092,6 +3098,8 @@ export type UpdateBrowserProfileResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface UpdateFrontendBrowserTabRequest extends CmuxRequestBase {
   cmd: "update-frontend-browser-tab";
+  /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
+  "engine"?: (string) | null;
   "favicon_url"?: (string) | null;
   "owner"?: (string) | null;
   /** Move the frontend browser tab to this browser profile; null clears its profile. */
@@ -3441,6 +3449,7 @@ export type CmuxRequest =
   | PingRequest
   | ProcessCensusRequest
   | ProcessInfoRequest
+  | ProgramResumeRecordsRequest
   | PutBlobRequest
   | PutFrontendProjectionRequest
   | PutSessionRequest
@@ -5159,6 +5168,14 @@ export interface CmuxCommandDefinitionMap {
     result: T.ProcessInfoResult;
     authority: "control";
     since: 6;
+    capability: null;
+    stream: null;
+  };
+  "program-resume-records": {
+    request: ProgramResumeRecordsRequest;
+    result: T.ProgramResumeRecordsResult;
+    authority: "control";
+    since: 12;
     capability: null;
     stream: null;
   };

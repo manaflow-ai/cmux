@@ -542,17 +542,16 @@ fn harness_work(p: &mut SessionPlan, row: &Value, interrupts: Option<&Value>, op
     let what = match listed {
         Some(list) if !list.is_empty() || subagents > 0 => {
             let mut parts = Vec::new();
-            if !list.is_empty() {
+            if let Some(first) = list.first() {
                 let more = if list.len() > 1 {
                     format!(" and {} more", list.len() - 1)
                 } else {
                     String::new()
                 };
                 parts.push(format!(
-                    "{} background process{} of its agent (`{}`{more})",
+                    "{} background process{} of its agent (`{first}`{more})",
                     list.len(),
-                    if list.len() == 1 { "" } else { "es" },
-                    list[0]
+                    if list.len() == 1 { "" } else { "es" }
                 ));
             }
             if subagents > 0 {

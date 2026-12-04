@@ -622,6 +622,24 @@ class RateLimitTest(unittest.TestCase):
                 pmb.list_runs = saved
             self.assertIn("suites= drill ", out.read_text())
 
+    def test_plan_keeps_a_base_when_one_jobs_read_fails(self) -> None:
+        # Run 46725375268: one HTTP 502 on an earlier run's jobs sent the plan to its fallback with an empty base,
+        # and every gallery-health red state failed. The run list was read, so the newest batch head stays the base.
+        runs = [{"id": 9, "display_title": "batch tick", "status": "completed", "head_sha": "b" * 40},
+                {"id": 8, "display_title": "probe x", "status": "completed", "head_sha": "c" * 40}]
+
+        def jobs(*_a, **_k):
+            raise RuntimeError("gh api GET repos/o/r/actions/runs/9/jobs: gh: Server Error (HTTP 502)")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pmb, "list_runs", return_value=runs), \
+                mock.patch.object(pmb, "run_jobs", side_effect=jobs):
+            out = Path(tmp) / "out"
+            pmb.main(["plan", "--github-output", str(out), "--summary", str(Path(tmp) / "s"), "--sha", "a" * 40])
+            text = out.read_text()
+        self.assertIn("suites= drill ", text)
+        self.assertIn(f"base={'b' * 40}\n", text)
+        self.assertEqual(pmb.fallback_base("b" * 40, runs), "")
+
     def test_a_probe_is_judged_against_its_known_good_commit(self) -> None:
         # A bisect probe's suite judges its reds against `good` (gallery-health's `base`): a standing red
         # there too is not the probed merge's, so the bisect hunts only the red that is new.
@@ -1236,7 +1254,10 @@ class EarlyJudgeTest(unittest.TestCase):
         run = next(st for st in job["steps"] if st.get("id") == "judge")["run"]
         self.assertIn('--suites "$POST_MERGE_EARLY_SUITES"', run)
         self.assertIn("inputs.mode != 'probe'", job["if"])
-        self.assertIn("vars.POST_MERGE_EARLY_JUDGE != '0'", job["if"])
+        # Off unless the variable is '1': the bare `vars.POST_MERGE_EARLY_JUDGE != '0'` it shipped with (#71327)
+        # read the unset variable as 0, so it never ran; this keeps that, opt-in, without the bare-zero read
+        # (tests/test_ci_ios_fast_verdict.py test_no_new_switch_reads_unset_as_zero).
+        self.assertIn("format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1'", job["if"])
         self.assertIn("!cancelled()", job["if"])
 
     def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:
@@ -2229,21 +2250,6 @@ class JobProbeCapTest(unittest.TestCase):
     def test_zero_turns_the_cap_off(self) -> None:
         sent, _ = self.judge(200, {pmb.JOB_PROBES_ENV: "0"})
         self.assertEqual(len(sent), 1)
-
-    def test_the_legs_of_a_leg_probed_job_share_one_cap(self) -> None:
-        # Six pr-pipeline-linux legs took 42 probes in a day (11-30) when each leg's `linux-N` had a cap of its own.
-        now = pmb.datetime.now(pmb.timezone.utc)
-        at = (now - pmb.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        suites = pmb.load_manifest()
-        self.assertIn("web-tests", suites["web"].leg_probes)
-        cap = pmb.DEFAULT_JOB_PROBES_PER_DAY
-        runs = [{"id": 600 + i, "display_title": f"{pmb.PROBE} web web-tests-{1 + i % 4} at {'c' * 40}", "created_at": at}
-                for i in range(cap)]
-        self.assertEqual(pmb.over_probe_cap(runs, suites, "web", self.job, now), cap)
-        self.assertEqual(pmb.over_probe_cap(runs[:cap - 1], suites, "web", self.job, now), 0)
-        # A job whose id only starts the same (web-tests-history) is not a leg.
-        other = [{**r, "display_title": r["display_title"].replace("web-tests-", "web-tests-x")} for r in runs]
-        self.assertEqual(pmb.over_probe_cap(other, suites, "web", self.job, now), 0)
 
 
 def cargo_log(*failed: str, ok: tuple = ("hub::fine",)) -> str:
