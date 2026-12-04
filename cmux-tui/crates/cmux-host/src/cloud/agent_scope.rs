@@ -79,15 +79,18 @@ list, `cmux` commands say they are not available from a Cloud machine.",
     },
     Verb {
         id: "resize",
-        line: "Resize: `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or \
-machine_request) grows THIS machine in place within the person's plan: same machine, disk and \
-running processes, nothing restarts. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl \
-16/32, 2xl 32/64. Past the plan it answers over_plan with the plan's largest size and changes \
-nothing. It cannot shrink: a smaller ask answers fits.",
-        cli: &["machine request"],
-        mcp: &["machine_request"],
-        socket: &["machine_request"],
-        platform: &["cloud.vm.machine.request"],
+        line: "Resize: `cmux machine resize L --for \"why\"` (or machine_resize) sets THIS \
+machine's size: S 2 vCPU/4 GiB/16 GiB disk, M 4/8/32, L 8/16/64, L+ 12/24/96, XL 16/32/128, 2XL \
+32/64/128, or --vcpu/--mem/--disk. A grow is live within the person's plan and spending cap; \
+nothing restarts. A shrink restarts this machine's processes, this chat's too: it first answers \
+confirm_restart; tell the person, then add --apply now, or --apply pause to shrink at the next \
+pause. A size below what runs or is stored now is refused. The chat shows each change. \
+`cmux machine request --vcpu N --for \"why\" --until 2h` (or machine_request) asks for at least \
+N vCPU and may fan out past one machine.",
+        cli: &["machine resize", "machine request"],
+        mcp: &["machine_resize", "machine_request"],
+        socket: &["machine_resize", "machine_request"],
+        platform: &["cloud.vm.machine.resize", "cloud.vm.machine.request"],
         state: State::Works,
     },
     Verb {
