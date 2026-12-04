@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
@@ -196,6 +197,28 @@ export class Extras {
     this.registry.put({ ...entry, policy: r.chat.policy });
     if (r.action.action === "bring_back" && value === "here") this.move(s, "here");
     if (this.env.CMUX_CLOUD_V2_AUTO !== "off") this.auto.run();
+  }
+
+  /**
+   * The repository picker's answer for a chat nobody asked in: cmux's composer lists repositories before any chat
+   * exists, and can start a chat but ask it nothing without the person's press. So a chat started in no folder
+   * (cmux's own agent-home folder) is told at once what was kept, then what GitHub says now when that is old.
+   * `tell` sends the chat's `_meta`; nothing is read for a chat in a folder.
+   */
+  announcePicker(s: ExtSession, cwd: string | undefined, tell: () => void): void {
+    if (!cwd || !existsSync(join(cwd, ".cmux-agent-home"))) return;
+    const path = join(dirname(this.host.statePath), "github-picker.json");
+    const say = (picker: GithubPicker) => {
+      this.pickers.set(s.id, { at: Date.now(), picker });
+      tell();
+      // Said once: the chat's later updates do not carry the list again.
+      this.pickers.delete(s.id);
+    };
+    void (async () => {
+      const kept = await githubPicker(this.env, null, path, true);
+      if (kept.repos.length || !kept.pending) say(kept);
+      if (kept.pending) say(await githubPicker(this.env, null, path));
+    })().catch((e) => this.host.log(`github picker: ${(e as Error).message}`));
   }
 
   private async githubAsk(s: ExtSession, value: string) {

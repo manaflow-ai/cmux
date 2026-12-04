@@ -309,7 +309,10 @@ export class Bridge {
       // Its history is drawn once cmux knows the chat (after this answer).
       setTimeout(() => void this.replay(s, 0).catch((e) => this.log(`replay: ${(e as Error).message}`)), 0);
     }
-    return { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
+    const answer = { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
+    // The composer's repository picker reads this (extras.ts `announcePicker`), once cmux has the answer.
+    if (!moved) setTimeout(() => this.extras.announcePicker(s as ExtSession, cwd, () => this.announce(s)), 50);
+    return answer;
   }
 
   private adopt(id: string, rec: SessionRecord): Session {

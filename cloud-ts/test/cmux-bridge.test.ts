@@ -631,3 +631,44 @@ test("a steer goes into the running turn when the harness can take it; otherwise
   expect(around.b.text()).toBe("history=2");
   around.b.stop();
 }, 30_000);
+
+test("a chat started in no folder is told the repository picker unasked; a chat in a folder is told nothing", async () => {
+  // gh that has one account and one repository.
+  const gh = `${dir}/picker-gh`;
+  await Bun.write(
+    gh,
+    `#!/bin/sh
+if [ "$1 $2 $3" = "auth status --json" ]; then echo '{"hosts":{"github.com":[{"active":true,"host":"github.com","login":"octocat"}]}}'; exit 0; fi
+if [ "$1 $2" = "auth token" ]; then echo ghp_person; exit 0; fi
+if [ "$1" = "api" ]; then echo '[{"full_name":"octocat/hello","private":true,"default_branch":"main"}]'; exit 0; fi
+exit 1
+`,
+  );
+  Bun.spawnSync(["chmod", "+x", gh]);
+  const home = `${dir}/agent-home-1`;
+  await Bun.write(`${home}/.cmux-agent-home`, "");
+  const b = bridge({ CMUX_CLOUD_V2_GH: gh, CMUX_CLOUD_V2_GITHUB_LOGIN: "on", CMUX_CLOUD_V2_STATE: `${dir}/picker-state/state` });
+  await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const pickerOf = (u: Update) => ((u as unknown as { _meta?: Json })._meta?.["cmux.cloud"] as Json | undefined)?.githubPicker as Json | undefined;
+  const made = await b.peer.request<Pickers & { _meta: Json }>("session/new", { cwd: home, mcpServers: [] });
+  // Not in the answer: after it, as the chat's own update, and with no thread made.
+  expect((made._meta["cmux.cloud"] as Json).githubPicker).toBeUndefined();
+  const told = await until(() => b.updates.map(pickerOf).find((p) => p && !p.pending));
+  expect(told).toMatchObject({
+    accounts: [{ host: "github.com", user: "octocat", active: true }],
+    carried: true,
+    repos: [{ full_name: "octocat/hello", private: true, default_branch: "main" }],
+  });
+  expect(JSON.stringify(b.updates)).not.toContain("ghp_");
+  expect((made._meta["cmux.cloud"] as Json).threadId).toBeNull();
+  // The next such chat is told at once from what was kept.
+  const before = b.updates.length;
+  await b.peer.request("session/new", { cwd: home, mcpServers: [] });
+  await until(() => b.updates.slice(before).map(pickerOf).find((p) => p && !p.pending));
+  // A chat in a folder: nothing.
+  const count = b.updates.filter(pickerOf).length;
+  await b.peer.request("session/new", { cwd: "/tmp", mcpServers: [] });
+  await Bun.sleep(300);
+  expect(b.updates.filter(pickerOf).length).toBe(count);
+  b.stop();
+});

@@ -779,6 +779,16 @@ exit 1
     const again = await githubPicker(env, null, kept);
     expect(again.repos.length).toBe(301);
     expect(readFileSync(join(dir, "calls"), "utf8")).toBe("");
+    // Only what is kept (a chat nobody asked in is told this first): no read, and not pending while it is fresh.
+    const held = await githubPicker(env, null, kept, true);
+    expect([held.repos.length, held.pending]).toEqual([301, undefined]);
+    // Nothing kept, or kept long ago: GitHub is still asked nothing, and a newer answer is owed.
+    expect(await githubPicker(env, null, join(dir, "none.json"), true)).toMatchObject({ repos: [], pending: true });
+    const old = join(dir, "old.json");
+    await Bun.write(old, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf8")), at: Date.now() - 3600_000 }));
+    const stale = await githubPicker(env, null, old, true);
+    expect([stale.repos.length, stale.pending]).toEqual([301, true]);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("");
     // A search answered by what was read reads nothing more.
     const near = await githubPicker(env, "octocat r29", kept);
     expect(near.repos.map((r) => r.full_name)).toEqual(["octocat/r29", "octocat/r290", "octocat/r291", "octocat/r292", "octocat/r293", "octocat/r294", "octocat/r295", "octocat/r296", "octocat/r297", "octocat/r298", "octocat/r299"]);

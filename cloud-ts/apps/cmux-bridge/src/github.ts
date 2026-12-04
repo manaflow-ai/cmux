@@ -146,6 +146,8 @@ export type GithubPicker = {
   query: string | null;
   /** Why the repositories could not be read, in words. */
   error?: string;
+  /** This is what was kept from an earlier read: a newer answer follows. */
+  pending?: boolean;
 };
 
 /** Pages of 100 read for the open list, and for a search. */
@@ -181,28 +183,30 @@ type PickerCache = { at: number; accounts: Record<string, { repos: PickerRepo[];
 /** How long a read list is shown before it is read again. */
 const PICKER_FRESH_MS = 10 * 60_000;
 
-function readCache(path: string | undefined): PickerCache {
+function readCache(path: string | undefined, anyAge = false): PickerCache {
   try {
     const c = path && existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as PickerCache) : undefined;
-    if (c && typeof c.at === "number" && c.accounts && typeof c.accounts === "object" && Date.now() - c.at < PICKER_FRESH_MS) return c;
+    if (c && typeof c.at === "number" && c.accounts && typeof c.accounts === "object" && (anyAge || Date.now() - c.at < PICKER_FRESH_MS)) return c;
   } catch {}
-  return { at: Date.now(), accounts: {} };
+  return { at: 0, accounts: {} };
 }
 
 /**
  * The picker's answer. The open list is the first pages of each account, newest push first. `query`:
  * every word must be in `owner/name`; when what was read has no match and more exists, more pages are
  * read, and an `owner/name` the accounts reach is found by name. `cachePath`: where the read pages are
- * kept (mode 600) for ten minutes, so opening the menu again asks GitHub nothing.
+ * kept (mode 600) for ten minutes, so opening the menu again asks GitHub nothing. `kept`: only what the
+ * file holds, of any age, with GitHub asked nothing; `pending` then says a read would find more or newer.
  */
-export async function githubPicker(env: Env = process.env, query: string | null = null, cachePath?: string): Promise<GithubPicker> {
+export async function githubPicker(env: Env = process.env, query: string | null = null, cachePath?: string, kept = false): Promise<GithubPicker> {
   const all = (ghAccounts(env) ?? []).filter((a) => a.host === "github.com");
   const accounts = [...all].sort((a, b) => Number(b.active) - Number(a.active)).slice(0, 4);
   const out: GithubPicker = { accounts: accounts.map(({ host, user, active }) => ({ host, user, active })), carried: useMyGitHubLogin(env), repos: [], truncated: false, query };
   if (!accounts.length) return out;
   const words = (query ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   const named = /^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(query?.trim() ?? "") ? query!.trim() : undefined;
-  const cache = readCache(cachePath);
+  const cache = readCache(cachePath, kept);
+  if (kept && (Date.now() - cache.at >= PICKER_FRESH_MS || accounts.some((a) => !cache.accounts[a.user || "-"]))) out.pending = true;
   const matches = (r: PickerRepo) => words.every((w) => r.full_name.toLowerCase().includes(w));
   let failure: string | undefined;
   let wrote = false;
@@ -210,7 +214,7 @@ export async function githubPicker(env: Env = process.env, query: string | null 
     const key = account.user || "-";
     const had = (cache.accounts[key] ??= { repos: [], pages: 0, complete: false });
     try {
-      while (!had.complete && had.pages < upTo) {
+      while (!kept && !had.complete && had.pages < upTo) {
         const list = await ghApi(env, account.token, `user/repos?per_page=100&sort=pushed&page=${had.pages + 1}`);
         if (!Array.isArray(list)) throw new Error("GitHub answered something that is no repository list");
         for (const raw of list) {
@@ -245,7 +249,7 @@ export async function githubPicker(env: Env = process.env, query: string | null 
   for (const account of accounts) await read(account, PICKER_PAGES);
   collect();
   // A search what was read does not answer reads on, and asks for a repository by its name.
-  if (words.length && !out.repos.length && out.truncated) {
+  if (!kept && words.length && !out.repos.length && out.truncated) {
     if (named) {
       for (const account of accounts) {
         const r = pickerRepo(await ghApi(env, account.token, `repos/${named}`).catch(() => undefined));
@@ -261,6 +265,7 @@ export async function githubPicker(env: Env = process.env, query: string | null 
   }
   if (wrote && cachePath) {
     try {
+      if (!cache.at) cache.at = Date.now();
       writeFileSync(cachePath, JSON.stringify(cache), { mode: 0o600 });
     } catch {}
   }
