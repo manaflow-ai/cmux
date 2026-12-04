@@ -130,10 +130,15 @@ public struct RootView: View {
     #endif
     /// App Store plans (Settings → Plan), built once for the process so its
     /// `Transaction.updates` listener outlives every screen; nil hides Plan.
+    /// Never built while billing is off (``BillingGate``, v1), so StoreKit is never touched.
     @State private var billing: BillingModel?
+    /// DEBUG `devswitch.billing.enabled` (``BillingGate``); release builds ignore it.
+    @AppStorage(BillingGate.switchKey) private var billingSwitch: String?
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
+        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
+        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -229,24 +234,15 @@ public struct RootView: View {
         } action: { _ in
             ScreenSharingOrientation.shared.foldChanged()
         }
-        .environment(billing)
+        .environment(offeredBilling)
         // Plans follow the account: a purchase StoreKit still holds is delivered
         // for whoever signs in; sign-out forgets the old account's plan.
         .onChange(of: auth.isResolved ? auth.isSignedIn : nil, initial: true) { _, signedIn in
-            guard let signedIn else { return }
-            guard signedIn else { billing?.resetForSignOut(); return }
-            if let billing {
-                // Another account signed in: deliver what StoreKit still holds for it now.
-                Task { await billing.retryUndeliveredTransactions() }
-            } else {
-                // Built once, on the first sign-in (start() also retries held transactions).
-                billing = auth.makeBillingModel(bundleIdentifier: Bundle.main.bundleIdentifier)
-                #if DEBUG
-                // Screenshot rig (BillingDemo): the real plans screen over an in-memory server.
-                if let demo = BillingDemo() { billing = demo.makeModel(bundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.cmux.mobile") }
-                #endif
-                billing?.start()
-            }
+            syncBilling(signedIn: signedIn)
+        }
+        // DEBUG: the billing switch applies live (Settings > Developer > Switches, `cmux-dev://switch`).
+        .onChange(of: billingOn) { _, _ in
+            syncBilling(signedIn: auth.isResolved ? auth.isSignedIn : nil)
         }
         // Settings → Require Face ID (audit B11).
         .cmuxMobileAppLock(enabled: settings.requireFaceID)
@@ -331,6 +327,7 @@ public struct RootView: View {
         .onChange(of: auth.teamList) { _, _ in syncTeams() }
         // A Mac's invite for a new machine (`https://cmux.com/pair?i=…`) opens Pair Another Machine.
         // Any other cmux link (`cmux://tab/…`, Safari, Messages, Notes) opens what it names.
+        // DEBUG and Demo builds: `cmux-dev://switch?…` sets a developer switch in place (no navigation).
         .onOpenURL { url in
             if let opened = OpenedURL(url: url) { open(opened) }
         }
@@ -365,7 +362,43 @@ public struct RootView: View {
             machineInvite = invite
         case .link(let link):
             NotificationRouter.shared.open(link: link)
+        case .devSwitch(let command):
+            // Only the stored value changes; views reading `devswitch.<name>` redraw in place.
+            #if DEBUG
+            let outcome = DevSwitches.apply(command)
+            log.notice("dev switch: \(String(describing: outcome), privacy: .public)")
+            #else
+            _ = command
+            #endif
         }
+    }
+
+    /// Whether billing is on now (``BillingGate``): always ``BillingGate/billingEnabled`` in a
+    /// release build, the developer switch in a DEBUG one.
+    private var billingOn: Bool { BillingGate.isEnabled(stored: billingSwitch) }
+
+    /// The billing model every surface reads (Settings → Plan, setup's plans page, the DEBUG
+    /// plans rig); nil while billing is off, so none of them draws.
+    private var offeredBilling: BillingModel? { BillingGate.offered(billing, enabled: billingOn) }
+
+    /// Builds the billing model on the first sign-in with billing on (start() also retries held
+    /// transactions), delivers held purchases for a new account, and forgets the plan on sign-out.
+    /// With billing off it builds nothing and calls no StoreKit API.
+    private func syncBilling(signedIn: Bool?) {
+        guard let signedIn else { return }
+        guard signedIn else { billing?.resetForSignOut(); return }
+        guard billingOn else { return }
+        if let billing {
+            // Another account signed in: deliver what StoreKit still holds for it now.
+            Task { await billing.retryUndeliveredTransactions() }
+            return
+        }
+        billing = auth.makeBillingModel(bundleIdentifier: Bundle.main.bundleIdentifier, billingEnabled: true)
+        #if DEBUG
+        // Screenshot rig (BillingDemo): the real plans screen over an in-memory server.
+        if let demo = BillingDemo() { billing = demo.makeModel(bundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.cmux.mobile") }
+        #endif
+        billing?.start()
     }
 
     private var setupSteps: [SetupFlow.Step] {
@@ -373,7 +406,7 @@ public struct RootView: View {
         #if DEBUG
         // Captures of one page: every page, in setup's order, so Back walks them all.
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
-        if options.setupStep != nil { return SetupFlow.order.filter { $0 != .createTeam && ($0 != .plan || billing != nil) } }
+        if options.setupStep != nil { return SetupFlow.order.filter { $0 != .createTeam && ($0 != .plan || offeredBilling != nil) } }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
@@ -382,9 +415,9 @@ public struct RootView: View {
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
-    /// (mock sign-in, a build with no billing service).
+    /// (mock sign-in, a build with no billing service, billing off).
     private var setupPlanPage: SetupFlow.PlanPage? {
-        guard let billing else { return nil }
+        guard let billing = offeredBilling else { return nil }
         return SetupFlow.PlanPage(skips: { billing.account.setupSkipsPlans }) { next in
             AnyView(OnboardingPlansPage(next: next).environment(billing))
         }
@@ -480,7 +513,7 @@ public struct RootView: View {
         let steps = SetupFlow.plan(teamCount: count,
                                    macReady: MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
-                                   sellsPlans: billing != nil)
+                                   sellsPlans: offeredBilling != nil)
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).
@@ -768,8 +801,18 @@ struct ShellView: View {
                 if store.macLinkStatus[mac.id] != status { store.macLinkStatus[mac.id] = status }
                 if store.macLinkDiagnostics[mac.id] != detail { store.macLinkDiagnostics[mac.id] = detail }
             }
+            // The same for a link a network blocks (`network_blocked`, NetworkBlock): `blocked`, `tls`
+            // or `update` names the relay's answer (`-cmux-mobile-link-block-demo tls`).
+            if auth.isMock, let cause = UserDefaults.standard.string(forKey: "cmux-mobile-link-block-demo"),
+               let mac = store.activeTeam?.macs.first {
+                let relay = ["tls": "tls_rejected", "update": "peer_cannot"][cause] ?? "no_answer"
+                let block = NetworkBlock(udp: "silent", turn: "no_allocation", relay: relay)
+                let phase = LinkMachine.Phase.waiting(.wireGuard, attempt: 3, reason: block.reason, retryIn: .seconds(8))
+                store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
+                store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
+            }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
+            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -894,7 +937,7 @@ struct ShellView: View {
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
-            await DebugLaunch.run(selectTab: { shell.tab = $0 })
+            await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
     }
@@ -912,7 +955,8 @@ private struct NotificationRouteObserver: ViewModifier {
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
             .onChange(of: shell.tab) { _, tab in
-                if tab != .feed { NotificationRouter.shared.userNavigated() }
+                // A route waits on the Feed (Home without it): going elsewhere drops it.
+                if tab != shell.routeFallbackTab { NotificationRouter.shared.userNavigated() }
             }
     }
 }
@@ -925,8 +969,11 @@ private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
     func body(content: Content) -> some View {
+        // Keyed on the store's revision and the active space's Macs, never on the workspaces
+        // themselves: comparing every workspace (twice, filtered once more for the active
+        // space) ran on each Mac update while the person scrolled any tab.
         content
-            .onChange(of: shell.store.activeWorkspaces) { _, _ in
+            .onChange(of: ActiveWorkspacesKey(store: shell.store)) { _, _ in
                 shell.continueRestore()
             }
             .onChange(of: shell.store.macData) { _, _ in
@@ -937,13 +984,27 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
-            .onChange(of: shell.store.workspaces) { _, _ in
+            .onChange(of: shell.store.workspacesRevision) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
                 shell.terminalTabs.liveDataChanged()
                 // A tapped notification waits for its Mac's tree (a cold launch), then opens.
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
+    }
+}
+
+/// What the active space's workspaces depend on, in a few integers and ids: the store's
+/// revision (any workspace changed), the active space and its Macs.
+private struct ActiveWorkspacesKey: Equatable {
+    var revision: Int
+    var teamID: String
+    var macIDs: [String]
+
+    @MainActor init(store: AppStore) {
+        revision = store.workspacesRevision
+        teamID = store.activeTeamID
+        macIDs = store.activeTeam?.macs.map(\.id) ?? []
     }
 }
 
@@ -1001,7 +1062,13 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
+    var link: CmuxMobileTransport.TransportKind {
+        switch self {
+        case .webrtc: .webRTC
+        case .wireguard: .wireGuard
+        case .tailscale: .tailnet
+        }
+    }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the
@@ -1059,13 +1126,17 @@ private struct LiveCallHost: ViewModifier {
     }
 }
 
-/// Exactly four tabs: Home, Workspaces, Feed, Settings. The selected tab is
+/// Home, Workspaces, Feed, Settings; the Feed only while ``FeedGate`` allows it
+/// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
 /// shows at all is ``ShellModel/showsTabBar(on:)``, set here on each tab's
 /// content, outside its stack.
 struct ShellTabs: View {
     let shell: ShellModel
+    /// The DEV switch `features.feed` (``FeedGate``): flipping it shows or hides the tab live.
+    /// Release builds ignore it.
+    @AppStorage(FeedGate.devSwitch.key) private var feedSwitch = ""
 
     var body: some View {
         @Bindable var shell = shell
@@ -1083,14 +1154,16 @@ struct ShellTabs: View {
                     .modifier(TabBarProbeHost())
             }
             .badge(shell.store.attentionCount)
-            Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
-                FeedTabContent(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
-                                   started: { shell.startedTask($0) })
-                    .modifier(TabBarVisibility(shell: shell, tab: .feed))
-                    .modifier(TabBarProbeHost())
+            if shell.feedEnabled {
+                Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
+                    FeedTabContent(shell: shell)
+                        .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
+                                       started: { shell.startedTask($0) })
+                        .modifier(TabBarVisibility(shell: shell, tab: .feed))
+                        .modifier(TabBarProbeHost())
+                }
+                .badge(FeedStore.shared.needsYouCount)
             }
-            .badge(FeedStore.shared.needsYouCount)
             Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
                 SettingsScreen(
                     auth: shell.auth,
@@ -1117,6 +1190,7 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
+        .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or

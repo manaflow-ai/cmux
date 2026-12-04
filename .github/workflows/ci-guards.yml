@@ -2369,6 +2369,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
+      - name: Validate macOS tailnet joins give the runner back its own DNS
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macos_tailnet_keeps_dns.py
+
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_triage_radar.py

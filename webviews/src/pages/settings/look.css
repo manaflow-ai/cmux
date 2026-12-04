@@ -829,6 +829,13 @@
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
+/* A search starting or ending moves no link's color (SettingsApp `data-searching`): the shown page's
+   link loses its mark as the first key draws the results and takes it back with the key that ends
+   them, and a key moves nothing. */
+:root[data-settings-look="refined"] .settings[data-searching] .section-link {
+  transition: none;
+}
+
 :root[data-settings-look="refined"] .settings .section-link .section-icon {
   color: var(--polish-muted);
   opacity: 0.78;

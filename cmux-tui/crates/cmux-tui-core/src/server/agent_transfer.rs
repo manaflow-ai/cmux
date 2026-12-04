@@ -35,6 +35,16 @@
 //!   restart between a finish and the pump's question does not leave the
 //!   move unresolved.
 //!
+//! - `agent-transfer-preflight {manifest, cwd?, vm_kind?}`: whether this
+//!   daemon's acpmux would take the chat `manifest` describes, asked before
+//!   the source freezes or copies anything and before any folder copy:
+//!   `_acpmux/transfer_preflight {manifest, guard}` with the guard a receive
+//!   would carry (no `cwd`: `$HOME/work` on a Cloud host, none elsewhere,
+//!   where the root is the chat's own folder), the same machine kind gate, and the answer
+//!   `{takes: true, env_lacking?}`, or the refusal the receive would give
+//!   (`agent_transfer.refused`, acpmux's code and words). An acpmux older
+//!   than the question answers `{unasked: true}`. Nothing is written.
+//!
 //! Machine kind: receive and finish read `agent-session-start`'s host gate
 //! at each call and refuse on a team VM and on a Cloud VM of unknown kind
 //! (hq-84). A peer-control chat keeps its policy and mode and runs its queue
@@ -49,6 +59,9 @@
 //!   session the tab's store record names, read here without reaching acpmux
 //!   (attaching would mark the chat seen), so a pump can tell the tab still
 //!   shows the chat its recorded move took, and the tab's public id.
+//! - `agent-transfer-info {surface | tab}` answers `{session, tab, info}`:
+//!   what the tab's chat's `_acpmux/info` says that a target's preflight
+//!   judges (`harness`, `family`, `ownershipEpoch`, `manifestEnv`). Read-only.
 //! - `agent-transfer-begin {surface | tab, interrupt?, at_tool_boundary?}` answers `{transfer_id,
 //!   source_session, tab, manifest}` (`source_session` and `tab` as `agent-transfer-source`). The bundle's `manifest.json` is served without its absolute
 //!   `source` paths, and its `session.json` without the source machine's
@@ -162,6 +175,11 @@ pub const AGENT_TRANSFER_UPLOADS_CAPABILITY: &str = "transfer-uploads-v1";
 /// Tail first, history after (`agent_transfer/history_later.rs`): the prepare, stage and
 /// history verbs, `prepare_id` on a begin and `stage_id` on a receive.
 pub const AGENT_TRANSFER_HISTORY_LATER_CAPABILITY: &str = "agent-transfer-history-later-v1";
+/// `agent-transfer-info` (source) and `agent-transfer-preflight` (target): a move asks the
+/// target whether it would take the chat before any machine update, folder copy or freeze, so a
+/// refused Move to Cloud says why in about a second instead of after the copy (Leo, 2026-12-03:
+/// "it is taking 40+ seconds with nothing happening").
+pub const AGENT_TRANSFER_PREFLIGHT_CAPABILITY: &str = "agent-transfer-preflight-v1";
 
 /// The largest page of bundle data a write takes or a read answers.
 pub(crate) const MAX_PAGE_BYTES: usize = 4 << 20;
@@ -395,6 +413,16 @@ struct ReceiveParams {
 }
 
 #[derive(Deserialize)]
+struct PreflightParams {
+    manifest: Map<String, Value>,
+    /// The folder the chat would run in here; none before the folder is copied.
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default, deserialize_with = "crate::server::command_args::present_nullable")]
+    vm_kind: Option<Option<String>>,
+}
+
+#[derive(Deserialize)]
 struct WriteParams {
     receive_id: String,
     path: String,
@@ -498,6 +526,8 @@ enum Verb {
     Commit(CommitParams),
     Abort(AbortParams),
     Source(SourceParams),
+    Info(SourceParams),
+    Preflight(PreflightParams),
     Later(history_later::Verb),
 }
 
@@ -525,6 +555,8 @@ impl Verb {
             "agent-transfer-commit" => Self::Commit(from_value(params).ok()?),
             "agent-transfer-abort" => Self::Abort(from_value(params).ok()?),
             "agent-transfer-source" => Self::Source(from_value(params).ok()?),
+            "agent-transfer-info" => Self::Info(from_value(params).ok()?),
+            "agent-transfer-preflight" => Self::Preflight(from_value(params).ok()?),
             _ => Self::Later(history_later::Verb::parse(cmd, params)?),
         })
     }
@@ -785,6 +817,18 @@ enum Prepared {
     },
     /// Answered by the daemon itself (a scrubbed page, a dropped receive).
     Answer(Value),
+    /// `_acpmux/info` of the tab's chat, for a target's preflight.
+    Info {
+        session: String,
+        tab: Option<String>,
+    },
+    /// `_acpmux/transfer_preflight`.
+    Preflight {
+        manifest: Map<String, Value>,
+        /// None: a host that is not a Cloud host, asked before the chat's folder exists there
+        /// (acpmux refuses a guard rooted at the home folder, and no other root is known yet).
+        guard: Option<Value>,
+    },
     /// `epoch` is None for a move this daemon does not hold (`move_epoch`).
     Commit {
         session: String,
@@ -942,6 +986,19 @@ fn prepare(mux: &Mux, client: u64, verb: Verb) -> Result<Prepared, Failure> {
             let epoch = transfers.move_epoch(&transfer_id)?;
             Prepared::Commit { session, transfer_id, to, epoch }
         }
+        Verb::Info(SourceParams { surface, tab }) => {
+            let (session, tab) = named_tab(mux, surface, tab.as_ref())?;
+            Prepared::Info { session, tab }
+        }
+        Verb::Preflight(PreflightParams { manifest, cwd, vm_kind }) => {
+            let host = transfers.host().ok_or(Refusal::Unavailable)?;
+            host_gate(mux, client, vm_word(&vm_kind))?;
+            let guard = match cwd {
+                Some(cwd) => Some(guard_for(&host, &cwd)?.0),
+                None => host_guard(&host)?,
+            };
+            Prepared::Preflight { manifest, guard }
+        }
         Verb::Source(SourceParams { surface, tab }) => {
             // The tab's own store record, read without reaching acpmux.
             let (session, tab) = named_tab(mux, surface, tab.as_ref())?;
@@ -1028,6 +1085,23 @@ fn guard_for(host: &AgentTransferHost, cwd: &str) -> Result<(Value, String), Fai
     Ok((guard, text(&folder)?))
 }
 
+/// The guard a receive on a Cloud `host` would carry before the chat's folder exists there:
+/// `$HOME/work` under peer control, the control acpmux judges a chat's policy and mode by. None
+/// on any other host: its root is the chat's own folder, not known yet, and acpmux refuses a
+/// guard rooted at the home folder (`transfer.guard`), so the question goes without one.
+fn host_guard(host: &AgentTransferHost) -> Result<Option<Value>, Failure> {
+    if !host.cloud {
+        return Ok(None);
+    }
+    let home = std::fs::canonicalize(&host.home).map_err(|_| Refusal::Unavailable)?;
+    let root = std::fs::canonicalize(home.join("work"))
+        .ok()
+        .filter(|root| root.is_dir())
+        .ok_or(Refusal::OutsideRoots)?;
+    let root = root.to_str().map(str::to_owned).ok_or(Refusal::BadRequest)?;
+    Ok(Some(json!({"control": "peer", "roots": [root]})))
+}
+
 /// An acpmux receive or transfer id (a UUID): 1 to 128 of `[A-Za-z0-9_-]`.
 fn is_plain_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -1049,7 +1123,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
     // A receive brings a chat here, so it starts acpmux once when nothing listens, as
     // `agent-session-start` does: a Cloud machine that has run no chat yet has none up, and the
     // move would stop there. Every other verb belongs to a move already under way.
-    let opened = if matches!(prepared, Prepared::Receive { .. }) {
+    let opened = if matches!(prepared, Prepared::Receive { .. } | Prepared::Preflight { .. }) {
         agent_session_start::connect(mux, socket).map_err(drop)
     } else {
         AcpmuxLink::connect(socket, |_| {}).map_err(drop)
@@ -1096,6 +1170,38 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
         .map(|operation| operation.try_lock().map_err(|_| Refusal::Busy))
         .transpose()?;
     match prepared {
+        Prepared::Info { session, tab } => {
+            let info = call(
+                "_acpmux/info",
+                json!({"sessionId": session, "waitLogs": false}),
+                CALL_TIMEOUT,
+            )?;
+            let mut kept = Map::new();
+            for key in ["harness", "family", "ownershipEpoch", "manifestEnv"] {
+                if let Some(value) = info.get(key) {
+                    kept.insert(key.to_owned(), value.clone());
+                }
+            }
+            Ok(json!({"session": session, "tab": tab, "info": kept}))
+        }
+        Prepared::Preflight { manifest, guard } => {
+            let mut params = json!({"manifest": manifest});
+            if let Some(guard) = guard {
+                params.insert("guard", guard);
+            }
+            match link.call("_acpmux/transfer_preflight", params, CALL_TIMEOUT) {
+                Ok(answer) => {
+                    let mut out = json!({"takes": *answer.field("takes") == json!(true)});
+                    if let Some(lacking) = answer.get("envLacking").filter(|l| l.is_array()) {
+                        out.insert("env_lacking", lacking.clone());
+                    }
+                    Ok(out)
+                }
+                // An acpmux older than the question: the move goes on and its receive answers.
+                Err(LinkError::MethodNotFound(_)) => Ok(json!({"unasked": true})),
+                Err(error) => Err(error.into()),
+            }
+        }
         Prepared::Receive { mut manifest, guard, cwd, moved, stage_id } => {
             let shares = manifest.remove(TRANSFER_FIELD);
             let epoch = manifest_epoch(manifest.get("epoch"))?;
