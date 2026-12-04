@@ -485,6 +485,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     private let glyph = UIImageView()
     private let title = UILabel()
     private let copy = UIButton(type: .system)
+    /// The copy button's glyph, its own view so it can morph to a checkmark and back.
+    private let copyGlyph = UIImageView()
     private let scroll = UIScrollView()
     private let body = UILabel()
     private let fade = CAGradientLayer()
@@ -507,6 +509,10 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         glyph.contentMode = .center
         title.lineBreakMode = .byTruncatingMiddle
         copy.tintColor = .secondaryLabel
+        copyGlyph.tintColor = .secondaryLabel
+        copyGlyph.contentMode = .center
+        copyGlyph.isUserInteractionEnabled = false
+        copy.addSubview(copyGlyph)
         copy.addTarget(self, action: #selector(copyCode), for: .touchUpInside)
         copy.accessibilityLabel = "Copy code"
         scroll.showsHorizontalScrollIndicator = false
@@ -535,8 +541,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         code = layout.code
         capped = layout.capped
         showAllAction = action
-        let metrics = UIImage.SymbolConfiguration(pointSize: 13)
-        glyph.image = UIImage(systemName: layout.symbol, withConfiguration: metrics)
+        glyph.image = UIImage(systemName: layout.symbol, withConfiguration: Self.headerSymbol)
         title.attributedText = layout.title
         setCopied(false)
         body.attributedText = layout.body
@@ -567,6 +572,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         let titleWidth = min(title.intrinsicContentSize.width, width - 16 - 22 - 44)
         title.frame = CGRect(x: 16 + 16 + 6, y: (40 - titleHeight) / 2, width: max(titleWidth, 0), height: titleHeight)
         copy.frame = CGRect(x: width - 8 - 38, y: -2, width: 44, height: 44)
+        copyGlyph.frame = copy.bounds
         scroll.frame = CGRect(x: 0, y: 40, width: width, height: bounds.height - 40)
         if !capped, scroll.contentSize.width <= width { scroll.contentSize.width = width }
         capView.frame = CGRect(x: 0, y: bounds.height - 88, width: width, height: 88)
@@ -596,23 +602,35 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         showAll.backgroundColor = background
     }
 
+    /// The header's glyphs, the language's and the copy button's: one size. The copy glyph was 15 pt and stood
+    /// out of the "</> Swift" line (Aziz, 2026-12-04: "the copy button could benefit from being smaller"). Its
+    /// 44 pt target stays.
+    static let headerSymbol = UIImage.SymbolConfiguration(pointSize: 13)
+    static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: headerSymbol)
+
+    /// The copy glyph at rest (a reused card drops a running morph).
     private func setCopied(_ copied: Bool) {
-        let image = UIImage(systemName: copied ? "checkmark" : "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
-        copy.setImage(image, for: .normal)
-        copy.accessibilityLabel = copied ? "Copied" : "Copy code"
+        copiedReset?.cancel()
+        copiedReset = nil
+        copyGlyph.image = Self.copyImage
+        copy.accessibilityLabel = "Copy code"
     }
 
+    /// Copies the code: the glyph morphs to a checkmark and back, with a light tap (`CodeCard`'s).
     @objc private func copyCode() {
         UIPasteboard.general.string = code
-        setCopied(true)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
         copiedReset?.cancel()
-        copiedReset = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.setCopied(false)
+        copy.accessibilityLabel = "Copied"
+        copiedReset = CopyMorph.copied(copyGlyph, restoring: Self.copyImage) { [weak self] in
+            self?.copy.accessibilityLabel = "Copy code"
+            self?.copiedReset = nil
         }
     }
+
+    #if DEBUG
+    /// The copy glyph's image, for tests.
+    var copyGlyphImage: UIImage? { copyGlyph.image }
+    #endif
 
     @objc private func showAllTapped() { showAllAction() }
 }
