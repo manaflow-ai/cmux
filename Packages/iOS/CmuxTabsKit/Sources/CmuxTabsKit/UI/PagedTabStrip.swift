@@ -523,23 +523,50 @@ struct NewTabChipMenu: ViewModifier {
 @Observable
 final class MenuTitleFit {
     static let shared: MenuTitleFit? = StripProbe.shared != nil ? MenuTitleFit() : nil
-    var cut: Set<String> = []
+    /// Each title's drawn height and the height it needs, as last measured.
+    @ObservationIgnored private var shown: [String: CGFloat] = [:]
+    @ObservationIgnored private var needed: [String: CGFloat] = [:]
+    /// Titles with both heights known, and those drawn shorter than they need.
+    private(set) var judged: Set<String> = []
+    private(set) var cut: Set<String> = []
+
+    func drawn(_ title: String, height: CGFloat) {
+        shown[title] = height
+        judge(title)
+    }
+
+    func needs(_ title: String, height: CGFloat) {
+        needed[title] = height
+        judge(title)
+    }
+
+    /// The title's value: `fits` once both heights are known and the drawn one holds the
+    /// needed one, `truncated` when it is shorter, `measuring` before both are known.
+    func value(_ title: String) -> String {
+        cut.contains(title) ? "truncated" : (judged.contains(title) ? "fits" : "measuring")
+    }
+
+    private func judge(_ title: String) {
+        guard let shown = shown[title], let needed = needed[title] else { return }
+        let isCut = needed > shown + 0.5
+        if isCut != cut.contains(title) {
+            if isCut { cut.insert(title) } else { cut.remove(title) }
+        }
+        if !judged.contains(title) { judged.insert(title) }
+    }
 }
 
 private struct MenuTitleFitProbe: ViewModifier {
     let title: String
-    @State private var shown: CGFloat = 0
 
     func body(content: Content) -> some View {
         if let fit = MenuTitleFit.shared {
             content
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { shown = $0 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { fit.drawn(title, height: $0) }
                 .overlay(alignment: .topLeading) {
                     // The title at the same width with all the height it asks for.
                     Text(title).font(.body).fixedSize(horizontal: false, vertical: true).hidden()
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { needed in
-                            if needed > shown + 0.5 { fit.cut.insert(title) } else { fit.cut.remove(title) }
-                        }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { fit.needs(title, height: $0) }
                 }
         } else {
             content
@@ -552,7 +579,7 @@ private struct MenuTitleFitValue: ViewModifier {
 
     func body(content: Content) -> some View {
         if let fit = MenuTitleFit.shared {
-            content.accessibilityValue(fit.cut.contains(title) ? "truncated" : "fits")
+            content.accessibilityValue(fit.value(title))
         } else {
             content
         }
