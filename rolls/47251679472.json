@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47251679472",
+  "recorded_at": "2026-12-04T02:43:28Z",
+  "reason": "cmux-tui b6a0ccdc54ec changes the image's cmux-tui (pinned 777c14dd4f60)",
+  "dry_run": false,
+  "cmux_tui": "b6a0ccdc54ece047a469f1cc3707895985990146",
+  "fixes": [
+    {
+      "sha": "b6a0ccdc54ece047a469f1cc3707895985990146",
+      "mergedAt": "2026-12-03T18:14:12-08:00",
+      "subject": "acpmux Auto mode: sign in for the team the Cloud machines are in, not the active team (#73602)"
+    },
+    {
+      "sha": "f570691fdf5e69eadf70a18019c8a546c7691ae9",
+      "mergedAt": "2026-12-03T18:08:02-08:00",
+      "subject": "acpmux: an adopted turn keeps its stall clock across a daemon restart (#71303)"
+    },
+    {
+      "sha": "7684f2756e1325ea85c1303e32e6b6a3a8e6811e",
+      "mergedAt": "2026-12-03T18:07:49-08:00",
+      "subject": "Move to Cloud asks the machine first: a refused move says why in about a second (#73513)"
+    },
+    {
+      "sha": "4d4726de8e821977409796caf57bb96dc0ee3304",
+      "mergedAt": "2026-12-03T18:07:38-08:00",
+      "subject": "cloud move: copy a chat's bundle files six at a time (carry's copy was a round trip per file) (#73714)"
+    },
+    {
+      "sha": "303fc8bcdf3a80041d7a94caef138174a57618d9",
+      "mergedAt": "2026-12-03T18:06:52-08:00",
+      "subject": "acpmux: rate-limited chats survive the version handoff and wait for Antigravity's named reset; never auto-resume Antigravity (#73605)"
+    },
+    {
+      "sha": "33f3f4b801d6330123286a619989f2ad3193fb61",
+      "mergedAt": "2026-12-03T18:03:21-08:00",
+      "subject": "projection: overlay stress suite, and three overlay bugs it found (reused inode number, rename race, EXDEV on a new folder) (#73631)"
+    },
+    {
+      "sha": "6be36194a63f07f422581f1f3531a3de338773f9",
+      "mergedAt": "2026-12-03T18:02:05-08:00",
+      "subject": "cmux chat Auto: a Cloud chat lands on your own Cloud machine (#71133)"
+    },
+    {
+      "sha": "1af6bdfc146b7626cb5a9abc844df0ce9d65cce7",
+      "mergedAt": "2026-12-04T01:59:30Z",
+      "subject": "acpmux: a failed turn names its cause beside chat.turn_failed (#72283)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T02:43:28Z",
+    "snapshot_id": "sh-51538db9e9344ef7b31bf2a82ea7527c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47251679472): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9b9c6d4354ae04a38ce16e478de168b49c30138a",
+    "image": "cloud-native-auto-b6a0ccdc-47251679472-1",
+    "revision": "ci-47251679472-1",
+    "at": "2026-12-04T02:43:28Z"
+  },
+  "rolled_back": false
+}
