@@ -44,7 +44,7 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
     /// quota may share it).
     public var directory: URL { cache.directory(for: quota) }
     /// This spill (its owner compares it to know a pop belongs to the spill it still uses).
-    public let id = UUID()
+    public let id: UUID
 
     let queue: DispatchQueue
     /// The newest rows and the pages on disk (on `queue` only).
@@ -67,6 +67,8 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
     /// A spill under `keyPrefix` (and an id of its own) in `quota` of `cache`.
     public init(cache: ListDiskCache, quota: ListDiskQuota, keyPrefix: String, pageSize: Int = 100, maxRows: Int = 20_000) {
         precondition(pageSize > 0 && maxRows >= pageSize, "a spill holds at least one page")
+        let id = UUID()
+        self.id = id
         self.cache = cache
         self.quota = quota
         let base = keyPrefix.hasSuffix("/") ? keyPrefix : keyPrefix + "/"

@@ -207,7 +207,8 @@ public final class ListDiskCache: Sendable {
         loadIfNeeded()
         let found: (url: URL, write: UInt64)? = state.withLock { s in
             guard let entry = s.entries[quota]?[key], !entry.writing else { return nil }
-            s.entries[quota]?[key]?.tick = s.nextTick()
+            let tick = s.nextTick()
+            s.entries[quota]?[key]?.tick = tick
             return (url(s, quota, name), entry.write)
         }
         guard let found else { return nil }
