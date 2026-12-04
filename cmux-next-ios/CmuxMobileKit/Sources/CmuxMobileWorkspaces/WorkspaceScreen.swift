@@ -385,12 +385,9 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
 }
 
 /// The grid's top row: back to the workspace list, and which workspace this
-/// is and on which Mac (TabsKit draws More on the trailing side at the same
-/// height). The tab count is the bottom bar's "N Tabs" alone: the subtitle
-/// said it again ("Mac · 3 tabs") once the bar showed in every placement
-/// (redundant-UI audit workspaces-23, 2026-12-04). Its own view, so the
-/// workspace's title it reads re-runs only this row on a Mac publish, not the
-/// workspace screen and the tabs under it.
+/// is (TabsKit draws More on the trailing side at the same height). Its own
+/// view, so the workspace's title and tab count it reads re-run only this row
+/// on a Mac publish, not the workspace screen and the tabs under it.
 struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
@@ -402,10 +399,7 @@ struct WorkspaceGridHeader: View {
                 Text(source.workspace?.title ?? "").font(.headline)
                     // UI tests wait on it to know the grid is up (ToolbarPlacement, TopScrollEdge, GridBottomBar).
                     .accessibilityIdentifier("workspace.grid.title")
-                if !macName.isEmpty {
-                    Text(macName).font(.footnote).foregroundStyle(theme.colors.label2.color)
-                        .accessibilityIdentifier("workspace.grid.mac")
-                }
+                Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
             // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
@@ -434,9 +428,11 @@ struct WorkspaceGridHeader: View {
         .padding(.top, 4)
     }
 
-    private var macName: String {
+    private var macLine: String {
         guard let workspace = source.workspace else { return "" }
-        return source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
+        let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
+        let count = workspace.tabs.count
+        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
 
