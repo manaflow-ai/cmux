@@ -99,15 +99,12 @@ final class ChiefTabBarReturnUITests: XCTestCase {
         let app = launch()
         for round in 1...2 {
             openChief(app, "r\(round)-open")
-            // A workspace link while the conversation is up: Workspaces, its workspace pushed.
-            app.open(URL(string: "cmux://agent/claude/mock-t-claude?host=mac-studio")!)
-            XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-cmux"].waitForExistence(timeout: 15), "r\(round): link out")
+            // A workspace link while the conversation is up (mock link ids, `AppStore.mockLinkIDs`:
+            // workspace 2 is ws-web): Workspaces, its workspace pushed; Home keeps its stack.
+            app.open(URL(string: "cmux-dev://workspace/ws_" + String(format: "%032x", 2))!)
+            XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-web"].waitForExistence(timeout: 15), "r\(round): link out")
             expectBarGone(app, "r\(round)-link-out")
-            edgeSwipe(app, commit: true)
-            if !app.tabBars.buttons["Home"].waitForExistence(timeout: 3) {
-                let back = app.buttons["Back"].firstMatch
-                if back.exists { back.tap() }
-            }
+            leaveWorkspace(app)
             expectRoot(app, "r\(round)-workspaces-list")
             // Home again: its conversation is still up, so no bar.
             app.tabBars.buttons["Home"].tap()
@@ -173,6 +170,15 @@ final class ChiefTabBarReturnUITests: XCTestCase {
         } else {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
         }
+    }
+
+    /// Off a workspace page: the edge swipe, else its Back.
+    @MainActor
+    private func leaveWorkspace(_ app: XCUIApplication) {
+        edgeSwipe(app, commit: true)
+        if app.tabBars.firstMatch.waitForExistence(timeout: 3) { return }
+        let back = app.buttons["Back"].firstMatch
+        if back.exists, back.isEnabled { back.tap() }
     }
 
     /// The bar's buttons do their job: Workspaces shows its list, Home shows Home's list with the bar.
