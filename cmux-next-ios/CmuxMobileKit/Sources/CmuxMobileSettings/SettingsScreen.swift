@@ -458,7 +458,9 @@ struct SettingsLabel: View {
 
     var body: some View {
         HStack(spacing: CmuxMobileListColumn.groupedGap) {
-            SettingsIcon(symbol).foregroundStyle(theme.colors.label)
+            // The title names the row. The icon is decoration, and VoiceOver would otherwise read
+            // its symbol's own name (rectangle.on.rectangle reads "Screen Sharing").
+            SettingsIcon(symbol).foregroundStyle(theme.colors.label).accessibilityHidden(true)
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
                     UnbrokenText(title).foregroundStyle(theme.colors.label)

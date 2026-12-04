@@ -7,7 +7,9 @@ import XCTest
 /// - Hidden (every switch off, as Release always is): Settings lists no Chief Calls, Match Mac
 ///   theme, Long-Press Menus or Screen Sharing row; their launch routes land on Settings; the
 ///   Transport page offers WireGuard and Tailscale only, and a saved WebRTC choice reads as
-///   WireGuard; a Chief's info page has no Call.
+///   WireGuard; a Chief's info page has no Call; and nothing on the Terminal page reads "Screen
+///   Sharing" to VoiceOver (its Terminal Size When Shared row has the same icon, whose symbol's
+///   own name is Screen Sharing).
 /// - Switches on: every row, the WebRTC choice and the Call action are back.
 ///
 /// Every launch names each switch: a launch argument is stored in the app's defaults.
@@ -36,6 +38,18 @@ final class UnfinishedSettingsUITests: XCTestCase {
                 attach(deep, "hidden-\(look)-route-\(page)")
                 deep.terminate()
             }
+
+            // The Terminal page: Terminal Size When Shared draws Screen Sharing's icon, and VoiceOver
+            // reads the row's title only, never the symbol's own name.
+            let terminal = launch(look, on: false, tab: "settings", extra: ["-cmux-mobile-settings-page", "terminal"])
+            let sizing = terminal.descendants(matching: .any)["settings.terminalSizing"].firstMatch
+            if !sizing.waitForExistence(timeout: 30) { terminal.swipeUp() }
+            XCTAssertTrue(sizing.waitForExistence(timeout: 10), "\(look): Terminal page\n\(terminal.debugDescription)")
+            pause(1)
+            attach(terminal, "hidden-\(look)-terminal")
+            let named = terminal.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Screen Sharing"))
+            XCTAssertEqual(named.count, 0, "\(look): nothing on the Terminal page reads Screen Sharing\n\(terminal.debugDescription)")
+            terminal.terminate()
 
             // A WebRTC choice saved before v1: the picker has no WebRTC and WireGuard is chosen.
             let transport = launch(look, on: false, tab: "settings",
