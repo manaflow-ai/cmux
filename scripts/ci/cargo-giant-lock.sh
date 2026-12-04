@@ -24,12 +24,18 @@ if [[ -n "$crate" && -n "${CARGO_GROUPS_GIANT_LOCK:-}" && " ${CARGO_GROUPS_GIANT
   # a leg says how much a giant holds (the 16 GiB CARGO_GROUPS_GIANT_GIB reserve and the thin legs' incremental-off
   # choice, cmux#65225, are both sized from that peak; no leg printed it). The child holds the lock fd (9), so
   # the lock is released when rustc exits, as before. Without python3 the wrapper execs rustc as it did.
+  # close_fds=False: rustc inherits every fd the wrapper got, as the exec path does. cargo hands rustc its
+  # jobserver as two pipe fds named in CARGO_MAKEFLAGS (--jobserver-auth=R,W); with pass_fds=(9,) alone Python
+  # closed them, rustc warned "failed to connect to jobserver ... Bad file descriptor" and fell back to a jobserver
+  # of its own sized by the host's threads, so -j1 no longer bounded the giant's codegen threads. Gateway E2E on
+  # feat-cmux-next, run 47235511266 (2026-12-04): CARGO_BUILD_JOBS=1 in an 8 GiB slot of a 192-thread host, the
+  # debug acpmux lib (opt-level 0, 256 codegen units) peaked at 7684 MiB and was SIGKILLed.
   if command -v python3 >/dev/null; then
     exec python3 -c '
 import os, resource, signal, subprocess, sys, time
 crate, cmd = sys.argv[1], sys.argv[2:]
 t = time.monotonic()
-rc = subprocess.call(cmd, pass_fds=(9,))
+rc = subprocess.call(cmd, close_fds=False)
 peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
 print(f"cargo groups: {crate} rustc peak RSS {peak} MiB, {time.monotonic() - t:.0f} s (exit {rc})", file=sys.stderr)
 if rc < 0:

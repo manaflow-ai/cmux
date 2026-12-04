@@ -62,4 +62,14 @@ printf '#!/bin/sh\necho inner >> "$LOG"\nexec "$@"\n' > "$tmp/bin/inner"; chmod 
 : > "$LOG"
 ( RUSTC_WRAPPER="$tmp/bin/inner"; source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name acpmux )
 [[ "$(head -1 "$LOG")" == inner ]] || fail "inner wrapper: $(tr '\n' ' ' < "$LOG")"
+# 6. cargo's jobserver fds reach a giant's rustc: the wrapper's Python child once closed every fd but the lock's, so
+#    rustc lost the jobserver, ran its codegen on every host thread and an 8 GiB slot SIGKILLed it (run 47235511266).
+cat > "$tmp/bin/fd-rustc" <<'R'
+#!/bin/sh
+if (: <&7) 2>/dev/null; then echo "fd7 open" >> "$LOG"; else echo "fd7 closed" >> "$LOG"; fi
+R
+chmod +x "$tmp/bin/fd-rustc"
+: > "$LOG"
+( source "$env_sh" >/dev/null; exec 7<"$tmp/meminfo"; "$RUSTC_WRAPPER" fd-rustc --crate-name acpmux; "$RUSTC_WRAPPER" fd-rustc --crate-name serde )
+[[ "$(tr '\n' ' ' < "$LOG")" == "fd7 open fd7 open " ]] || fail "jobserver fd: $(tr '\n' ' ' < "$LOG")"
 echo "cargo-mem-env: ok"
