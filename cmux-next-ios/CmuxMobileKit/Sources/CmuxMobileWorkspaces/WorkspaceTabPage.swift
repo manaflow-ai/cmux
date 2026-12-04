@@ -45,10 +45,11 @@ struct WorkspaceTabPage: View {
             )
             .background(CmuxMobileChatBackdrop())
             // A page built during a zoom or swipe is laid out before its
-            // composer is measured; once it settles, a following chat lands
-            // on its newest turn above the composer.
+            // composer is measured; once it settles, a following chat goes
+            // to its newest turn above the composer on Jump to bottom's
+            // motion (I57: never a snap; nothing moves when it is there).
             .onChange(of: context.isInteractive) { _, interactive in
-                if interactive, surface.following { surface.scrollToBottom(animated: false) }
+                if interactive, surface.following { surface.scrollToBottom() }
             }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
@@ -67,6 +68,12 @@ struct WorkspaceTabPage: View {
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
                                   canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
+            } else if source.defersWebView(tab) {
+                // A neighbour of the active page, before `browser(_:)` would make its web view:
+                // its card covers it (`isContentReady`) until the web view is built, once the
+                // screen is still (+NeighbourWebView).
+                Color.clear
+                    .task(id: tab.id) { await source.buildNeighbourWebViewWhenIdle(tab.id) }
             } else if let model = source.browser(tab) as? StreamedBrowserModel {
                 // The Keyboard button lines up with the toolbar's ‹ › dock (TabsKit's metrics); with
                 // the horizontal tabs it is the bottom row's trailing control instead

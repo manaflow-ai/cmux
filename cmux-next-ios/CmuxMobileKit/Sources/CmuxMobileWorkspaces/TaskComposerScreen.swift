@@ -102,8 +102,8 @@ struct TaskComposerScreen: View {
                         .accessibilityIdentifier("taskComposer.leave.delete")
                     Button("Cancel", role: .cancel) {}
                 }
-                .photosPicker(isPresented: $choosingPhotos, selection: $photoItems,
-                              maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
+                .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
+                                  maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
                 .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result { Task { await addFiles(urls) } }
                 }
@@ -592,7 +592,7 @@ struct TaskComposerScreen: View {
             phase = .loaded(catalog)
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+            phase = .failed(UserFacingError.message(error))
         }
     }
 

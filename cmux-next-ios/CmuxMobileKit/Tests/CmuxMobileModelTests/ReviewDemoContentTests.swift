@@ -26,6 +26,18 @@ import Testing
         #expect(macs.allSatisfy { $0.isOnline })
     }
 
+    /// Home waits for no Mac list in the demo space (it would say "Loading conversations…"
+    /// forever), and only the demo space says so: a live account's own space does not.
+    @Test func onlyTheDemoSpaceSaysNoMacListIsComing() {
+        let store = signedOutStore()
+        #expect(!store.showsReviewDemo)
+        store.loadReviewDemo()
+        #expect(store.showsReviewDemo)
+        store.teams = [Team(id: "personal-live", name: "Personal", macs: [MacDevice(id: "mac-1", name: "Mac", isOnline: true)])]
+        store.activeTeamID = "personal-live"
+        #expect(!store.showsReviewDemo)
+    }
+
     @Test func everyWorkspaceIsOnTheDemoMacWithTerminalsAndPages() {
         let store = signedOutStore()
         store.loadReviewDemo()
