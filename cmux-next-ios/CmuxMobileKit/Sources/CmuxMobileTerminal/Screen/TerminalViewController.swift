@@ -2363,6 +2363,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             tuiRows = newTUIRows
             gridColumns = columns
         }
+        if rowsAtLastStop == nil, !replayHold.keyboardMoving { rowsAtLastStop = newTUIRows }
         // The area keeps the grid on screen until the Mac's new one is in.
         applyTUIAreaHeight(cellHeight: cellHeight)
         if columns > 0 { measuredGrid(columns: columns, rows: newTUIRows) }
@@ -3786,7 +3787,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyboardMovement &+= 1
         // A redraw the last move waited for and never got is not timed.
         redrawWaitStarted = nil
-        if rowsBeforeMove == nil { rowsBeforeMove = tuiRows }
         if duration > 0 {
             replayHold.keyboardStarted()
             keyboardMoveEnds = CACurrentMediaTime() + duration
@@ -3810,8 +3810,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A full-screen app whose rows the move changed: its own redraw at
         // them is still to come (the resize's settle, the round trip, the
         // replay). Timed from here to the replay on screen (`swapArea`).
-        let before = rowsBeforeMove
-        rowsBeforeMove = nil
+        // Compared with the rows when the keyboard last stopped: the layout
+        // pass that changes them can run before will-show/will-hide.
+        let before = rowsAtLastStop
+        rowsAtLastStop = tuiRows
         if model.isTUI, let before, before != tuiRows, redrawWaitStarted == nil {
             if resizeSettle.pending != nil || (appliedHostRows ?? model.session.remoteRows).map({ $0 != tuiRows }) == true {
                 redrawWaitStarted = CACurrentMediaTime()
@@ -3823,8 +3825,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         apply(replayHold.keyboardStopped())
     }
 
-    /// The page's rows when the keyboard started to move.
-    private var rowsBeforeMove: Int?
+    /// The page's rows when the keyboard last stopped.
+    private var rowsAtLastStop: Int?
     /// When the keyboard stopped with a full-screen app's redraw still to come.
     private var redrawWaitStarted: CFTimeInterval?
 
