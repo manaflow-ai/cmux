@@ -42,8 +42,17 @@ public final class AgentPaneNewTabFrame {
     public struct Look: Equatable, Sendable {
         public var scale: CGFloat
         public var theme: String?
-        public var row: CGFloat
-        public init(scale: CGFloat, theme: String?, row: CGFloat = 0) { (self.scale, self.theme, self.row) = (scale, theme, row) }
+        /// Whole pixels of `scale`: the stored row (a pane less its picture's height) and a page's row (a pane less its
+        /// page's area) are made by other sums, and with a fractional row height they differed in the last bit, so the
+        /// picture never matched and nothing said why.
+        public var row: CGFloat { didSet { row = Self.pixel(row, scale) } }
+        public init(scale: CGFloat, theme: String?, row: CGFloat = 0) {
+            (self.scale, self.theme, self.row) = (scale, theme, Self.pixel(row, scale))
+        }
+
+        static func pixel(_ points: CGFloat, _ scale: CGFloat) -> CGFloat {
+            scale > 0 ? (points * scale).rounded() / scale : points.rounded()
+        }
     }
 
     public init() {}
@@ -101,7 +110,7 @@ public final class AgentPaneNewTabFrame {
     /// draws over it takes the rest). Before 2026-12-04 a picture had to be the pane's size, and no New Tab page with its
     /// row ever gave one: Cmd-T with no spare showed nothing until the page painted.
     public static func fits(_ page: NSImage, in size: CGSize) -> Bool {
-        page.size.width == size.width && page.size.height > 0 && page.size.height <= size.height
+        abs(page.size.width - size.width) < 0.5 && page.size.height > 0 && page.size.height <= size.height + 0.25
     }
 
     /// The points of a pane of `size` above `page`'s top: the row the pane draws there (the picture shows under it).
