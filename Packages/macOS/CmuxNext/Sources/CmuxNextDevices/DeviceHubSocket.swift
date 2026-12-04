@@ -56,7 +56,7 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
     ///
     /// Not the pong alone: URLSession hands a pong to its ping only after the frames ahead of it were read,
     /// and a frame that came in with the `101` holds it back even while a read is pending. A hub that speaks
-    /// first (a tag's own stack, whose User DO is local and warm, sends its first push with the upgrade) left
+    /// first (a tag's stack, whose User DO is local and warm, sends its first push with the upgrade) left
     /// the pong behind that frame, and every connect timed out after 15 s while the hub had answered the ping
     /// at once (a tagged dev build, 2026-11-30). The first frame is kept for the
     /// connection's first receive.
