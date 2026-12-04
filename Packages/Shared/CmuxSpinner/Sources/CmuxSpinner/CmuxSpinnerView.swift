@@ -1,7 +1,7 @@
 #if canImport(UIKit)
 public import UIKit
 
-/// The spinner as a UIKit view, in place of `UIActivityIndicatorView`: the arc in the view's
+/// The spinner as a UIKit view, in place of `UIActivityIndicatorView`: drawn in the view's
 /// `tintColor` (secondary label ink unless set) and its ``role``'s style (or ``style``),
 /// moving while it is in a window and animating; under Reduce Motion it fades instead of moving. VoiceOver reads it as loading.
 public final class CmuxSpinnerView: UIView {
@@ -15,7 +15,7 @@ public final class CmuxSpinnerView: UIView {
         didSet { if !isAnimating { isHidden = hidesWhenStopped } }
     }
 
-    /// Whether Reduce Motion holds the arc still: nil reads the system setting each time the spinner
+    /// Whether Reduce Motion holds the spinner still: nil reads the system setting each time the spinner
     /// starts, stops or moves to a window; a host that tracks the setting (SwiftUI's
     /// `accessibilityReduceMotion`) passes it, so a change applies at once.
     public var reducesMotion: Bool? {
@@ -68,7 +68,7 @@ public final class CmuxSpinnerView: UIView {
 
     override public var intrinsicContentSize: CGSize { CGSize(width: side, height: side) }
 
-    /// The arc's ink (`tintColor`), named as `UIActivityIndicatorView` names it.
+    /// The spinner's ink (`tintColor`), named as `UIActivityIndicatorView` names it.
     public var color: UIColor {
         get { tintColor }
         set { tintColor = newValue }
@@ -126,7 +126,7 @@ public final class CmuxSpinnerView: UIView {
 #elseif canImport(AppKit)
 public import AppKit
 
-/// The spinner as an AppKit view, in place of `NSProgressIndicator`'s spinning style: the arc in
+/// The spinner as an AppKit view, in place of `NSProgressIndicator`'s spinning style: drawn in
 /// ``tint`` (secondary label ink unless set), turning while it is in a window and animating, still
 /// under Reduce Motion. VoiceOver reads it as a busy indicator.
 public final class CmuxSpinnerView: NSView {
@@ -140,12 +140,12 @@ public final class CmuxSpinnerView: NSView {
         didSet { if !isAnimating { isHidden = hidesWhenStopped } }
     }
 
-    /// The arc's ink.
+    /// The spinner's ink.
     public var tint: NSColor = .secondaryLabelColor {
         didSet { resolveTint() }
     }
 
-    /// Whether Reduce Motion holds the arc still: nil reads the system setting each time the spinner
+    /// Whether Reduce Motion holds the spinner still: nil reads the system setting each time the spinner
     /// starts, stops or moves to a window; a host that tracks the setting (SwiftUI's
     /// `accessibilityReduceMotion`) passes it, so a change applies at once.
     public var reducesMotion: Bool? {
