@@ -70,6 +70,18 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
     ("Main-thread concurrency (main-actor work)",
      ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
+    # ci.yml's Fast static checks (scripts/verify-local.py) skips every pull request into feat-cmux-next, so these
+    # three of its checks first ran after the merge: on 2026-11-27 cmux#55708 dropped a catalog's "version" key and
+    # turned Fast static checks red on the base. Names and inputs are verify-local.py's CHECKS and CHECK_INPUTS.
+    ("XCStrings structure",
+     ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
+    ("Localization parity",
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
+      "scripts/localization-plurals.json")),
+    ("Workspace Swift package groups",
+     ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
+     ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
 ]
 
 TIMEOUT_S = 600
@@ -83,8 +95,13 @@ def changed_files(repo: Path, base: str, head: str) -> list[str]:
     return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
 
 
+def matches(path: str, pattern: str) -> bool:
+    """A path prefix, or "*.EXT": any file with that suffix anywhere in the tree."""
+    return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
+
+
 def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]:
-    return [g for g in GUARDS if any(p.startswith(pre) for p in changed for pre in g[2])]
+    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
 
 
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
@@ -98,9 +115,36 @@ def run(argv: list[str], root: Path) -> tuple[int, str, float]:
 
 
 def export(repo: Path, rev: str, into: Path) -> None:
-    archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", rev], check=True,
-                             capture_output=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
+    """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
+    cost a runner that much RAM and the copy's time)."""
+    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE)
+    try:
+        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
+    finally:
+        archive.stdout.close()
+        if archive.wait() != 0:
+            raise subprocess.CalledProcessError(archive.returncode, "git archive")
+    give_history(repo, rev, into)
+
+
+def give_history(repo: Path, rev: str, into: Path) -> None:
+    """Make the export a git tree whose HEAD is REV and whose HEAD^1 resolves, reading REPO's objects (no copy).
+    Why: a guard that ratchets against HEAD^1 (check-connection-notices.sh) exits 2 "cannot judge" in a tree with no
+    git and prints no finding, so every finding the base has was counted as added by the pull request (run
+    46573239182: 3 "added" in Swift files a gallery change never touched). Where REPO is too shallow to hold REV's
+    parent, HEAD is a stand-in commit of REV's tree on a parent with the same tree: the base judged against itself."""
+    tip = git(repo, "rev-parse", f"{rev}^{{commit}}").strip()
+    if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{tip}^1^{{commit}}"],
+                      capture_output=True).returncode != 0:
+        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid"]
+        tree = git(repo, "rev-parse", f"{tip}^{{tree}}").strip()
+        parent = git(repo, *who, "commit-tree", tree, "-m", "stand-in for the base's parent").strip()
+        tip = git(repo, *who, "commit-tree", tree, "-p", parent, "-m", "stand-in for the base").strip()
+    objects = (repo / git(repo, "rev-parse", "--git-common-dir").strip() / "objects").resolve()
+    git(into, "init", "-q")
+    (into / ".git/objects/info/alternates").write_text(f"{objects}\n")
+    git(into, "update-ref", "--no-deref", "HEAD", tip)
+    git(into, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
 
 
 # What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a
@@ -110,6 +154,14 @@ _ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Pack
 _LINE_NO = re.compile(r"(:|\bline |#L)\d+")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 _NUMBER = re.compile(r"\d+")
+# Lines a guard prints that are not findings: summaries and backlogs. An inventory tally ("N tables, M keys",
+# "N catalogs, M locales: K parity errors") grows with every table a pull request adds while the finding lines above it
+# stay the same; each finding is its own line. The prepush gate's INFO, kept equal to it
+# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on check-l10n's tally, then
+# on localization_catalog.py's. localization_catalog.py's "more strings await review" note is growth it reports and
+# never fails (its DEBT_ENFORCED), so no pull request adding translated-by-machine strings to a catalog fails on it:
+# cmux#73193 did, and the debt ratchet forbids raising the baseline to quiet it.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:
@@ -135,7 +187,7 @@ def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -
     added = []
     for raw in merge_out.splitlines():
         line = _finding(raw, roots)
-        if not line:
+        if not line or _INFO.match(line):
             continue
         if base.get(line, 0) > 0:
             base[line] -= 1
@@ -181,20 +233,32 @@ def main(argv: list[str] | None = None) -> int:
         if not guards:
             print("static checks: the change touches no guard's inputs")
         return 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(guards)) as pool:
-        futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
-        results = {n: f.result() for n, f in futs.items()}
-    reds = [n for n, (rc, _, _) in results.items() if rc != 0]
-    base_results: dict[str, tuple[int, str, float]] = {}
-    base_root = ""
-    if reds:
-        with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp:
-            base_root = tmp
-            export(repo, args.base, Path(tmp))
-            by_name = {n: c for n, c, _ in guards}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(reds)) as pool:
-                futs = {n: pool.submit(run, by_name[n], Path(tmp)) for n in reds}
-                base_results = {n: f.result() for n, f in futs.items()}
+    # The base runs beside the merge, not after it: the base has been red on most of these guards for days, so nearly
+    # every run needed the base pass anyway, and running it second doubled the job (2026-12-01, job 142475969178: the
+    # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
+    # red on the merge, as before; one green on the merge is computed and dropped. Detector:
+    # test_ci_fast_gate_static_checks.BaseBesideMerge
+    with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
+        base_root = tmp
+        exported = pool.submit(export, repo, args.base, Path(tmp))
+        merge_futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
+
+        def on_base(cmd: list[str]) -> tuple[int, str, float]:
+            exported.result()
+            return run(cmd, Path(tmp))
+
+        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
+        results = {n: f.result() for n, f in merge_futs.items()}
+        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+        base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
+        for n, f in base_futs.items():
+            if n not in base_results:
+                f.cancel()
+        if not reds:
+            base_root = ""
+        else:
+            exported.result()
     roots = (str(repo), str(base_root))
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]

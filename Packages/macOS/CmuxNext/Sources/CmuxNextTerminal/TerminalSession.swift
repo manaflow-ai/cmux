@@ -157,7 +157,7 @@ public final class TerminalSession {
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
     public var closeCancels: [Task<Void, Never>] = []
     /// Latest `.resize` grid, re-applied to a swapped-in surface.
-    private var canonicalGrid: TerminalGridSize?
+    var canonicalGrid: TerminalGridSize?
     /// The current link's last "Sized for" notice (nil: it fits, or the link said nothing yet).
     private var linkSizedFor: TerminalSizedFor?
     /// True once the current surface received a replay or output; a later
@@ -178,6 +178,7 @@ public final class TerminalSession {
     /// Local-history READYs restored with the surface's own reflowed history
     /// (proves the local path ran in dogfood).
     private(set) var localSnapshots = 0
+    let digestRepair = TerminalDigestRepair() // the drift probe (lane T7, TerminalDigestRepair)
 
     /// Reports a pane that still shows nothing after a reveal (``TerminalBlankWatch``).
     let blankWatch: TerminalBlankWatch
@@ -227,8 +228,8 @@ public final class TerminalSession {
                 switch item {
                 case .bytes(let data):
                     await io.write(data)
-                case .filePaste(let pasteboard):
-                    do { try await io.pasteFiles(pasteboard) }
+                case .filePaste, .filePasteEncoding:
+                    do { try await io.pasteFiles(item.filePaste()) }
                     catch {
                         if Task.isCancelled { return }
                         await self?.filePasteFailed()
@@ -241,8 +242,8 @@ public final class TerminalSession {
                     await io.takeOverSize(setLatest: setLatest)
                 case .reconnect:
                     await io.reconnectRequested()
-                case .resync:
-                    await io.resyncRequested()
+                case .resync(let reason):
+                    await io.resyncRequested(reason: reason)
                 }
             }
         }
@@ -573,6 +574,8 @@ public final class TerminalSession {
             // again. A connected one shows what its link said while it attached.
             if status != .connected { linkSizedFor = nil }
             view.showSizedFor(status == .connected ? linkSizedFor : nil)
+        case .screenDigest(let digest):
+            await digestRepair.check(digest, in: self)
         case .sizedFor(let sizedFor):
             // Kept even before the link is connected: a restored tab or a re-attach can get its size
             // state before the replay connects it, and the daemon sends it again only when it changes.
@@ -592,17 +595,6 @@ public final class TerminalSession {
     func surfaceClicked() {
         guard case .disconnected = model.connection else { return }
         input.reconnect()
-    }
-
-    /// Locks the live mirror to the owner's grid in stream order: the lock
-    /// is queued on the output lane behind every chunk received before this
-    /// event, so Ghostty reflows the same screen the owner reflowed. Every
-    /// `.resize` applies; the event is the PTY's size at this point in the
-    /// stream.
-    private func applyCanonicalGrid(_ grid: TerminalGridSize) async {
-        if canonicalGrid != grid { echo?.gridChanged() }
-        canonicalGrid = grid
-        surfaceView.applyAnnouncedGrid(grid)
     }
 
     /// Ghostty has no reset API, so a new replay goes into a new surface
@@ -664,7 +656,7 @@ public final class TerminalSession {
 
     func noteLocalHistoryMismatch() {
         localHistoryMismatches += 1
-        input.resync()
+        input.resync(.localHistoryMismatch)
     }
 
     func surfaceDidGainFocus() {

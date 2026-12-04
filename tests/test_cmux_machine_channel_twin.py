@@ -80,6 +80,20 @@ class Find(unittest.TestCase):
         self.assertIsNone(find(api, {P1: "k"}))  # no key for SHA
         self.assertEqual(api.calls, [])
 
+    def test_a_lane_still_pending_for_its_group_is_taken(self):
+        # PENDING_LANE: run 46564034373's lane 1 listed only its caller while it waited, no build TARGET job.
+        for name in ("build-machine-channel x86_64 lane 1", "build-machine-channel x86_64 lane 1 / select binary targets"):
+            api = Fake(runs=[{"id": 11, "head_sha": P1}], jobs={11: [{"name": name, "status": "pending", "conclusion": None}]})
+            self.assertEqual(find(api, {SHA: "k", P1: "k"}), 11, name)
+
+    def test_an_ended_lane_with_no_build_or_an_aarch64_lane_is_not_taken(self):
+        for j in ({"name": "build-machine-channel x86_64 lane 1 / select binary targets", "status": "completed",
+                   "conclusion": "skipped"},
+                  {"name": "build-machine-channel x86_64 lane 1", "status": "completed", "conclusion": "cancelled"},
+                  {"name": "build-machine-channel aarch64 lane 1", "status": "queued", "conclusion": None}):
+            api = Fake(runs=[{"id": 11, "head_sha": P1}], jobs={11: [j]})
+            self.assertIsNone(find(api, {SHA: "k", P1: "k"}), j)
+
     def test_job_reads_are_bounded(self):
         runs = [{"id": i, "head_sha": P1} for i in range(20)]
         api = Fake(runs=runs, jobs={i: [] for i in range(20)})
@@ -228,9 +242,10 @@ class Workflow(unittest.TestCase):
             self.assertIn("--no-recurse-submodules", run)
             self.assertLess(run.index('export GITHUB_SHA="$commit"'), run.index("cmux-machine-linux-bytes.sh early"))
             self.assertIn('--format=%ct "$GITHUB_SHA"', run)
-        self.assertEqual(jobs["point-linux"]["outputs"]["commit"], "${{ steps.point.outputs.commit }}")
+        for point in ("point-x86_64", "point-linux"):
+            self.assertEqual(jobs[point]["outputs"]["commit"], "${{ steps.point.outputs.commit }}")
         roll = jobs["request-image-roll"]["steps"][-1]
-        self.assertEqual(roll["env"]["COMMIT"], "${{ needs.point-linux.outputs.commit || github.sha }}")
+        self.assertEqual(roll["env"]["COMMIT"], "${{ needs.point-x86_64.outputs.commit || github.sha }}")
         self.assertIn('-f commit="$COMMIT"', roll["run"])
         self.assertIn("needs.plan.outputs.twin_run != ''", jobs["machine-channel-journey-baseline"]["if"])
 

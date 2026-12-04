@@ -42,6 +42,7 @@ import UniformTypeIdentifiers
         let scenes = [
             ("network", "Let me check the build.\n\n(turn failed on claude: fetch failed)"),
             ("limit", "(turn failed: You've hit your weekly limit · resets Nov 12 at 9pm (America/Los_Angeles))"),
+            ("expired", "(turn failed on claude: Failed to authenticate: OAuth session expired and could not be refreshed)"),
         ]
         for light in [false, true] {
             Fixture.lightAppearance = light
@@ -49,6 +50,7 @@ import UniformTypeIdentifiers
                 let rig = try await HomeChatRig(history: 0, width: 520, height: 520)
                 rig.window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
                 rig.view.onChiefRetry = { _ in }
+                rig.view.onChiefSignIn = { _ in }
                 _ = await rig.send("\(HomeChatRig.tag) is the build green?")
                 _ = await rig.post(text, key: IdempotencyKey("shot-\(UUID().uuidString)"))
                 rig.view.projection.refresh()

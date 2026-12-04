@@ -30,7 +30,9 @@ run-name: Cloud VM image roll ${{ inputs.commit || github.sha }}
 # make the commit and upload its diff without pushing) or "live". The dispatch input dry_run overrides it.
 #
 # Concurrency: one roll runs at a time, and one waits. A newer request replaces the waiting one (GitHub's
-# pending-run replacement), so a burst of merges bakes the newest build next. A running roll is never
+# pending-run replacement), so a burst of merges bakes the newest build next. A replaced push roll loses nothing: a
+# newest roll rebakes image inputs merged after the last promoted roll's Image-Roll-Source (auto-roll.ts
+# unbakedImageChanges), so the tick within 20 min bakes them even when its cmux-tui pick is unchanged. A running roll is never
 # cancelled: the bake deletes what it made in its own always() step. Every job has a timeout.
 on:
   workflow_dispatch:
@@ -394,6 +396,9 @@ jobs:
             echo "Image-Roll-Run: ${GITHUB_RUN_ID}"
             echo "Image-Roll-Image: ${image}"
             echo "Image-Roll-Cmux-Tui: ${tui}"
+            # The commit the bake checked out: auto-roll.ts unbakedImageChanges reads it, so a newest tick rebakes
+            # image inputs merged after it even when the push roll that would have baked them was replaced.
+            echo "Image-Roll-Source: ${GITHUB_SHA}"
           } > "$RUNNER_TEMP/message.txt"
           cat "$RUNNER_TEMP/message.txt"
       - name: Mint the push token

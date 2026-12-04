@@ -52,6 +52,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_scratch  # noqa: E402
+
 CHECKS = (
     "check:effect-cleanup",
     "check:browser-lanes",
@@ -435,14 +438,8 @@ HOLDER_PREFIX = "fast-gate-webviews-base-"
 
 
 def sweep_dead_holders(prefix: str) -> int:
-    """cmux_next_fast_gates.sweep_dead_holders (one sweep for every holder of this kind), with its worktree prune."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import cmux_next_fast_gates  # noqa: PLC0415  (scripts/ci/cmux_next_fast_gates.py)
-
-    removed = cmux_next_fast_gates.sweep_dead_holders(prefix)
-    if removed:
-        subprocess.run(["git", "worktree", "prune"], capture_output=True, check=False)
-    return removed
+    """ci_scratch.sweep (one sweep for every holder of this kind), with its worktree prune."""
+    return ci_scratch.sweep(prefix)
 
 
 class BaseTree:
@@ -455,9 +452,8 @@ class BaseTree:
 
     def webviews(self) -> Path | None:
         if self.path is None:
-            sweep_dead_holders(HOLDER_PREFIX)
-            holder = Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX))
-            (holder / ".owner-pid").write_text(str(os.getpid()))
+            ci_scratch.sweep(HOLDER_PREFIX, self.repo)
+            holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
             made = subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "--quiet", "--detach",
                                    str(holder / "base"), self.base], capture_output=True, text=True)
             if made.returncode != 0:

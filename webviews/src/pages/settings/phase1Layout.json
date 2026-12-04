@@ -1,0 +1,2040 @@
+{
+  "version": 1,
+  "date": "2026-11-30",
+  "sidebarOrder": [
+    {
+      "id": "personal",
+      "label": "Personal",
+      "categories": ["general", "accounts", "privacy", "devices", "mobile"]
+    },
+    {
+      "id": "look",
+      "label": "Look and Feel",
+      "categories": ["appearance", "sidebar", "tabs", "chat"]
+    },
+    {
+      "id": "tools",
+      "label": "Tools",
+      "categories": ["terminal", "editor", "browser"]
+    },
+    {
+      "id": "ai",
+      "label": "AI & Cloud",
+      "categories": ["agents", "chief", "models", "cloud", "computerUse"]
+    },
+    {
+      "id": "system",
+      "label": "System",
+      "categories": ["notifications", "keyboard", "import", "developer", "development", "updates"]
+    }
+  ],
+  "conditionals": {
+    "workspaces.hibernation.idleMinutes": {
+      "parent": "workspaces.hibernation.enabled",
+      "equals": true
+    },
+    "workspaces.freeing.idleMinutes": {
+      "parent": "workspaces.freeing.enabled",
+      "equals": true
+    },
+    "workspaces.freeing.agents": {
+      "parent": "workspaces.freeing.enabled",
+      "equals": true
+    },
+    "workspaces.freeing.runningCommands": {
+      "parent": "workspaces.freeing.enabled",
+      "equals": true
+    },
+    "workspaces.autoArchive.idleDays": {
+      "parent": "workspaces.autoArchive.style",
+      "notEquals": "off"
+    },
+    "ui.animationSpeed": {
+      "parent": "ui.animations.enabled",
+      "equals": true
+    },
+    "ui.animations.sidebar": {
+      "parent": "ui.animations.enabled",
+      "equals": true
+    },
+    "ui.animations.tabs": {
+      "parent": "ui.animations.enabled",
+      "equals": true
+    },
+    "ui.animations.panes": {
+      "parent": "ui.animations.enabled",
+      "equals": true
+    },
+    "ui.animations.overlays": {
+      "parent": "ui.animations.enabled",
+      "equals": true
+    },
+    "tabs.verticalTabsExpandOnHover": {
+      "parent": "tabs.verticalTabs",
+      "equals": true
+    },
+    "focusRing.style": {
+      "parent": "focusRing.enabled",
+      "equals": true
+    },
+    "focusRing.color": {
+      "parent": "focusRing.enabled",
+      "equals": true
+    },
+    "focusRing.showWhenSinglePane": {
+      "parent": "focusRing.enabled",
+      "equals": true
+    },
+    "browser.defaultEngine": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.learnedWebKitSites": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.openLinksInCmuxBrowser": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.builtInAdBlocker": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.remoteLocalhost": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.searchEngine": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.newTabPage": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.omnibar.showFullURLs": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.showBookmarksBar": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.vimKeys": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.passwords.offerToSave": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.passwords.generate": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.verificationAutofill.enabled": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.showAgentCursor": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.agents.openSignedOut": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.hibernation": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.freezeHiddenTabs": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.toolbarButtons": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.showLoadingBar": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "agents.sandbox.network": {
+      "parent": "agents.sandbox.mode",
+      "notEquals": "off"
+    },
+    "agents.cmuxMcpClaude": {
+      "parent": "agents.cmuxMcp",
+      "notEquals": "off"
+    },
+    "agents.cmuxMcpCodex": {
+      "parent": "agents.cmuxMcp",
+      "notEquals": "off"
+    },
+    "notifications.sounds.events.finished": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.events.needsInput": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.events.error": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.events.bell": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.events.message": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.volume": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.maxSeconds": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.when": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "notifications.sounds.cooldownSeconds": {
+      "parent": "notifications.sound",
+      "notEquals": "none"
+    },
+    "mobile.autoApprovePhones": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "mobile.siteDataHandoff": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "mobile.terminalSizing": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "phone.keepAwake": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "phone.cloudReplica": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "phone.cloudDesktop": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "tailnet.join.autoJoinNewVMs": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    },
+    "tailnet.join.ssh": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    },
+    "tailnet.join.ephemeral": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    },
+    "tailnet.join.loginServer": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    },
+    "tailnet.join.hostname": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    },
+    "tailnet.join.tags": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    },
+    "tailnet.join.servePorts": {
+      "parent": "tailnet.join.enabled",
+      "equals": true
+    }
+  },
+  "pages": {
+    "general": {
+      "sections": [
+        {
+          "id": "window",
+          "title": "Window",
+          "rows": [
+            {
+              "key": "window.titlebar",
+              "title": "Titlebar",
+              "summary": "Minimal hides the title strip and lets you drag the window from the top row."
+            },
+            {
+              "key": "window.titlebarButtons",
+              "title": "Titlebar buttons",
+              "summary": "Choose when window buttons appear while the sidebar is hidden."
+            },
+            {
+              "key": "window.settingsPresentation",
+              "title": "Open Settings in",
+              "summary": "Open Settings inside the active pane or as a full-window sheet."
+            },
+            {
+              "key": "app.showMenuBarIcon",
+              "title": "Show menu bar icon",
+              "summary": "Keep a cmux shortcut icon in the macOS menu bar."
+            },
+            {
+              "key": "app.startAgentGlobalHotKey",
+              "title": "Start agent from any app",
+              "summary": "Press ⌃⌥⌘Space to start an agent while another app is in front."
+            },
+            {
+              "key": "app.captureScreenshotGlobalHotKey",
+              "title": "Capture screenshot to chat from any app",
+              "summary": "Capture a screen region straight into a chat with ⌃⌥⌘S."
+            }
+          ]
+        },
+        {
+          "id": "quitting",
+          "title": "Quitting",
+          "rows": [
+            {
+              "key": "app.quitBehavior",
+              "title": "When quitting",
+              "summary": "Keep background terminals and agents alive after cmux closes, or end them."
+            },
+            {
+              "key": "app.warnBeforeQuitShortcut",
+              "title": "Warn before quitting with ⌘Q",
+              "summary": "Require pressing ⌘Q a second time to confirm quitting."
+            }
+          ]
+        },
+        {
+          "id": "idle",
+          "title": "Idle Workspaces",
+          "rows": [
+            {
+              "key": "workspaces.hibernation.enabled",
+              "title": "Hibernate idle workspaces",
+              "summary": "Free memory from unopened workspaces while keeping terminals and agents running."
+            },
+            {
+              "key": "workspaces.hibernation.idleMinutes",
+              "title": "Hibernate after",
+              "summary": "How long a workspace stays unopened before its memory is freed."
+            },
+            {
+              "key": "workspaces.freeing.enabled",
+              "title": "Free idle terminals",
+              "summary": "End idle shells in long-unused workspaces and restart them in the same folder when reopened."
+            },
+            {
+              "key": "workspaces.freeing.idleMinutes",
+              "title": "Free terminals after",
+              "summary": "How long a hibernated workspace sits idle before its shells end."
+            },
+            {
+              "key": "workspaces.freeing.agents",
+              "title": "Free idle agents",
+              "summary": "Also stop idle Claude Code and Codex processes; opening the tab resumes them."
+            },
+            {
+              "key": "workspaces.freeing.runningCommands",
+              "title": "Running commands",
+              "summary": "Choose what happens when a command is still running in a workspace being freed."
+            },
+            {
+              "key": "workspaces.autoArchive.style",
+              "title": "Auto-archive idle workspaces",
+              "summary": "Move inactive workspaces out of the sidebar once their agents finish."
+            },
+            {
+              "key": "workspaces.autoArchive.idleDays",
+              "title": "Archive workspaces idle for",
+              "summary": "How long with no agent or terminal activity before archiving."
+            }
+          ]
+        },
+        {
+          "id": "defaults",
+          "title": "System and Storage",
+          "rows": [
+            {
+              "key": "app.language",
+              "title": "Language",
+              "summary": "Language used for menus, settings and system messages."
+            },
+            {
+              "key": "general.storage",
+              "title": "Local storage",
+              "summary": "Manage archived workspaces, worktree cleanup and build caches."
+            },
+            {
+              "key": "general.resetAll",
+              "title": "Reset All Settings…",
+              "summary": "Resets everything in cmux-next.json. Custom actions stay."
+            }
+          ]
+        }
+      ],
+      "cut": [
+        "app.globalHotKey",
+        "app.hideDockIconWithoutWindows",
+        "app.confirmQuit",
+        "general.clearPaletteHistory",
+        "tasks.layout",
+        "card:replayIntro",
+        "action:editLive",
+        "announcements.enabled",
+        "picker.pinned",
+        "customize.checklist.enabled",
+        "navigation.historyScope",
+        "navigation.history.scope",
+        "history.commandRetentionDays",
+        "history.closed.maxGroups",
+        "history.closed.maxAgeDays",
+        "worktrees.location",
+        "worktrees.branchPrefix",
+        "worktrees.autoCleanup",
+        "worktrees.cleanBuildCaches"
+      ]
+    },
+    "updates": {
+      "sections": [
+        {
+          "id": "app-update",
+          "title": "Application",
+          "leadWidget": "updateHero",
+          "rows": [
+            {
+              "key": "updates.channel",
+              "title": "Update channel",
+              "summary": "Choose how early you receive new builds and features."
+            },
+            {
+              "key": "updates.automatic",
+              "title": "Automatic updates",
+              "summary": "Download updates in the background and install them on restart."
+            },
+            {
+              "key": "updates.changelog",
+              "title": "Changelog",
+              "summary": "Read what changed in recent cmux releases."
+            },
+            {
+              "key": "updates.showWhatsNew",
+              "title": "Show What's New after updates",
+              "summary": "Open release notes once after cmux installs a new version."
+            },
+            {
+              "key": "updates.showFeatureTips",
+              "title": "Show feature tips",
+              "summary": "Show short inline tips highlighting features you have not tried."
+            }
+          ]
+        }
+      ],
+      "cut": ["updates.daemon", "updates.liveWebReload", "card:webUpdates"]
+    },
+    "appearance": {
+      "sections": [
+        {
+          "id": "text-density",
+          "title": "Text and Density",
+          "leadWidget": "textSize",
+          "rows": [
+            {
+              "key": "appearance.appFont",
+              "title": "Interface font",
+              "summary": "Typeface used across menus, sidebar, tabs and settings."
+            },
+            {
+              "key": "app.uiScale",
+              "title": "Zoom level",
+              "summary": "Scale the entire cmux interface up or down."
+            },
+            {
+              "key": "appearance.fontSmoothing",
+              "title": "Text smoothing",
+              "summary": "Adjust macOS font antialiasing weight across dark and light surfaces."
+            },
+            {
+              "key": "appearance.borders",
+              "title": "Borders",
+              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
+            }
+          ]
+        },
+        {
+          "id": "theme",
+          "title": "Theme",
+          "rows": [
+            {
+              "key": "appearance.mode",
+              "title": "Interface theme",
+              "summary": "Follow macOS appearance or lock cmux to Light or Dark."
+            },
+            {
+              "key": "appearance.appTheme",
+              "title": "Color scheme",
+              "summary": "Palette applied to windows, panels and terminals."
+            },
+            {
+              "key": "appearance.accent",
+              "title": "Accent color",
+              "summary": "Unified highlight color for selections, toggles, focus rings and active controls."
+            },
+            {
+              "key": "appearance.liquidGlass",
+              "title": "Transparency",
+              "summary": "Use solid surfaces or translucent macOS Liquid Glass across chrome."
+            },
+            {
+              "key": "appearance.themeFile",
+              "title": "Theme file",
+              "summary": "Edit your custom Ghostty or cmux theme file directly."
+            }
+          ]
+        },
+        {
+          "id": "wallpaper",
+          "title": "Background",
+          "leadWidget": "backgroundShelf",
+          "rows": [
+            {
+              "key": "appearance.backgroundOpacity",
+              "title": "Background visibility",
+              "summary": "Control how strongly the wallpaper shows through surfaces."
+            },
+            {
+              "key": "appearance.agentGlow",
+              "title": "React to Agents",
+              "summary": "Calm while agents are idle; a soft glow in the machine's color when an agent needs you."
+            },
+            {
+              "key": "appearance.backgroundBlur",
+              "title": "Material",
+              "summary": "Clear Glass shows the desktop through the wallpaper."
+            },
+            {
+              "key": "appearance.wallpaperLighting",
+              "title": "Wallpaper Lighting",
+              "summary": "Treats the wallpaper as a light source so glass edges and chrome catch its hue."
+            },
+            {
+              "key": "appearance.liveWallpaperFrameRate",
+              "title": "Live Wallpaper Frame Rate",
+              "summary": "The most frames per second a live wallpaper draws."
+            }
+          ]
+        },
+        {
+          "id": "loading",
+          "title": "Loading Indicator",
+          "rows": [
+            {
+              "key": "appearance.statusIndicator.style",
+              "title": "Indicator style",
+              "summary": "Animation shown when an agent or command is running."
+            },
+            {
+              "key": "appearance.statusIndicator.showAgentWorkingOnTabs",
+              "title": "Show agent working on tabs",
+              "summary": "Display a live activity indicator on tabs where an agent is active."
+            },
+            {
+              "key": "status.inferCommandBusy",
+              "title": "Show running commands",
+              "summary": "Indicate when a terminal tab has an active foreground command."
+            }
+          ]
+        },
+        {
+          "id": "motion-cut",
+          "title": "Motion",
+          "rows": [
+            {
+              "key": "ui.animations.enabled",
+              "title": "Play Animations",
+              "summary": "Off turns every animation off."
+            },
+            {
+              "key": "ui.animationSpeed",
+              "title": "Animations",
+              "summary": "Adjust how quickly transitions and animations play."
+            },
+            {
+              "key": "ui.animations.sidebar",
+              "title": "Animate the Sidebar",
+              "summary": "Rows, groups and the sidebar itself slide as they change."
+            },
+            {
+              "key": "ui.animations.tabs",
+              "title": "Animate Tabs",
+              "summary": "Tabs grow, shrink and slide as they open, close and move."
+            },
+            {
+              "key": "ui.animations.panes",
+              "title": "Animate Panes and Windows",
+              "summary": "Splits, closes, zooms, dividers and windows move with motion."
+            },
+            {
+              "key": "ui.animations.overlays",
+              "title": "Animate Menus and Cards",
+              "summary": "Menus, popovers, the palette, sheets, toasts and cards fade and slide."
+            }
+          ]
+        }
+      ],
+      "cut": [
+        "appearance.selection",
+        "appearance.highlightColor",
+        "ui.reducedBackgrounds",
+        "appearance.previousGlass",
+        "ui.calm",
+        "appearance.metrics.sidebarRowHeight",
+        "appearance.metrics.sidebarRowInset",
+        "appearance.metrics.sidebarRowPadding",
+        "appearance.metrics.sidebarRowGap",
+        "appearance.metrics.sidebarRowHeightWithSubtitle",
+        "appearance.metrics.toolbarButtonSize",
+        "appearance.metrics.toolbarButtonGap",
+        "appearance.metrics.toolbarButtonCornerRadius",
+        "appearance.metrics.toolbarButtonActiveFill",
+        "appearance.metrics.headerDivider",
+        "appearance.metrics.spacingScale",
+        "appearance.metrics.composerPadding",
+        "appearance.metrics.composerMinHeight",
+        "appearance.focusIndicator",
+        "focus.inactiveTabStyle",
+        "ui.animations.newWorkspace",
+        "ui.animations.home",
+        "appearance.colorTransition.enabled",
+        "appearance.backgroundRotation",
+        "appearance.backgroundLight",
+        "appearance.backgroundDark",
+        "appearance.backgroundSchedule",
+        "appearance.backgroundDynamic",
+        "appearance.backgroundLocation",
+        "appearance.paneBackgrounds",
+        "appearance.terminalCellBackgrounds",
+        "appearance.statusIndicator.animation",
+        "appearance.statusIndicator.iconSet",
+        "appearance.statusIndicator.showPageLoading",
+        "appearance.agentSignature",
+        "appearance.surfaces.terminal.opacity",
+        "appearance.surfaces.agentPane.opacity",
+        "appearance.inactiveWindowDim",
+        "appearance.wallpaperTint",
+        "appearance.theme",
+        "appearance.rotateFavoriteThemes",
+        "customize.doctorNotice"
+      ]
+    },
+    "sidebar": {
+      "sections": [
+        {
+          "id": "sidebar-style",
+          "title": "Layout and Style",
+          "rows": [
+            {
+              "key": "sidebar.side",
+              "title": "Sidebar side",
+              "summary": "Place the workspace sidebar on the left or right edge of the window."
+            },
+            {
+              "key": "appearance.sidebarSurface",
+              "title": "Sidebar background",
+              "summary": "Match the main pane surface or use a separate rail background."
+            },
+            {
+              "key": "sidebar.textSize",
+              "title": "Sidebar text size",
+              "summary": "Text size of workspace names and labels in the sidebar."
+            },
+            {
+              "key": "workspaceColors.indicatorStyle",
+              "title": "Workspace color style",
+              "summary": "How workspace color tags appear on each sidebar row."
+            },
+            {
+              "key": "sidebar.minimalMode",
+              "title": "Hide sections until hover",
+              "summary": "Hides the chosen sections until hovering over the sidebar."
+            },
+            {
+              "key": "sidebar.nowPlaying.enabled",
+              "title": "Show Now Playing",
+              "summary": "Show a compact media player at the bottom of the sidebar."
+            },
+            {
+              "key": "sidebar.showSpaces",
+              "title": "Show Spaces",
+              "summary": "Display Space switchers when you have more than one Space."
+            },
+            {
+              "key": "sidebar.cards.tips",
+              "title": "Show tips",
+              "summary": "Show a daily tip about a cmux feature you have not used yet."
+            }
+          ]
+        },
+        {
+          "id": "sidebar-workspaces",
+          "title": "Workspaces",
+          "rows": [
+            {
+              "key": "workspaces.newPlacement",
+              "title": "New workspace position",
+              "summary": "Choose where newly created workspaces appear in the sidebar."
+            },
+            {
+              "key": "workspaces.autoName",
+              "title": "Name workspaces from tabs",
+              "summary": "Automatically update untitled workspace names from their active tab."
+            },
+            {
+              "key": "sidebar.workspaceRow.directory",
+              "title": "Folder",
+              "summary": "Show the working directory name under each workspace."
+            },
+            {
+              "key": "sidebar.workspaceRow.branch",
+              "title": "Git branch",
+              "summary": "Display the active git branch for repository workspaces."
+            },
+            {
+              "key": "sidebar.workspaceRow.agentStatus",
+              "title": "Agent status",
+              "summary": "Show whether an agent is working, waiting for input, or idle."
+            },
+            {
+              "key": "sidebar.workspaceRow.pullRequest",
+              "title": "Pull request",
+              "summary": "Show linked pull request status on workspace rows."
+            },
+            {
+              "key": "sidebar.workspaceRow.notification",
+              "title": "Latest notification",
+              "summary": "Preview the most recent unread alert on the row."
+            }
+          ]
+        }
+      ],
+      "cut": [
+        "sidebar.look",
+        "sidebar.style",
+        "sidebar.density",
+        "sidebar.sectionLook",
+        "sidebar.border",
+        "sidebar.showProjects",
+        "sidebar.groupBy",
+        "sidebar.relativeTimestamps",
+        "sidebar.settleFinished",
+        "sidebar.showAgentSessions",
+        "sidebar.workspaceRow.icon",
+        "sidebar.workspaceRow.process",
+        "sidebar.workspaceRow.tabCount",
+        "sidebar.workspaceRow.ports",
+        "sidebar.workspaceRow.lastActivity",
+        "sidebar.workspaceRow.progress",
+        "sidebar.workspaceRow.working",
+        "sidebar.workspaceRow.log",
+        "sidebar.hoverCards.enabled",
+        "sidebar.hoverCards.layout",
+        "sidebar.hoverCards.sections.timings",
+        "sidebar.hoverCards.sections.prompts",
+        "sidebar.hoverCards.sections.waiting",
+        "sidebar.hoverCards.sections.git",
+        "sidebar.hoverCards.sections.ports",
+        "sidebar.hoverCards.groups.workspaceGroups",
+        "sidebar.hoverCards.groups.tabGroups",
+        "sidebar.hoverCards.groups.order",
+        "sidebar.hoverCards.groups.sections.status",
+        "sidebar.hoverCards.groups.sections.members",
+        "sidebar.hoverCards.groups.sections.activity",
+        "sidebar.hoverCards.groups.sections.git",
+        "sidebar.hoverCards.groups.sections.ports",
+        "sidebar.priorityView.enabled",
+        "sidebar.priorityView.filters",
+        "sidebar.priorityView.showIdle",
+        "sidebar.priorityView.statusWords",
+        "sidebar.controlsOnHover",
+        "sidebar.minimal",
+        "sidebar.drawnMenus",
+        "sidebar.workspacesAsTabs",
+        "sidebar.chromeGroups",
+        "sidebar.sideBySide",
+        "sidebar.groupPalette",
+        "sidebar.floatOnHover",
+        "sidebar.folderlessUngrouped",
+        "sidebar.workspaceListApp",
+        "sidebar.groupByComputer",
+        "sidebar.sessionTree",
+        "sidebar.detailedStatusIcons",
+        "sidebar.showTimestamps",
+        "sidebar.showColors",
+        "sidebar.showLocalMachine",
+        "sidebar.groupHeader.unreadCount",
+        "sidebar.sections.hidden",
+        "sidebar.sections.order",
+        "sidebar.workspaceRow.statusPlacement",
+        "sidebar.workspaceRow.lines",
+        "sidebar.spacesPosition",
+        "appearance.metrics.spaceButtonSpacing",
+        "sidebar.showProfileControl",
+        "sidebar.profileMenu.style",
+        "sidebar.showSearchButton",
+        "sidebar.showLiveToggle",
+        "presence.live",
+        "sidebar.showNewWorkspaceChooser",
+        "sidebar.nowPlaying.otherApps",
+        "home.channelsEnabled"
+      ]
+    },
+    "tabs": {
+      "sections": [
+        {
+          "id": "tab-bar",
+          "title": "Tab Bar",
+          "rows": [
+            {
+              "key": "tabs.barPosition",
+              "title": "Tab bar position",
+              "summary": "Place the tab bar at the top or bottom of each pane."
+            },
+            {
+              "key": "tabs.newTabPosition",
+              "title": "New tab position",
+              "summary": "Choose where tabs opened with ⌘T appear in the strip."
+            },
+            {
+              "key": "tabs.newTabButtonPosition",
+              "title": "New Tab Position (+ Button)",
+              "summary": "Choose where tabs opened with the + button appear in the strip."
+            },
+            {
+              "key": "tabs.verticalTabs",
+              "title": "Vertical tabs",
+              "summary": "Show tabs in a vertical list beside panes instead of a top strip."
+            },
+            {
+              "key": "tabs.verticalTabsExpandOnHover",
+              "title": "Expand vertical tabs on hover",
+              "summary": "Reveal full tab titles when hovering over a collapsed vertical list."
+            },
+            {
+              "key": "tabs.overflow",
+              "title": "Tab overflow",
+              "summary": "Shrink tabs to fit before scrolling, or keep them wide and scrollable."
+            },
+            {
+              "key": "tabs.shellIconTheme",
+              "title": "Shell tab icons",
+              "summary": "Show shell tabs with the icon of the machine or shell they run on."
+            },
+            {
+              "key": "tabs.hideLoneChatTab",
+              "title": "Hide tab bar for a single chat",
+              "summary": "Hide the tab strip when a pane holds only one chat."
+            }
+          ]
+        },
+        {
+          "id": "panes-splits",
+          "title": "Panes and Splits",
+          "rows": [
+            {
+              "key": "layout.newPanePlacement",
+              "title": "New panes",
+              "summary": "Choose whether new terminals and browsers open as tabs or automatic splits."
+            },
+            {
+              "key": "layout.linkPlacement",
+              "title": "Open links and files",
+              "summary": "Choose where clicked links and files open relative to the active pane."
+            },
+            {
+              "key": "layout.splitSizing",
+              "title": "Split sizing",
+              "summary": "Give every pane in a column equal space or split the active pane in half."
+            },
+            {
+              "key": "layout.centerFocusedColumn",
+              "title": "Center focused column",
+              "summary": "Scroll columns horizontally to keep the active column centered."
+            },
+            {
+              "key": "layout.rows",
+              "title": "Stacked rows",
+              "summary": "Allow vertical splits inside a column of panes."
+            },
+            {
+              "key": "layout.dockColumnEdge",
+              "title": "Docked column side",
+              "summary": "Choose which edge pinned columns dock to."
+            }
+          ]
+        },
+        {
+          "id": "focus-style",
+          "title": "Focus and Style",
+          "rows": [
+            {
+              "key": "focusRing.enabled",
+              "title": "Show focus ring",
+              "summary": "Draw a subtle highlight around the currently focused pane."
+            },
+            {
+              "key": "focusRing.style",
+              "title": "Focus ring style",
+              "summary": "Choose the border or glow style for the active pane highlight."
+            },
+            {
+              "key": "focusRing.color",
+              "title": "Focus ring color",
+              "summary": "Accent color used for the active pane highlight."
+            },
+            {
+              "key": "focusRing.showWhenSinglePane",
+              "title": "Show with one pane",
+              "summary": "Keep the focus ring visible even when a workspace has only one pane."
+            }
+          ]
+        }
+      ],
+      "cut": [
+        "tabs.swapCmdTAndCmdN",
+        "layout.focusFollowsMouse",
+        "layout.fadeInactivePanes",
+        "layout.paneSeparation",
+        "tabs.plusButton",
+        "browser.toolbarPosition",
+        "tabs.barOrder",
+        "layout.defaultColumnWidth",
+        "layout.stripScrollbar",
+        "layout.closeFocus",
+        "layout.newColumnWidth",
+        "layout.mainPane",
+        "layout.tileBrowsers",
+        "layout.dockColumnMode",
+        "layout.frameOrientation",
+        "layout.scrollAreas",
+        "layout.scrollModifier",
+        "layout.pagesHandleCommandScroll",
+        "appearance.chromeStyle",
+        "appearance.toolbarButtonStyle",
+        "appearance.homeCardStyle",
+        "appearance.titleAreaTone",
+        "appearance.titleAreaContrast",
+        "appearance.twoTone",
+        "appearance.cornerFlush",
+        "appearance.tabShape",
+        "appearance.gooeyTabs",
+        "layout.paneBorder",
+        "focusRing.contrast",
+        "appearance.accentGlow.dark",
+        "appearance.accentGlow.light",
+        "appearance.accentGlow.radius",
+        "appearance.accentGlow.opacity",
+        "appearance.tabClose.from",
+        "appearance.tabClose.toDark",
+        "appearance.tabClose.toLight",
+        "appearance.tabClose.interpolation",
+        "appearance.sidebarHeader.dark",
+        "appearance.sidebarHeader.light",
+        "appearance.paneArt.dark",
+        "appearance.paneArt.light"
+      ]
+    },
+    "terminal": {
+      "sections": [
+        {
+          "id": "terminal-font-cursor",
+          "title": "Font and Cursor",
+          "rows": [
+            {
+              "key": "terminal.fontFamily",
+              "title": "Terminal font",
+              "summary": "Monospaced typeface used in terminal panes."
+            },
+            {
+              "key": "terminal.fontSize",
+              "title": "Font size",
+              "summary": "Default text size for terminal sessions."
+            },
+            {
+              "key": "terminal.cursorStyle",
+              "title": "Cursor style",
+              "summary": "Shape of the terminal cursor when not set in Ghostty config."
+            },
+            {
+              "key": "terminal.cursorBlink",
+              "title": "Cursor blink",
+              "summary": "Choose whether the terminal cursor blinks."
+            }
+          ]
+        },
+        {
+          "id": "terminal-behavior",
+          "title": "Behavior",
+          "rows": [
+            {
+              "key": "newTerminal.opensWorkspace",
+              "title": "New terminal opens a workspace",
+              "summary": "Create a new workspace instead of a tab when starting a terminal."
+            },
+            {
+              "key": "app.warnBeforeClosingTab",
+              "title": "Warn before closing running programs",
+              "summary": "Ask for confirmation before closing a terminal with an active process."
+            },
+            {
+              "key": "terminal.predictiveLocalEcho",
+              "title": "Predictive local echo",
+              "summary": "Show typed characters immediately over slow remote connections."
+            },
+            {
+              "key": "terminal.term",
+              "title": "Terminal type (TERM)",
+              "summary": "Value reported to shells and SSH hosts via the TERM variable."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "editor": {
+      "sections": [
+        {
+          "id": "editor-font",
+          "title": "Font and Formatting",
+          "rows": [
+            {
+              "key": "editor.importFrom",
+              "title": "Import settings from",
+              "summary": "Read default settings and keybindings from another installed editor."
+            },
+            {
+              "key": "editor.fontFamily",
+              "title": "Editor font",
+              "summary": "Typeface used in code panes; empty inherits the terminal font."
+            },
+            {
+              "key": "editor.fontSize",
+              "title": "Font size",
+              "summary": "Default text size for code editors; empty inherits the terminal size."
+            },
+            {
+              "key": "editor.fontLigatures",
+              "title": "Font ligatures",
+              "summary": "Render programming ligatures like arrows and comparison operators."
+            },
+            {
+              "key": "editor.tabSize",
+              "title": "Tab size",
+              "summary": "Number of spaces per indentation level."
+            },
+            {
+              "key": "editor.insertSpaces",
+              "title": "Insert spaces",
+              "summary": "Insert spaces instead of a literal tab character when pressing Tab."
+            },
+            {
+              "key": "editor.wordWrap",
+              "title": "Word wrap",
+              "summary": "Wrap long lines to fit the editor width; toggle anytime with ⌥Z."
+            }
+          ]
+        },
+        {
+          "id": "editor-editing",
+          "title": "Editing and Saving",
+          "rows": [
+            {
+              "key": "editor.vimMode",
+              "title": "Vim keybindings",
+              "summary": "Enable Normal, Insert, and Visual modes in the code editor."
+            },
+            {
+              "key": "editor.autoSave",
+              "title": "Auto save",
+              "summary": "Automatically save modified files after a delay or on focus change."
+            },
+            {
+              "key": "editor.formatOnSave",
+              "title": "Format on save",
+              "summary": "Run the active language formatter automatically when saving a file."
+            },
+            {
+              "key": "editor.autoClosingBrackets",
+              "title": "Auto-close brackets",
+              "summary": "Automatically insert matching brackets and parentheses while typing."
+            },
+            {
+              "key": "editor.quickSuggestions",
+              "title": "Inline suggestions",
+              "summary": "Show autocomplete suggestions as you type."
+            }
+          ]
+        },
+        {
+          "id": "editor-display",
+          "title": "Display",
+          "rows": [
+            {
+              "key": "editor.lineNumbers",
+              "title": "Line numbers",
+              "summary": "Show absolute, relative, or no line numbers in the gutter."
+            },
+            {
+              "key": "editor.minimap.enabled",
+              "title": "Minimap",
+              "summary": "Display a zoomed-out code overview along the right edge."
+            },
+            {
+              "key": "editor.stickyScroll.enabled",
+              "title": "Sticky scroll",
+              "summary": "Pin enclosing function and class headers at the top while scrolling."
+            }
+          ]
+        },
+        {
+          "id": "editor-diff-markdown",
+          "title": "Diff and Markdown",
+          "rows": [
+            {
+              "key": "diff.layout",
+              "title": "Diff layout",
+              "summary": "View code diffs side by side or unified in a single column."
+            },
+            {
+              "key": "diff.wordWrap",
+              "title": "Wrap diff lines",
+              "summary": "Wrap long lines inside the diff viewer."
+            },
+            {
+              "key": "diff.hideWhitespace",
+              "title": "Ignore whitespace in diffs",
+              "summary": "Hide whitespace-only changes when reviewing diffs."
+            },
+            {
+              "key": "markdown.font.preset",
+              "title": "Markdown font",
+              "summary": "Typeface style used for rendered Markdown documents."
+            },
+            {
+              "key": "markdown.layout.fullWidth",
+              "title": "Full-width Markdown",
+              "summary": "Let Markdown content fill the pane instead of a centered column."
+            },
+            {
+              "key": "diff.showBulkActions",
+              "title": "Stage All and Revert All Bar",
+              "summary": "Show a Stage All and Revert All action bar above diffs."
+            }
+          ]
+        },
+        {
+          "id": "editor-external",
+          "title": "External Editor",
+          "rows": [
+            {
+              "key": "editor.default",
+              "title": "Open in editor",
+              "summary": "Default external app used when opening a file or project folder."
+            },
+            {
+              "key": "files.textEditor",
+              "title": "Text editor",
+              "summary": "Optional app override for opening standalone text files."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "browser": {
+      "sections": [
+        {
+          "id": "browser-general",
+          "title": "General",
+          "rows": [
+            {
+              "key": "browser.enabled",
+              "title": "Enable built-in browser",
+              "summary": "Open web links inside cmux instead of sending every link to your default browser."
+            },
+            {
+              "key": "browser.defaultEngine",
+              "title": "Browser engine",
+              "summary": "Choose Chromium or WebKit for embedded browser tabs."
+            },
+            {
+              "key": "browser.learnedWebKitSites",
+              "title": "Sites moved to WebKit",
+              "summary": "They open in WebKit, where their protected media plays."
+            },
+            {
+              "key": "browser.openLinksInCmuxBrowser",
+              "title": "Open links in cmux",
+              "summary": "Open clicked links inside cmux; ⇧⌘-click uses your system browser."
+            },
+            {
+              "key": "browser.builtInAdBlocker",
+              "title": "Built-in ad blocker",
+              "summary": "Block ads and trackers in Chromium tabs with uBlock Origin."
+            },
+            {
+              "key": "browser.remoteLocalhost",
+              "title": "Open localhost on workspace machine",
+              "summary": "Route localhost links to the remote machine running the workspace."
+            }
+          ]
+        },
+        {
+          "id": "browser-address-bar",
+          "title": "Address Bar and Navigation",
+          "rows": [
+            {
+              "key": "browser.searchEngine",
+              "title": "Search engine",
+              "summary": "Default search provider for address bar queries and suggestions."
+            },
+            {
+              "key": "browser.newTabPage",
+              "title": "New tab page",
+              "summary": "URL loaded when opening a new browser tab; empty opens a blank page."
+            },
+            {
+              "key": "browser.omnibar.showFullURLs",
+              "title": "Always show full URLs",
+              "summary": "Display the complete address including https:// and www."
+            },
+            {
+              "key": "browser.showBookmarksBar",
+              "title": "Show bookmarks bar",
+              "summary": "Show saved bookmarks in a bar beneath the address bar."
+            },
+            {
+              "key": "browser.vimKeys",
+              "title": "Vim navigation keys",
+              "summary": "Use f for link hints and j/k/gg/G for scrolling outside text fields."
+            },
+            {
+              "key": "browser.toolbarButtons",
+              "title": "Toolbar Buttons",
+              "summary": "Choose which action buttons stay visible on the browser toolbar."
+            },
+            {
+              "key": "browser.showLoadingBar",
+              "title": "Show Loading Bar",
+              "summary": "A thin line under the address bar while a page loads."
+            }
+          ]
+        },
+        {
+          "id": "browser-passwords",
+          "title": "Passwords and Autofill",
+          "rows": [
+            {
+              "key": "browser.passwords.offerToSave",
+              "title": "Offer to save passwords",
+              "summary": "Prompt to save logins submitted in interactive browser tabs."
+            },
+            {
+              "key": "browser.passwords.generate",
+              "title": "Suggest strong passwords",
+              "summary": "Offer generated passwords on signup forms and save them automatically."
+            },
+            {
+              "key": "browser.verificationAutofill.enabled",
+              "title": "Fill email verification codes",
+              "summary": "Offer one-click autofill for verification codes sent to your email."
+            }
+          ]
+        },
+        {
+          "id": "browser-agents",
+          "title": "Agents",
+          "rows": [
+            {
+              "key": "browser.showAgentCursor",
+              "title": "Show agent cursor",
+              "summary": "Display live cursor movement, clicks, and typing when agents use the browser."
+            },
+            {
+              "key": "browser.agents.openSignedOut",
+              "title": "Open agent tabs signed out",
+              "summary": "Start agent browser tabs in a clean signed-out profile until you lend a site."
+            }
+          ]
+        },
+        {
+          "id": "browser-memory",
+          "title": "Memory",
+          "rows": [
+            {
+              "key": "browser.hibernation",
+              "title": "Hibernate hidden tabs",
+              "summary": "Free memory from inactive browser tabs while keeping history and scroll position."
+            },
+            {
+              "key": "browser.freezeHiddenTabs",
+              "title": "Freeze hidden tabs",
+              "summary": "Pause background Chromium tabs to reduce CPU and battery usage."
+            }
+          ]
+        }
+      ],
+      "cut": [
+        "browser.siteEngines",
+        "browser.customSearchEngine.search",
+        "browser.customSearchEngine.suggest",
+        "browser.omnibar.inlineAutocomplete",
+        "browser.omnibar.calculator",
+        "browser.omnibar.quietIcons",
+        "browser.omnibar.glass",
+        "media.pictureInPicture.enabled",
+        "browser.agentMouse.motion",
+        "browser.links.cmdClick",
+        "browser.links.cmdShiftClick",
+        "browser.links.shiftClick",
+        "browser.links.optionClick",
+        "browser.links.middleClick",
+        "browser.openSignInPagesInCmux",
+        "browser.openPullRequestsInGitHubPage",
+        "browser.hostsToOpenInEmbeddedBrowser",
+        "browser.urlsToAlwaysOpenExternally",
+        "browser.passwords.allowExport",
+        "browser.verificationAutofill.accounts",
+        "browser.import.enabled",
+        "browser.import.cookieBanner",
+        "browser.import.cookieSync",
+        "browser.hibernationExclusions",
+        "browser.hibernatePinnedTabs",
+        "browser.wakeTabsOnHover"
+      ]
+    },
+    "chat": {
+      "sections": [
+        {
+          "id": "chat-display",
+          "title": "Display and Layout",
+          "rows": [
+            {
+              "key": "agentPane.display.detail",
+              "title": "Chat detail",
+              "summary": "Choose how much detail chats show: messages only, tool rows, thoughts, or full outputs."
+            },
+            {
+              "key": "agentPane.display.streaming",
+              "title": "Reply streaming",
+              "summary": "Control how agent replies appear as text arrives."
+            },
+            {
+              "key": "agentPane.display.fullWidth",
+              "title": "Full-width chat",
+              "summary": "Let the chat fill the whole pane instead of centering a reading column."
+            },
+            {
+              "key": "agentPane.zoom",
+              "title": "Chat zoom",
+              "summary": "Adjust the display scale for agent chat panes; reset with ⌘0."
+            },
+            {
+              "key": "agentPane.display.layout.messages",
+              "title": "Message layout",
+              "summary": "Choose bubbles on the right or flat rows with an accent bar on the left."
+            },
+            {
+              "key": "agentPane.display.layout.composer",
+              "title": "Message box shape",
+              "summary": "Choose rounded, pill, or docked square styling for the composer."
+            },
+            {
+              "key": "agentPane.display.layout.header",
+              "title": "Chat header",
+              "summary": "Keep chat header tools visible at all times or reveal them only on hover."
+            },
+            {
+              "key": "agentPane.display.minimap",
+              "title": "Chat minimap",
+              "summary": "Choose what appears along the edge of the chat transcript."
+            }
+          ]
+        },
+        {
+          "id": "chat-composer",
+          "title": "Composer",
+          "rows": [
+            {
+              "key": "agentPane.composerLook",
+              "title": "Composer layout",
+              "summary": "Place mode, model, and effort controls inside or below the message box."
+            },
+            {
+              "key": "agentPane.showContextUsage",
+              "title": "Show context usage",
+              "summary": "Show the ring beside the model as the chat fills its context window."
+            },
+            {
+              "key": "agentPane.showDictation",
+              "title": "Show dictation button",
+              "summary": "Show the microphone button beside Send in the composer."
+            },
+            {
+              "key": "agentPane.spellChecking",
+              "title": "Spell check while typing",
+              "summary": "Underline misspellings and offer system suggestions in the composer."
+            },
+            {
+              "key": "agentPane.composerVimKeys",
+              "title": "Vim keys in composer",
+              "summary": "Enable Vim normal-mode editing inside the chat composer."
+            },
+            {
+              "key": "agentPane.display.promptCoach",
+              "title": "Prompt coach",
+              "summary": "Suggest a stronger opening prompt after chats with many corrections."
+            },
+            {
+              "key": "agentPane.attachmentView",
+              "title": "Attachment View",
+              "summary": "How pictures and files show in the composer and in sent messages."
+            }
+          ]
+        },
+        {
+          "id": "chat-activity",
+          "title": "Activity and Alerts",
+          "rows": [
+            {
+              "key": "agentPane.needsYou.enabled",
+              "title": "Needs You badge",
+              "summary": "Show a header badge counting items your agents are waiting on."
+            },
+            {
+              "key": "agentPane.display.finishSound",
+              "title": "Play sound when finished",
+              "summary": "Play a subtle chime when a long turn ends, checks pass, or a PR merges."
+            },
+            {
+              "key": "agentPane.display.unreadBanner",
+              "title": "Unread banner",
+              "summary": "Show a divider for new turns when returning to a chat."
+            },
+            {
+              "key": "agents.chats.sessionRecap",
+              "title": "Session Recap",
+              "summary": "A line on where a Claude chat stands when you come back."
+            }
+          ]
+        },
+        {
+          "id": "chat-files",
+          "title": "Files and History",
+          "rows": [
+            {
+              "key": "agentPane.editedFiles.show",
+              "title": "Edited files card",
+              "summary": "Show a summary card of files modified during a turn with Undo and diff links."
+            },
+            {
+              "key": "agentPane.links.openCitationsInEditor",
+              "title": "Open file citations in editor",
+              "summary": "Open local file links with line numbers in your chosen editor."
+            },
+            {
+              "key": "agents.chats.archiveInactive",
+              "title": "Archive inactive chats",
+              "summary": "Automatically archive idle chats that have no running work."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "agents": {
+      "sections": [
+        {
+          "id": "agents-defaults",
+          "title": "Defaults and Permissions",
+          "rows": [
+            {
+              "key": "agentPane.newChatsIn",
+              "title": "Start new chats in",
+              "summary": "Choose whether new chats start locally or in a Cloud machine."
+            },
+            {
+              "key": "agentPane.sessionWorktrees",
+              "title": "Session worktrees",
+              "summary": "Choose where cmux stores git worktrees for local chats and forks."
+            },
+            {
+              "key": "agents.defaultPermissionMode",
+              "title": "Default permission mode",
+              "summary": "Set what new chats may do without asking for approval."
+            },
+            {
+              "key": "sessions.allowFullAccess",
+              "title": "Allow full-access modes",
+              "summary": "Allow switching an agent into a mode that skips command approvals."
+            },
+            {
+              "key": "agents.sandbox.mode",
+              "title": "Agent sandbox",
+              "summary": "Restrict agent writes to their workspace folder and disable full-access modes."
+            },
+            {
+              "key": "agents.sandbox.network",
+              "title": "Sandbox network",
+              "summary": "Allow sandboxed workspaces to reach the network."
+            },
+            {
+              "key": "agents.trust.autoTrust",
+              "title": "Trust own folders automatically",
+              "summary": "Trust folders under your project roots and org repositories without prompting."
+            }
+          ]
+        },
+        {
+          "id": "agents-sessions",
+          "title": "Sessions and Reliability",
+          "rows": [
+            {
+              "key": "sessions.keepAwake",
+              "title": "Keep Mac awake while agents work",
+              "summary": "Prevent idle sleep while an agent is actively running."
+            },
+            {
+              "key": "sessions.keepAwakeWhenLocked",
+              "title": "Keep running while locked",
+              "summary": "Keep working agents awake even when the Mac is locked."
+            },
+            {
+              "key": "sessions.resumeAgents",
+              "title": "Resume agents after restart",
+              "summary": "Automatically reopen terminal agent sessions after a crash or restart."
+            },
+            {
+              "key": "app.warnBeforeClosingAgentSession",
+              "title": "Warn before closing working agent",
+              "summary": "Ask for confirmation before closing a tab with a running agent."
+            },
+            {
+              "key": "agents.autoRetry.enabled",
+              "title": "Retry automatically",
+              "summary": "Automatically retry turns after rate limits, capacity errors, or dropped connections."
+            }
+          ]
+        },
+        {
+          "id": "agents-subsessions",
+          "title": "Sub-sessions and Skills",
+          "rows": [
+            {
+              "key": "agents.subsessions.enabled",
+              "title": "Allow sub-sessions",
+              "summary": "Let agents spin up parallel child sessions under their parent chat."
+            },
+            {
+              "key": "sessions.promptSuggestions",
+              "title": "Suggest follow-up tasks",
+              "summary": "Show suggested next tasks you can launch as child chats."
+            },
+            {
+              "key": "agents.guidance.userSkills",
+              "title": "Load user skills",
+              "summary": "Include skills from ~/.config/cmux/skills in every new chat."
+            },
+            {
+              "key": "agents.commitAttribution",
+              "title": "Commit co-author line",
+              "summary": "Control whether Claude Code adds a co-author trailer to commits and PRs."
+            }
+          ]
+        },
+        {
+          "id": "agents-tools",
+          "title": "cmux Tools",
+          "rows": [
+            {
+              "key": "agents.cmuxMcp",
+              "title": "Give agents cmux tools",
+              "summary": "Expose cmux's built-in MCP tools to agents started inside cmux."
+            },
+            {
+              "key": "agents.cmuxMcpClaude",
+              "title": "Use in Claude Code",
+              "summary": "Enable cmux tools in Claude Code sessions."
+            },
+            {
+              "key": "agents.cmuxMcpCodex",
+              "title": "Use in Codex",
+              "summary": "Enable cmux tools in Codex sessions."
+            },
+            {
+              "key": "agents.appControl",
+              "title": "Agents can control cmux",
+              "summary": "Choose whether agents may drive and modify cmux panes and workspaces."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "cloud": {
+      "sections": [
+        {
+          "id": "cloud-workspaces",
+          "title": "Cloud Workspaces",
+          "rows": [
+            {
+              "key": "cloud.newWorkspacesInCloud",
+              "title": "Run new workspaces in Cloud",
+              "summary": "Give each new workspace its own Cloud machine where its chats run."
+            },
+            {
+              "key": "cloud.autoCloud",
+              "title": "Auto-place chats in Cloud",
+              "summary": "Run new chats locally when room is available, otherwise on a Cloud machine."
+            },
+            {
+              "key": "cloud.useMyGitHubLogin",
+              "title": "Share GitHub login",
+              "summary": "Reuse this Mac's GitHub CLI credentials on Cloud machines for git and gh."
+            },
+            {
+              "key": "cloud.defaultImage",
+              "title": "Default image",
+              "summary": "Base Cloud environment used for new Cloud chats; Auto matches the repository."
+            },
+            {
+              "key": "cloud.agentsStartWithoutAsking",
+              "title": "Let agents start Cloud machines",
+              "summary": "Allow agents, CLI commands, and scripts to create Cloud machines without prompting."
+            },
+            {
+              "key": "cloud.turnCheckpoints",
+              "title": "Save turn checkpoints",
+              "summary": "Snapshot the Cloud machine before each turn so you can revert in seconds."
+            },
+            {
+              "key": "cloud.addFolderLive",
+              "title": "Add folders to running chats",
+              "summary": "Allow adding read-only local folders to active Cloud chats."
+            },
+            {
+              "key": "cloud.agentMemory.follow",
+              "title": "Sync agent memory to Cloud",
+              "summary": "Carry CLAUDE.md, AGENTS.md, skills, and memory notes to Cloud machines."
+            },
+            {
+              "key": "cloud.newWorkspaceFolder",
+              "title": "New Cloud Workspaces Start In",
+              "summary": "Current Folder copies your git working copy to the new machine."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "models": {
+      "sections": [],
+      "cut": []
+    },
+    "mcpServers": {
+      "sections": [
+        {
+          "id": "agent-chats",
+          "title": "Agent Chats",
+          "rows": [
+            {
+              "key": "agents.mcpServers.enabled",
+              "title": "Enable saved servers in chats",
+              "summary": "Allow new agent chats to use the MCP servers configured above."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "accounts": {
+      "sections": [],
+      "cut": ["home.server"]
+    },
+    "notifications": {
+      "sections": [
+        {
+          "id": "banners-dock",
+          "title": "Banners and Dock",
+          "rows": [
+            {
+              "key": "notifications.desktop",
+              "title": "macOS banners",
+              "summary": "Show macOS notification banners when agents or terminals need you."
+            },
+            {
+              "key": "notifications.dockBadge",
+              "title": "Dock unread badge",
+              "summary": "Display an unread count on the cmux Dock icon."
+            },
+            {
+              "key": "notifications.showPreviews",
+              "title": "Show message previews",
+              "summary": "Include what the agent said inside notification banners."
+            },
+            {
+              "key": "status.runNotifyMinimumSeconds",
+              "title": "Notify after long runs",
+              "summary": "Alert when a terminal command finishes after running longer than this."
+            }
+          ]
+        },
+        {
+          "id": "delivery",
+          "title": "Delivery by Event",
+          "rows": [
+            {
+              "key": "notifications.delivery.permissionRequest",
+              "title": "Permission request",
+              "summary": "How cmux alerts you when an agent asks approval to run a tool."
+            },
+            {
+              "key": "notifications.delivery.question",
+              "title": "Agent question",
+              "summary": "How cmux alerts you when an agent asks you a question."
+            },
+            {
+              "key": "notifications.delivery.blocked",
+              "title": "Agent blocked",
+              "summary": "How cmux alerts you when an agent stops and waits for input."
+            },
+            {
+              "key": "notifications.delivery.taskComplete",
+              "title": "Task complete",
+              "summary": "How cmux alerts you when an agent finishes its turn."
+            }
+          ]
+        },
+        {
+          "id": "sounds",
+          "title": "Sounds",
+          "rows": [
+            {
+              "key": "notifications.sound",
+              "title": "Notification sounds",
+              "summary": "Play a sound when cmux sends a notification."
+            },
+            {
+              "key": "notifications.sounds.events.finished",
+              "title": "Agent finished sound",
+              "summary": "Sound played when an agent completes a task."
+            },
+            {
+              "key": "notifications.sounds.events.needsInput",
+              "title": "Needs input sound",
+              "summary": "Sound played when an agent asks a question or requests approval."
+            },
+            {
+              "key": "notifications.sounds.volume",
+              "title": "Sound volume",
+              "summary": "Playback level for cmux's built-in notification sounds."
+            }
+          ]
+        },
+        {
+          "id": "attention",
+          "title": "Attention and Clearing",
+          "rows": [
+            {
+              "key": "notifications.attention.style",
+              "title": "Attention ring",
+              "summary": "Highlight panes that need your attention with an animated ring."
+            },
+            {
+              "key": "notifications.attention.mark",
+              "title": "Needs You indicator",
+              "summary": "Mark waiting tabs and sidebar rows with a badge or subtle glow."
+            },
+            {
+              "key": "notifications.attention.moveToTop",
+              "title": "Move notifying workspace to top",
+              "summary": "Float a workspace to the top of the sidebar when it notifies you."
+            },
+            {
+              "key": "notifications.dismissal",
+              "title": "Clear notifications when",
+              "summary": "Choose when unread alerts automatically clear."
+            }
+          ]
+        },
+        {
+          "id": "feed",
+          "title": "Feed and Inbox",
+          "rows": [
+            {
+              "key": "feed.mirrorNotifications.agents",
+              "title": "Mirror agent alerts to Feed",
+              "summary": "Send agent notifications to your cmux Feed and connected iPhone."
+            },
+            {
+              "key": "feed.github.enabled",
+              "title": "GitHub Inbox",
+              "summary": "Show your GitHub notifications inside the cmux Inbox."
+            }
+          ]
+        }
+      ],
+      "cut": ["notifications.quietHours"]
+    },
+    "keyboard": {
+      "sections": [
+        {
+          "id": "style",
+          "title": "Shortcuts and Layout",
+          "rows": [
+            {
+              "key": "app.keyStyle",
+              "title": "Navigation key style",
+              "summary": "Use standard, Vim (j/k), or Emacs (⌃N/⌃P) bindings in lists."
+            },
+            {
+              "key": "app.shortcutLayout",
+              "title": "Shortcut keyboard layout",
+              "summary": "Keep QWERTY physical positions on Dvorak, Colemak, AZERTY, or QWERTZ."
+            },
+            {
+              "key": "shortcuts.showModifierHoldHints",
+              "title": "Show modifier hold hints",
+              "summary": "Hold ⌘ or ⌃ briefly to display shortcut labels on controls."
+            }
+          ]
+        },
+        {
+          "id": "navigation",
+          "title": "Tabs and Sidebar",
+          "rows": [
+            {
+              "key": "tabs.commandDigits",
+              "title": "⌘1 to ⌘9 switches",
+              "summary": "Choose whether number shortcuts jump between workspaces or tabs."
+            },
+            {
+              "key": "sidebar.cmd9",
+              "title": "⌘9 behavior",
+              "summary": "Jump to the last item like a browser, or always the ninth item."
+            },
+            {
+              "key": "sidebar.stepping",
+              "title": "Step shortcuts target",
+              "summary": "Choose what ⌃⌘[ and ⌃⌘] cycle through."
+            },
+            {
+              "key": "sidebar.steppingWraps",
+              "title": "Wrap around at ends",
+              "summary": "Loop from the last item back to the first when stepping."
+            }
+          ]
+        },
+        {
+          "id": "palette-remote",
+          "title": "Command Palette and Remote",
+          "rows": [
+            {
+              "key": "palette.searchHistory",
+              "title": "Remember palette searches",
+              "summary": "Rank frequently picked items higher in the Command Palette."
+            },
+            {
+              "key": "macScreen.systemShortcuts",
+              "title": "Forward system shortcuts on Mac Screen",
+              "summary": "Send macOS shortcuts like ⌘Tab to the remote Mac while viewing it."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "mobile": {
+      "sections": [
+        {
+          "id": "iphone",
+          "title": "iPhone Connection",
+          "rows": [
+            {
+              "key": "mobile.allowIPhoneConnections",
+              "title": "Allow iPhone connections",
+              "summary": "Let your iPhone connect to workspaces and agents on this Mac."
+            },
+            {
+              "key": "mobile.autoApprovePhones",
+              "title": "Auto-approve your phones",
+              "summary": "Connect new iPhones signed into your account without prompting."
+            },
+            {
+              "key": "mobile.siteDataHandoff",
+              "title": "Share browser session with iPhone",
+              "summary": "Pass cookies and site storage when handing a tab off to iPhone."
+            }
+          ]
+        },
+        {
+          "id": "remote",
+          "title": "Remote Access",
+          "rows": [
+            {
+              "key": "phone.keepAwake",
+              "title": "Keep Mac awake for iPhone",
+              "summary": "Prevent idle sleep while connected; closing the lid still sleeps."
+            },
+            {
+              "key": "phone.cloudReplica",
+              "title": "Show workspaces while Mac is offline",
+              "summary": "Sync workspace names and unread counts to your phone without terminal output."
+            },
+            {
+              "key": "mobile.terminalSizing",
+              "title": "Shared terminal sizing",
+              "summary": "Choose how terminal columns resize while viewed on Mac and iPhone together."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "developer": {
+      "sections": [
+        {
+          "id": "developer-tools",
+          "title": "Developer Tools",
+          "rows": [
+            {
+              "key": "developerTools.appPages",
+              "title": "Developer Tools for cmux Pages",
+              "summary": "Enable Inspect Element and ⌥⌘I in chats, Home, Markdown, and Settings."
+            },
+            {
+              "key": "app.internalDeveloperMode",
+              "title": "Internal Developer Mode",
+              "summary": "Show Debug commands in the Command Palette."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    },
+    "computerUse": {
+      "sections": [],
+      "cut": []
+    },
+    "import": {
+      "sections": [],
+      "cut": []
+    },
+    "devices": {
+      "sections": [
+        {
+          "id": "screen-sharing",
+          "title": "Screen Sharing",
+          "rows": [
+            {
+              "key": "macScreen.onlyPersonStartsViewing",
+              "title": "Require your click to view screens",
+              "summary": "Prevent agents from opening remote Mac screens on their own."
+            }
+          ]
+        },
+        {
+          "id": "tailscale",
+          "title": "Tailscale",
+          "rows": [
+            {
+              "key": "tailnet.join.enabled",
+              "title": "Join Cloud machines to Tailscale",
+              "summary": "Connect new Cloud machines directly to your Tailscale network."
+            },
+            {
+              "key": "tailnet.join.autoJoinNewVMs",
+              "title": "Auto-join new Cloud machines",
+              "summary": "Enroll every newly created Cloud machine automatically."
+            },
+            {
+              "key": "tailnet.join.ssh",
+              "title": "Enable Tailscale SSH",
+              "summary": "Allow SSH connections to joined Cloud machines through Tailscale."
+            }
+          ]
+        }
+      ],
+      "cut": [
+        "tailnet.join.ephemeral",
+        "tailnet.join.loginServer",
+        "tailnet.join.tags",
+        "tailnet.join.hostname",
+        "tailnet.join.servePorts"
+      ]
+    },
+    "privacy": {
+      "sections": [
+        {
+          "id": "local-data",
+          "title": "Data on This Mac",
+          "rows": [
+            {
+              "key": "history.terminalCommands",
+              "title": "Record terminal commands",
+              "summary": "Save finished shell commands so you can search them in History."
+            },
+            {
+              "key": "home.attachments.keepLocation",
+              "title": "Keep photo and video location",
+              "summary": "When off, GPS metadata is stripped before attaching media."
+            },
+            {
+              "key": "home.clipboardHistory",
+              "title": "Clipboard history in + menu",
+              "summary": "Keep recent text and images in memory for quick attachment, skipping passwords."
+            }
+          ]
+        },
+        {
+          "id": "network-diagnostics",
+          "title": "Network and Diagnostics",
+          "rows": [
+            {
+              "key": "browser.omnibar.remoteSuggestions",
+              "title": "Search suggestions",
+              "summary": "Send address bar queries to your default search engine for suggestions."
+            },
+            {
+              "key": "announcements.fetch",
+              "title": "Check for announcements",
+              "summary": "Fetch release announcements without sending any identifying tokens."
+            },
+            {
+              "key": "app.sendAnonymousTelemetry",
+              "title": "Crash reports and analytics",
+              "summary": "Share anonymous crash reports and aggregate metrics; never prompts or files."
+            },
+            {
+              "key": "diagnostics.hangReports",
+              "title": "Send hang reports",
+              "summary": "Share Nightly freeze stack traces without file names, text, or addresses."
+            }
+          ]
+        }
+      ],
+      "cut": []
+    }
+  }
+}

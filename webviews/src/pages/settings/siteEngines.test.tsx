@@ -5,7 +5,9 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, ops, renderPage, rowElement, settle } = await import("./testing");
+const { changeValue, click, ops, renderCard, rowElement, settle } = await import("./testing");
+const { SettingRow } = await import("./components/SettingRow");
+const { rowsByKey } = await import("./schema");
 
 const KEY = "browser.siteEngines";
 
@@ -18,8 +20,7 @@ function engineOf(row: HTMLElement, site: string): string {
 }
 
 test("site engines are listed, changed, removed and added", async () => {
-  const page = await renderPage({
-    path: "/settings/browser",
+  const page = await renderCard(<SettingRow row={rowsByKey.get(KEY)!} />, {
     mock: { values: { [KEY]: { "spotify.com": "webkit", "example.com": "chromium" } } },
   });
   const row = () => rowElement(page.container, KEY);
@@ -53,7 +54,7 @@ test("site engines are listed, changed, removed and added", async () => {
 });
 
 test("a site with a space is refused and nothing is written", async () => {
-  const page = await renderPage({ path: "/settings/browser", mock: { values: { [KEY]: {} } } });
+  const page = await renderCard(<SettingRow row={rowsByKey.get(KEY)!} />, { mock: { values: { [KEY]: {} } } });
   const row = () => rowElement(page.container, KEY);
   await changeValue(row().querySelector<HTMLInputElement>("input[data-map-new-key]")!, "not a site");
   await click(row().querySelector("button[data-map-add]")!);

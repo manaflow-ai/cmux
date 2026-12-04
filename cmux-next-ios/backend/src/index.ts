@@ -47,6 +47,7 @@ import {
   relayRoomName,
 } from "./placement.ts";
 import { Timing, timingFor } from "./timing.ts"
+import { mailboxLimits } from "./mailbox-limits.ts"
 import { WorkerEntrypoint } from "cloudflare:workers"
 
 export { TeamHub } from "./team-hub.ts"
@@ -179,6 +180,7 @@ export const spaceOf = (req: Request, env: Pick<Env, "ENVIRONMENT">): string => 
 const limit = async (binding: RateLimit | undefined, key: string, what: string) => {
   if (!binding) return
   const { success } = await binding.limit({ key })
+  // retry-prompt-ok: a one-minute rate-limit window the caller waits out, its reset named.
   if (!success) throw new HttpError(429, "rate_limited", `too many ${what}; try again in a minute`)
 }
 
@@ -419,7 +421,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   const bearer = bearerOf(req)
   if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
@@ -693,6 +695,20 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         if (!state) throw new HttpError(404, "not_found", "no such item")
         return json(state)
       }
+      if (itemId !== undefined && method === "DELETE") {
+        // Stop on the phone ("Store and forward", withdraw): the sending phone takes a held item back before the
+        // Mac has it. `?from=` names that phone; the item must be its own.
+        const from = (url.searchParams.get("from") ?? "").toLowerCase()
+        if (!UUID.test(itemId)) throw new HttpError(400, "bad_request", "the item id must be a UUID")
+        if (!UUID.test(from)) throw new HttpError(400, "bad_request", "from must be your phone's device id")
+        const phone = await withStore(env, ctx, (s) => s.getDevice(space, from))
+        if (!phone || phone.ownerUserId !== me || phone.kind !== "phone") throw new HttpError(403, "not_owner", "replies come from your own phone")
+        const r = await userHub(env, caller).mailboxWithdraw(who, deviceId, itemId, from)
+        if (r === "not_found") throw new HttpError(404, "not_found", "no such item")
+        if (r === "not_sender") throw new HttpError(403, "not_owner", "another phone sent this item")
+        if (r === "delivered") throw new HttpError(409, "already_delivered", "your Mac already has this item")
+        return json({ state: "withdrawn" })
+      }
       if (itemId !== undefined || method !== "POST") return fail(405, "method_not_allowed", "method not allowed")
       const b = await readJson(req)
       const id = typeof b.id === "string" ? b.id.toLowerCase() : ""
@@ -706,10 +722,16 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       if (b.hold !== undefined && !(Number.isInteger(b.hold) && (b.hold as number) >= 1 && (b.hold as number) * 1000 <= MAILBOX_MAX_HOLD_MS))
         throw new HttpError(400, "bad_request", `hold must be whole seconds from 1 to ${MAILBOX_MAX_HOLD_MS / 1000}`)
       await limit(env.MAILBOX_LIMIT, me, "replies")
-      const ttl = b.hold === undefined ? MAILBOX_TTL_MS : (b.hold as number) * 1000
-      const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl)
+      // The account's plan limits (src/mailbox-limits.ts): a longer hold than the plan's is cut to it, and the answer's
+      // `expiresAt` says so.
+      const limits = mailboxLimits(env.MAILBOX_PLAN_LIMITS)
+      const ttl = b.hold === undefined ? MAILBOX_TTL_MS : Math.min((b.hold as number) * 1000, Math.max(limits.holdMaxMs, MAILBOX_TTL_MS))
+      const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl, limits)
       if ("error" in r) {
+        // retry-prompt-ok: store-and-forward limits the person waits out (the Mac drains its mailbox when it wakes, the
+        // daily count resets tomorrow); sending again re-sends their message, so it stays their choice.
         if (r.error === "full") throw new HttpError(429, "rate_limited", "this Mac has too many replies waiting; try again later")
+        if (r.error === "daily") throw new HttpError(429, "rate_limited", "too many held messages today; try again tomorrow")
         throw new HttpError(409, "conflict", "another reply already has this id")
       }
       return json(r)

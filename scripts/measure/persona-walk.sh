@@ -196,14 +196,25 @@ p0() {
   shot 02-after-5s
   memory after-5s "$pid"
   main_window first
+  # A fresh person's first window can be the intro walk (Make cmux Yours): a casual person presses Skip and then types.
+  # Its outcomes log says it is open (last row "ending":"started"); one Skip ends it (OnboardingModel.skipStep).
+  # Before this the walk typed into the intro on screen 0, so every shell step after read STUCK (11-30).
+  local intro="$work/home/Library/Application Support/com.cmuxterm.app.nightly/intro-walk/outcomes.jsonl"
+  intro_open() { [ -s "$intro" ] && tail -1 "$intro" | grep -q '"ending":"started"'; }
+  if intro_open; then
+    t=$(now_ms); note "intro walk open ($(tail -1 "$intro" | grep -o '"screen":[0-9]*')): pressing Skip"
+    HOME=$(eval echo "~$(id -un)") to 60 env -u CFFIXED_USER_HOME python3 scripts/measure/persona-walk-cua-session.py \
+      "$CUA" press-label "$pid" "${wid:-0}" Skip >>"$log" 2>&1 || note "STUCK intro: no Skip button the driver could press"
+    for _ in $(seq 1 20); do intro_open || break; sleep_s 0.25; done
+    if intro_open; then note "STUCK intro: still open 5 s after Skip"; else step intro_skip "$t"; fi
+    shot 02b-after-intro; main_window after-intro
+  fi
   # P0 task 1: a person types their first command into whatever the app shows.
   t=$(now_ms)
   typeln "echo persona-ok" && { sleep_s 1; step first_command "$t"; }
   shot 03-first-command
-  # A fresh person's first window can be the intro walk: then the typed line reached no shell and no chat, which is a
-  # stuck point the person hits too (11-30: the walk typed into an intro still on screen 0, and nothing saw it).
-  local intro="$work/home/Library/Application Support/com.cmuxterm.app.nightly/intro-walk/outcomes.jsonl"
-  if [ -s "$intro" ] && tail -1 "$intro" | grep -q '"ending":"started"'; then
+  # The intro still open here (Skip missed it, or it opened late): the typed line reached no shell and no chat.
+  if intro_open; then
     note "STUCK first_command: the intro walk was still open ($(tail -1 "$intro" | grep -o '"screen":[0-9]*')); the typed line reached no shell or chat"; fi
   [ -n "$cli" ] && to 30 "$cli" computer-use status >"$out/cu-status.txt" 2>&1
   # The Chief's answer to the first message: a failed turn is a stuck point (the person reached no value).

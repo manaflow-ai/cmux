@@ -15,8 +15,9 @@
 //! `login_env::effective_for` layers them; for a remote-origin launch, which gets none of those,
 //! only the host base and the profile: [`launch_env_now`]): a key or token, settings env or a
 //! helper, the `.claude.json` API key or the saved sign-in;
-//! no `https://` team origin, or one that does not resolve, keeps own. Otherwise team: the pair the
-//! shell set aside, read from the model-plane env file it was persisted to, or the origin and the
+//! no `https://` team origin, or one that does not resolve, keeps own, and a launch with no
+//! sign-in of its own then refuses with no route ([`cloud_without_route`]). Otherwise team: the
+//! pair the shell set aside, read from the model-plane env file it was persisted to, or the origin and the
 //! public placeholder. A pair the person set themselves stays.
 //!
 //! Claude applies its settings files' `env` over its process env, and a `--settings` flag over
@@ -276,6 +277,36 @@ pub(crate) fn remote_sign_in_missing_here() -> bool {
 /// chose: with no pair, key, managed credential or saved sign-in of its own it would start Direct
 /// and answer "Not logged in" every turn (2026-11-28: lane hosts started from a peer).
 pub(crate) fn remote_joined_without_sign_in(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+) -> bool {
+    without_sign_in(inputs, env, flag, cwd)
+}
+
+/// Whether a Claude launch on a cmux Cloud machine that got no team pair ([`team_pair`] found
+/// no `https://` origin, or one that does not resolve) has nothing else to reach a model with:
+/// no pair, key, managed credential or saved sign-in of its own. Launched anyway, it started
+/// with no `ANTHROPIC_BASE_URL` and the chat died on "Not logged in · Please run /login"
+/// (2026-11-29 06:33Z and 07:04Z); the start refuses with no route instead.
+/// A flag that could not be read (`Err`) refuses nothing here: the launch reports it itself.
+pub(crate) fn cloud_without_route(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: &Result<Option<Map<String, Value>>, String>,
+    cwd: &Path,
+    session: &str,
+) -> bool {
+    let Ok(flag) = flag else { return false };
+    let refuses = without_sign_in(inputs, env, flag.as_ref(), cwd);
+    if refuses {
+        tracing::warn!(%session, code = "claude.cloud.no_route", "claude on this Cloud machine has no model route and no sign-in of its own; refusing the start");
+    }
+    refuses
+}
+
+fn without_sign_in(
     inputs: &Inputs<'_>,
     env: &BTreeMap<String, String>,
     flag: Option<&Map<String, Value>>,

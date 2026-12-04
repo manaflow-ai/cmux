@@ -171,7 +171,7 @@ export class AutoSessionDO extends DurableObject<Env> {
       if (!r) return
       const now = Date.now()
       if ((nextDue(r) ?? Infinity) <= now) {
-        // The Auto machine is read only for a lease that ran out; nothing else changed if that read was not needed.
+        // The Auto machine is read only for a lease that ran out (an unheard machine's chat goes to a laptop, never to it); nothing else changed if that read was not needed.
         const machine = leaseDue(r, now) ? await this.autoMachine(r) : null
         await this.apply<null>((current) => {
           const next = tick(current, machine, now)
@@ -338,9 +338,9 @@ export class AutoSessionDO extends DurableObject<Env> {
    */
   async machineSet(owner: string, machine: AutoMachine, picked = false): Promise<void> {
     if (!this.admitted({ kind: "owner", owner }, true)) return
-    await this.apply<null>((current) => {
+    await this.apply<null>((current, now) => {
       if (picked && (current.team ?? personalTeamIdFor(owner)) !== machine.team) return { out: null }
-      const next = machineSet(current, machine)
+      const next = machineSet(current, machine, now)
       return next ? { out: null, rec: next, loud: true } : { out: null }
     })
   }

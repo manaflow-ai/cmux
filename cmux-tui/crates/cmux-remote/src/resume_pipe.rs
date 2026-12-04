@@ -371,6 +371,8 @@ impl<L: AsyncRead + AsyncWrite + Send> Claim<'_, L> {
         // The transport's frames: DATA to the local write side, ACKs to the log, the FIN.
         let down = async {
             let mut buf = BytesMut::with_capacity(2 * MAX_PAYLOAD);
+            // DATA written to the local side since its last flush.
+            let mut unflushed = false;
             loop {
                 loop {
                     let (kind, payload) = match next_frame(&mut buf) {
@@ -400,6 +402,7 @@ impl<L: AsyncRead + AsyncWrite + Send> Claim<'_, L> {
                                 pipe.state().received += n as u64;
                                 rest = rest.get(n..).unwrap_or_default();
                             }
+                            unflushed = true;
                             pipe.ack_due.notify_one();
                         }
                         ACK => {
@@ -425,6 +428,15 @@ impl<L: AsyncRead + AsyncWrite + Send> Claim<'_, L> {
                         }
                         other => return Ran::Failed(format!("an unknown frame kind {other}")),
                     }
+                }
+                // Every whole frame in hand is written: push it out before waiting on the
+                // transport. A local side that buffers (`acpmux machine pipe`'s stdout is std's
+                // line-buffered Stdout) otherwise sits on a packet with no newline in it, and a
+                // lockstep protocol stalls: ssh's SERVICE_ACCEPT after NEWKEYS never reached ssh.
+                if std::mem::take(&mut unflushed)
+                    && let Err(e) = local_write.flush().await
+                {
+                    return Ran::Failed(format!("the local side failed: {e}"));
                 }
                 match from_peer.read_buf(&mut buf).await {
                     // The other end shuts its side only when it finished; with both FINs in

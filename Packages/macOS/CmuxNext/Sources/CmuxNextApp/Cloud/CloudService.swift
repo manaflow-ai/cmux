@@ -111,6 +111,8 @@ final class CloudService {
     /// The person's confirmation of a create (set by AppServices: a sheet in the active window, or the
     /// sidebar card for an agent's or a script's request while that sidebar shows); none answers false.
     @ObservationIgnored var confirmCreate: (@MainActor (CloudMachineCreateFlow.Prompt) async -> Bool)?
+    /// The Default Machine Size a create uses (one property per `@ObservationIgnored`: the Release build's macro needs it).
+    @ObservationIgnored var defaultMachineShape: (@MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)?)?
     /// How a create no person started goes: asks first (`cloud.agentsStartWithoutAsking` off), idle-pauses (`labs.pauseAgentMachines`); unset, neither.
     @ObservationIgnored var agentCreatePolicy: @MainActor () -> CloudMachineCreatePolicy = { CloudMachineCreatePolicy() }
     /// At the plan's cap: the card's pick for a person's create (nil: Not now), and the notice naming the machine paused to make room.
@@ -193,7 +195,7 @@ final class CloudService {
             tokens: { try await auth.tokens() },
             teamID: { await auth.teamID })
         let configuration = self.configuration, paths = self.paths, deviceName = Self.deviceName
-        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work))
+        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work, daemonLink: machines.local.cloudAPILink))
         let install = { @Sendable (api: URL, folder: String) in
             MacInstallIdentity(
                 store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
@@ -460,6 +462,7 @@ final class CloudService {
     /// after the account's machines were dropped (sign-out, another account),
     /// or after this app added or removed a machine, is stale.
     @ObservationIgnored private var listGeneration = 0
+    @ObservationIgnored var approvalScopeEpoch = 0 // bumped at account teardown: fences a keyed start still in flight
     /// Each plan read's turn: an older read that lands late does not replace a newer one.
     @ObservationIgnored private var planGeneration = 0
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
@@ -687,6 +690,7 @@ final class CloudService {
     }
 
     func dropAllMachines() { // internal: a test signs out under an omission check
+        approvalScopeEpoch &+= 1 // an old account's keyed start still in flight never binds its signer
         // Account teardown must also fence a mutation that finishes after sign-out.
         // The next permitted refresh re-enables tracking for the current account.
         changes.stop()
@@ -708,12 +712,12 @@ final class CloudService {
     /// `creation` moves to its `creating` stage when the request is sent.
     /// `startedByPerson`: the person's own gesture in this app (`ownCreate`: one no agent, script or socket run started, sent as the person); any other
     /// create goes out at once on a paid plan (a person's create at the cap gets the cap card, ``CloudMachineCap``; ``agentCreatePolicy`` or the legacy opt-in `cloud.askBeforeAgentCreate` asks first) (``CloudMachineCreateFlow``); `askedBy` names the agent chat that asked.
-    /// `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
+    /// `folder`: a chat's folder, which names an unnamed machine. `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
     /// not store the idle pause gets it through `PUT /api/vm/{id}/idle-pause` right after.
     /// `proceed` checks that the same account still owns the request before a create or a pause
     /// at the cap, and after the server answers before the machine joins this Mac's list.
     func createMachine(name: String?, creation: CloudMachineCreation? = nil, startedByPerson: Bool, ownCreate: Bool = false, capCard: Bool = true, askedBy: String? = nil,
-                       request: CloudMachineRequest = CloudMachineRequest(),
+                       folder: String? = nil, request: CloudMachineRequest = CloudMachineRequest(),
                        onAppServerSent: (@MainActor @Sendable (String, CloudCreateRoute) async throws -> Void)? = nil,
                        proceed: () throws -> Void = {}) async throws -> CloudMachineSession {
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
@@ -729,7 +733,7 @@ final class CloudService {
         } else if name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             name = CloudMachine.defaultName(
                 taken: machines.cloud.map(\.machine.title) + creations.all.compactMap(\.pinnedMachineName) + machineNamesInFlight,
-                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:))
+                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:), folder: folder)
         }
         creation?.pinnedMachineName = name
         // Held until this create ends, typed names included, so a default picked meanwhile is another one.

@@ -20,7 +20,7 @@ private actor NoHost: AgentPaneHostProviding {
 /// "The composer should never ever rise up because there's some sort of ... tooltip type thing").
 /// The page reports its bottom stack; the toast host lifts the toasts above it (the floor of
 /// `CmuxToastAvoidance.floor`, where `CmuxToastOverlayHost` rests them), and the pane tells the page nothing about toasts.
-@MainActor @Suite(.closesItsWindows)
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff)
 struct AgentPaneToastAvoidanceTests {
     /// The page's report decodes to one box or none; more than one, or a bad one, is refused.
     @Test func reportsDecodeAndBadOnesAreRefused() {

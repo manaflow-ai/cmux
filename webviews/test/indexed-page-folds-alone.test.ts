@@ -35,8 +35,7 @@ async function open(events: EventRecord[], whole: boolean, gapFill: boolean, pag
   const internal = client as any;
   if (whole) internal.olderIndexedRecords = () => undefined;
   if (!gapFill) internal.startIndexedGapFill = () => {};
-  // The chat opened on its newest page, which starts inside a turn; or the reader scrolled up a page first, and the
-  // held records start one.
+  // The chat opened on its newest page, from its first whole turn on (#64821); or the reader scrolled up a page first.
   if (pagedFirst) {
     const paged = client.loadOlder(undefined, false, true);
     await clock!.advance(60_000);
@@ -118,6 +117,7 @@ for (const [name, options] of SHAPES)
         // The incremental fold ran in both cases, not only the whole refold it falls back to.
         expect(alone.next).toBeGreaterThan(0);
         expect(alone.hole).toBeGreaterThan(0);
-        // On open the held records start inside a turn: that turn's held head folded again with the page.
-        if (!pagedFirst) expect(alone.cut).toBeGreaterThan(0);
+        // An open holds its first page from its first whole turn on, and the backfill brings the partial turn after paint
+        // (#64821): the held records start at a turn, so no click folds a cut held head again with its page.
+        expect(alone.cut).toBe(0);
       });

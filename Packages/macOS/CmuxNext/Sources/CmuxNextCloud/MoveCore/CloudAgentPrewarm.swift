@@ -62,13 +62,20 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
                              supports: (String) -> Bool, surface: UInt64,
                              endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink, permissionMode: String?,
                              credentials: @escaping @MainActor @Sendable () async throws -> Credential?, done: @escaping @Sendable (String) -> Void) {
-        guard let prewarm = CloudAgentPrewarm(cwd: cwd, harness: harness, model: model, mode: mode, served: supports(AgentSessionAttachClient.prewarmCapability),
-                                              servesChatFolder: supports(AgentSessionAttachClient.prewarmChatFolderCapability),
-                                              claudeAuth: claudeAuth, servesClaudeAuth: supports(AgentSessionAttachClient.prewarmClaudeAuthCapability)) else { return }
+        guard let prewarm = served(cwd: cwd, harness: harness, model: model, mode: mode, claudeAuth: claudeAuth, supports: supports) else { return }
         let began = ContinuousClock.now
         prewarm.begin(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credentials) { outcome in
             done("\(outcome) in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms")
         }
+    }
+
+    /// The prewarm of a start of `cwd`, `harness`, `model` and `mode` on a daemon that serves what `supports` answers; nil when there is
+    /// nothing to warm there.
+    public static func served(cwd: String?, harness: String?, model: String?, mode: String?, claudeAuth: AgentSessionAttachClient.ClaudeAuth? = nil,
+                              supports: (String) -> Bool) -> CloudAgentPrewarm? {
+        CloudAgentPrewarm(cwd: cwd, harness: harness, model: model, mode: mode, served: supports(AgentSessionAttachClient.prewarmCapability),
+                          servesChatFolder: supports(AgentSessionAttachClient.prewarmChatFolderCapability),
+                          claudeAuth: claudeAuth, servesClaudeAuth: supports(AgentSessionAttachClient.prewarmClaudeAuthCapability))
     }
 
     /// ``send(surface:endpoint:ownerLink:permissionMode:credentials:)`` with nothing waiting for it: `credentials` reads the chat's
@@ -91,20 +98,46 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
     /// `permissionMode` and the chat's launch `credentials`; answers what happened, for the log (never a value sent).
     public func send(surface: UInt64, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
                      permissionMode: String?, credentials: Credential?) async -> String {
+        await send(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credentials, trustCopied: false).outcome
+    }
+
+    /// ``send(surface:endpoint:ownerLink:permissionMode:credentials:)`` that first records the trust of the copied folder ``cwd`` on the
+    /// machine when `sourceTrusted` holds, over the same call (``AgentSessionAttachClient/prewarmTrustCapability``): one owned connection
+    /// where the start made two, the trust then the prewarm. Answers the outcome for the log and whether the trust was recorded; when it
+    /// was not (an untrusted source, an older daemon, a refusal, a prewarm not sent), the caller records it itself, as before.
+    public func sendTrustingCopy(sourceTrusted: Bool, surface: UInt64, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
+                                 permissionMode: String?, credentials: Credential?) async -> (outcome: String, trusted: Bool) {
+        let answer = await send(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credentials, trustCopied: sourceTrusted && cwd != nil, workspaceKey: nil)
+        return (answer.outcome, answer.trusted)
+    }
+
+    /// Sends an early prewarm keyed by `workspaceKey` (before the chat tab exists, ``AgentSessionAttachClient/prewarmEarlyCapability``)
+    /// so trust and agent boot overlap with workspace/tab creation.
+    public func sendEarly(workspaceKey: String, sourceTrusted: Bool, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
+                          permissionMode: String?, credentials: Credential?) async -> (outcome: String, accepted: Bool, trusted: Bool) {
+        await send(surface: 0, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credentials, trustCopied: sourceTrusted && cwd != nil, workspaceKey: workspaceKey)
+    }
+
+    private func send(surface: UInt64, endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
+                      permissionMode: String?, credentials: Credential?, trustCopied: Bool, workspaceKey: String? = nil) async -> (outcome: String, accepted: Bool, trusted: Bool) {
         let client = AgentSessionAttachClient(surface: surface, endpoint: endpoint), outcome: String
+        var accepted = false
+        var trusted = false
         do {
-            let accepted = try await client.prewarm(cwd: cwd, harness: credentials?.harness ?? harness, ownerLink: ownerLink, model: credentials?.model ?? model,
+            let answer = try await client.prewarmAnswer(cwd: cwd, harness: credentials?.harness ?? harness, ownerLink: ownerLink, model: credentials?.model ?? model,
                                                     permissionMode: permissionMode, startMode: mode,
                                                     // A Claude auth choice carries no delivered credential, as its start sends none.
                                                     credentials: claudeAuth == nil ? credentials?.env : nil, launchEndpoint: claudeAuth == nil ? credentials?.endpoint : nil,
                                                     credentialConnection: claudeAuth == nil ? credentials?.connection : nil,
-                                                    claudeAuth: claudeAuth)
-            outcome = accepted ? "accepted" : "not accepted"
+                                                    claudeAuth: claudeAuth, trustCopied: trustCopied, workspaceKey: workspaceKey)
+            accepted = answer.accepted
+            trusted = answer.trusted
+            outcome = (accepted ? "accepted" : "not accepted") + (trustCopied ? (trusted ? ", folder trusted" : ", folder trust left to the start") : "")
         } catch {
             outcome = "not sent (\(String(describing: error)))"
         }
         await client.close() // its one connection
-        return outcome
+        return (outcome, accepted, trusted)
     }
 }
 

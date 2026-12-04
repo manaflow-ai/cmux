@@ -27,6 +27,8 @@ pub(crate) struct AppControlMessages {
     pub unexpected_argument: &'static str,
     pub missing_value: &'static str,
     pub arg_shape: &'static str,
+    pub unknown_action_argument: &'static str,
+    pub extra_values: &'static str,
     pub flag_bool: &'static str,
     pub no_app: &'static str,
     pub unreachable: &'static str,
@@ -70,6 +72,20 @@ pub(crate) struct AppControlMessages {
     pub cloud_machines_malformed: &'static str,
     /// Help for storing Cloud secrets on this Mac (cli/cloud_secret.rs).
     pub cloud_secret_help: &'static str,
+    /// Preview CLI help and actionable validation errors (cli/cloud_preview.rs).
+    pub cloud_preview_help: &'static str,
+    pub cloud_preview_audience: &'static str,
+    pub cloud_preview_port: &'static str,
+    pub cloud_preview_target: &'static str,
+    pub cloud_preview_machine_option: &'static str,
+    pub cloud_preview_agent_unavailable: &'static str,
+    pub cloud_preview_unfinished: &'static str,
+    pub cloud_preview_missing_result: &'static str,
+    pub cloud_preview_failed: &'static str,
+    pub cloud_preview_wrong_machine: &'static str,
+    pub cloud_preview_bad_inventory: &'static str,
+    pub cloud_preview_start_server: &'static str,
+    pub cloud_preview_invalid_url: &'static str,
     /// Help for a team's shared agent keys (cli/cloud_team_keys.rs).
     pub cloud_team_keys_help: &'static str,
     /// `cmux version` (cli/app/version.rs): the text report's labels.
@@ -117,6 +133,10 @@ pub(crate) struct PerfDoctorMessages {
     pub logged: &'static str,
     /// `{path}`, `{error}`.
     pub log_failed: &'static str,
+    /// `--record`: the signposted passes' shares of the window.
+    pub passes: &'static str,
+    /// `--record`: main-thread stalls of 100 ms or more, with stacks.
+    pub recorded_stalls: &'static str,
 }
 
 /// `cmux window record` / `cmux pane record`: a clip of the app's own window or pane, from its own
@@ -461,6 +481,8 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
     unexpected_argument: "unexpected argument \"{value}\"; run the command with --help for its options",
     missing_value: "{flag} needs a value",
     arg_shape: "--arg needs NAME=VALUE, not \"{value}\"",
+    unknown_action_argument: "{flag} is not an argument of `{action}`; {usage}",
+    extra_values: "`{action}` takes {count} value(s) without a flag; \"{value}\" is one too many; {usage}",
     flag_bool: "{flag} takes true or false, not \"{value}\"",
     no_app: "no cmux app found: run this inside a cmux terminal, use the cmux bundled in the app, or pass --app-socket PATH",
     unreachable: "the cmux app is not running at {path} ({error})",
@@ -480,7 +502,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
     invalid_response: "the cmux app sent an answer this cmux cannot read",
     acp_open_usage: "usage: cmux acp open SESSION [--pane PANE]",
     chats_open_usage: "usage: cmux chats open HARNESS:SESSION_ID [--cwd DIR]; `cmux chats list` shows the keys",
-    browser_page_usage: "usage: cmux browser <tab_…|page|right> navigate URL | back | forward | reload | state | eval SCRIPT | snapshot [--selector S] [--max-depth N] [--interactive] | click|focus|text|value SELECTOR | fill|type SELECTOR TEXT | tabs [--all] | new-tab [URL] | select | close [--no-wait] | wait [SELECTOR] [--text T|--url-contains U|--load-state interactive|complete|--function JS] [--timeout-ms N] | screenshot [--out PATH|-] [--selector S|--full-page] | press KEY [--selector S] | hover|check|uncheck|scroll-into-view SELECTOR | select SELECTOR VALUE | scroll [SELECTOR] [--dx N] [--dy N] | cookies [get|set NAME VALUE|clear] [--name N] [--value V] [--url U] [--domain D] [--path P] [--expires UNIX] [--secure] [--http-only] | storage [local|session] [get [KEY]|set KEY VALUE|clear] | drag SELECTOR TARGET | upload SELECTOR FILE… [--timeout-ms N] (clicks SELECTOR and answers the file chooser it opens) | download list [--limit N] | download [wait] [--id ID] [--path P] [--timeout-ms N] (the next download from this tab ends; page: any tab; --path copies the file there) | passkey [SELECTOR] (ask the person for a passkey: their click brings the tab forward, then SELECTOR is clicked) | mirror [--pane P] [--off] (show the tab in a second pane too, default right of the Home chat: the same live page; --off takes it out) ; page is the browser nearest the caller (its own workspace, then its window; the focused tab only outside cmux); any input verb takes --agent NAME (default $CMUX_AGENT_NAME, Claude or Codex): the name on its cursor; right is the browser right of the Home chat (the agent's own tab there, opened when needed; only reads run on the person's shown tab unless --take, given only when the person handed it over; `right release` gives it back); tab_…@phone (or tab_…@DEVICE) runs navigate, back, forward, reload, state, eval, text or screenshot on that tab as the linked iPhone shows it in its own web view",
+    browser_page_usage: "usage: cmux browser <tab_…|page|right> navigate URL | back | forward | reload | state | eval SCRIPT | snapshot [--selector S] [--max-depth N] [--interactive] | click|focus|text|value SELECTOR | fill|type SELECTOR TEXT | tabs [--all] | new-tab [URL] | select | close [--no-wait] | wait [SELECTOR] [--text T|--url-contains U|--load-state interactive|complete|--function JS] [--timeout-ms N] | screenshot [--out PATH|-] [--selector S|--full-page] | press KEY [--selector S] | hover|check|uncheck|scroll-into-view SELECTOR | select SELECTOR VALUE | scroll [SELECTOR] [--dx N] [--dy N] | cookies [get|set NAME VALUE|clear] [--name N] [--value V] [--url U] [--domain D] [--path P] [--expires UNIX] [--secure] [--http-only] | storage [local|session] [get [KEY]|set KEY VALUE|clear] | drag SELECTOR TARGET | upload SELECTOR FILE… [--timeout-ms N] (clicks SELECTOR and answers the file chooser it opens) | download list [--limit N] | download [wait] [--id ID] [--path P] [--timeout-ms N] (the next download from this tab ends; page: any tab; --path copies the file there) | passkey [SELECTOR] [--reason TEXT] [--wait [--timeout-ms N]] (ask the person for a passkey: their click on the banner brings the tab forward, then SELECTOR, or with none the page's own passkey button, is clicked; --wait waits for that click, default 5 min, exit 0 once the ceremony started) | passkey-status REQUEST | mirror [--pane P] [--off] (show the tab in a second pane too, default right of the Home chat: the same live page; --off takes it out) ; page is the browser nearest the caller (its own workspace, then its window; the focused tab only outside cmux); any input verb takes --agent NAME (default $CMUX_AGENT_NAME, Claude or Codex): the name on its cursor; right is the browser right of the Home chat (the agent's own tab there, opened when needed; only reads run on the person's shown tab unless --take, given only when the person handed it over; `right release` gives it back); tab_…@phone (or tab_…@DEVICE) runs navigate, back, forward, reload, state, eval, text or screenshot on that tab as the linked iPhone shows it in its own web view",
     screenshot_masked: "masked for privacy (grey areas are covers, not blank panes): {areas}",
     screenshot_write_failed: "could not write the screenshot to {path} ({error})",
     app_call_usage: "usage: cmux [--app-socket PATH] app call METHOD [JSON_OBJECT] (debug builds only)",
@@ -493,6 +515,19 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
     cloud_machines_unlisted: "note: Cloud machines are not listed: {reason}",
     cloud_machines_malformed: "the cmux app's cloud.machines reply has no machines list",
     cloud_secret_help: "Store secrets in this Mac's Keychain. set reads a value from a hidden prompt\nor stdin, never a command argument. ls lists names and scopes, never values.\nUse --repo OWNER/NAME with set or rm for a repository-scoped secret.",
+    cloud_preview_help: "usage: cmux cloud preview ls [--target machine:ID]\n       cmux cloud preview url --port N [--bootstrap|--open] [--target machine:ID]\n       cmux cloud preview share --port N --link|--team|--user ID [--target machine:ID]\nInside a Cloud machine, omit --target to use its own identity. On the Mac, name a machine with --target. URL and list commands print plain addresses without private owner tokens, including --json. For a private browser sign-in URL use url --bootstrap; --open is an alias that prints it without opening a browser. Share with share --link when requested.",
+    cloud_preview_audience: "share takes exactly one of --link, --team or --user ID",
+    cloud_preview_port: "--port must be an integer from 1 to 65535",
+    cloud_preview_target: "--target must name machine:ID",
+    cloud_preview_machine_option: "Use --target machine:ID for previews on the Mac, or omit it inside the Cloud machine.",
+    cloud_preview_agent_unavailable: "On the Mac, pass --target machine:ID. Inside Cloud, this machine has no Cloud agent to ask: update this machine.",
+    cloud_preview_unfinished: "The preview action did not finish. Check the machine's connection.",
+    cloud_preview_missing_result: "The app returned no preview result.",
+    cloud_preview_failed: "The preview request failed.",
+    cloud_preview_wrong_machine: "The preview service returned a different machine from the one selected.",
+    cloud_preview_bad_inventory: "The preview service returned an invalid inventory.",
+    cloud_preview_start_server: "Start the server on that port, then run the preview command again.",
+    cloud_preview_invalid_url: "The preview result has no valid HTTPS URL.",
     cloud_team_keys_help: "A team's shared key for an agent (claude or codex). Owners and admins set,\nreplace or remove it; it overrides each member's own key on the team's Cloud\nmachines. set reads the key from a hidden prompt, stdin or --secret-file, never a\ncommand argument. status shows whether a key is set, never the key.",
     record: RecordMessages {
         usage: "usage: cmux {noun} record [--target <id>] [--seconds <1-60>] [--fps <1-60>] [--out <file.mp4|folder>]\n  Records the app's own {noun} as it shows, with no Screen Recording permission: the frames are the\n  app's own `cmux {noun} screenshot` (browser pages, chats and Home masked in grey, as for every\n  script). Default 5 seconds at 30 fps, at most 1800 frames. --out FILE.mp4 (or .mov, .m4v) encodes\n  with ffmpeg when it is installed; a folder, or no ffmpeg, keeps the PNG frames and frames.json\n  (each frame's time in ms). With no --out it writes to the temporary folder. --json prints the report.",
@@ -516,7 +551,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         unhealthy: "unhealthy: a check failed",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "usage: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --log\nappends the report as one JSON line to ~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file.",
+        usage: "usage: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --record 60s\nmeasures a 60 s window and adds where the main thread went: each signposted pass (sidebar rows,\nmain-thread tasks per owner) with its share of the window, and each stall of 100 ms or more with its stack,\nnamed in the app (no dSYM step). --log appends the report as one JSON line to\n~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file. Nothing is uploaded.",
         title: "perf doctor",
         frames: "frames",
         input: "input",
@@ -529,6 +564,8 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         left_on: "the perf probes were on before this run; left on",
         logged: "logged to {path}",
         log_failed: "could not log to {path}: {error}",
+        passes: "passes",
+        recorded_stalls: "stalls over 100 ms",
     },
     launch_times: LaunchTimesMessages {
         usage: "usage: cmux app launch-times [--limit <n>] [--file <path>] [--phases]\nThe app's last launches (at most 50), oldest first: build, commit, pre-main ms (process start to main),\nmain ms (main to the first window frame), first window frame ms, Home's first page ms, Home's reveal ms,\nwhether Home showed by its page or its deadline, ms to the window taking keys (Home's message field), ms to\nthe first shell output, whether the launch had no saved snapshot to show, whether the updater pre-warmed the\nbuild, and whether it was the build's first launch. --phases adds a line under each launch with its phases\n(ms since process start, in order, each with its step from the one before). Read from\n~/Library/Application Support/<bundle id>/launch-times.jsonl; the app need not run.",
@@ -707,6 +744,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         cannot_run_swift: "could not run the checkout's live-mode.py: {error}",
         chromium_not_watching: "Chromium live: not watching (`cmux live start --chromium` in a cmux checkout starts it)",
         chromium_no_checkout: "no cmux checkout here: run this inside a clone of manaflow-ai/cmux, or pass --worktree PATH (it needs scripts/cmux-next/chromium-live.py)",
+        // retry-prompt-ok: says what the app would do with this web UI, not a prompt
         abi_mismatch: "nothing started or written: this checkout's web UI needs web ABI {tree_abi}, {app} has web ABI {app_abi} (it would refuse it and reload every page); try it in a side copy instead: `cmux app try .`, or use a checkout at web ABI {app_abi}",
         auto_no_daemon: "cmux live auto needs the running cmux (its session daemon owns the router): {error}",
         auto_refused: "cmux live auto: {error}",

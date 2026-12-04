@@ -390,6 +390,7 @@ impl Hub {
             claimed_under: None,
             codex_answer: None,
             ready_at: Duration::ZERO,
+            harness_epoch: 0,
         };
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
@@ -549,6 +550,134 @@ impl Hub {
             rt.spawn(end_pooled(p));
         }
     }
+
+    /// Snapshot of every harness's current invalidation epoch (`pool_evict_harness`).
+    pub(super) fn pool_harness_epochs(&self) -> HashMap<String, u64> {
+        lock(&self.pool.harness_gen).clone()
+    }
+
+    /// Current invalidation epoch for `harness` (`0` until evicted).
+    pub(super) fn pool_harness_gen(&self, harness: &str) -> u64 {
+        lock(&self.pool.harness_gen).get(harness).copied().unwrap_or(0)
+    }
+
+    /// Whether `harness` was evicted since `epochs` was captured.
+    pub(super) fn pool_harness_evicted(
+        &self,
+        harness: &str,
+        epochs: &HashMap<String, u64>,
+    ) -> bool {
+        let expected = epochs.get(harness).copied().unwrap_or(0);
+        self.pool_harness_gen(harness) != expected
+    }
+
+    /// Atomically take a ready entry for `key` and read its harness's invalidation epoch under
+    /// the pool lock so a concurrent `pool_evict_harness` cannot slip between take and claim.
+    pub(super) fn pool_take_with_epoch(
+        &self,
+        key: &PoolKey,
+        discard_other: bool,
+    ) -> (Take<Pooled>, u64) {
+        let mut pool = lock(&self.pool.pool);
+        let epoch = self.pool_harness_gen(&key.harness);
+        (pool.take_or_keep(key, discard_other), epoch)
+    }
+
+    /// Insert `p` into `claimed` iff `p.key.harness` was not evicted since `expected_epoch`.
+    /// Returns `Err(p)` to be discarded when an auth eviction happened while `p` was out of the
+    /// pool during liveness checks.
+    pub(super) fn pool_insert_claimed(
+        &self,
+        id: String,
+        mut p: Pooled,
+        expected_epoch: u64,
+    ) -> Result<(), Pooled> {
+        let mut claimed = lock(&self.pool.claimed);
+        if self.pool_harness_gen(&p.key.harness) != expected_epoch {
+            return Err(p);
+        }
+        p.harness_epoch = expected_epoch;
+        claimed.insert(id, p);
+        Ok(())
+    }
+
+    /// Evict every pooled or claimed entry whose key `pick` chooses. When `bump_harness` is set,
+    /// its invalidation epoch advances under the same lock order (`pool` -> `claimed` ->
+    /// `harness_gen`) so no in-flight prewarm, start, claim or return for that harness can insert
+    /// a stale process afterward, while unrelated harnesses stay untouched.
+    pub(super) fn pool_evict_where(
+        &self,
+        bump_harness: Option<&str>,
+        pick: impl Fn(&PoolKey) -> bool,
+    ) {
+        let ended = {
+            let mut pool = lock(&self.pool.pool);
+            let mut claimed = lock(&self.pool.claimed);
+            if let Some(harness) = bump_harness {
+                let mut gens = lock(&self.pool.harness_gen);
+                *gens.entry(harness.to_owned()).or_insert(0) += 1;
+            }
+            let mut ended = pool.remove_keys(&pick);
+            let ids: Vec<String> =
+                claimed.iter().filter(|(_, p)| pick(&p.key)).map(|(id, _)| id.clone()).collect();
+            ended.extend(ids.iter().filter_map(|id| claimed.remove(id)));
+            ended
+        };
+        self.pool_discard(ended);
+    }
+
+    /// A turn failed on a sign-in error (`auth.signed_out`, `auth.expired`): drop pooled entries
+    /// for `harness` (ready, warming or claimed) and advance only `harness`'s invalidation epoch
+    /// so a retry after re-authenticating never picks up a process warmed under the expired
+    /// session, without cancelling unrelated harnesses' prewarms.
+    pub(crate) fn pool_evict_harness(&self, harness: &str) {
+        self.pool_evict_where(Some(harness), |key| key.harness == harness);
+    }
+}
+
+/// End one pooled session: continue a parked harness, end it through its
+/// host, then by nonce proof if the host still runs.
+pub(in crate::hub) async fn end_pooled(p: Pooled) {
+    #[cfg(unix)]
+    if p.parked {
+        signal_harness(&p.record, libc::SIGCONT);
+    }
+    let _ = tokio::time::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
+    end_pooled_host_only(&p.record).await;
+    // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
+    crate::mcp_gateway::pooled_ended(
+        &crate::config::home(),
+        &p.session_id,
+        p.claimed_under.is_some(),
+    );
+}
+
+/// End a pooled host by nonce proof (when it still runs) and remove its
+/// pool-directory files.
+pub(in crate::hub) async fn end_pooled_host(record: &HostRecord) {
+    end_pooled_host_only(record).await;
+    // No chat claimed it: its `cmux` server and MCP config go too (`mcp_gateway::pooled_ended`).
+    crate::mcp_gateway::pooled_ended(&crate::config::home(), &record.session_id, false);
+}
+
+/// [`end_pooled_host`] without the session's MCP side, for [`end_pooled`], which knows whether a
+/// chat claimed it.
+pub(super) async fn end_pooled_host_only(record: &HostRecord) {
+    let dir = pool_dir();
+    if agent_host::liveness(&dir, &record.session_id, &record.start_nonce) != Liveness::Dead {
+        super::hosts::end_host_blocking(
+            dir.clone(),
+            record.session_id.clone(),
+            Some(record.start_nonce.clone()),
+            Some(record.host_pid),
+        )
+        .await;
+    }
+    // A host killed outright ended nothing under it, and its harness exits on the closed pipe:
+    // a helper that left the group is found only by the host's mark.
+    let nonce = record.start_nonce.clone();
+    let _ = tokio::task::spawn_blocking(move || agent_host::end_left_behind(&nonce)).await;
+    agent_host::remove_artifacts(&dir, record);
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

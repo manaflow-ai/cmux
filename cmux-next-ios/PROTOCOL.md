@@ -69,13 +69,6 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
 - Devices: `deviceId` is a client-generated UUID persisted in Keychain;
   `kind` is `mac` or `phone`. A phone keeps one pair of ids (link, presence)
   per account and keeps them across sign-out (`verify/persistence.md`).
-- Model kind: optional `modelKind` on registration and device records says which
-  glyph to draw (`macbook`, `mac-mini`, `imac`, `mac-studio`, `mac-pro`, `iphone`,
-  `ipad`, or a future lowercase `word(-word)*` name, at most 32 characters).
-  It is separate from admission's `kind: mac|phone`. Omitted, null, or malformed strings
-  preserve the stored model; another non-string value is `400 bad_request`. Older rows
-  have a null model. Mac-only REST lists and signaling `hello`/`presence` expose
-  the model as optional `kind`; unknown or absent models keep the app's fallback.
 - Machine id (added 2026-10-21): each cmux build on a Mac is its own device
   (its own id in its own Application Support folder, its own identity key and
   paired phones), so a Mac running Stable and NIGHTLY, or a dev build, is on the
@@ -191,7 +184,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -1581,9 +1574,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   its own channel's tag, strips the SEI before decoding, and starts at its
   first keyframe; it never learns when the lane switched tabs otherwise.
 - `appearance` (`appearance-v1`, 2026-11-12): the Mac's theme and wallpaper. Since
-  2026-11-22 the phone's chrome (backgrounds, surfaces, text, fills, accent) follows it again
-  and the wallpaper shows behind the sidebar and Home, while Match Mac theme is on (the
-  default); off, the phone's stock look (2026-11-13 to 11-22 the chrome stayed stock). Since 2026-11-17 its agent chat takes `chat` (below). One JSON frame now and on every change, nothing before the
+  2026-11-13 the phone's chrome takes only the accent and the terminal theme from it: its
+  own backgrounds stay the stock ones. Since 2026-11-17 its agent chat takes `chat` (below). One JSON frame now and on every change, nothing before the
   Mac app sent its first one: `{"theme": {"background", "foreground", "palette": [8 or
   16 "#rrggbb"], "selection_background"?, "selection_foreground"?, "cursor"?, "accent",
   "accent_color"?, "background_opacity", "background_blur"?}, "wallpaper": {"id", "bytes", "tint_opacity"} |
@@ -1602,9 +1594,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   selection, bold, contrast, faint and cursor opacity, palette generation, blending,
   colorspace, search colors). hostd drops any other key and any value that is not a plain
   color, number, flag, enum or palette entry. The phone's terminals of that Mac reset each
-  of those keys and load these lines, live, whatever Mac the phone focuses, while its
-  Match Mac theme switch is on (the default; off, terminals show the phone's stock black,
-  since 2026-11-22); a frame without `terminal` (an
+  of those keys and load these lines, live, whatever Mac the phone focuses and whatever its
+  Match Mac theme switch says (that switch is the accent's); a frame without `terminal` (an
   older Mac) stands in with `theme`'s colors. Since 2026-11-14 a frame may also carry
   `"look"`, the rest of what the Mac's windows show, every field optional (absent: the
   phone's own default): `{"chrome_style"?: appearance.chromeStyle (`default`, `card`,
@@ -1631,13 +1622,12 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   Mac's `ThemeScope.shownWindowOpacity`), 1 without. A Mac at its defaults (Ghostty's
   colors `#282c34`/`#ffffff`, no picture, no bubble colors) sends no `chat`, and the phone
   keeps its stock chat. The phone draws it in the agent chat only while Match Mac theme is
-  on.
+  on; the rest of its chrome stays stock.
 - `appearance-wallpaper` (`appearance-v1`): `{"id"}` streams that picture's bytes (a JPEG
   or PNG, at most 8 MB), then `eof`; `stale` when the Mac shows another one now,
   `not_found` when it shows none. Machines need the View grant for both. The phone
-  stopped reading this service on 2026-11-13 and reads it again since 2026-11-17 (the picture a frame's `chat` names) and since 2026-11-22
-  for any frame's `wallpaper` while Match Mac theme is on, once per id (size and SHA-256
-  checked, one kept).
+  stopped reading this service on 2026-11-13 and reads it again since 2026-11-17, only for
+  the picture a frame's `chat` names, once per id (size and SHA-256 checked, one kept).
 - `phone-frames` (`phone-frames-v1`, 2026-11-22): how smoothly the phone drew each terminal
   scroll. The phone times every display frame of one pan of a terminal (the drag and its
   fling) and, when the pan ends, sends one data frame per pan, then `eof`:
@@ -2755,6 +2745,31 @@ Mac keeps the reply mailbox above as it is.
   Items not acked are sent again on the next socket.
 - `GET /v1/devices/:macId/mailbox/:id` adds `seq` and `expiresAt` for an item
   that has them; `expired` is reported once `expiresAt` passed unsettled.
+
+**Withdraw (Stop; `mailbox-withdraw-v1` in `/v1/health`, API 0.20.0).**
+
+- `DELETE /v1/devices/:macId/mailbox/:id?from=<phoneId>` takes back one held
+  item before the Mac has it. `from` must be the caller's own phone and the
+  phone that posted the item (`403 not_owner` otherwise; `404` for no such
+  item).
+- An item no Mac socket was sent: its blob is dropped, it is never delivered,
+  and the answer is `200 {state:"withdrawn"}`; a repeat answers the same, and
+  `GET` reports `withdrawn`. Its `seq` stays used: the Mac already allows the
+  gap.
+- An item already sent on a Mac socket (acked or not), applied or rejected:
+  `409 already_delivered`. The Mac has it or may have it; its outcome comes
+  from `GET` as before.
+
+**Limits per plan (API 0.20.0).** The Worker reads the bounds of held items
+(longer than 600 s) from one table keyed by the account's plan, the
+`MAILBOX_PLAN_LIMITS` setting (JSON: `{"<plan>": {holdMaxSec, holdItems,
+holdBytes, perDay}}`, each field optional). Absent, unreadable, or a plan not
+listed: the free limits, which every signed-in account gets: a hold up to
+86400 s, 64 items and 524288 sealed characters per (Mac, phone), 500 held
+posts a UTC day per account. `holdMaxSec` is capped at 86400 (the Mac refuses
+longer); a longer `hold` is cut to the plan's and `expiresAt` says so. Past
+the daily count: `429 rate_limited`. Clients never branch on a plan. Until the
+Worker learns an account's plan, every account is `free`.
 
 **Mac (hostd).**
 

@@ -46,7 +46,7 @@ impl Hub {
     /// (`restart_resume.rs`). The shutdown ends or detaches agents only after `started` is set, so
     /// an end it caused reads this true. One read true may also have come on its own just before:
     /// that turn was cut too, and the next daemon continues it as this one would have.
-    pub(super) fn hands_off(&self, session: &Session) -> bool {
+    pub(crate) fn hands_off(&self, session: &Session) -> bool {
         let plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started && (!plan.end_agents || plan.keep.contains(&session.id))
     }
@@ -522,7 +522,8 @@ impl Hub {
 
     /// The cancelled end Quit Everything gives a turn in progress (`settle_cancelled`).
     fn write_cancelled(&self, s: &Arc<Session>, turn: &TurnInfo) {
-        let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        let mut result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        Self::stamp_turn_harness(s, &mut result);
         self.end_trigger_background(s, &turn.turn_id);
         // Trigger results stay in the journal without moving the human-facing last turn.
         self.record_last_turn(s, &result);

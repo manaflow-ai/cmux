@@ -158,6 +158,10 @@ public final class AgentPaneView: NSView {
         let contexts: [String: AcpmuxDecisionContexts.Context]
     }
     var questionKeyBinding: QuestionKeyBinding?
+    /// Transparent pass-through anchor positioned over a clicked New Tab omnibar button for native menus.
+    var toolbarMenuAnchor: NSView?
+    /// Presents and toggles native menus for the New Tab omnibar's trailing buttons.
+    let toolbarMenuPresenter = AgentPaneNewTabToolbarPresenter()
     /// The page's menu shown past the window's edge (AgentPaneView+Popup).
     var popupHostStorage: WebPopupHost?
     var projectPaletteID: String?
@@ -300,7 +304,7 @@ public final class AgentPaneView: NSView {
             // background is the one surface token, or clear over a see-through
             // window (plans/cmux-next/windows.md).
             WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.documentScript {
+            if let script = AgentPaneTunables.pageDocument.script {
                 configuration.userContentController.addUserScript(
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
@@ -343,6 +347,7 @@ public final class AgentPaneView: NSView {
             self?.invokeTabRowTool(id, menuItemID: menuItemID)
         }
         model.onCustomizationsMenuRequested = { [weak self] point in self?.popCustomizationsMenu(at: point) ?? false }
+        model.onNewTabToolbarMenuRect = { [weak self] button, rect in self?.presentNewTabToolbarMenu(button, rect: rect) ?? false }
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
@@ -369,7 +374,7 @@ public final class AgentPaneView: NSView {
         // macOS has no public switch, so this uses WebKit's
         // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
         // does); without it the pane keeps WebKit's backing.
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        CheckedKVC.set("drawsBackground", to: false, on: webView); webView.underPageBackgroundColor = .clear
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
@@ -409,7 +414,7 @@ public final class AgentPaneView: NSView {
         }
         installTransport()
         installContextMenu()
-        ground.install(in: self)
+        ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
             navigation.view = self
             webView.navigationDelegate = navigation
@@ -436,7 +441,7 @@ public final class AgentPaneView: NSView {
     }
 
     private func applyIconFamily() {
-        let family = AgentPaneTunables.documentAttributes["icon-family"] ?? ""
+        let family = AgentPaneTunables.pageDocument.attributes["icon-family"] ?? ""
         if let page {
             page.setDocumentAttribute("icon-family", family)
         } else {
@@ -514,7 +519,7 @@ public final class AgentPaneView: NSView {
     public override func layout() {
         super.layout()
         if projectPaletteID != nil { onProjectPaletteLayout?() }
-        let frame = topBar.pageFrame(in: bounds)
+        let frame = topBar.placeBar(pageIn: bounds)
         // A held page has the size its pane rests at, once: a pane on a spring gives it no size it leaves again.
         let shown = holdsPageAway ? heldPageFrame(of: frame) : frame
         if let page {
@@ -639,6 +644,10 @@ public final class AgentPaneView: NSView {
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         model.onCustomizationsMenuRequested = nil
+        model.onNewTabToolbarMenuRect = nil
+        toolbarMenuPresenter.dismiss()
+        toolbarMenuAnchor?.removeFromSuperview()
+        toolbarMenuAnchor = nil
         onNativeToolMenuRequested = nil
         model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
@@ -668,6 +677,7 @@ public final class AgentPaneView: NSView {
         super.viewDidHide()
         dictation.handle(.stop)
         dismissProjectPalette()
+        toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
@@ -685,7 +695,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
+        themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
@@ -732,10 +742,10 @@ public final class AgentPaneView: NSView {
         if let page = self.page { page.evaluate(script) } else { self.webView.evaluateJavaScript(script, completionHandler: nil) }
     }
 
-    /// Focus Location Bar on a new tab page: the field takes the keyboard and
-    /// selects its text, wherever focus was on the page. The page takes the window's keyboard first:
-    /// a Chromium page whose window lost the keys had the field focused and typed nowhere.
+    /// Focus Location Bar on a new tab page: the omnibar row's field over it (``AgentPaneTopBar``), else the page's field,
+    /// text selected; the page takes the window's keys first (a Chromium page without them typed nowhere).
     public func focusLocation() {
+        if topBar.focusLocation() { return }
         focusChat()
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }

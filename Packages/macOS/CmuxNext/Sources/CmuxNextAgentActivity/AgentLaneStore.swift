@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import Foundation
 public import Observation
 
@@ -26,6 +27,11 @@ public final class AgentLaneStore {
         }
         set {
             if storage != newValue { revision &+= 1 }
+            // This write tells every whole-map reader: a pending step notice has nothing left to tell.
+            if stepNoticePending {
+                stepNoticePending = false
+                stepNotice.cancel()
+            }
             withMutation(keyPath: \.lanes) { storage = newValue }
             waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
             if waitingSessions != waiting { waitingSessions = waiting }
@@ -64,8 +70,17 @@ public final class AgentLaneStore {
         let ownedBefore = Self.chiefOwnership(storage[session])
         let nameBefore = storage[session]?.name
         let startBefore = storage[session]?.createdAt
-        if storage[session] != lane { revision &+= 1 }
-        withMutation(keyPath: \.lanes) { storage[session] = lane }
+        let before = storage[session]
+        if before != lane { revision &+= 1 }
+        if Self.sameShape(before, lane) {
+            // A step of the session's output (its step, preview, activity or times): the session's cell is told now
+            // (`syncCell` below) and whole-map readers at most every `stepNoticeDelay`, so many working agents no
+            // longer rerun every whole-map reader on the main thread at each streamed step.
+            storage[session] = lane
+            noticeStepLater()
+        } else {
+            withMutation(keyPath: \.lanes) { storage[session] = lane }
+        }
         let wasWaiting = waiting.contains(session)
         if lane?.state == .input { waiting.insert(session) } else { waiting.remove(session) }
         if waiting.contains(session) != wasWaiting { waitingSessions = waiting }
@@ -84,6 +99,46 @@ public final class AgentLaneStore {
             let touched = nameIndex.move(session, from: nameBefore, to: lane.map { ($0.name, $0.createdAt) })
             for name in touched { syncName(name) }
         }
+    }
+
+    /// How long a whole-map reader of ``lanes`` may lag a step of a session's output (`set` with ``sameShape(_:_:)``):
+    /// at most four whole-map notices a second, however many agents stream. A session's own cell (``lane(_:)``) is
+    /// told at once. Leo's Mac drew seconds-late keystrokes with most busy main-thread samples in Observation reruns of
+    /// whole-map readers (Chief status, machines sidebar, Dock menu, Priority view), one per streamed step of every
+    /// working agent (Leo, 2026-11-30: "i have multi second delays on inputs").
+    public static let stepNoticeDelay: Duration = .milliseconds(250)
+    @ObservationIgnored private var stepNoticePending = false
+    /// The pending notice's deadline: a one-shot timer that a whole-map write or an early ``noticeSteps()`` takes back,
+    /// so no sleeping task wakes the process for a notice already given (plans/cmux-next/idle-wakeups.md).
+    @ObservationIgnored private let stepNotice = DemandTimer(owner: "agent-lanes.step-notice")
+
+    /// Tells whole-map readers of ``lanes`` once, ``stepNoticeDelay`` after the first step not yet told.
+    private func noticeStepLater() {
+        guard !stepNoticePending else { return }
+        stepNoticePending = true
+        stepNotice.schedule(after: Self.stepNoticeDelay, reason: "step-notice") { @MainActor [weak self] in self?.noticeSteps() }
+    }
+
+    /// Tells whole-map readers of ``lanes`` of the steps written since the last notice, now. Tests call it to skip the delay.
+    public func noticeSteps() {
+        guard stepNoticePending else { return }
+        stepNoticePending = false
+        stepNotice.cancel()
+        withMutation(keyPath: \.lanes) {}
+    }
+
+    /// Whether `new` differs from `old` only in what a step of the session's output changes: both are lanes, and
+    /// what a whole-map reader groups, counts or ranks by (presence, state, unread, name, owner, links) is the same.
+    static func sameShape(_ old: AgentActivityLane?, _ new: AgentActivityLane?) -> Bool {
+        guard let old, let new else { return false }
+        return old.id == new.id && old.name == new.name && old.title == new.title && old.peer == new.peer
+            && old.workspaceID == new.workspaceID && old.parent == new.parent
+            && old.chiefChildren == new.chiefChildren && old.chiefParticipant == new.chiefParticipant
+            && old.state == new.state && old.error == new.error && old.harness == new.harness
+            && old.unread == new.unread && old.project == new.project && old.spawnedBy == new.spawnedBy
+            && old.sidebarRequiresOpen == new.sidebarRequiresOpen && old.cwd == new.cwd
+            && old.pullRequests == new.pullRequests && old.chat == new.chat && old.createdAt == new.createdAt
+            && old.markKey == new.markKey && old.agentSession == new.agentSession
     }
 
     /// ``names`` and ``sessionStarts`` from the whole store (a whole-store write): O(lanes).

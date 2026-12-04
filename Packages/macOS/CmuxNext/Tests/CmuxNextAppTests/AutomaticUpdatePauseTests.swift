@@ -51,6 +51,19 @@ import Testing
         #expect(defaults.object(forKey: UpdateSettings.automaticChecksKey) as? Bool == false)
     }
 
+    /// The fleet launches NIGHTLY with `-SUEnableAutomaticChecks NO` (cmuxterm-hq `SELF_UPDATE_OFF`): an idle
+    /// install quit the app under the theme-live-reload probe 15-27 s in (`quit origin=explicit(keep)`).
+    @Test func aLaunchArgumentTurningChecksOffPausesTheUpdater() {
+        let off = AutomaticUpdatePause.launchTurnsOffAutomaticChecks
+        #expect(off(["cmux", "-SUAutomaticallyUpdate", "NO", "-SUEnableAutomaticChecks", "NO"]))
+        #expect(off(["cmux", "-SUEnableAutomaticChecks", "false"]))
+        #expect(off(["cmux", "-SUEnableAutomaticChecks", "0"]))
+        #expect(!off(["cmux"]), "a person's launch is paused")
+        #expect(!off(["cmux", "-SUEnableAutomaticChecks", "YES"]))
+        #expect(!off(["cmux", "-SUEnableAutomaticChecks"]))
+        #expect(!off(["cmux", "-SUAutomaticallyUpdate", "NO"]), "only the checks key pauses")
+    }
+
     @Test func pausedSettingsCheckDownloadAndInstallNothingByThemselves() {
         let updater = Self.updater(paused: true)
         updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: true, metered: .download,

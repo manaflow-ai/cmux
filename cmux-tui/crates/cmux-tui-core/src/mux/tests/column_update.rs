@@ -454,8 +454,7 @@ fn column_update_survives_a_restart() {
         "column-restart",
     )
     .unwrap();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open();
     assert_eq!(flags(&mux), vec![None, flag(DockEdge::Left, DockMode::Docked)]);
@@ -463,7 +462,6 @@ fn column_update_survives_a_restart() {
     mux.with_state(|state| {
         assert!(state.workspaces[0].screens[0].layout_column_projection_is_consistent());
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }

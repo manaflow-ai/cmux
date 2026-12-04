@@ -46,6 +46,7 @@ mod watch;
 pub use watch::start as watch_startup_files;
 
 /// The hard limit for one login shell run.
+// timeout: past it the cached env stands in; a background read (`SETTLE_LIMITS`) still lands.
 pub const TIMEOUT: Duration = Duration::from_secs(3);
 /// The limits of the background reads after a read slower than `TIMEOUT` (`settle`): a shell
 /// that is slow once (a loaded machine, a cold disk, a first `compinit`) still answers, and its

@@ -1,4 +1,4 @@
-import { prepare } from "@chenglou/pretext";
+import { clearCache as clearTextCaches, prepare } from "@chenglou/pretext";
 
 /// The canvas the text layout library measures words on, made fresh every MEASURES_PER_CANVAS
 /// measures and whenever the library's caches start over.
@@ -99,5 +99,30 @@ export function freshMeasureContext(): boolean {
   next.font = font;
   real = next;
   measures = 0;
+  return true;
+}
+
+/// The text layout library keeps every segment it measured for the page's life (per-font segment
+/// cache with grapheme advances). Every new word (id, count, path) is an entry, so it grew with
+/// the chat (~30 MB of a 100k-row chat's heap, under prepare's `getSegmentBreakableFitAdvances`).
+/// Like Blink's ShapeCache (clears whole past a cap), after PREPARED_TEXT_CHARS characters
+/// prepared since the last clear the library's caches restart. Prepared text keeps its widths;
+/// the next prepare re-measures words. Blink's copy of each word goes with the measuring canvas.
+/// Every prepare in the chat counts here (model.ts rows and permissions/cardHeight.ts cards): at
+/// 1,000,000 and rows only, the segment caches held 4.2 MB a grown chat's page (chat-100k-flat
+/// grown x5 HEAP_RETAINERS, `segmentMetricCaches`), the most of any place after shed prompts.
+export const PREPARED_TEXT_CHARS = 250_000;
+let preparedTextChars = 0;
+const clearMeasureCaches = () => {
+  clearTextCaches();
+  freshMeasureContext();
+};
+
+/// Counts `length` characters prepared; past PREPARED_TEXT_CHARS calls `clear`. True when it cleared.
+export function notePreparedText(length: number, clear: () => void = clearMeasureCaches): boolean {
+  preparedTextChars += length;
+  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
+  preparedTextChars = 0;
+  clear();
   return true;
 }

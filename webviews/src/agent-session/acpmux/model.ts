@@ -3,7 +3,8 @@ import type { ApprovedPlan } from "./approvedPlan";
 import { experimentArm } from "../../experiments/experiment";
 import type { PromptHeads } from "./promptHeads";
 import { nextStepCardHeight, permissionCardHeight } from "./permissions/cardHeight";
-import { ensureMeasureContext, freshMeasureContext } from "./measureContext";
+import { ensureMeasureContext, notePreparedText } from "./measureContext";
+export { notePreparedText, PREPARED_TEXT_CHARS } from "./measureContext";
 import type { SentFrom } from "./conversation/sentFromHarness";
 import type { PeerLinkDetail } from "./linkState";
 import type { ComposerStatus } from "./composerStatusModel";
@@ -173,6 +174,20 @@ export type AcpmuxCompaction = {
 
 /// acpmux moved the chat to its fallback harness after a usage limit (`failover` record).
 export type AcpmuxFailover = { from: string; to: string };
+
+/// acpmux moved the chat to another machine or cmux Cloud (`moved` record, `server/place_set.rs`).
+export type AcpmuxMoved = {
+  /// Target label (`"Cloud"` or machine name such as `"cosmic-gray"`).
+  to: string;
+  /// Source host label, when recorded.
+  from?: string;
+  /// Fresh Cloud VM id when moving to Cloud.
+  machine?: string;
+  /// Human-readable reason from acpmux (e.g. "Mac went to sleep").
+  why?: string;
+  /// Previous place mode (`"cloud"`, `"auto"`, or `"machine"`), from `undo.mode`.
+  fromMode?: string;
+};
 
 /// A session recap (acpmux `recap` record, `hub/away_recap.rs`), shown on return after 5+ minutes away.
 /// Never a prompt; the daemon decides when. `key`: chat and record seq, which the dismissal remembers
@@ -531,6 +546,9 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
+  /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
+  /// copied historical failures above the divider still attribute to it.
+  forkFromHarness?: string;
   /// Codex's explicit message phase; absent without phase metadata.
   assistantPhase?: "commentary" | "final_answer";
   /// The text is whole: no more deltas, though the row can stay `streaming` until its turn ends. Codex
@@ -556,6 +574,8 @@ export type AcpmuxRow = {
   compaction?: AcpmuxCompaction;
   /// A failover row's harnesses.
   failover?: AcpmuxFailover;
+  /// A machine / Cloud handoff divider (`moved` record, `conversation/MovedDivider.tsx`).
+  moved?: AcpmuxMoved;
   /// A recap row's recap.
   recap?: AcpmuxRecap;
   /// The "New since you looked" row's mark.
@@ -701,6 +721,8 @@ export type AcpmuxRow = {
   error?: string;
   /// acpmux's typed reason for a failed turn (`errorCode`), for its card (failureCopy.ts).
   errorCode?: string;
+  /// Harness profile id that ran this turn (`turn_result.harness`, or inferred before a fork or failover).
+  harness?: string;
   permission?: AcpmuxPermission;
   /// A `questionRecord` row's question, answered or cancelled (question/record.ts).
   question?: AgentQuestion;
@@ -1711,6 +1733,12 @@ export type AcpmuxSnapshot = {
   }[];
   canLoadOlder: boolean;
   /**
+   * True while `canLoadOlder` reflects only pre-turn metadata (e.g. `available_commands_update` exceeding
+   * `FIRST_PAGE_BYTES`), with zero older user turns left (`turnCount <= 0`, all turns already loaded, or
+   * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
+   */
+  noOlderTurns?: boolean;
+  /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`
    * row (`user-<seq>`, promptId, start of text). Absent while unread or with no older history.
@@ -1947,12 +1975,14 @@ const isOwnTurnLine = (line: AcpmuxRow | undefined, user: AcpmuxRow): boolean =>
 /// Whether `row` is a notice line ("Background command finished", a task end that woke the agent) right under the
 /// previous turn's footer row: like a status line it opens the woken turn flush under the footer
 /// (transcriptGrid.ts). Another agent's message keeps its own gap (footer-to-received). O(1).
+/// The footer check goes first: `incoming` is read only for a row under a footer row, so the pass stays one
+/// `incoming` read per row (rowLayoutLinearity.test.ts "bookkeeping runs are visited linearly").
 const noticeUnderFooter = (row: AcpmuxRow, prev: AcpmuxRow | undefined): boolean =>
   row.kind === "user" &&
-  !row.received &&
-  row.incoming?.kind === "notice" &&
   prev !== undefined &&
-  rowMark(prev) === MARK_FOOTER_ROW;
+  rowMark(prev) === MARK_FOOTER_ROW &&
+  !row.received &&
+  row.incoming?.kind === "notice";
 /// Whether `row` is the first tool row of a turn the agent ran on its own, right under the previous turn's footer
 /// row: a background task's end woke the agent, and the task's line between draws nothing (backgroundTurns.ts
 /// `drawsBackgroundLine`). O(1).
@@ -3104,6 +3134,8 @@ function fallbackRowHeight(
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
   // The 20px date line with 8px above it.
   if (row.kind === DATE) return finish(20);
+  // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
+  if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered
   // (permissions/cardHeight.ts `nextStepCardHeight`).
   if (row.kind === NEXT_STEP && row.nextStep) {
@@ -3262,29 +3294,6 @@ function preparedRow(cache: Map<string, PreparedRow>, id: string): PreparedRow {
     if (oldest !== undefined) cache.delete(oldest);
   }
   return entry;
-}
-
-/// The text layout library keeps every segment it measured for the page's life (per-font segment
-/// cache with grapheme advances). Every new word (id, count, path) is an entry, so it grew with
-/// the chat (~30 MB of a 100k-row chat's heap, under prepare's `getSegmentBreakableFitAdvances`).
-/// Like Blink's ShapeCache (clears whole past a cap), after PREPARED_TEXT_CHARS characters
-/// prepared since the last clear the library's caches restart. Prepared text keeps its widths;
-/// the next prepare re-measures words. Blink's copy of each word goes with the measuring canvas
-/// (measureContext.ts).
-export const PREPARED_TEXT_CHARS = 1_000_000;
-let preparedTextChars = 0;
-const clearMeasureCaches = () => {
-  clearTextCaches();
-  freshMeasureContext();
-};
-
-/// Counts `length` characters prepared; past PREPARED_TEXT_CHARS calls `clear`. True when it cleared.
-export function notePreparedText(length: number, clear: () => void = clearMeasureCaches): boolean {
-  preparedTextChars += length;
-  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
-  preparedTextChars = 0;
-  clear();
-  return true;
 }
 
 /// Drops the least recently measured rows' prepared text past PREPARED_ROWS.
@@ -4806,7 +4815,6 @@ import {
   measureNaturalWidth,
   prepare,
   prepareWithSegments,
-  clearCache as clearTextCaches,
   type LayoutCursor,
   type PreparedText,
   type PreparedTextWithSegments,

@@ -2582,6 +2582,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub snapshot_id: ::std::option::Option<CreateVmRequestSnapshotId>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -2954,6 +2959,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -5695,6 +5706,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub max_run_seconds: ::std::option::Option<i64>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -7741,6 +7757,49 @@ pub mod types {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    ///an integer
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct NonNegativeInt(pub u64);
+    impl ::std::ops::Deref for NonNegativeInt {
+        type Target = u64;
+        fn deref(&self) -> &u64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<NonNegativeInt> for u64 {
+        fn from(value: NonNegativeInt) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<u64> for NonNegativeInt {
+        fn from(value: u64) -> Self {
+            Self(value)
+        }
+    }
+    impl ::std::fmt::Display for NonNegativeInt {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+    impl ::std::str::FromStr for NonNegativeInt {
+        type Err = <u64 as ::std::str::FromStr>::Err;
+        fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+            Ok(Self(value.parse()?))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<String> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
         }
     }
     ///`NotFound`
@@ -10706,6 +10765,18 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub pending_snapshot_id: ::std::option::Option<ServiceUnavailablePendingSnapshotId>,
+        ///With retryAfterMs: how many creates are ahead of this one in that queue.
+        #[serde(
+            rename = "queueAhead",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub queue_ahead: ::std::option::Option<NonNegativeInt>,
+        ///Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried.
+        #[serde(
+            rename = "retryAfterMs",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub retry_after_ms: ::std::option::Option<NonNegativeInt>,
         #[serde(rename = "_tag")]
         pub tag: ServiceUnavailableTag,
     }
@@ -13000,6 +13071,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }

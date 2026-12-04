@@ -134,6 +134,23 @@ function personProof(key: string, transport: string, nonce: string, connection: 
   return mac.digest("hex");
 }
 
+/**
+ * Makes the daemon's state directory and its config.json, both owner-only whatever the umask. acpmux refuses
+ * a state directory or a state file another account may write (config.rs validate_private_state_dir and
+ * validate_private_state_file), and under a umask of 002 (the cmux-linux runners) a plain mkdir leaves 775
+ * and a plain write 664: the base web-browser leg failed on the directory on 2026-11-29 (run 46219264227)
+ * and "Agent pane on real acpmux" on config.json on 2026-12-01 (run 46553659118, job 142323756311).
+ * test/real-acpmux-home-private.test.ts holds it.
+ */
+export function writeAcpmuxHome(home: string, config: unknown): void {
+  mkdirSync(home, { recursive: true });
+  chmodSync(home, 0o700);
+  const file = path.join(home, "config.json");
+  writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600 });
+  // The mode option is only read when the file is made: one already there keeps its bits.
+  chmodSync(file, 0o600);
+}
+
 export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealAcpmux> {
   const bin = acpmuxBinary();
   if (!bin) throw new Error("no acpmux binary: set ACPMUX_BIN or build cmux-tui's acpmux");
@@ -142,11 +159,7 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
   const userHome = path.join(scratch, "home");
   const cwd = path.join(scratch, "work", "uploader");
   const binDir = path.join(scratch, "bin");
-  for (const dir of [home, userHome, cwd, binDir]) mkdirSync(dir, { recursive: true });
-  // acpmux refuses a state directory another account may write (config.rs validate_private_state_dir), and a
-  // mkdir under a umask of 002 (the cmux-linux runners) leaves it 775: the base web-browser leg failed so on
-  // 2026-11-29 (run 46219264227). Make it owner-only whatever the umask, as acpmux itself would.
-  chmodSync(home, 0o700);
+  for (const dir of [userHome, cwd, binDir]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(cwd, "README.md"), "# uploader\n");
   const python = Bun.which("python3");
   if (!python) throw new Error("python3 is needed for acpmux's stand-in agents");
@@ -167,7 +180,7 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
     autoResumeDelaysMs: [],
     ...options.config,
   };
-  writeFileSync(path.join(home, "config.json"), JSON.stringify(config, null, 2));
+  writeAcpmuxHome(home, config);
   if (options.settings) writeFileSync(path.join(userHome, "cmux.json"), JSON.stringify(options.settings, null, 2));
   const catalog = path.join(scratch, "codex-catalog.json");
   writeFileSync(catalog, JSON.stringify(CODEX_CATALOG));

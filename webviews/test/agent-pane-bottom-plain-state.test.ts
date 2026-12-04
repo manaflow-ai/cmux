@@ -21,6 +21,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 
 type Sample = {
   seconds: number;
@@ -149,7 +150,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
 
   /// Starts the per-frame sampler (rAF, after the page's own frame callbacks queued before it).
   const startSampling = (page: Page) =>
-    page.evaluate(async () => {
+    page.evaluate(async (jumpLatest) => {
       const trace = await import(/* @vite-ignore */ `${location.origin}/followTrace.ts`);
       const w = window as any;
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -196,8 +197,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
         }
       });
       if (thread) observer.observe(thread, { childList: true });
-      const pill = () =>
-        document.querySelector(".acpmux-jump-latest:not(.acpmux-jump-up)")?.hasAttribute("data-shown") ?? false;
+      const pill = () => document.querySelector(jumpLatest)?.hasAttribute("data-shown") ?? false;
       const fade = () => scroller.hasAttribute("data-fade-bottom");
       let last = {
         top: scroller.scrollTop,
@@ -297,7 +297,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
           };
         },
       };
-    });
+    }, JUMP_LATEST);
   const stopSampling = (page: Page) => page.evaluate(() => (window as any).__bottomChurn.stop()) as Promise<Sample>;
 
   /// Streams one turn through the in-page mock daemon (mock.ts `streamLoadTurn`): text every

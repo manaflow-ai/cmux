@@ -79,7 +79,7 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
         const parsed = { ...getSingularPatch(patch), cacheKey: `diff:${codeCacheKey(patch, language)}` };
         return highlighted ? parsed : setLanguageOverride(parsed, "text");
       }),
-    [patchText, highlighted],
+    [patchText, highlighted, language],
   );
   return file.edits.map((edit, index) =>
     edit.hunks.length ? (

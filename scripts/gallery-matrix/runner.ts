@@ -8,6 +8,29 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
+// RFD 0216 adoption 10: axe-core, run on every rendered gallery case (chromium), advisory in gallery health.
+const AXE_SOURCE_PATH = join(import.meta.dir, "../../webviews/node_modules/axe-core/axe.min.js");
+let axeSource: string | null | undefined;
+const loadAxe = (): string | null => (axeSource ??= existsSync(AXE_SOURCE_PATH) ? readFileSync(AXE_SOURCE_PATH, "utf8") : null);
+/** The WCAG A and AA rules (2.0 to 2.2): what a component must meet, without axe's best-practice opinions. */
+export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+export type AxeViolation = { id: string; impact: string | null; nodes: number; targets: string[] };
+
+/** axe's WCAG violations on the page as rendered, or null when axe is missing or threw. */
+export async function axeViolations(page: Page): Promise<AxeViolation[] | null> {
+  const source = loadAxe();
+  if (!source) return null;
+  try {
+    await page.addScriptTag({ content: source });
+    return await page.evaluate(async (tags) => {
+      const axe = (window as unknown as { axe: { run: (context: unknown, options: unknown) => Promise<{ violations: { id: string; impact?: string | null; nodes: { target: unknown[] }[] }[] }> } }).axe;
+      const { violations } = await axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] });
+      return violations.map((v) => ({ id: v.id, impact: v.impact ?? null, nodes: v.nodes.length, targets: v.nodes.slice(0, 3).map((n) => n.target.map(String).join(" ")) }));
+    }, AXE_TAGS);
+  } catch {
+    return null;
+  }
+}
 import { collectGeometry, parseSelectorMap, prepareGeometryCapture, type GeometrySelection } from "./geometry-collector";
 
 export type Scalar = string | number | boolean;
@@ -389,8 +412,10 @@ async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, out
     const screenshotName = `${safeFilePart(item.id)}-${engine}.png`;
     // The design specs' geometry rules, read from the stage as screenshotted (webviews/src/gallery/invariants.ts): gallery health's geometry gate.
     const invariants = await page.evaluate(() => (window as unknown as { cmuxGalleryInvariants?: () => unknown }).cmuxGalleryInvariants?.() ?? null).catch(() => null);
+    // After the screenshot and invariants, so axe's script tag changes nothing they read.
+    const axe = engine === "chromium" ? await axeViolations(page) : null;
     const screenshotPath = join(outputDir, screenshotName);
-    const result: Record<string, unknown> = { id: item.id, engine, screenshot: screenshotName, params, ready, readyMs, readyCpuMs, readyCaptureCpuMs: cpuReady && captureCpuKnown ? Math.round(captureCpuS * 1000) : null, revision, play, load, invariants, ...(experiment ? { experiment } : {}), ...(videoName ? { video: videoName } : {}) };
+    const result: Record<string, unknown> = { id: item.id, engine, screenshot: screenshotName, params, ready, readyMs, readyCpuMs, readyCaptureCpuMs: cpuReady && captureCpuKnown ? Math.round(captureCpuS * 1000) : null, revision, play, load, invariants, axe, ...(experiment ? { experiment } : {}), ...(videoName ? { video: videoName } : {}) };
     if (workflow) result.workflowEvidence = { beforeSteps, afterSteps, final: { screenshot: screenshotName, axDigest: await axDigest() }, timingIncludesEvidenceCapture: false };
     if (geometrySelections) result.geometry = await collectGeometry(page, geometrySelections, { schemaVersion: 1, revision, capture: { caseId: item.id, engine, theme: String(params.colorScheme), viewport: { width, height }, deviceScaleFactor: DEFAULT_DEVICE_SCALE, screenshot: screenshotName, screenshotSha256: "", coordinateSpace: "css-px" } }, outputDir);
     if (stills.length) result.steps = stills.sort((a, b) => a.index - b.index);

@@ -5,6 +5,7 @@
 
 pub mod clipboard;
 pub mod directory;
+pub mod directory_flow;
 pub mod draft;
 pub mod field;
 pub mod group;
@@ -63,6 +64,7 @@ pub const OPS: &[&str] = &[
     "directory.sessionScope",
     "directory.channelPlan",
     "directory.makePrimary",
+    "directory.step",
     "group.names",
     "group.member",
     "group.contact",
@@ -273,6 +275,7 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
                 &r.conversation,
             ))
         }
+        "directory.step" => reply(&directory_flow::step(parse(request)?)),
         "directory.makePrimary" => reply(&directory::make_primary_sends(
             parse::<directory::PrimaryRequest>(request)?.is_default,
         )),

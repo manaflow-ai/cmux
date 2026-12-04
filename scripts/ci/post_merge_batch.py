@@ -750,6 +750,19 @@ def suite_verdicts(jobs: list[dict], suites: dict[str, Suite]) -> dict[str, tupl
     return out
 
 
+def suite_keys(value: str) -> set[str]:
+    return {k.strip() for k in (value or "").split(",") if k.strip()}
+
+
+def judged_suites(verdicts: dict[str, tuple[str, str]], only: str = "", skip: str = "") -> dict[str, tuple[str, str]]:
+    """A batch judge's share of the run's verdicts. only: the suite keys judge-early judges, the fast suites, so their
+    reds are bisected about 40 min into the batch instead of after pr-pipeline-linux's ~105 min (cmux#71098: a red's
+    range narrowed a median 7.1 h after its culprit landed). skip: the suite keys the final judge leaves out because
+    judge-early already judged them (it passes them only when judge-early succeeded). Empty: every suite."""
+    keep, drop = suite_keys(only), suite_keys(skip)
+    return {name: v for name, v in verdicts.items() if (not keep or v[0] in keep) and v[0] not in drop}
+
+
 def parse_time(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
@@ -1057,6 +1070,13 @@ def cadence_last(suite: Suite, earlier: list[dict], ran, now: datetime) -> tuple
     return False, None
 
 
+def fallback_base(sha: str, runs: list[dict]) -> str:
+    """The newest earlier completed batch run's head ("" when none): the base a plan that could not read the
+    earlier runs' jobs still hands gallery-health, whose standing reds are judged against it."""
+    return next((r["head_sha"] for r in runs if is_batch(r) and r.get("status") == "completed"
+                 and r.get("head_sha") and r.get("head_sha") != sha), "")
+
+
 def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since, judged=lambda run_id: True,
                branch: str = "", tip_verified=lambda run_id: False, ran=lambda run_id, key: True,
                now: datetime | None = None) -> dict:
@@ -1153,6 +1173,13 @@ def cmd_plan(args: argparse.Namespace) -> int:
     if args.mode == PROBE:
         if args.suite not in suites or not SHA_RE.match(args.probe_sha or ""):
             raise SystemExit(f"probe needs a known suite and a commit sha (got {args.suite!r}, {args.probe_sha!r})")
+        gap = "" if getattr(args, "pieces", "") else tooling_gap(suites[args.suite].workflow, args.probe_sha)
+        if gap:
+            # A dispatch from before tooling_gap, or by hand: run no suite rather than a red that says nothing.
+            write_outputs(args.github_output, {"suites": " ", "sha": args.probe_sha, "only": args.only or "", "base": "", "reuse": "",
+                                               "tip_compile_base": "", "states": getattr(args, "states", "") or ""})
+            summary(args.summary, f"Probe: `{args.suite}` at `{args.probe_sha}` not run: the tip's tooling cannot run there ({gap}).")
+            return 0
         reuse, why = reusable_run(args, suites)
         write_outputs(args.github_output, {"suites": " " if reuse else f" {args.suite} ", "sha": args.probe_sha, "only": args.only or "",
                                            "base": args.good if SHA_RE.match(args.good or "") else "", "reuse": reuse,
@@ -1170,8 +1197,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
     def judged(run_id: int) -> bool:
         return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
 
+    runs: list[dict] = []
     try:
-        plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
+        runs = list_runs(args.repo, args.branch)
+        plan = plan_batch(args.sha, runs, suites, lambda base: changed_files(base, args.sha),
                           judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)),
                           lambda rid, key: batch_ran_suite(jobs_for(rid), key))
     except RuntimeError as err:
@@ -1180,12 +1209,18 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(f"plan: earlier batch runs unreadable, running every suite: {err}", file=sys.stderr)
         summary(args.summary, "- Earlier batch runs could not be read (rate limit): every suite runs.")
         plan = plan_batch(args.sha, [], suites, lambda base: [], branch=args.branch)
+        # The run list itself was read (one run's jobs were not): keep the newest earlier batch's head as
+        # gallery-health's base, so its standing reds stay warnings. An empty base failed every red state:
+        # run 46725375268 (2026-12-01, one HTTP 502 on a jobs read) turned 22 gallery-health legs red on base.
+        plan["base"] = fallback_base(args.sha, runs)
     write_outputs(
         args.github_output,
         {"suites": " " + " ".join(plan["suites"]) + " ", "sha": args.sha, "only": "", "base": plan["base"],
          "tip_compile_base": plan["tip_compile_base"], "states": ""},
     )
-    covered = f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] else "with no earlier batch run (every suite)"
+    covered = (f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] and plan["files"] is not None
+               else f"judged against `{plan['base'][:11]}` (every suite)" if plan["base"]
+               else "with no earlier batch run (every suite)")
     summary(args.summary, f"Batch on `{args.sha[:11]}` {covered}: {', '.join(plan['suites']) or 'no suite reached'}.")
     if plan.get("held"):
         summary(args.summary, f"- Held by their cadence (ran inside every_hours): {', '.join(plan['held'])}.")
@@ -1329,16 +1364,32 @@ def first_parent_back(sha: str, n: int) -> str:
         return ""
 
 
-def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list[dict], verdict_of, back) -> tuple[str, int, str]:
+def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list[dict], verdict_of, back,
+                  gap=None) -> tuple[str, int, str]:
     """Where a red with no green in reach gallops: (sha, commits back, kind). kind 'green': a finished probe of this
     suite job there was green, so sha is its last green and good..first_red is bisected as a stuck red; 'probe': no
     finished probe there yet, so that is the next gallop probe; '' (sha empty): the history or GALLOP_MAX_COMMITS ends
-    first. Each red probe doubles the distance. verdict_of(probe run, sha) is that run's verdict for this red."""
-    n = 1
+    first; 'tooling' (sha the first commit it cannot run): the tip's tooling cannot run that far back (gap(suite, sha),
+    tooling_gap) and the oldest commit it can run, past the last red probe, is red or there is none. Each red probe
+    doubles the distance; one the tooling cannot reach probes the oldest commit before it that it can (gaps only grow
+    going back, so that is a bisection). verdict_of(probe run, sha) is that run's verdict for this red."""
+    n, last_red = 1, 0
     while n <= GALLOP_MAX_COMMITS:
         at = back(first_red, n)
         if not at:
             return "", n, ""
+        if gap and gap(suite, at):
+            lo, hi = last_red, n  # lo: runnable (a red probe there, or first_red itself); hi: not
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                mid_sha = back(first_red, mid)
+                if mid_sha and not gap(suite, mid_sha):
+                    lo = mid
+                else:
+                    hi = mid
+            if lo == last_red:
+                return back(first_red, hi) or at, hi, "tooling"
+            n, at = lo, back(first_red, lo)
         prefix = f"{PROBE} {suite} {only or 'all'} at {at}"
         verdict = ""
         for p in probes:
@@ -1351,6 +1402,7 @@ def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list
             return at, n, "green"
         if verdict != "failure":
             return at, n, "probe"
+        last_red = n
         n *= 2
     return "", n // 2, ""
 
@@ -1358,7 +1410,7 @@ def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list
 def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict], jobs_of,
                suites: dict[str, "Suite"], chain_start=None, steps: dict[str, frozenset] | None = None,
                steps_of=None, skipped: dict[str, str] | None = None, back=None,
-               gallops: list | None = None, tests: dict[str, frozenset] | None = None) -> list[tuple[str, str, str, str]]:
+               gallops: list | None = None, tests: dict[str, frozenset] | None = None, gap=None) -> list[tuple[str, str, str, str]]:
     """The reds new_reds calls known that get a bisect anyway: (job name, suite, good sha, bad sha).
     A test job's earlier red that fails none of the tests failing here and on the first red run (fresh_tests) is
     green for them: tests, when given, gets those tests per job name.
@@ -1375,7 +1427,8 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
     for 23 of run 45987000605's 25 known reds, so nobody could tell a red past the reach from a capped one.
     gallops, when given with back (first_parent_back) and gallop_on(), gets each red with no green in reach as
     (job name, suite, gallop sha, first red sha, commits back): its next gallop probe (gallop_target), the good-anchor
-    probe at the gallop sha. Once one is green there, the red is bisected from it like any stuck red."""
+    probe at the gallop sha. Once one is green there, the red is bisected from it like any stuck red. gap(suite, sha)
+    (suite_tooling_gap) stops a gallop where the tip's tooling cannot run (gallop_target)."""
     skip = skipped if skipped is not None else {}
     reds = [name for name, (_, conclusion) in sorted(verdicts.items()) if conclusion == "failure"]
     earlier = [r for r in runs if is_batch(r) and r.get("status") == "completed" and r.get("head_sha") != sha]
@@ -1432,9 +1485,12 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 step = STEP_SEP.join(sorted(red_step_names(steps, name))) if steps else ""
                 return probe_conclusion(got, Probe(suite, name, only, at, at, first["head_sha"], "", step=step),
                                         steps_of(p["id"]) if steps_of else None)
-            at, n, kind = gallop_target(suite, name, only, first["head_sha"], probes, verdict_of, back)
+            at, n, kind = gallop_target(suite, name, only, first["head_sha"], probes, verdict_of, back, gap)
             if kind == "":
                 skip[name] = f"{reach}; no green galloping back {n} commits"
+                continue
+            if kind == "tooling":
+                skip[name] = f"{reach}; no green galloping back to where the tip's tooling runs ({n} commits: {gap(suite, at)})"
                 continue
             if kind == "probe":
                 galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
@@ -1693,6 +1749,112 @@ def probe_refusal(probe: Probe, branch: str, origin: dict | None, found: list[tu
     return ""
 
 
+# A probe runs the tip's suite workflow (the dispatch's ref is the branch, and `uses: ./.github/workflows/...` reads
+# the caller's ref) on a checkout of the probed commit, so every step runs the tip's command line against that commit's
+# scripts. A gallop 512 commits back probed a79ee9465a22 and e4c1eb967ffb (11-23) with the tip's cmux-tui-spec.yml, whose
+# changes job calls `affected_jobs.py gate` (#54071, 11-24): both died "invalid choice: 'gate'" (jobs 142190707780 and
+# 142190753011, 11-30 21:20Z), red runs on feat-cmux-next that said nothing about the red they probed. tooling_gap reads
+# the commands the tip's workflow runs and names the first the commit cannot run; such a commit is not probed (the
+# dispatch, the gallop and the probe's own plan all ask). POST_MERGE_PROBE_TOOLING_GAP=0 probes it anyway.
+TOOLING_GAP_ENV = "POST_MERGE_PROBE_TOOLING_GAP"
+_SCRIPT_CALL = re.compile(r"(?:^|[\s;&|(`])(?:python3?|bash|sh)(?:\s+-[A-Za-z]+)*\s+(?:\./)?((?:\.github/scripts|scripts)/[\w./-]+\.(?:py|sh))\b([^\n;&|)]*)")
+_LOCAL_USES = re.compile(r"^\s*(?:-\s+)?uses:\s*\./(\.github/(?:actions|workflows)/[\w./-]+?)/?\s*(?:#.*)?$", re.M)
+
+
+@lru_cache(maxsize=4096)
+def _blob_at(sha: str, path: str) -> str | None:
+    """path's text at commit sha; None when the commit has no such file (or git cannot read it)."""
+    try:
+        return git("show", f"{sha}:{path}")
+    except RuntimeError:
+        return None
+
+
+@lru_cache(maxsize=4096)
+def _blob_id(sha: str, path: str) -> str | None:
+    """path's object id at sha, from the trees alone (a blobless checkout fetches no blob for it); None: no such path."""
+    try:
+        return git("rev-parse", "--verify", "--quiet", f"{sha}:{path}").strip() or None
+    except RuntimeError:
+        return None
+
+
+@lru_cache(maxsize=4096)
+def _tip_text(path: str) -> str | None:
+    p = ROOT / path
+    return p.read_text(errors="replace") if p.is_file() else None
+
+
+def tooling_gap(workflow: str, sha: str, at=_blob_at, tip=_tip_text, ids=_blob_id) -> str:
+    """The first command the tip's suite workflow (and the local workflows and actions it uses) runs that commit sha
+    cannot: a script it lacks, or a subcommand or `--flag` the tip's script takes and sha's lacks. "" when it can run
+    them all, or when sha cannot be read (no verdict to stand on: the probe runs as before). at(sha, path) and tip(path)
+    give the file's text there (None: no such file); ids(rev, path) its object id (None: no such path), so a file the
+    commit has unchanged from HEAD (the tip) is not read at all."""
+    if (os.environ.get(TOOLING_GAP_ENV) or "1").strip() == "0" or not SHA_RE.match(sha or ""):
+        return ""
+    if ids(sha, "") is None:
+        return ""  # the commit itself is unreadable here (its tree): say nothing
+    seen: set[str] = set()
+    todo = [f".github/workflows/{workflow}"]
+    while todo:
+        wf = todo.pop()
+        if wf in seen:
+            continue
+        seen.add(wf)
+        text = tip(wf)
+        if text is None:
+            continue
+        for used in _LOCAL_USES.findall(text):
+            if used.startswith(".github/workflows/"):
+                todo.append(used)  # a reusable workflow: read at the caller's ref (the tip), like this one
+            elif ids(sha, f"{used}/action.yml") is None and ids(sha, f"{used}/action.yaml") is None:
+                return f"`{wf}` uses `./{used}`, which `{sha[:11]}` does not have"
+            else:
+                todo.append(f"{used}/action.yml" if tip(f"{used}/action.yml") is not None else f"{used}/action.yaml")
+        joined = re.sub(r"\\\n\s*", " ", text)
+        for line in joined.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            for script, rest in _SCRIPT_CALL.findall(line):
+                new = tip(script)
+                if new is None or re.search(rf"-[fe]\s+[\"']?(?:\./)?{re.escape(script)}\b", joined):
+                    # Not at the tip's root (a step's working-directory: cmux-tui-sdks.yml's `bash scripts/test.sh`), or
+                    # the step looks for it first (`[ -f script ] || exit 0`).
+                    continue
+                oid = ids(sha, script)
+                if oid is None:
+                    return f"`{wf}` runs `{script}`, which `{sha[:11]}` does not have"
+                if oid == ids("HEAD", script):
+                    continue  # the same file as the tip's
+                old = at(sha, script) or ""
+                words = rest.split()
+                sub = words[0] if words and re.fullmatch(r"[a-z][a-z0-9_-]*", words[0]) else ""
+                if sub and re.search(rf"add_parser\(\s*[\"']{re.escape(sub)}[\"']", new) and not re.search(rf"[\"']{re.escape(sub)}[\"']", old):
+                    return f"`{wf}` runs `{script} {sub}`, a subcommand `{sha[:11]}`'s copy does not have"
+                for flag in dict.fromkeys(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", rest)):
+                    if re.search(rf"[\"']{re.escape(flag)}[\"'=]", new) and flag not in old:
+                        return f"`{wf}` runs `{script} ... {flag}`, a flag `{sha[:11]}`'s copy does not take"
+    return ""
+
+
+def suite_tooling_gap(suites: dict[str, "Suite"]):
+    """gap(suite key, sha) for stuck_reds: tooling_gap of that suite's workflow, memoized per pair."""
+    @lru_cache(maxsize=None)
+    def gap(suite: str, sha: str) -> str:
+        return tooling_gap(suites[suite].workflow, sha) if suite in suites else ""
+    return gap
+
+
+def probe_tooling_gap(probe: "Probe", manifest: Path = MANIFEST, gap=tooling_gap) -> str:
+    """tooling_gap for probe's suite workflow at probe.sha; "" for a suite the manifest does not name."""
+    try:
+        suite = load_manifest(manifest).get(probe.suite)
+    except (OSError, ValueError):
+        return ""
+    return gap(suite.workflow, probe.sha) if suite else ""
+
+
 # GitHub answers a workflow dispatch with a 5xx now and then (HTTP 500 "Failed to run workflow dispatch", 502
 # "Server Error"); before this retry one such answer ended the judge and with it the bisect: nothing dispatched the
 # next probe, so the red stayed unbisected (cmux runs 45834479312 and 45839196986, 11-26).
@@ -1819,22 +1981,27 @@ def first_unknown_probe(runs: list[dict], probe: Probe, commits: list[str], jobs
     return probe, notes
 
 
-def dispatch_probe(repo: str, branch: str, probe: Probe, api=None, sleep=time.sleep) -> None:
-    """Dispatch one probe. A 5xx may still have started the run, so before each retry this looks for a probe
+def dispatch_probe(repo: str, branch: str, probe: Probe, api=None, sleep=time.sleep) -> bool:
+    """Dispatch one probe; False when it is not dispatched because the tip's tooling cannot run at its commit
+    (probe_tooling_gap). A 5xx may still have started the run, so before each retry this looks for a probe
     run of the same title (the workflow's run-name) on the branch, and stops if one is there."""
     # DISPATCH_TOKEN: the revert job's GITHUB_TOKEN (actions: write), whose GH_TOKEN may be the App's, which has none.
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
     token = os.environ.get("DISPATCH_TOKEN") or os.environ.get("GH_TOKEN", "")
     title = probe_title(probe)
+    if not probe.pieces and (gap := probe_tooling_gap(probe)):
+        # A piece probe's commit is the culprit's tree rebuilt (piece_swap), checked by its own refusal instead.
+        print(f"::notice::not dispatching `{title}`: the tip's tooling cannot run there ({gap})", file=sys.stderr)
+        return False
     for attempt, wait in enumerate((*DISPATCH_WAITS, None)):
         if attempt:
             listed = api(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&event=workflow_dispatch&per_page=20")
             if any((r.get("display_title") or "") == title and r.get("status") != "completed" for r in (listed or {}).get("workflow_runs", [])):
                 print(f"dispatch of `{title}` answered 5xx but its run started", file=sys.stderr)
-                return
+                return True
         try:
             api(f"repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", method="POST", fields={"ref": branch, "inputs": probe.inputs()}, tokens=[token])
-            return
+            return True
         except RuntimeError as e:
             if wait is None or not SERVER_ERROR.search(str(e)):
                 raise
@@ -2049,6 +2216,8 @@ def cmd_judge(args: argparse.Namespace) -> int:
     reuse = str(getattr(args, "reuse", "") or "") if args.mode == PROBE else ""
     jobs = run_jobs(args.repo, int(reuse) if reuse.isdigit() else args.run_id)
     verdicts = suite_verdicts(jobs, suites)
+    if args.mode != PROBE:
+        verdicts = judged_suites(verdicts, getattr(args, "suites", ""), getattr(args, "skip_suites", ""))
     out: dict[str, str] = {"culprit": "", "job": "", "good": "", "origin": "", "pieces": "", "piece": ""}
     memo: dict[int, tuple[dict[str, tuple[str, str]], bool]] = {}
     def log(job_id: int) -> str | None:
@@ -2089,7 +2258,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
         gallops: list[tuple[str, str, str, str, int]] = []
         stuck = stuck_reds(args.sha, verdicts, deep, jobs_of, suites, chain_start=stuck_chain_start,
                            steps=steps_of(args.run_id), steps_of=steps_of, skipped=skipped, back=first_parent_back,
-                           gallops=gallops, tests=tests)
+                           gallops=gallops, tests=tests, gap=suite_tooling_gap(suites))
         now = datetime.now(timezone.utc)
         capped = [(name, n) for name, suite, *_ in found + stuck + gallops if (n := over_probe_cap(runs, suites, suite, name, now))]
         capped_names = {name for name, _ in capped}
@@ -2195,7 +2364,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
                                                                                   chain_start=stuck_chain_start,
                                                                                   steps=steps_of(origin["id"]),
                                                                                   steps_of=steps_of, back=first_parent_back,
-                                                                                  gallops=gallops)]
+                                                                                  gallops=gallops, gap=suite_tooling_gap(suites))]
             found += [(name, suite, good) for name, suite, good, *_ in gallops]
     except RuntimeError as err:
         # GitHub would not answer (a rate limit spent past the wait budget, a lasting 5xx). That says nothing
@@ -2671,6 +2840,8 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     probe_args(p)
     p.add_argument("--run-id", type=int, required=True)
+    p.add_argument("--suites", default="", help="batch: judge only these suite keys (comma-joined; judge-early's fast suites)")
+    p.add_argument("--skip-suites", default="", help="batch: leave these suite keys out (comma-joined; what judge-early judged)")
     p.set_defaults(func=cmd_judge)
 
     p = sub.add_parser("revert")

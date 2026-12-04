@@ -70,6 +70,8 @@ pub(crate) mod listener_keeper;
 mod managed_unit;
 // A launchd job's start stands by while another daemon holds its home (`daemon/launchd_standby.rs`).
 mod launchd_standby;
+// Boots out a login job on a superseded build (`daemon/standby_reap.rs`).
+mod standby_reap;
 // A take-over start yields to a successor of its own build (`daemon/take_over_yield.rs`).
 mod take_over_yield;
 use managed_unit::{managed_unit_connect_with, managed_unit_restart_wait};
@@ -344,6 +346,11 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         match acquire_daemon_lock(&lock, opts.take_over, opts.ready_fd.is_none()).await {
             Ok(lock) => Ok(Some(lock)),
             Err(e) => {
+                // A standby whose build an update replaced exits 0 (`daemon/launchd_standby.rs`).
+                if let Some(old) = e.downcast_ref::<launchd_standby::SupersededStandby>() {
+                    tracing::info!("{old}");
+                    return Ok(None);
+                }
                 // A take-over start whose home a daemon of its own build already serves: nothing to
                 // hand over; it answers its launcher with that daemon and exits.
                 if let Some(served) = e.downcast_ref::<take_over_yield::ServedByThisBuild>() {
@@ -1228,6 +1235,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let prune_scope = cmux_scope::Scope::new("daemon prune");
     #[cfg(unix)]
     prune_scope.spawn_until_cancelled("daemon prune", prune::every_while_running());
+    // One daemon per home: a superseded login job is booted out (`daemon/standby_reap.rs`).
+    #[cfg(unix)]
+    prune_scope
+        .spawn_until_cancelled("superseded standby", standby_reap::every_while_serving(home()));
     // Sockets of masters that died without unlinking them (`ssh_master_sockets.rs`): removed
     // when they refuse a connect, at start and every `EVERY`, off the workers.
     #[cfg(unix)]
@@ -1453,8 +1464,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             Hub::presence_live_loop(weak.clone())
         });
     }
-    // Claude and Codex desktop sessions listed as chats, while `agents.desktopBridge.enabled`
-    // (`hub/desktop_bridge.rs`).
+    // Claude and Codex desktop sessions listed as chats, unless `agents.desktopSessions.enabled`
+    // is false (`hub/desktop_bridge.rs`).
     crate::supervise::restarting("desktop bridge", &hub.fatal, move || {
         Hub::desktop_bridge_loop(weak.clone())
     });
