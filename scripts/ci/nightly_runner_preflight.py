@@ -281,7 +281,9 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
 
     routes = []
     wanted = images.get("images") or []
-    base = pool.get("base") or (ring[-1] if ring else "")
+    # The served base label: the runner pools variable's (RUNNER_POOLS.macos_vm, passed as NIGHTLY_VM_BASE) when it
+    # names one, so moving the matrix to another live Mac is a variable change, not a file edit; else the pool file's.
+    base = (env.get("NIGHTLY_VM_BASE") or "").strip() or pool.get("base") or (ring[-1] if ring else "")
     if not known and base:
         # No census, so no label is known to have a runner: only the base label (served before the pool) is safe. A leg
         # on a label nobody carries waits in GitHub's queue for up to 24 h (2026-12-04, run 47336874707).

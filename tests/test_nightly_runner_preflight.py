@@ -221,6 +221,16 @@ class VmPoolRoute(unittest.TestCase):
         self.assertTrue(any("::warning" in l and POOL["base"] in l for l in lines), "said in the log")
         self.assertIn(POOL["base"], RING)
 
+    def test_the_runner_pools_variable_names_the_served_base_label(self) -> None:
+        # Leo: "dont hardcode stuff". RUNNER_POOLS.macos_vm (NIGHTLY_VM_BASE) outranks the pool file's base.
+        e = env(CI_RUNNER_STATE="", NIGHTLY_VM_BASE="cmux-macos-vm-9")
+        state, routes, lines = preflight.vm_routes(e, NOW, POOL, IMAGES)
+        self.assertEqual(state, "unknown")
+        self.assertEqual({r["host"] for r in routes}, {"cmux-macos-vm-9"})
+        e = env(CI_RUNNER_STATE="", NIGHTLY_VM_BASE="  ")
+        _, routes, _ = preflight.vm_routes(e, NOW, POOL, IMAGES)
+        self.assertEqual({r["host"] for r in routes}, {POOL["base"]})
+
     def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
         extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
         extra.append(runner("cmux-macos-vm-2-2", "offline", "cmux-macos-vm-2"))
