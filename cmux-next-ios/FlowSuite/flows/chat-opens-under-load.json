@@ -6,7 +6,8 @@
   ],
   "kit": [
     "CmuxMobileLiveTests/ChatOpenUnderLoadTests",
-    "CmuxMobileLiveTests/LinkSmoothnessBenchTests"
+    "CmuxMobileLiveTests/LinkSmoothnessBenchTests",
+    "CmuxMobileLiveTests/MultiMacFeedTests"
   ],
   "ui": [],
   "paths": [
