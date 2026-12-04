@@ -35,6 +35,16 @@ extension ConversationViewController: ConversationAudioHost {
     func canSendRecordedAudio() -> Bool { true }
 }
 
+/// Whether composers offer audio messages: the record button in the field and its record flow.
+/// On by default. A host that ships without them turns it off before building a composer (the
+/// cmux iPhone app's v1 does, behind its voice switch); off, the field draws no microphone and
+/// nothing in the composer records. Read when each composer is built.
+@MainActor
+public struct ConversationAudioRecording {
+    public init() {}
+    public static var isOffered = true
+}
+
 extension UIViewController {
     /// Recording needs the microphone, and this app may not use it: say where to allow it.
     func presentMicrophoneDenied() {
@@ -78,6 +88,7 @@ extension ConversationViewController: AudioMessageCellDelegate {
     }
 }
 
+#if DEBUG
 /// Records an audio message in the composer the way Messages does on iOS 26
 /// (`ComposerAudioLayout` has the measured frames):
 /// - a tap on the record glyph only says "Tap and hold to record and send
@@ -125,6 +136,11 @@ final class ConversationAudioComposer {
 
     func installRecordButton() {
         guard let composer = controller?.composer else { return }
+        // A host that ships without audio messages: no microphone in the field and nothing records.
+        guard ConversationAudioRecording.isOffered else {
+            composer.micButton.isHidden = true
+            return
+        }
         let button = composer.micButton
         button.accessibilityLabel = String(localized: "conversation.audio.record", defaultValue: "Record Audio", bundle: .module)
         button.accessibilityHint = Self.holdHint
@@ -147,7 +163,7 @@ final class ConversationAudioComposer {
     }
 
     func noteConversationChanged() {
-        guard !showsRecordButton, let sent = controller?.hasSentAudio else { return }
+        guard ConversationAudioRecording.isOffered, !showsRecordButton, let sent = controller?.hasSentAudio else { return }
         // A synthetic or file input (UI tests, demos) stands in for audio already sent.
         let sentAudio = ConversationAudioRecorder.Input.fromEnvironment != .microphone || sent
         if ComposerBarGeometry.showsRecordGlyph(iOS27: ConversationComposerView.isIOS27, sentAudio: sentAudio) {
@@ -533,6 +549,28 @@ final class ConversationAudioComposer {
         "Sounds good to me.",
     ]
 }
+#else
+/// Release has no audio messages (I56, Aziz 2026-12-03: voice is removed from the iPhone app's v1):
+/// nothing here records or opens the microphone, so the binary links no recording API and its
+/// Info.plist asks for no microphone. The field draws no record button.
+@MainActor
+final class ConversationAudioComposer {
+    init(controller: any ConversationAudioHost) {
+        self.controller = controller
+    }
+
+    private weak var controller: (any ConversationAudioHost)?
+    var isActive: Bool { false }
+
+    func installRecordButton() {
+        controller?.composer.micButton.isHidden = true
+    }
+
+    func noteConversationChanged() {}
+
+    func cancel() {}
+}
+#endif
 
 /// Messages' recording reds, read from iOS 26 in dark mode (light mode
 /// uses systemRed's own light values at the same strengths).

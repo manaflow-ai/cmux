@@ -67,6 +67,12 @@ struct WorkspaceTabPage: View {
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
                                   canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
+            } else if source.defersWebView(tab) {
+                // A neighbour of the active page, before `browser(_:)` would make its web view:
+                // its card covers it (`isContentReady`) until the web view is built, once the
+                // screen is still (+NeighbourWebView).
+                Color.clear
+                    .task(id: tab.id) { await source.buildNeighbourWebViewWhenIdle(tab.id) }
             } else if let model = source.browser(tab) as? StreamedBrowserModel {
                 // The Keyboard button lines up with the toolbar's ‹ › dock (TabsKit's metrics); with
                 // the horizontal tabs it is the bottom row's trailing control instead

@@ -416,7 +416,8 @@ struct AgentChatsScreen: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
+            CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"),
+                        role: model.reconnecting ? .connecting : .page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChats.loading")
         case .failed(let message):
@@ -456,12 +457,19 @@ struct AgentChatsList: View {
         let rows = model.visible
         List {
             // The kept rows show while the Mac's newest page loads (a pull to refresh has its own).
-            if model.refreshing || model.reconnecting {
-                ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
-                    .accessibilityIdentifier(model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
-            }
-            ForEach(rows) { chat in
-                row(chat)
+            // The line is the rows' section header, not a row: it sits a header's spacing under the
+            // search field, and the rows' rounded group starts at the first chat (a row above it
+            // made a tall gap and squared the group's top corners, Aziz 2026-12-04).
+            Section {
+                ForEach(rows) { chat in
+                    row(chat)
+                }
+            } header: {
+                if model.refreshing || model.reconnecting {
+                    ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
+                        .accessibilityIdentifier(model.stale ? "agentChats.stale"
+                                                 : model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
+                }
             }
             if model.nextCursor != nil {
                 Section {
