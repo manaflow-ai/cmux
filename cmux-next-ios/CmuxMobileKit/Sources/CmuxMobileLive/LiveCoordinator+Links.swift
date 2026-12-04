@@ -344,7 +344,13 @@ extension LiveCoordinator {
         } catch {
             log.error("acpmux channel: \(String(describing: error), privacy: .public)")
         }
-        await rebindChatsUntilReady(session, link, passed: passed)
+        // Not awaited: `connect` shows the failed bind now (chatsError) and starts the Chief; each
+        // later try sets chatsError itself (`rebindAcpmux`).
+        guard !session.acpmux.isReady else { return }
+        Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.rebindChatsUntilReady(session, link, passed: passed)
+        }
     }
 
     /// The chats' channel failed to open or bind (a `watch` that timed out on a Mac at full load)
