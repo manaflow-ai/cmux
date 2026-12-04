@@ -24,6 +24,8 @@ and palette animations at a 120 Hz frame budget).
 With --suite=split-scale it runs scripts/cmux-next/split-scale-bench.py (split, close, bottom pane, divider drag and
 side pane across 1/4/9 splits, four pane contents and 1/10/30 workspaces).
 With --suite=split-move it runs that bench's move family (--moves: a tab or a pane from one split to another).
+With --suite=scale-interaction it runs scripts/cmux-next/scale-interaction-bench.py (pane and tab actions in a
+session of over a thousand workspaces, alone, at scale and at scale with activity).
 
 Usage: split-spring-terminal.py --tag <tag> --app PATH [--rounds 3] [--presses 5] [--interval 100]
        [--directions right,down] [--scrollback 20000] [--stream] [--json PATH] [--out DIR] [--gate]
@@ -55,6 +57,12 @@ if "--suite=launch-check" in sys.argv:
 if "--suite=scale-fixture" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scale-fixture-bench.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=scale-fixture"])
+# `--suite=scale-interaction`: new tab, close, split, zoom, focus, tab and workspace switch and New Column in a session
+# with terminals, pages, splits, columns and 1,100 agent chats, in three states of it; a measurement, never a gate
+# (scripts/cmux-next/scale-interaction-bench.py, whose `run` command takes the rest; it checks the GUI session itself).
+if "--suite=scale-interaction" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scale-interaction-bench.py")
+    os.execv(sys.executable, [sys.executable, suite, "run"] + [a for a in sys.argv[1:] if a != "--suite=scale-interaction"])
 # `--suite=machine-churn`: 650 fixture machines whose links flip; the rows passes, their main-thread ms and the app's
 # CPU idle and under churn (scripts/cmux-next/machine-churn-bench.py, Leo's 649-machine lag of 2026-11-29). Fails open itself.
 if "--suite=machine-churn" in sys.argv:

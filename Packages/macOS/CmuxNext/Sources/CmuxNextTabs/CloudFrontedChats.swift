@@ -152,7 +152,13 @@ public final class CloudFrontedChats {
 
     /// A tab went (no store lists it): a Mac tab's Cloud chat ends with it; a Cloud tab's Mac tab shows its own page.
     public func gone(_ tab: AgentTabKey) {
-        if let front = fronts.removeValue(forKey: tab) {
+        // Read first: most tabs that go are no front and show none. `removeValue(forKey:)` of a key the
+        // dictionary does not hold is still a write to an observed property, and that write ends every tracking
+        // that read the fronts (each sidebar row's name, each window's held workspaces), which all run again.
+        // Measured 2026-12-03 in a session of about 1,200 workspaces: 13% of the main thread's busy samples
+        // stood in that write's cancels, one per closed or released tab.
+        if let front = fronts[tab] {
+            fronts[tab] = nil
             persist()
             dropUnfrontedReconnects()
             closeCloud(front)

@@ -103,6 +103,6 @@ struct TabTitleResolver {
         if let fallback = frontedFallbackTitle(tab) { return cloudStarts?.title(of: tab) ?? fallback }
         if let page = page(tab) { return page.title }
         if let incognito = incognitoTitle(tab, incognito) { return incognito ?? Strings.untitledBrowser }
-        return TabItemMapping.shared.title(tab, fallbackTitle: untitled(tab))
+        return TabItemMapping.shared.title(tab, fallbackTitle: { untitled(tab) })
     }
 }

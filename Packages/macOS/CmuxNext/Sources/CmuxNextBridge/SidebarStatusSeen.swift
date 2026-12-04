@@ -14,7 +14,9 @@ public import Observation
 /// so hiding it once it was seen hid the spinner of every turn that chat ran after (cmux#48270).
 @MainActor @Observable
 public final class SidebarStatusSeenStore {
-    private var seen: [String: Set<StatusReport>] = [:]
+    /// Not observed as one value: every row read it, so a focus that changed one workspace's set mapped every
+    /// row again. A row observes its own workspace's revision, which moves whenever a look hides something new.
+    @ObservationIgnored private var seen: [String: Set<StatusReport>] = [:]
     /// One revision per workspace keeps a look at one row from waking every row.
     private let revisions = ObservedMap<String, UInt64>()
 
