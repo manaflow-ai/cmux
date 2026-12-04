@@ -1,9 +1,10 @@
 import XCTest
 
-/// A vertical fling that starts on a capped code card ("Show all 80 lines") moves the transcript.
-/// The card's code is taller than its window; while its scroll area was as tall as the code, the
-/// fling scrolled the code (rubber-banding at its top) and the transcript stayed where it was: the
-/// chat engines bench's loadOlder flings stopped on such a card for good (2026-12-04).
+/// A vertical fling that starts on a capped code card ("Show all 80 lines") moves the transcript, both
+/// ways. The card's code is taller than its window; while its scroll area was as tall as the code, a
+/// fling on it scrolled the code (toward newer rows always; toward older rows it rubber-banded at the
+/// code's top on an iPhone 17 Pro) and the transcript stayed where it was: the chat engines bench's
+/// loadOlder flings stopped on such a card for good (2026-12-04).
 final class ChatCodeCardFlingUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -66,22 +67,53 @@ final class ChatCodeCardFlingUITests: XCTestCase {
         pause(2)
         attach(app, "code-card-1-open")
 
-        // On the code, above the card's Show all fade (its bottom 88 pt).
-        let card = showAll.frame
-        let x = card.midX
-        let y = card.minY - 140
         let window = app.windows.firstMatch.frame
-        XCTAssertTrue(window.contains(CGPoint(x: x, y: y)), "the code is on screen at \(x), \(y)")
-        let before = try XCTUnwrap(offset(app), "the scroll probe reads the offset")
+        var notes: [String] = []
+        defer {
+            let note = XCTAttachment(string: notes.joined(separator: "\n"))
+            note.name = "code-card-fling"
+            note.lifetime = .keepAlways
+            add(note)
+        }
 
+        // 1. Off the card (the answer's last line, under the card), a slow drag toward older rows with
+        // no coast: the card moves down the screen, the transcript now has room toward newer rows.
+        let below = CGPoint(x: showAll.frame.midX, y: showAll.frame.maxY + 50)
+        XCTAssertTrue(window.contains(below), "the line under the card is on screen at \(below)")
+        let start = try XCTUnwrap(offset(app), "the scroll probe reads the offset")
+        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: below.x, dy: below.y))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 220)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        pause(1.5)
+        let away = try XCTUnwrap(offset(app))
+        notes.append("off the card, a drag toward older rows: offset \(start) -> \(away)")
+        XCTAssertGreaterThan(start - away, 120, "a drag off the card moves the transcript (offset \(start) -> \(away))")
+
+        // 2. On the code, a fling toward newer rows. The card's own scroll area has code below what it
+        // shows, so while it scrolled vertically it took this fling and the transcript stayed.
+        var x = showAll.frame.midX
+        var y = showAll.frame.minY - 120
+        XCTAssertTrue(window.contains(CGPoint(x: x, y: y)), "the code is on screen at \(x), \(y)")
+        attach(app, "code-card-2-moved-away")
+        fling(app, x: x, y: y, dy: -320)
+        pause(2.5)
+        attach(app, "code-card-3-flung-newer")
+        let newer = try XCTUnwrap(offset(app))
+        notes.append("on the code at \(x), \(y), a fling toward newer rows: offset \(away) -> \(newer)")
+        XCTAssertGreaterThan(newer - away, 100,
+                             "a fling that starts on a capped code card moves the transcript toward newer rows (offset \(away) -> \(newer))")
+
+        // 3. On the code again, a fling toward older rows.
+        XCTAssertTrue(showAll.waitForExistence(timeout: 5), "the card is on screen again")
+        x = showAll.frame.midX
+        y = showAll.frame.minY - 140
+        XCTAssertTrue(window.contains(CGPoint(x: x, y: y)), "the code is on screen at \(x), \(y)")
+        let before = try XCTUnwrap(offset(app))
         fling(app, x: x, y: y, dy: 320)
         pause(2.5)
-        attach(app, "code-card-2-flung-older")
+        attach(app, "code-card-4-flung-older")
         let older = try XCTUnwrap(offset(app))
-        let note = XCTAttachment(string: "offset before \(before), after a fling toward older rows \(older) (started on the code at \(x), \(y))")
-        note.name = "code-card-fling"
-        note.lifetime = .keepAlways
-        add(note)
+        notes.append("on the code at \(x), \(y), a fling toward older rows: offset \(before) -> \(older)")
         XCTAssertGreaterThan(before - older, 200,
                              "a fling that starts on a capped code card moves the transcript toward older rows (offset \(before) -> \(older))")
         XCTAssertEqual(app.state, .runningForeground, "no crash")
