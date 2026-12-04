@@ -3,6 +3,7 @@ import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import Observation
 import OSLog
 import SwiftUI
@@ -361,6 +362,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         if !followsBottom(), row < tops.count, tops[row] + heights[row] - delta <= visibleTop {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         }
+        #if DEBUG
+        ChatMotionLog.note(String(format: "agent selfsize row=%d delta=%.1f adjust=%.1f inh=%.3f", row, delta,
+                                  context.contentOffsetAdjustment.y, UIView.inheritedAnimationDuration))
+        #endif
         return context
     }
 }
@@ -1119,6 +1124,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if let anchor, let top = layout.top(of: anchor.id), abs(top - anchor.top) > 0.5 {
             collectionView.contentOffset.y += top - anchor.top
         }
+        #if DEBUG
+        let anchorShift = anchor.flatMap { held in layout.top(of: held.id).map { $0 - held.top } } ?? 0
+        ChatMotionLog.note(String(format: "agent reload rows=%d changed=%d anchor=%.1f height=%.1f inh=%.3f", ids.count, changed.count,
+                                  anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
+        #endif
         loaded = true
         if !heldMissing.isEmpty { prepare(heldMissing, urgent: true) }
         if !missing.isEmpty { prepare(missing, urgent: false) }
