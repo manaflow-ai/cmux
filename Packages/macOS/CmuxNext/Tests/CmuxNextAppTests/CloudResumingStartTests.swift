@@ -48,12 +48,13 @@ struct CloudResumingStartTests {
         }
     }
 
-    /// A machine that is pausing or being deleted is no resume to wait out: it refuses at once.
-    @Test func aPausingMachineRefusesWithoutWaiting() async {
+    /// A machine being deleted is no resume to wait out: it refuses at once. A pausing one is waited out, then attached
+    /// once paused (b6be67e4, #56530: "a pane Send waits out pausing").
+    @Test func aDeletingMachineRefusesWithoutWaiting() async {
         let f = Self.resuming()
         defer { f.session.disconnect() }
-        f.session.refresher = { _ in Issue.record("a pausing machine is not waited for") }
-        for change: CloudMachine.Status in [.pausing, .deleting] {
+        f.session.refresher = { _ in Issue.record("a machine being deleted is not waited for") }
+        for change: CloudMachine.Status in [.deleting] {
             f.session.machine.pendingChange = change
             let clock = ContinuousClock(), began = clock.now
             await #expect(throws: ActionFailure.self) {

@@ -14,7 +14,8 @@ struct CloudStartChatOptionsTests {
     @Test func planRequestCarriesVariablesAndServersOnlyWhenPicked() throws {
         let start = try #require(AgentPaneCloudStart(params: [
             "task": "go", "key": UUID().uuidString, "size": "md",
-            "envVars": [["name": "NPM_TOKEN", "secretRef": "npm", "scope": "dependency"]],
+            // A dependency variable carries its plain value (with its environment's reference when known).
+            "envVars": [["name": "NPM_TOKEN", "value": "npm-token-value", "secretRef": "npm", "scope": "dependency"]],
             "mcpServers": ["mcp_github"],
         ]))
         let json = CloudStartChat.planRequest(key: start.key, account: ["user-leo", nil], workspace: nil, user: nil, machines: [], stored: [],
