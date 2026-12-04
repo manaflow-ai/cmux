@@ -26,7 +26,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
     }
 
     private static let list = ["-cmux-mobile-tab", "workspaces"]
-    private static let signedOut = ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1"]
+    private static let signedOut = ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1", "CMUX_MOBILE_MOCK_AUTH_DELAY": "120"]
     private static let idleChat = ["-cmux-mobile-demo", "disclosure-chat"]
     private static let runningChat = ["CMUX_MOBILE_LIST_SCREEN": "chat", "CMUX_MOBILE_LIST_COUNT": "4",
                                       "CMUX_MOBILE_LIST_SEND": "1", "CMUX_MOBILE_LIST_HOLD_TURN": "1",
@@ -96,8 +96,10 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         Place(id: "workspaces-first-launch", args: ["-cmux-mobile-demo", "retry-first-launch"], settle: 3, hold: 3),
         // WorkspacesList.swift:1106 and the list's own placeholder rows (the first-load hand-off).
         Place(id: "workspaces-handoff", args: ["-cmux-mobile-demo", "retry-first-launch-handoff"], settle: 0.6, hold: 7),
-        // WorkspacesList.swift:1754, a workspace being made (the row's status spinner).
-        Place(id: "workspace-row-creating", args: list + ["-cmux-mobile-mock-create-delay", "120"], hold: 4) { app in
+        // WorkspacesList.swift:1754, a workspace row while its agent works (the row's status spinner).
+        Place(id: "workspace-row-working", args: list, hold: 4),
+        // AgentChatScreen.swift:670, New Workspace's agent chat starting ("Starting Claude…").
+        Place(id: "agent-chat-starting", args: list + ["-cmux-mobile-mock-create-delay", "120"], hold: 4) { app in
             tap(any(app, "workspaces.new"), "New Workspace button")
         },
         // WorkspaceScreen.swift:206, a new tab on its way (the toast over the grid).
@@ -139,8 +141,9 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // MARK: Terminal
         // TerminalConnectingView.swift (the skeleton of a terminal never opened here) before the Mac attaches.
         Place(id: "terminal-attaching", args: ["-cmux-mobile-demo", "retry-terminal"], settle: 3, hold: 3),
-        // TerminalComposer.swift:39, the quiet line by the composer after 10 s of connecting.
-        Place(id: "terminal-attaching-line", args: ["-cmux-mobile-demo", "retry-terminal"], settle: 12, hold: 4),
+        // TerminalComposer.swift:39, the quiet line by the composer: the link dropped and is still
+        // coming back after 10 s (the reattach demo holds it).
+        Place(id: "terminal-attaching-line", args: ["-cmux-mobile-demo", "ws-terminal-reattach"], settle: 15, hold: 4),
 
         // MARK: Agent chat
         // ChatRowView.swift:180, a sent turn before its first token (the working row, held).
@@ -156,40 +159,38 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
             steps([
                 { tap(app.buttons["workspace.row.ws-ghostty"], "ws-ghostty row") },
                 { pause(1.5); return tap(app.buttons["Tabs"].firstMatch, "Tabs") },
-                { tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'codex' AND label ENDSWITH ', tab'")).firstMatch, "Codex card") },
-                { pause(1.5); return tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, "Allow") },
+                { tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'codex' AND label ENDSWITH ', tab'")).firstMatch,
+                      "Codex card", timeout: 25) },
+                { pause(2); return tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, "Allow") },
             ])
         },
         // ParityViews.swift:505 (a checkpoint restoring), :93 (a subagent running) and :765 (handoff starting):
         // the parity demo's own clock.
-        Place(id: "parity-checkpoints", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "checkpoints"], settle: 11, hold: 5),
-        Place(id: "parity-subagents", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "subagents"], settle: 6, hold: 5),
-        Place(id: "parity-handoff", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "handoff"], settle: 11, hold: 5),
-        // AgentVoiceBar.swift:62, voice mode connecting.
-        Place(id: "voice-connecting", args: ["-cmux-mobile-demo", "voice-chat"],
-              env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "what changed today"], settle: 6, hold: 3) { app in
-            tap(app.buttons["agentChat.composer.voice"], "voice button")
-        },
+        Place(id: "parity-checkpoints", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "checkpoints"], settle: 6.6, hold: 4),
+        Place(id: "parity-handoff", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "handoff"], settle: 8.4, hold: 3),
+        // Subagents.swift / ParityViews.swift:93 in the subagents list: the running ones.
+        Place(id: "parity-subagents", env: ["CMUX_MOBILE_LIST_SCREEN": "subagents", "CMUX_MOBILE_LIST_COUNT": "12",
+                                            "CMUX_MOBILE_LIST_PASSES": "0", "CMUX_MOBILE_LIST_SETTLE": "0"], settle: 2, hold: 4),
 
         // MARK: Chief
+        // ConversationsHome.swift:1156 / ConversationViewController.swift:121, a Chief's history on its way (5 s); first, before
+        // any other place keeps the mock Chief's transcript (a kept one shows at once).
+        Place(id: "chief-history-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], settle: 1, hold: 3),
         // ChiefLiveBubble.swift:289, the Chief at work (its typing indicator).
         Place(id: "chief-working", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5, hold: 4),
-        // ChiefLiveBubble.swift:228, the Chief's running step in its details.
-        Place(id: "chief-working-details", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5, hold: 4) { app in
-            tap(any(app, "chief.live.status"), "Chief status line")
-        },
         // Chief chat sending: a message sent, the Chief's reply on its way (the conversation's typing bubble).
-        Place(id: "chief-sending", args: ["-cmux-mobile-demo", "chief-open"], settle: 5, hold: 4) { app in
+        Place(id: "chief-sending", args: ["-cmux-mobile-demo", "chief-open"], env: ["CMUX_MOBILE_CHIEF_TYPING_SECONDS": "30"],
+              settle: 5, hold: 4) { app in
             steps([
                 { showKeyboard(app, field: app.textViews["conversation.composer.text"], "Chief composer") },
                 { app.typeText("Status?"); return nil },
                 { tap(app.buttons["conversation.composer.send"], "send") },
             ])
         },
-        // ConversationsHome.swift:1156 / ConversationViewController.swift:121, a Chief's history on its way (5 s).
-        Place(id: "chief-history-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], settle: 1, hold: 3),
-        // ChiefSettingsView.swift:263, asking the Chief on the Mac (the settings page's first read).
-        Place(id: "chief-settings-asking", args: ["-cmux-mobile-demo", "chief-settings"], settle: 1, hold: 3),
+        // ConversationsHome.swift:1078 (TypingBubble), a working Chief's typing bubble on its pinned avatar.
+        Place(id: "chief-home-typing", args: ["-cmux-mobile-demo", "home-pull-refresh"], settle: 3, hold: 4) { app in
+            wait(app.buttons["home.row.stress-4"], "home rows", timeout: 30)
+        },
         // CloudMachinesScreen.swift:137 and :192, machines starting and being made.
         Place(id: "cloud-machines-busy", args: ["-cmux-mobile-recovery-gallery", "cloudmachines"], settle: 2, hold: 4),
         // CloudChatsScreen.swift:171 (A) and RecoveryGalleryRoot.swift:131 (C): a Cloud chat connecting.
@@ -211,17 +212,11 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         Place(id: "screen-sharing-finding", args: ["-cmux-mobile-settings-page", "screenSharing", "-cmux-mobile-screen-sharing-demo", "finding"],
               settle: 2, hold: 3),
 
-        // MARK: Pages and sheets
-        // TeamSidebar.swift:38, the team list while the account's teams load.
-        Place(id: "sidebar-teams-loading", args: list + ["-cmux-mobile-sidebar-open"], env: ["CMUX_MOBILE_MOCK_TEAMS_DELAY": "120"], hold: 3),
         // Setup.swift:385, setup's team step (skeleton rows) while the teams load.
         Place(id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
               env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "120"], signedIn: false, settle: 3, hold: 3) { app in
             steps([{ tap(app.buttons["setup.intro.skip"], "intro Skip") }, { wait(any(app, "setup.teams.loading"), "teams loading") }])
         },
-        // TerminalSizingPages.swift:114, Settings › Terminal Sizing while the account's Macs load.
-        Place(id: "settings-macs-loading", args: ["-cmux-mobile-settings-page", "terminalSizing"],
-              env: ["CMUX_MOBILE_MOCK_TEAMS_DELAY": "120"], settle: 2, hold: 3),
         // PairCodeScanner.swift:58, the pairing scanner asking for the camera.
         Place(id: "pair-scanner", args: ["-cmux-mobile-settings-page", "devices"], settle: 2, hold: 3) { app in
             steps([{ scrollDown(app, times: 1) }, { tap(any(app, "settings.scanMacCode"), "Scan QR row") }])
@@ -229,7 +224,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
 
         // MARK: Buttons
         // Buttons.swift:111 (PrimaryCapsule): email sign-in's Continue while the code is sent.
-        Place(id: "button-email-continue", env: signedOut, signedIn: false, settle: 5, hold: 2) { app in
+        Place(id: "button-email-continue", env: signedOut, signedIn: false, settle: 5, hold: 3) { app in
             steps([
                 { tap(label(app, contains: "Continue with email"), "Continue with email") },
                 { showKeyboard(app, field: app.textFields.firstMatch, "email field") },
@@ -239,13 +234,14 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         },
         // EmailSignIn.swift:149, the code being checked.
         Place(id: "email-code-verifying", args: ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"],
-              env: signedOut, signedIn: false, settle: 4, hold: 2) { app in
-            steps([{ wait(app.textFields["Code"].firstMatch, "code field") }, { app.textFields["Code"].firstMatch.tap(); app.typeText("123456"); return nil }])
+              env: signedOut, signedIn: false, settle: 4, hold: 3) { app in
+            steps([{ wait(app.textFields["Code"].firstMatch, "code field") }, { app.textFields["Code"].firstMatch.tap(); app.typeText("424242"); return nil }])
         },
         // FeedRowCell.swift:129, Allow on a Feed permission row (2 s with the slow approval).
         Place(id: "feed-permission-sending", args: ["-cmux-mobile-tab", "feed", "-cmuxMobile.dev.slowApproval", "YES"], hold: 2) { app in
-            steps([{ swipeLeft(app.tables["feed.list"].cells["feed.row.f-permission"], "permission row") },
-                   { tap(app.tables["feed.list"].buttons["Allow"], "Allow action") }])
+            let row = app.tables["feed.list"].cells["feed.row.f-permission"]
+            return steps([{ wait(row, "permission row") },
+                          { tap(row.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch, "Allow once") }])
         },
     ] }
 
