@@ -68,7 +68,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             List {
                 accountSection.id("top")
                 // Plan: the current plan and the App Store plans screen; nothing
-                // when the root injected no billing model (mock, DEBUG, staging).
+                // when the root injected no billing model (billing off in v1,
+                // BillingGate; mock, DEBUG, staging).
                 MobileSettingsPlanSection()
                 if let team = store.activeTeam {
                     Section {
@@ -133,6 +134,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
                     }
                     .accessibilityIdentifier("settings.compactWorkspaceList")
+                    // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
+                    SettingsFeatureRowList(placement: .general, context: rowContext)
                     NavigationLink(value: SettingsRoute.longPressMenus) {
                         SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
                     }
@@ -179,7 +182,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Text("Advanced")
                 }
                 #if DEBUG
-                DeveloperSection(auth: auth, store: store)
+                DeveloperSection(auth: auth, store: store, context: rowContext)
                 #endif
                 Section {
                     LinkRow("Help", symbol: "questionmark.circle", url: "https://cmux.com/docs")
@@ -256,6 +259,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                                      liveMacs: store.teams.flatMap(\.macs))
     }
 
+    /// What registered feature rows and pages read (``SettingsFeatureRows``).
+    private var rowContext: SettingsRowContext {
+        SettingsRowContext(auth: auth, store: store, settings: settings)
+    }
+
     private var transportValue: String {
         #if DEBUG
         return settings.transport.settingsValue(blockUDP: DeveloperOptions.blockUDP, relayOnly: DeveloperOptions.relayOnly)
@@ -310,6 +318,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.automations()
         case .longPressMenus:
             LongPressMenusPage()
+        case .devSwitches:
+            #if DEBUG
+            DevSwitchesPage()
+            #else
+            EmptyView()
+            #endif
+        case .feature(let id):
+            if let page = SettingsFeatureRows.page(id)?.destination { page(rowContext) }
         }
     }
 }
@@ -334,6 +350,10 @@ public enum SettingsRoute: Hashable, Sendable {
     case automations
     /// Long-Press Menus: the menu items the person hid.
     case longPressMenus
+    /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
+    case devSwitches
+    /// A registered feature's own page (``SettingsFeatureRows/destination``), by its id.
+    case feature(String)
 
     /// The route named by its case name (DEBUG launch arguments). The old
     /// name "pairedMacs" opens Devices.
@@ -344,8 +364,13 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus]
-        guard let route = all.first(where: { "\($0)" == name }) else { return nil }
+                                    .longPressMenus, .devSwitches]
+        guard let route = all.first(where: { "\($0)" == name }) else {
+            // A registered feature's page, by its id (SettingsFeatureRows).
+            guard SettingsFeatureRows.page(name) != nil else { return nil }
+            self = .feature(name)
+            return
+        }
         self = route
     }
 }
@@ -595,6 +620,8 @@ private struct DiagonalHalf: Shape {
 private struct DeveloperSection: View {
     let auth: CmuxMobileAuthModel
     let store: AppStore
+    /// What registered developer rows read (``SettingsFeatureRows``).
+    let context: SettingsRowContext
     @AppStorage(DeveloperOptions.mockDataKey) private var mockData = false
     @AppStorage(DeveloperOptions.launchDemoKey) private var launchDemo = ""
     @AppStorage(DeveloperOptions.slowApprovalKey) private var slowApproval = false
@@ -629,6 +656,8 @@ private struct DeveloperSection: View {
                 SettingsLabel("Demo at next launch", symbol: "play.rectangle")
             }
             .pickerStyle(.menu)
+            // Rows features register (SettingsFeatureRowCatalog.swift; Switches among them), each in its own file.
+            SettingsFeatureRowList(placement: .developer, context: context)
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()

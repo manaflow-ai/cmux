@@ -69,10 +69,16 @@ area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/Cargo\.lock$'
 # every input of the sdk and acpmuxir repairs, which regenerate them in the same run, plus hostd's allow lists and
 # the lowering in cmux-mobile-host and cmux-mobile-api, and their workspace's lock.
 area phoneapi 'cmux-tui/spec/|cmux-tui/bindings/codegen/|cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/(Cargo\.(toml|lock)|rust-toolchain\.toml)$|cmux-next-ios/rust/(Cargo\.(toml|lock)$|rust-toolchain\.toml$|crates/cmux-mobile-(host|api)/)'
+# The CLI request fixture (base-autofix.sh --cli-requests): made from the action export by the CLI's encoder, so the
+# export, the CLI that encodes the requests, and the fixture itself (a merge that kept one side). 0ed36ace9d18
+# regenerated the export alone and left the fixture stale, ArgumentActionContractTests red.
+area clirequests 'plans/cmux-next/action-surfaces\.json$|cmux-tui/crates/cmux-tui/src/cli/|cmux-tui/spec/fixtures/cli-action-requests\.json$'
 # cargo clippy --fix: the cmux-tui Rust a pull request changes, and on the base what changed since the
 # last successful run (base-autofix-repair.sh, with the crates it can affect: cargo_affected.py).
 area clippy 'cmux-tui/.*\.rs$'
 # The iPhone app's uniffi Swift bindings (scripts/ios-ffi-bindings.sh): the FFI crate, the crates it
 # builds on, their workspace, and the committed copy itself (a merge that kept one side).
 area iosffi 'cmux-next-ios/rust/(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/)|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/|scripts/ios-ffi-bindings\.sh'
+# The ObjC selector table's probe answers (base-autofix-repair.sh OBJC_PROBE_ANSWERS): the table itself.
+area objcprobe 'scripts/cmux-next/objc-selector-table\.json$'
 area jobinputs '\.github/workflows/|scripts/ci/(fast-check-inputs|affected-jobs|job-inputs-always|pr_router)\.json$|scripts/ci/job_inputs\.py$'
