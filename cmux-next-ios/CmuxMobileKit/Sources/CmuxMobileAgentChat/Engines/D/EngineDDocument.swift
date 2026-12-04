@@ -214,6 +214,7 @@ final class EngineDDocument {
         }
         textView.preserveAnchor()
         let storage = contentStorage.textStorage!
+        var lowestInsert = Int.max
         contentStorage.performEditingTransaction {
             if wasEmpty || !loaded {
                 let all = NSMutableAttributedString()
@@ -237,6 +238,7 @@ final class EngineDDocument {
                 for row in newRows { byID[row.id] = row }
                 for change in difference.insertions {
                     guard case .insert(let offset, let id, _) = change, let row = byID[id] else { continue }
+                    lowestInsert = min(lowestInsert, offset)
                     recomputeStarts()
                     let location = offset < starts.count ? starts[offset] : totalLength
                     let text = rebuild(row)
@@ -266,6 +268,11 @@ final class EngineDDocument {
         settledFrom = nil
         loaded = true
         if firstLoad || surface.following { layOutTail() }
+        // Older rows landed above a reader: they are laid out now, so the reader's row is put
+        // back against their real heights, not TextKit's estimate of a 1 pt line per card.
+        if !firstLoad, let held = textView.heldAnchorRowID, let at = index[held], lowestInsert < at {
+            layOutAbove(row: held)
+        }
         textView.setNeedsLayout()
         textView.layoutIfNeeded()
         didChange()
@@ -626,6 +633,13 @@ final class EngineDDocument {
         guard !ids.isEmpty, let first = textRange(of: ids[max(0, ids.count - count)]),
               let range = NSTextRange(location: first.location, end: contentStorage.documentRange.endLocation) else { return }
         layoutManager.ensureLayout(for: range)
+    }
+
+    /// Lays out everything above the row (its own paragraph's start).
+    func layOutAbove(row id: String) {
+        guard let range = textRange(of: id),
+              let above = NSTextRange(location: contentStorage.documentRange.location, end: range.location) else { return }
+        layoutManager.ensureLayout(for: above)
     }
 
     /// Lays out the document above `location` in small steps while the reader rests, so the

@@ -54,6 +54,9 @@ final class EngineDTextView: UITextView {
     /// The text column's side margins (the current engine's rows' 20 pt).
     static let margin: CGFloat = 20
 
+    /// The row the next layout pass keeps in place (nil: none held).
+    var heldAnchorRowID: String? { pendingAnchor?.rowID }
+
     /// Keeps the reader's row through the next layout pass (taken now, before an edit moves it).
     func preserveAnchor() {
         guard pendingAnchor == nil, holdsAnchor(), let document else { return }
