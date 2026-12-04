@@ -48,8 +48,6 @@ pub const MENU_BAR_ACTION_IDS: &[&str] = &[
     "showMainWindow",
     "newTab",
     "home.show",
-    "home.messageChiefPet",
-    "palette.quickAgentChat",
     "sendFeedback",
     "help.documentation",
     "help.troubleshooting",
@@ -292,8 +290,8 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
         ),
         action("newTab", None, "plus.rectangle.on.rectangle"),
         action("home.show", None, "house"),
-        action("home.messageChiefPet", None, "bubble.left"),
-        action("palette.quickAgentChat", None, "bubble.left.and.text.bubble.right"),
+        // No Message the Chief or Start Agent… here (Lawrence, 2026-12-03); the palette runs both,
+        // and their keys stay (menu_bar_trim.rs).
     ];
     let help = vec![
         action("sendFeedback", None, "envelope"),
