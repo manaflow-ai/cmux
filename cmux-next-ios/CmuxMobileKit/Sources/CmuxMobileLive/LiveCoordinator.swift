@@ -37,7 +37,7 @@ public final class LiveCoordinator {
     /// while a Mac's link is still coming up.
     public internal(set) var macAccess: [String: MacAccess] = [:]
     /// The last time the phone moved to another team because one of the
-    /// account's Macs is there (the shell shows a toast).
+    /// account's Macs is there (the shell closes the old team's screens).
     public private(set) var followed: Followed?
 
     /// A move to the team where the account's Mac is.

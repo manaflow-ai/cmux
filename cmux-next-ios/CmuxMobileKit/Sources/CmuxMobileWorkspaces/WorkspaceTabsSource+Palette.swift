@@ -304,17 +304,16 @@ extension WorkspaceTabsSource {
     var sessionNaming: (any ChatSessionNaming)? { creator?.backend as? any ChatSessionNaming }
 
     /// The chat's Mute Chat Notifications / Unmute Chat Notifications row (the Mac's
-    /// `agentChat.toggleNotificationMute`), on this phone only: its pushes arrive quietly.
+    /// `agentChat.toggleNotificationMute`), on this phone only: its pushes arrive quietly. It
+    /// toggles silently, as the Mac's does; the row's title says which it is.
     func muteItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard tab.kind == .agent, let workspace, let session = sessionNaming?.agentSessionID(of: tab, in: workspace) else { return [] }
         let mutes = ChatMuteList.shared
         let muted = mutes.isMuted(mac: workspace.macID, session: session)
         return [TabsKitMenuItem(id: "agentChat.toggleNotificationMute",
                                 title: muted ? "Unmute Chat Notifications" : "Mute Chat Notifications",
-                                systemImage: muted ? "bell" : "bell.slash") { [weak self] in
+                                systemImage: muted ? "bell" : "bell.slash") {
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
-            self?.show(muted ? "Notifications from this chat are on again on this iPhone."
-                             : "This chat's notifications arrive quietly on this iPhone.")
         }]
     }
 }

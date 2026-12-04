@@ -126,9 +126,10 @@ extension WorkspaceTabsSource {
         await onMac("close", title(of: pane)) { try await $0.closePane(pane.id, in: $1) }
     }
 
+    /// Equalize Splits. With nothing to equalize it does nothing, as the Mac refuses quietly.
     public func equalizeSplits() async {
         await onMac("equalize", "the splits") { backend, workspace in
-            if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.") }
+            _ = try await backend.equalizeSplits(in: workspace)
         }
     }
 
@@ -139,7 +140,7 @@ extension WorkspaceTabsSource {
         await onMac("undo", "the layout change") { backend, workspace in
             switch try await backend.undoLayout(in: workspace, confirming: confirmation) {
             case .undone:
-                show("Undid the last layout change.")
+                break  // The layout changing back is the answer; no toast.
             case .needsConfirmation(let question):
                 pendingLayoutUndo = question
             }
@@ -171,12 +172,10 @@ extension WorkspaceTabsSource {
         await onMac("move", tab.title) { try await $0.moveTab(tab, toNewDock: edge, in: $1) }
     }
 
-    /// Move Pane to New Workspace: the toast says where its tabs went; the phone stays here.
+    /// Move Pane to New Workspace: its tabs leave this workspace (no toast); the phone stays here.
     public func movePaneToNewWorkspace(_ pane: WorkspaceLayout.Pane) async {
-        let title = self.title(of: pane)
-        await onMac("move", title) { backend, workspace in
-            let created = try await backend.movePaneToNewWorkspace(pane.id, in: workspace)
-            show("Moved \(title) to \(created.title).")
+        await onMac("move", title(of: pane)) { backend, workspace in
+            _ = try await backend.movePaneToNewWorkspace(pane.id, in: workspace)
             CmuxMobileTheme.standard.haptics.success()
         }
     }
