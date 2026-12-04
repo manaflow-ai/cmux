@@ -90,9 +90,9 @@ public final class MemoryPressureToast {
         guard let top = named.first, let host else { return }
         // Each group names its workspace (the one whose tab holds most of it), so the person sees where it runs.
         let parts = named.map { group in
-            let text = MemoryPressureToastStrings.group(group.name, count: group.count, memory: ResourceFormat.memory(group.bytes))
-            guard let tab = group.tabID, let workspace = host.memoryWorkspaceName(ofTab: tab) else { return text }
-            return MemoryPressureToastStrings.group(text, in: workspace)
+            let counted = MemoryPressureToastStrings.group(group.name, count: group.count)
+            let placed = group.tabID.flatMap { host.memoryWorkspaceName(ofTab: $0) }.map { MemoryPressureToastStrings.group(counted, in: $0) }
+            return MemoryPressureToastStrings.group(placed ?? counted, memory: ResourceFormat.memory(group.bytes))
         }
         let app = ResourceFormat.memory(breakdown.appBytes), programs = ResourceFormat.memory(breakdown.programBytes)
         let stoppable = !top.stoppable.isEmpty
@@ -113,7 +113,7 @@ public final class MemoryPressureToast {
         }
         // No window shows its sidebar: a toast in the active window.
         guard !Task.isCancelled, let window = host.memoryToastWindow else { return }
-        let message = MemoryPressureToastStrings.message(app: app, programs: programs, groups: ListFormatter.localizedString(byJoining: parts))
+        let message = MemoryPressureToastStrings.message(app: app, programs: programs, top: parts[0])
         let show = CmuxToast.Action(title: MemoryPressureToastStrings.show)
         let toast = CmuxToast(id: Self.toastID, message: message, detail: MemoryPressureToastStrings.detail,
                               action: stoppable ? CmuxToast.Action(title: MemoryPressureToastStrings.stop(label)) : show,
@@ -171,48 +171,48 @@ public struct MemoryPressureNotice: Sendable, Equatable {
 
 /// The memory pressure notice's text (Resources/Localizable.xcstrings).
 enum MemoryPressureToastStrings {
-    static func message(app: String, programs: String, groups: String) -> String {
-        String(format: t("memoryPressure.toast.message", "cmux uses %1$@. Programs running in cmux use %2$@: %3$@."),
-               app, programs, groups)
+    /// The toast (no sidebar shown): the programs' total, the largest group, cmux's own.
+    static func message(app: String, programs: String, top: String) -> String {
+        String(format: t("memoryPressure.toast.message",
+                         "Memory is running low. Programs you\u{2019}re running in cmux are using %2$@, mostly %3$@. cmux itself is using %1$@."),
+               app, programs, top)
     }
 
-    /// One program group: `rustc ×4 (48 GB)`, or `rustc (12 GB)` for one; without `memory`, `rustc ×4`.
-    static func group(_ name: String, count: Int, memory: String? = nil) -> String {
-        let counted = count > 1 ? String(format: t("memoryPressure.toast.count", "%1$@ ×%2$lld"), name, count) : name
-        guard let memory else { return counted }
-        return String(format: t("memoryPressure.toast.groupMemory", "%1$@ (%2$@)"), counted, memory)
+    /// One program group's name: `rustc ×4`, or `rustc` for one.
+    static func group(_ name: String, count: Int) -> String {
+        count > 1 ? String(format: t("memoryPressure.toast.count", "%1$@ ×%2$lld"), name, count) : name
     }
 
-    /// A group and the workspace that holds most of it: `rustc ×4 (48 GB) in acpmux`.
+    /// A group and the workspace that holds most of it: `rustc ×4 in acpmux`.
     static func group(_ group: String, in workspace: String) -> String {
         String(format: t("memoryPressure.toast.groupIn", "%1$@ in %2$@"), group, workspace)
     }
 
-    static var cardTitle: String { t("memoryPressure.card.title", "Your Mac is low on memory") }
+    /// A group and its memory: `rustc ×4 in acpmux (48 GB)`.
+    static func group(_ group: String, memory: String) -> String {
+        String(format: t("memoryPressure.toast.groupMemory", "%1$@ (%2$@)"), group, memory)
+    }
+
+    static var cardTitle: String { t("memoryPressure.card.title", "Memory is running low") }
 
     /// The card's detail; the programs follow it, one per line.
     static func cardDetail(app: String, programs: String) -> String {
         String(format: t("memoryPressure.card.detail",
-                         "cmux uses %1$@. Programs running in cmux use %2$@, and macOS counts them as cmux:"), app, programs)
+                         "Programs you\u{2019}re running in cmux are using %2$@. cmux itself is using %1$@."), app, programs)
     }
 
-    static var hide: String { t("memoryPressure.card.hide", "Hide") }
+    static var hide: String { t("memoryPressure.card.hide", "Dismiss") }
 
+    /// The toast's tooltip: why macOS names cmux for them.
     static var detail: String {
-        t("memoryPressure.toast.detail",
-          "macOS counts the programs you run in cmux terminals and agents as cmux. Stop asks them to quit, as Activity Monitor's Quit does.")
+        t("memoryPressure.toast.detail", "Activity Monitor lists programs you start in cmux under cmux, even though they aren\u{2019}t part of it.")
     }
 
-    static func stop(_ group: String) -> String { String(format: t("memoryPressure.toast.stop", "Stop %@"), group) }
+    static func stop(_ group: String) -> String { String(format: t("memoryPressure.toast.stop", "Quit %@"), group) }
     static var show: String { t("memoryPressure.toast.show", "Show") }
     static func stopped(_ group: String) -> String { String(format: t("memoryPressure.toast.stopped", "Asked %@ to quit."), group) }
-    static func notStopped(_ name: String) -> String {
-        String(format: t("memoryPressure.toast.notStopped", "cmux could not stop %@."), name)
-    }
-
-    static func notRunning(_ name: String) -> String {
-        String(format: t("memoryPressure.toast.notRunning", "%@ is no longer running."), name)
-    }
+    static func notStopped(_ name: String) -> String { String(format: t("memoryPressure.toast.notStopped", "Couldn\u{2019}t quit %@."), name) }
+    static func notRunning(_ name: String) -> String { String(format: t("memoryPressure.toast.notRunning", "%@ already quit."), name) }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
         String(localized: key, defaultValue: value, bundle: .localizedModule)
