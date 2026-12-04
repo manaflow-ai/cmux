@@ -9,6 +9,21 @@ protocol KeepsSharedSessions: Sendable {
 
 extension ImportingTokenStore: KeepsSharedSessions {}
 
+extension CloudAuth {
+    /// Whether a sign-out leaves `refreshToken`'s server session alive: one `sharing` says is another app's
+    /// (adopted from cmux NIGHTLY, the shared item, this launch's launch file) or one any launch of this app
+    /// adopted from a launch file (`ledger`). The ledger is read in every launch: a copy's later launch has no
+    /// launch file and so no importing store, and its sign-out revoked the session it was copied from (I29,
+    /// found on a fleet Mac).
+    nonisolated static func keepsServerSession(_ sharing: (any KeepsSharedSessions)?,
+                                               ledger: SharedSessionLedger) -> @Sendable (String) async -> Bool {
+        { refreshToken in
+            if let sharing, await sharing.isShared(refreshToken: refreshToken) { return true }
+            return ledger.contains(refreshToken: refreshToken)
+        }
+    }
+}
+
 /// The token store of a Team-signed production build that shares its session with the others (Rust's
 /// `shared_session`): this build's own store, plus the one shared item in the Keychain access group every
 /// such build carries. Its rules are Rust's (cmux-cloud-config `shared_session_store`, with their tests:
