@@ -258,16 +258,27 @@ struct WorkspaceSwitchSessionTests {
             try #require(chat.isHidden && chat.frame == view.parkedFrame(of: chat), "fixture: the chat is not parked at its size")
             root.context.reduceMotionOverride = false
             root.driver.isManual = true
+            // The work the app runs after each frame's commit (`LayoutViewContext.afterCommit`): a key press holds each
+            // pane's content area to the landing and lets it go after the landing frame's commit, where the parked chat
+            // takes its size (`PaneHostView.releaseHeldContent`, then `PaneContentView.layout`).
+            var committed: [@MainActor () -> Void] = []
+            root.context.afterCommit = { committed.append($0) }
 
-            /// Runs the spring `frames` frames (to its landing when nil); the chat's resizes in frames of the motion.
+            /// Runs the spring `frames` frames (to its landing when nil), each with its commit; the chat's resizes in
+            /// frames of the motion and in commits while it still moves.
             func spring(frames limit: Int? = nil) -> (inMotion: Int, landed: Bool) {
                 var inMotion = 0
                 for _ in 0..<(limit ?? 240) {
                     let before = chat.resizes
                     let moving = root.advanceFrame(1.0 / 120)
                     root.layoutSubtreeIfNeeded()
+                    let framed = chat.resizes - before, stillMoving = root.isInLayoutMotion, atCommit = chat.resizes
+                    let work = committed
+                    committed = []
+                    work.forEach { $0() }
+                    if !work.isEmpty { root.layoutSubtreeIfNeeded() }
                     guard moving else { return (inMotion, true) }
-                    inMotion += chat.resizes - before
+                    inMotion += framed + (stillMoving ? chat.resizes - atCommit : 0)
                 }
                 return (inMotion, false)
             }
@@ -277,7 +288,8 @@ struct WorkspaceSwitchSessionTests {
             let wider = spring()
             try #require(wider.landed && view.bounds.width != width, "fixture: the spring did not land at a new width")
             #expect(wider.inMotion == 0, "the parked chat was resized \(wider.inMotion) times in the spring's frames")
-            #expect(chat.frame == view.parkedFrame(of: chat), "the parked chat does not have its size after the landing")
+            #expect(chat.frame == view.parkedFrame(of: chat),
+                    "the parked chat does not have its size after the landing (its content area still held: \(view.contentHost.isHolding))")
             let rested = chat.resizes
             view.install(chat)
             #expect(chat.resizes == rested, "the show of a chat parked at its size resized it")
