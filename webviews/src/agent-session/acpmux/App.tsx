@@ -642,7 +642,11 @@ import {
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
 import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
-import { LiveReconnectingContext, useLiveReconnectingLabel } from "./conversation/reconnectingLine";
+import {
+  LiveLinkProgressContext,
+  LiveReconnectingContext,
+  useLiveReconnectingLabel,
+} from "./conversation/reconnectingLine";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
@@ -10407,9 +10411,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // awaiting attach or a dropped Cloud link), show "Reconnecting to <machine>… <why>" past
   // LINK_DOWN_SAID_MS (10 s) instead of a stale "Waiting on the model" timer; a chat on this Mac only
   // when its acpmux is really down.
-  const liveReconnecting = useLiveReconnectingLabel(
+  const { label: liveReconnecting, progress: liveLinkProgress } = useLiveReconnectingLabel(
     {
       cloudAsleep,
+      // A send or a keystroke woke the paused machine, or the recovery resumes it: "<machine> is asleep. Waking it…".
+      waking: cloudWaking || cloudTypeWaking || cloudRecovery.resuming,
       linkDown,
       connection: clientSnapshot.connection,
       sessionId: clientSnapshot.sessionId,
@@ -10753,7 +10759,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           <CapacityWaitContext.Provider value={snapshot.capacityWait}>
             <CloudAgentStartContext.Provider value={cloudAgentStart}>
               <LiveReconnectingContext.Provider value={liveReconnecting}>
-                {transcriptContent}
+                <LiveLinkProgressContext.Provider value={liveLinkProgress}>
+                  {transcriptContent}
+                </LiveLinkProgressContext.Provider>
               </LiveReconnectingContext.Provider>
             </CloudAgentStartContext.Provider>
           </CapacityWaitContext.Provider>
