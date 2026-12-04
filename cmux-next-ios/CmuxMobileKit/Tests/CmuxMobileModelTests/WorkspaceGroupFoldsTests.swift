@@ -131,6 +131,16 @@ import Testing
         #expect(ws(store, "a").group?.isCollapsed == true, "the Mac's later change reached the phone")
     }
 
+    /// An empty group's header (the Mac lists the group, no row holds it) shows the phone's fold
+    /// too: the Mac's until the phone folds or opens it.
+    @Test func anEmptyGroupsHeaderShowsThePhonesFold() {
+        let (store, creator, recorder, mac) = setup()
+        recorder.known = [red, MacWorkspaceGroup(id: "grp_e", name: "Empty", color: "blue", isCollapsed: true)]
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [true])
+        store.groupFolds.set(macID: mac, groupID: "grp_e", collapsed: false)
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [false], "the Mac's fold showed over the phone's")
+    }
+
     /// Kill and relaunch: the next launch's store shows the fold the phone chose, whatever the
     /// Mac's list says.
     @Test func aFoldSurvivesARelaunch() {
