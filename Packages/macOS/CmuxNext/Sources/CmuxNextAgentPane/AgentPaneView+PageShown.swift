@@ -78,22 +78,6 @@ extension AgentPaneView {
     }
 }
 
-/// What a pane's paint hold asks of an agent page (``PaneFirstPaintGated``).
-extension AgentPaneView {
-    /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
-    public var neverPainted: Bool { !model.hasPainted }
-    /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when
-    /// one shows. False for a chat with none (a brand-new one): the hold keeps what it showed for it.
-    public func standInUntilPainted() -> Bool {
-        model.hasPainted || drawsLastPage?() == true
-    }
-    /// A New Tab page that never painted, with the last New Tab page's picture (its own clear areas clear, Chromium's too)
-    /// under it in its pane now: the picture is that page, so the pane shows it at once, with the tab's cell, and the page
-    /// replaces it at its first frame (``holdChromiumPageUntilPainted(rebuilt:)``). A chat's picture is an older moment of
-    /// it: a chat keeps the hold, and its picture shows only at the hold's limit.
-    public var standsInAtOnce: Bool { model.newTab != nil && !model.hasPainted && drawsLastPage?() == true }
-}
-
 /// One ``AgentPaneView/whenPageDrawsInPlace(limit:_:)``: its body runs once, at its frames or its deadline.
 @MainActor
 private final class PageShownWait {

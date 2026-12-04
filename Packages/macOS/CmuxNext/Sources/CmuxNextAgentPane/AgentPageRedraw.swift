@@ -151,11 +151,12 @@ public final class AgentPageRedraw {
         // task-owner: one snapshot; dropped when the page moved or resized meanwhile
         Task { @MainActor [weak self, weak page, weak pane, weak place] in
             defer { completion() }
-            guard let image = await self?.snapshot(), AgentPaneNewTabFrame.fits(image, in: size), page?.snapshotKeepsClearAreas ?? true,
+            let image = await self?.snapshot()
+            guard let image, image.size == size, page?.snapshotKeepsClearAreas ?? true,
                   let pane, pane.superview === place, pane.frame.size == size else { return }
             self?.remembered = (image, size, appearance, generation)
             guard generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
-            AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation, theme: (pane as? AgentPaneView)?.newTabTheme)
+            AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation)
         }
     }
 
@@ -166,14 +167,13 @@ public final class AgentPageRedraw {
     private func rememberChromiumFrame(of pane: NSView, model: AgentPaneModel, appearance: NSAppearance.Name?, completion: @escaping @MainActor () -> Void) {
         let frames = AgentPaneNewTabFrame.shared
         let (size, place, generation) = (pane.frame.size, pane.superview, frames.generation)
-        let look = (pane as? AgentPaneView)?.newTabLook(scale: nil, in: size)
-        guard let page, size != .zero, frames.image(size: size, appearance: appearance, look: look) == nil else { return completion() }
+        guard let page, size != .zero, frames.image(size: size, appearance: appearance) == nil else { return completion() }
         // task-owner: one snapshot; dropped when the page moved, resized or drew other content meanwhile
         Task { [weak page, weak pane, weak place, weak model] in
             defer { completion() }
-            guard let image = await page?.clearAreaSnapshot(), let pane, pane.superview === place, pane.frame.size == size,
+            guard let image = await page?.clearAreaSnapshot(), image.size == size, let pane, pane.superview === place, pane.frame.size == size,
                   generation == frames.generation, let model, frames.shows(model).0 else { return }
-            frames.store(image, size: size, appearance: appearance, generation: generation, theme: look?.theme)
+            frames.store(image, size: size, appearance: appearance, generation: generation)
         }
     }
 

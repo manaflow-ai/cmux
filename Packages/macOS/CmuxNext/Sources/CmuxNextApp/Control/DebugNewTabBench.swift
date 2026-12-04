@@ -27,17 +27,19 @@ enum DebugNewTabBench {
         } until: { _ in true }
     }
 
-    /// `bench_open`: Cmd-T in the focused pane; `visible_ms`: the first frame whose strip shows the tab and whose pane shows its page's
-    /// pixels or picture, no hold keeping the tab before it (until 2026-12-04: the frame that installed the page's view, under a hold that
-    /// drew the old tab up to 500 ms more). `opening`: a spare adopted, and whether it changed size; `frames.first_tick_ms`: the key's first frame.
+    /// `bench_open`: Cmd-T in the focused pane of window `window`; measured until that pane shows
+    /// the new tab page and its strip shows the tab. `opening` says whether a spare was adopted and
+    /// whether it had to change size (a relayout at adoption), `frames.first_tick_ms` when the
+    /// first display frame after the key came.
     static func open(_ params: [String: JSONValue], _ controller: WindowController, _ services: AppServices) async -> JSONValue {
         guard let pane = controller.content?.focusedPane else { return .object(["error": .string("no focused pane")]) }
         let before = services.newTabSpares.openings.count
         var result = await run(services) {
-            _ = DebugKey.send(["key": .string("t"), "modifiers": .array([.string("command")]), "window": .string(controller.state.id)], services: services)
+            _ = DebugKey.send(["key": .string("t"), "modifiers": .array([.string("command")]), "window": .string(controller.state.id)],
+                              services: services)
         } until: { _ in
-            guard services.newTabSpares.openings.count > before, let key = pane.currentTabKey, services.agentTabs.isNewTabPage(key) else { return false }
-            return pane.view.stripView.presentedTabIDs.contains { $0.rawValue == key } && (LocalPageTab.page(of: key) == .nativeNewTab || DebugInstantCreateBench.Probe.newTabShown(controller))
+            guard services.newTabSpares.openings.count > before, let key = pane.currentTabKey else { return false }
+            return services.agentTabs.isNewTabPage(key) && pane.view.stripView.presentedTabIDs.contains { $0.rawValue == key }
         }
         if case .object(var fields) = result {
             let opening = services.newTabSpares.openings.count > before ? services.newTabSpares.openings.last : nil

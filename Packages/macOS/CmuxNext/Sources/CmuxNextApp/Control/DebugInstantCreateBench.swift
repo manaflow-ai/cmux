@@ -144,7 +144,7 @@ enum DebugInstantCreateBench {
     }
 
     /// What the window shows, read each frame.
-    struct Probe {
+    private struct Probe {
         var workspace: String?, pane: ObjectIdentifier?, paneHandle: UInt64?, paneCount: Int
         var tab: String?
         /// The focused pane's browser, when its view is in the pane and the tab is selected in the strip.

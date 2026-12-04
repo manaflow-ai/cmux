@@ -22,28 +22,11 @@ public final class AgentPaneNewTabFrame {
     }
 
     public private(set) var content = Content()
-    /// The sizes of the frames held with today's content (`debug.new_tab state`).
-    public var sizesHeld: [CGSize] { frames.filter { $0.generation == generation }.map(\.size) }
     /// Bumped on every content change: a frame from an older generation shows old content.
     public private(set) var generation: UInt64 = 0
-    private var frames: [(image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, look: Look)] = []
-    /// Frames kept: the sizes of a split workspace's panes and of the whole area. The bound of the store: at most this many
-    /// pictures of a page's own area as the page gave it (Chromium's PNG, WebKit's snapshot), none composed or padded to its
-    /// pane; drawn, one takes at most its area's pixels x 4 bytes (a 1200x760 pt area at 2x: 14.6 MB; four: 58 MB).
+    private var frames: [(image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64)] = []
+    /// Frames kept: the sizes of a split workspace's panes and of the whole area.
     static let sizes = 4
-
-    /// What a picture was drawn with besides its pane's size, appearance and content: the screen's backing scale (a picture
-    /// at another scale shows soft, then the page sharp: a visible change at the swap), the page's theme (the digest the
-    /// page got, ``AgentPageEvent/theme(_:surface:)``: a theme, tint or opacity change keeps aqua or darkAqua but draws
-    /// other colours) and the height of the omnibar row over it (the pane draws the row; the picture lies under it, so
-    /// another row height puts each pixel elsewhere). A cold page finds a picture only with its own look; with none it
-    /// takes the paint hold.
-    public struct Look: Equatable, Sendable {
-        public var scale: CGFloat
-        public var theme: String?
-        public var row: CGFloat
-        public init(scale: CGFloat, theme: String?, row: CGFloat = 0) { (self.scale, self.theme, self.row) = (scale, theme, row) }
-    }
 
     public init() {}
 
@@ -51,28 +34,15 @@ public final class AgentPaneNewTabFrame {
     /// size): it has no size to pick a frame by, and the newest frame of any size drew a split pane's page top-left
     /// in a new workspace's whole area until its page painted (Lawrence 2026-11-19: Cmd-N's page shifted). Its page
     /// asks again at the layout that gives it a size (``AgentPageRedraw/askPictureAtNewSize(of:)``).
-    /// `look`: the screen scale and theme the page draws with now; nil takes a picture of any look (a check that one is held).
-    public func image(size: CGSize, appearance: NSAppearance.Name?, look: Look? = nil) -> NSImage? {
+    public func image(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
         guard size != .zero else { return nil }
-        return frames.last { $0.generation == generation && $0.appearance == appearance && size == $0.size && (look == nil || look == $0.look) }?.image
+        return frames.last { $0.generation == generation && $0.appearance == appearance && size == $0.size }?.image
     }
 
-    /// Whether `page`, a picture of a New Tab page's own area, is of a pane of `size`: as wide, not taller (the row the pane
-    /// draws over it takes the rest). Before 2026-12-04 a picture had to be the pane's size, and no New Tab page with its
-    /// row ever gave one: Cmd-T with no spare showed nothing until the page painted.
-    public static func fits(_ page: NSImage, in size: CGSize) -> Bool {
-        page.size.width == size.width && page.size.height > 0 && page.size.height <= size.height
-    }
-
-    /// The points of a pane of `size` above `page`'s top: the row the pane draws there (the picture shows under it).
-    public static func row(over page: NSImage, in size: CGSize) -> CGFloat { max(0, size.height - page.size.height) }
-
-    /// Keeps `image` (the page's own area, ``fits(_:in:)``) as the frame of a pane of `size` and `appearance`, the newest one.
-    func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, theme: String? = nil) {
-        guard Self.fits(image, in: size) else { return }
+    /// Keeps `image` as the frame at `size` and `appearance`, the newest one.
+    func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64) {
         frames.removeAll { $0.size == size && $0.appearance == appearance }
-        let pixels = image.representations.first.map { CGFloat($0.pixelsWide) } ?? 0, row = Self.row(over: image, in: size)
-        frames.append((image, size, appearance, generation, Look(scale: pixels > 0 ? (pixels / size.width).rounded() : 0, theme: theme, row: row)))
+        frames.append((image, size, appearance, generation))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
     }
 
@@ -101,10 +71,7 @@ public final class AgentPaneNewTabFrame {
     /// areas left clear: what the next New Tab page draws until it paints. Only when no frame with
     /// today's content, size and appearance is held, and the page draws today's content (it drew an
     /// answer one page frame before the capture, and none came meanwhile); one capture per page at a
-    /// time, never of a hidden page (perf-tabs I6). Only of a parked spare in WebKit: a page the person
-    /// sees can show what they typed, a caret, a hover or an open menu, which the next Cmd-T would draw;
-    /// a Chromium spare gives its picture through ``AgentPageRedraw/rememberFrame(of:appearance:completion:)``
-    /// (its PNG costs the main thread 80-140 ms, ``PageWebView/clearAreaSnapshot()``).
+    /// time, never of a hidden page (perf-tabs I6).
     public func capture(_ view: AgentPaneView, in host: NSView) {
         let redraw = view.redraw
         guard !redraw.givesNewTabFrame else { return }
@@ -115,16 +82,16 @@ public final class AgentPaneNewTabFrame {
                 withExtendedLifetime(settle) {}
                 defer { redraw?.givesNewTabFrame = false }
                 guard let self, let view, let host, let redraw, view.model.newTab != nil, !view.pageDrawsOverCovers, view.isDescendant(of: host),
-                      view.superview is PageOffscreenParking, view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
+                      view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model)
-                guard size != .zero, before.0, self.image(size: size, appearance: appearance, look: view.newTabLook(scale: host.window?.backingScaleFactor, in: size)) == nil else { return }
+                guard size != .zero, before.0, self.image(size: size, appearance: appearance) == nil else { return }
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
-                      view.superview is PageOffscreenParking, let snapshot = await redraw.snapshot(), view.snapshotKeepsClearAreas,
-                      !view.pageDrawsOverCovers, takenAt == self.generation, self.shows(view.model) == before else { return } // the engine read before the await
-                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: view.newTabTheme)
+                      let snapshot = await redraw.snapshot(), snapshot.size == size, view.snapshotKeepsClearAreas,
+                      takenAt == self.generation, self.shows(view.model) == before else { return }
+                self.store(snapshot, size: size, appearance: appearance, generation: takenAt)
             }
         }
     }
@@ -147,7 +114,7 @@ public final class AgentPaneNewTabFrame {
     /// `model`'s New Tab page picked an agent or model (or dismissed the harness hint).
     public func modelChanged(_ pick: AgentPaneRememberedPick, by model: AgentPaneModel) {
         let picked = pick.agent + "/" + (pick.model ?? "") + (pick.dismissesHarnessHint ? "/hint-dismissed" : "")
-            + (pick.started.map { "/started:" + $0 } ?? "") + (pick.folder.map { "/folder:" + $0 } ?? "") // the folder chip
+            + (pick.started.map { "/started:" + $0 } ?? "")
             + (pick.forCloud ? "/cloud/" + (pick.effort ?? "") : "")
             + (pick.newChatMode.map { "/mode:\($0.bucket)/\($0.harness)/\($0.mode)\($0.forget ? "/forget" : "")" } ?? "")
         pages[ObjectIdentifier(model), default: Page(model: model)].picked = picked
@@ -184,16 +151,5 @@ extension AgentPageRedraw {
     func paneWired(_ view: AgentPaneView) {
         pictureAskedAt = .zero
         if view.model.newTab != nil, !view.model.hasPainted { view.needsLayout = true }
-    }
-}
-
-extension AgentPaneView {
-    /// The digest of the theme the page draws with now (``AgentPageEvent/theme(_:surface:)``'s `key`, as its drawn copies
-    /// use it): the same before the page has loaded, so a cold page finds the picture of its own theme.
-    var newTabTheme: String? { performWithTheme { AgentPageEvent.theme(themeTokens, surface: surfaceKind)?.value["key"]?.stringValue } }
-    /// The look a New Tab picture of this page has in a pane of `size` on a screen of `scale` (its window's when nil).
-    public func newTabLook(scale: CGFloat?, in size: CGSize) -> AgentPaneNewTabFrame.Look {
-        let row = size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size)).height
-        return AgentPaneNewTabFrame.Look(scale: scale ?? window?.backingScaleFactor ?? 2, theme: newTabTheme, row: max(0, row))
     }
 }

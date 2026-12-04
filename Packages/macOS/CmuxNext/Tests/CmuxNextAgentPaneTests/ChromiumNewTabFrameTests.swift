@@ -24,14 +24,14 @@ struct ChromiumNewTabFrameTests {
     private static let size = NSSize(width: 813, height: 611)
 
     /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium.
-    private func chromiumNewTabPage(size: NSSize = ChromiumNewTabFrameTests.size) async throws -> (AgentPaneView, FakeChromiumHosting) {
+    private func chromiumNewTabPage() async throws -> (AgentPaneView, FakeChromiumHosting) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
                                               source: .bundled(file), pageHost: true, testRoot: true, chromium: hosting))
         if let page = view.page { await page.chromiumStart?.value }
-        view.frame = NSRect(origin: .zero, size: size)
+        view.frame = NSRect(origin: .zero, size: Self.size)
         view.layoutSubtreeIfNeeded()
         #expect(view.debugShowsChromium, "the page shows in Chromium")
         view.layoutSubtreeIfNeeded()
@@ -72,35 +72,6 @@ struct ChromiumNewTabFrameTests {
         #expect(page.calls.filter { $0.method == "Page.captureScreenshot" }.count == 1, "a frame already held is not pictured again")
     }
 
-    /// In the app a New Tab page has its omnibar row over it, so the page's own picture is its pane less the row, and no
-    /// picture of the pane's size was ever kept: a cold Cmd-T had nothing to show until its page painted
-    /// (`debug.new_tab state` read `new_tab_frames: []`, 2026-12-04). The picture is kept as the page gave it (no copy
-    /// padded to the pane: a decoded pane-size bitmap each) and found for a pane of that size with that row height only;
-    /// the pane shows it the row's height under its top.
-    @Test func aSpareUnderItsOmnibarRowGivesItsOwnAreasPictureForItsPaneAndRow() async throws {
-        let size = NSSize(width: 797, height: 603), row: CGFloat = 40
-        let (view, hosting) = try await chromiumNewTabPage(size: size)
-        view.topBar.set(NSView(), height: { row })
-        view.layoutSubtreeIfNeeded()
-        let page = try #require(hosting.made.last)
-        let png = try Self.clearPNG(NSSize(width: size.width, height: size.height - row))
-        page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
-        AgentPaneNewTabFrame.shared.pageMade(view.model)
-        await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
-        let look = view.newTabLook(scale: 2, in: size)
-        #expect(look.row == row, "the page's look in its pane has row \(look.row), not the omnibar row's \(row)")
-        let image = try #require(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: look),
-                                 "no New Tab picture for the pane's size and row: the page's picture under its row was dropped")
-        let pixels = NSBitmapImageRep(cgImage: try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
-        #expect(image.size == NSSize(width: size.width, height: size.height - row) && pixels.pixelsHigh == Int(size.height - row) * 2,
-                "the picture is not the page's own area as the page gave it: \(image.size), \(pixels.pixelsHigh) pixels high")
-        #expect(AgentPaneNewTabFrame.row(over: image, in: size) == row, "the pane would not show the picture under the row")
-        var other = look
-        other.row = row + 8
-        #expect(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: other) == nil,
-                "a pane with another row height finds the picture: each pixel would show 8 points off")
-    }
-
     @Test func aChromiumNewTabPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints() async throws {
         let (view, _) = try await chromiumNewTabPage()
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -121,39 +92,6 @@ struct ChromiumNewTabFrameTests {
         view.layoutSubtreeIfNeeded()
         #expect(view.pageContent.frame == place, "the page is back in place in the turn it painted")
         #expect(!view.holdsPageAway)
-    }
-
-    /// The New Tab picture under a cold page goes when the window shows the page (``AgentPaneView/clearPictureWhenShown(limit:_:)``):
-    /// after its first paint, back in place, and two frames of the page begun there. The page's paint report comes
-    /// before Chromium hands the window its frame: a picture cleared at the report showed an empty pane. No picture
-    /// goes while the page lies outside the window or before its second frame in place.
-    @Test func theNewTabPictureGoesOnlyAfterTwoFramesOfThePageInPlace() async throws {
-        let (view, hosting) = try await chromiumNewTabPage()
-        let page = try #require(hosting.made.last)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let host = NSView(frame: NSRect(origin: .zero, size: Self.size))
-        window.contentView = host
-        host.addSubview(view)
-        view.frame = host.bounds
-        view.layoutSubtreeIfNeeded()
-        view.holdChromiumPageUntilPainted()
-        view.layoutSubtreeIfNeeded()
-        // Each frame the page is asked for, and whether the page then lay where the window shows it.
-        var frames: [Bool] = [], cleared = false
-        page.answer = { [weak view] method, params in
-            if method == "Runtime.evaluate", (params["expression"] as? String)?.contains("requestAnimationFrame") == true { frames.append(view?.pageLiesInPlace == true) }
-            return nil
-        }
-        await withCheckedContinuation { (gone: CheckedContinuation<Void, Never>) in
-            _ = view.clearPictureWhenShown(limit: .seconds(30)) { cleared = true; gone.resume() }
-            #expect(!cleared, "the picture went before the page painted")
-            view.model.markPainted()
-            view.layoutSubtreeIfNeeded()
-        }
-        #expect(frames.filter { $0 }.count >= 2, "the picture went after \(frames.filter { $0 }.count) frames of the page in place (\(frames)), not two")
-        #expect(!frames.isEmpty && frames.allSatisfy { $0 }, "a frame counted for the picture was asked while the page lay out of place: \(frames)")
     }
 }
 #endif

@@ -12,11 +12,10 @@ extension PaneContentView {
     /// Draws `image` (an agent page's last frame, `AgentPaneLaunchImages`)
     /// under the content, top-left at its point size, until the live page
     /// paints: an agent page is transparent until then, so the pane never
-    /// shows empty at launch. `row`: a page's own area (a New Tab page's, `AgentPaneNewTabFrame`) shows that far under the top, under its omnibar row.
-    func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) { showPagePicture(image, row: 0, limit: limit) }
-    func showPagePicture(_ image: NSImage, row: CGFloat, limit: Duration = paneLaunchImageLimit) {
+    /// shows empty at launch.
+    func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
-        let view = PassThroughView(frame: contentHost.bounds.divided(atDistance: row, from: contentHost.isFlipped ? .minYEdge : .maxYEdge).remainder) // a picture: clicks reach the pane, over it too
+        let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
         view.layer?.contentsGravity = .topLeft
@@ -24,7 +23,7 @@ extension PaneContentView {
         view.layer?.contents = image.layerContents(forContentsScale: view.layer?.contentsScale ?? 2)
         contentHost.addSubview(view, positioned: .below, relativeTo: nil)
         launchImageView = view
-        launchImageSizes = [contentHost.bounds.size] + (row > 0 ? [] : [image.size]) // a page picture is never the host's own size
+        launchImageSizes = [contentHost.bounds.size, image.size]
         launchImageInvokesResizeCallback = true
         // Last quit's content draws in the first frame, like a terminal's (held, it waited 1.5 s: startup-every-path).
         launchReveal.release(contentHost)
@@ -59,7 +58,7 @@ extension PaneContentView {
         // The next frame says for itself whether its limit may take it; `showLaunchImage` clears
         // first, so a frame held over a painted page never inherits a relaunch's answer.
         launchImageMayClear = nil
-        if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared"); BenchSpans.mark("pane.picture.cleared") } // (e) in a frame strip
+        if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared") }
         if let launchImageView {
             launchImageView.removeFromSuperview()
             self.launchImageView = nil
