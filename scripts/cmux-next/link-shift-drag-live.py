@@ -294,6 +294,10 @@ def setup_case(url=None):
     made = new_workspace()
     opened = rpc("browser.open_split", {"url": url or BASE + "/page", "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
     tab = opened.get("tab_id") if isinstance(opened, dict) else None
+    # A new workspace's one pane takes the page as a tab: split a terminal off to its right.
+    if len(panes()) < 2:
+        rpc("action.run", {"action": "splitRight", "wait": True, "focus": False, "origin": "script",
+                           "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
     until(lambda: len(panes()) >= 2, 15)
     if not url:
         until(lambda: page_eval(tab, "document.readyState") == "complete" and page_eval(tab, "!!document.getElementById('link')"), 30)
