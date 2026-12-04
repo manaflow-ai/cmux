@@ -119,8 +119,8 @@ async fn until_written(hub: &Hub, session: &Session, text: &str) -> u64 {
 
 /// Steers "also this" into a running turn, checks the turn runs on, then ends it with a steer
 /// "finish": every prompt of the turn answers `end_turn`, in one turn.
-async fn steer_runs_on(style: &str, name: &str) {
-    let hub = hub_of(style, name);
+async fn steer_runs_on(kind: &str, name: &str) {
+    let hub = hub_of(kind, name);
     let (session, running) = running_turn(&hub, "original").await;
     let turn = session.turn().unwrap().turn_id;
     // Send now: the steer is written into the running turn, never queued behind it.
@@ -128,22 +128,22 @@ async fn steer_runs_on(style: &str, name: &str) {
     until_written(&hub, &session, "also this").await;
     // An agent that hands over answered "original" for it at once: the turn did not end there.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!running.is_finished(), "{style}: an answer the steer took over ended the turn");
-    assert!(!first.is_finished(), "{style}: a steer answered for a later one ended the turn");
+    assert!(!running.is_finished(), "{kind}: an answer the steer took over ended the turn");
+    assert!(!first.is_finished(), "{kind}: a steer answered for a later one ended the turn");
     assert_eq!(session.turn().map(|t| t.turn_id), Some(turn));
-    assert!(session.queue().is_empty(), "{style}: the steer queued instead of going in");
+    assert!(session.queue().is_empty(), "{kind}: the steer queued instead of going in");
     let last = tokio::time::timeout(WAIT, steer(&hub, &session, "finish")).await.unwrap();
     let last = last.unwrap().unwrap();
-    assert_eq!(last["stopReason"], "end_turn", "{style}");
+    assert_eq!(last["stopReason"], "end_turn", "{kind}");
     for prompt in [running, first] {
         let answer = tokio::time::timeout(WAIT, prompt).await.unwrap().unwrap().unwrap();
-        assert_eq!(answer["stopReason"], "end_turn", "{style}: {answer}");
+        assert_eq!(answer["stopReason"], "end_turn", "{kind}: {answer}");
     }
     assert!(session.turn().is_none());
     let records = hub.events(&session.id, 0, 100_000).unwrap();
     let starts = records.iter().filter(|r| r.kind == "turn_started").count();
-    assert_eq!(starts, 1, "{style}: a steer ran as a turn of its own");
-    assert!(session.steer_now.lock().unwrap().in_agent.is_empty());
+    assert_eq!(starts, 1, "{kind}: a steer ran as a turn of its own");
+    assert!(style(&session).is_none_or(|s| !s.pending()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -182,18 +182,18 @@ async fn a_gemini_steer_waits_for_the_tool_call_in_flight() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_ends_a_turn_a_steer_took_over() {
-    for (style, name) in [("antigravity", ANTIGRAVITY_AGENT), ("gemini", GEMINI_AGENT)] {
-        let hub = hub_of(style, name);
+    for (kind, name) in [("antigravity", ANTIGRAVITY_AGENT), ("gemini", GEMINI_AGENT)] {
+        let hub = hub_of(kind, name);
         let (session, running) = running_turn(&hub, "original").await;
         let steered = steer(&hub, &session, "keep going");
         until_written(&hub, &session, "keep going").await;
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(!running.is_finished(), "{style}");
+        assert!(!running.is_finished(), "{kind}");
         hub.cancel(&session).await.unwrap();
         let answer = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
-        assert_eq!(answer["stopReason"], "cancelled", "{style}: {answer}");
+        assert_eq!(answer["stopReason"], "cancelled", "{kind}: {answer}");
         let _ = tokio::time::timeout(WAIT, steered).await.unwrap().unwrap();
-        assert!(session.turn().is_none(), "{style}");
-        assert!(session.steer_now.lock().unwrap().in_agent.is_empty(), "{style}");
+        assert!(session.turn().is_none(), "{kind}");
+        assert!(style(&session).is_none_or(|s| !s.pending()), "{kind}");
     }
 }

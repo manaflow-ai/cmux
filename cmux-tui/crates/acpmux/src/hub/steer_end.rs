@@ -13,6 +13,9 @@
 
 use super::*;
 
+#[path = "steer_handover.rs"]
+pub(super) mod handover;
+
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
@@ -84,7 +87,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     let mut ended = session.steer_end.subscribe();
     // A steer to an agent that hands its turn over, while it is with the agent
     // (`steer_handover.rs`); its promptId is the one a withdraw names (`steer_turn`).
-    let in_agent = super::steer_handover::InAgent::new(session);
+    let in_agent = handover::InAgent::new(session);
     let steer_id = params.pointer("/_meta/promptId").and_then(Value::as_str).map(str::to_owned);
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.
@@ -124,7 +127,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         // An agent that aborts a tool call in flight for a steer gets it between tool calls
         // (`steer_handover.rs`), waited for before the handoff a Stop takes too.
         if steer {
-            super::steer_handover::between_tools(session, turn_id).await;
+            handover::between_tools(session, turn_id).await;
         }
         let input_handoff = session.input_handoff.clone().lock_owned().await;
         // The turn can settle while this prompt waits behind a Stop's handoff.
@@ -137,8 +140,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         // A turn of an agent that hands over has ended when no prompt of it waits on a steer:
         // written now, the steer would run in the agent with no turn here to show it, so it
         // goes as its own prompt (`steer_turn`'s fallback).
-        let handover = steer && session.steer_handover.load(std::sync::atomic::Ordering::SeqCst);
-        if (bound || handover) && session.turn().is_none_or(|t| t.turn_id != turn_id) {
+        if (bound || (steer && handover::hands_over_now(session))) && session.turn().is_none_or(|t| t.turn_id != turn_id) {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
         }
         // A steer that may not go in now (an inbox notice behind a waiting prompt or past the
@@ -195,11 +197,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     loop {
         tokio::select! {
             answer = &mut request => {
-                // Answered only because a later steer took the turn over (Antigravity): the
-                // answer that ends the turn is that steer's (`steer_handover.rs`).
+                // Answered only because a later steer took the turn over (Antigravity, Gemini
+                // CLI): the answer that ends the turn is that steer's (`steer_handover.rs`).
                 let handed_over = in_agent.holds_after(turn_id, &answer);
                 if steer
-                    && !handed_over
+                    && handed_over.is_none()
                     && !published.load(std::sync::atomic::Ordering::SeqCst)
                     && let Ok(value) = &answer
                     && ends_turn(value)
@@ -207,11 +209,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                     session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
                 }
                 in_agent.answered();
-                if !handed_over {
-                    return answer;
-                }
+                let Some(style) = handed_over else { return answer };
                 loop {
-                    let answered = session.steer_answered.notified();
+                    let answered = style.answered.notified();
                     tokio::pin!(answered);
                     answered.as_mut().enable();
                     if let Some((turn, by_steer)) = ended.borrow_and_update().clone()
@@ -220,7 +220,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                         return settled(by_steer);
                     }
                     // The steer failed or was dropped unanswered: this answer stands.
-                    if !super::steer_handover::pending(session) {
+                    if !style.pending() {
                         return answer;
                     }
                     tokio::select! {

@@ -1350,7 +1350,7 @@ impl Hub {
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         let init = &p.init;
-        let steering = super::steer_handover::note_init(session, init);
+        let steering = super::steer_end::handover::note_init(session, init);
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             m.agent_info = init.get("agentInfo").cloned();

@@ -65,20 +65,69 @@ pub(crate) fn steers(init: &Value) -> bool {
         || takes(init.get("agentInfo")) != Takes::Not
 }
 
-/// Records what a started agent's `initialize` answer says about steering; returns `steering`.
-pub(super) fn note_init(session: &Session, init: &Value) -> bool {
-    let steering = steers(init);
-    session.steering.store(steering, Ordering::SeqCst);
-    note_takes(session, init.get("agentInfo"));
-    steering
+/// How a chat's agent takes a steer it never said it takes, kept only for one that hands its
+/// turn over: the steers it holds, and a note each time it answers one.
+#[derive(Default)]
+pub(super) struct Style {
+    /// It aborts a tool call in flight for a steer (Gemini CLI): a steer goes in between them.
+    between_tools: bool,
+    /// Steers written to it that it has not answered yet, by prompt id: while one is, an
+    /// earlier prompt's answer does not end the turn.
+    in_agent: StdMutex<std::collections::HashSet<String>>,
+    /// Told when it answers one of `in_agent`.
+    pub(super) answered: Notify,
 }
 
-/// Records how the agent `info` names takes a steer (`Session::steer_handover`,
-/// `Session::steer_between_tools`).
-pub(super) fn note_takes(session: &Session, info: Option<&Value>) {
+impl Style {
+    /// Whether a steer is still with the agent.
+    pub(super) fn pending(&self) -> bool {
+        !self.in_agent.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+}
+
+/// Each chat's [`Style`] by session id, for a chat whose agent hands its turn over.
+static STYLES: std::sync::LazyLock<StdMutex<HashMap<String, Arc<Style>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Records how the agent `info` names takes a steer, for chat `session_id`; returns whether it
+/// steers without saying so.
+fn note(session_id: &str, info: Option<&Value>) -> bool {
     let takes = takes(info);
-    session.steer_handover.store(hands_over(info), Ordering::SeqCst);
-    session.steer_between_tools.store(takes == Takes::HandsOverBetweenTools, Ordering::SeqCst);
+    let mut styles = STYLES.lock().unwrap_or_else(|e| e.into_inner());
+    if hands_over(info) {
+        let between_tools = takes == Takes::HandsOverBetweenTools;
+        let keep = styles.get(session_id).is_some_and(|s| s.between_tools == between_tools);
+        if !keep {
+            styles.insert(session_id.to_owned(), Arc::new(Style { between_tools, ..Default::default() }));
+        }
+    } else {
+        styles.remove(session_id);
+    }
+    takes != Takes::Not
+}
+
+/// The chat's [`Style`], when its agent hands its turn over.
+pub(super) fn style(session: &Session) -> Option<Arc<Style>> {
+    STYLES.lock().unwrap_or_else(|e| e.into_inner()).get(&session.id).cloned()
+}
+
+/// Whether the chat's agent hands its turn over to a steer.
+pub(super) fn hands_over_now(session: &Session) -> bool {
+    style(session).is_some()
+}
+
+/// Records what a started agent's `initialize` answer says about steering; returns `steering`.
+pub(in crate::hub) fn note_init(session: &Session, init: &Value) -> bool {
+    note(&session.id, init.get("agentInfo"));
+    let steers = steers(init);
+    session.steering.store(steers, Ordering::SeqCst);
+    steers
+}
+
+/// A chat adopted from the store, not started yet, by its saved `agentInfo`: whether it steers
+/// though its saved `steering` may say not (Claude Code's adapter always does).
+pub(in crate::hub) fn adopted(session_id: &str, info: Option<&Value>) -> bool {
+    note(session_id, info) || crate::claude_stdio::steers_by_info(info)
 }
 
 /// How often a steer that waits for the turn's tool calls looks again ([`between_tools`]).
@@ -87,7 +136,7 @@ const TOOLS_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 /// Waits, for an agent that aborts a tool call in flight when a steer arrives, until turn
 /// `turn_id` has none in flight, or no longer runs. At once for every other agent.
 pub(super) async fn between_tools(session: &Session, turn_id: &str) {
-    if !session.steer_between_tools.load(Ordering::SeqCst) {
+    if !style(session).is_some_and(|s| s.between_tools) {
         return;
     }
     loop {
@@ -104,49 +153,48 @@ pub(super) async fn between_tools(session: &Session, turn_id: &str) {
 
 /// A steer written to an agent that hands its turn over, until the agent answers it (or its
 /// request is dropped): while it is with the agent an earlier prompt's answer does not end the
-/// turn ([`InAgent::holds`]).
+/// turn ([`InAgent::holds_after`]).
 pub(super) struct InAgent<'a> {
     session: &'a Session,
-    id: std::sync::Mutex<Option<String>>,
+    id: StdMutex<Option<(Arc<Style>, String)>>,
 }
 
 impl<'a> InAgent<'a> {
     /// Tracks nothing until [`InAgent::written`].
     pub(super) fn new(session: &'a Session) -> Self {
-        Self { session, id: std::sync::Mutex::new(None) }
+        Self { session, id: StdMutex::new(None) }
     }
 
     /// The steer `prompt_id` reached the agent.
     pub(super) fn written(&self, prompt_id: &str) {
-        if !self.session.steer_handover.load(Ordering::SeqCst) || prompt_id.is_empty() {
+        let Some(style) = style(self.session) else { return };
+        if prompt_id.is_empty() {
             return;
         }
-        let mut now = self.session.steer_now.lock().unwrap_or_else(|e| e.into_inner());
-        now.in_agent.insert(prompt_id.to_owned());
-        drop(now);
-        *self.id.lock().unwrap_or_else(|e| e.into_inner()) = Some(prompt_id.to_owned());
+        style.in_agent.lock().unwrap_or_else(|e| e.into_inner()).insert(prompt_id.to_owned());
+        *self.id.lock().unwrap_or_else(|e| e.into_inner()) = Some((style, prompt_id.to_owned()));
     }
 
     /// The agent answered it: an earlier prompt that waits on it looks again.
     pub(super) fn answered(&self) {
-        let Some(id) = self.id.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-        self.session.steer_now.lock().unwrap_or_else(|e| e.into_inner()).in_agent.remove(&id);
-        self.session.steer_answered.notify_waiters();
+        let Some((style, id)) = self.id.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
+        style.in_agent.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        style.answered.notify_waiters();
     }
 
-    /// Whether `answer`, the agent's to this prompt of turn `turn_id` (its own, or this steer),
-    /// is one it gave only because a later steer took the turn over: the agent hands over, no
-    /// Stop is ending the turn, and another steer is still with the agent.
-    pub(super) fn holds_after(&self, turn_id: &str, answer: &Result<Value, RpcError>) -> bool {
-        if !self.session.steer_handover.load(Ordering::SeqCst)
-            || answer.is_err()
-            || super::cancel::is_stopping(self.session, turn_id)
-        {
-            return false;
+    /// The chat's [`Style`] when `answer`, the agent's to this prompt of turn `turn_id` (its own,
+    /// or this steer), is one it gave only because a later steer took the turn over: the agent
+    /// hands over, no Stop is ending the turn, and another steer is still with the agent.
+    pub(super) fn holds_after(&self, turn_id: &str, answer: &Result<Value, RpcError>) -> Option<Arc<Style>> {
+        let style = style(self.session)?;
+        if answer.is_err() || super::super::cancel::is_stopping(self.session, turn_id) {
+            return None;
         }
-        let own = self.id.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let now = self.session.steer_now.lock().unwrap_or_else(|e| e.into_inner());
-        now.in_agent.iter().any(|id| Some(id) != own.as_ref())
+        let own = self.id.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, id)| id.clone());
+        let others = style.in_agent.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|id| Some(id) != own.as_ref());
+        others.then_some(style)
     }
 }
 
@@ -154,11 +202,6 @@ impl Drop for InAgent<'_> {
     fn drop(&mut self) {
         self.answered();
     }
-}
-
-/// Whether a steer is still with an agent that hands its turn over.
-pub(super) fn pending(session: &Session) -> bool {
-    !session.steer_now.lock().unwrap_or_else(|e| e.into_inner()).in_agent.is_empty()
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

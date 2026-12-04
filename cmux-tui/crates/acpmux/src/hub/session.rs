@@ -26,9 +26,6 @@ pub(super) struct SteerNow {
     /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
     /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
     pub(super) successors: std::collections::VecDeque<(String, String)>,
-    /// Steers written to an agent that hands its turn over (`steer_handover.rs`) that it has not
-    /// answered yet, by prompt id: while one is, an earlier prompt's answer does not end the turn.
-    pub(super) in_agent: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -349,14 +346,6 @@ pub struct Session {
     /// it closes, and the start that reopens it starts the loop again (`permissions.rs`).
     pub(super) closed: tokio::sync::watch::Sender<bool>,
     pub(super) steering: AtomicBool,
-    /// Its agent answers a running prompt as soon as a steer arrives and runs the turn on under
-    /// the steer (Antigravity, `steer_handover.rs`).
-    pub(super) steer_handover: AtomicBool,
-    /// Its agent aborts a tool call in flight when a steer arrives (Gemini CLI): a steer is
-    /// written between tool calls (`steer_handover.rs`).
-    pub(super) steer_between_tools: AtomicBool,
-    /// Told when its agent answers a steer of `SteerNow::in_agent` (`steer_handover.rs`).
-    pub(super) steer_answered: Notify,
     /// Ctrl-B moves its work: decided by the harness kind it last started as
     /// (`processes.rs` `backgrounds_work`), or by what an adopted host runs
     /// (`hosts.rs`), never by the config read later.
