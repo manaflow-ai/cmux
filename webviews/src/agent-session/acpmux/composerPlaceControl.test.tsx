@@ -12,6 +12,7 @@ import { settleReact } from "../../../test/support/domTeardown";
 const { createRoot } = await importWithDom(() => import("react-dom/client"));
 const { Composer } = await importWithDom(() => import("./Composer"));
 const { assistant, chat, user } = await importWithDom(() => import("../../gallery/fixtures/acpmux"));
+const { setChatDisplay } = await importWithDom(() => import("./chatDisplay"));
 
 const KEYS = [
   "window",
@@ -44,6 +45,7 @@ afterEach(async () => {
     else scope[key] = value;
   }
   saved.clear();
+  setChatDisplay({});
 });
 
 const Chips = () => <span data-test-chips="" />;
@@ -89,4 +91,13 @@ test("a started chat draws its place control once, after its model and mode chip
 test("a new chat does not draw the started chat's place control", async () => {
   const page = await draw(chat([]));
   expect(page.querySelectorAll("[data-test-place]").length).toBe(0);
+});
+
+// Leo, 2026-12-04: "for these pickers i think we can get rid of them on the bottom and only have it in session
+// info", then "machine and local". Session Info's machine row (MachineRowMenu.tsx) picks the machine and the place.
+test("a started chat's bottom row draws no machine chip, even with AutoCloud's lab on", async () => {
+  setChatDisplay({ "labs.autoCloud": true });
+  const page = await draw(chat([user("Add retries", 2), assistant("Done.", 1)]));
+  expect(page.querySelector(".acpmux-machine-chip-slot")).toBeNull();
+  expect(page.querySelector(".acpmux-machine-chip")).toBeNull();
 });
