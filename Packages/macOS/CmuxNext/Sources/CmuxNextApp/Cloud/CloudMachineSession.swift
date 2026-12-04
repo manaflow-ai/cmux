@@ -389,14 +389,12 @@ final class CloudMachineSession {
 
     /// Retry after a failure (the progress view's Retry or Resume, a user gesture): the record is read first (the idle
     /// auto-pause may have parked the machine behind it), then a paused machine resumes (``attach(origin:)``) or an ended
-    /// app link connects again.
-    func retry() {
-        guard daemon.connection == nil, machine.status != .paused, refresher != nil else { return retryNow() }
+    /// app link connects again. `waking` false (a shown chat's `EndedLinkRetry`, cmux#74023) never resumes a paused one.
+    func retry(waking: Bool = true) {
+        let act = { [self] in if waking { retryNow() } else if linkEnded != nil, !appConnecting, machine.status.isLive { connect() } }
+        guard daemon.connection == nil, machine.status != .paused, refresher != nil else { return act() }
         // task-owner: one list read before the retry; the retry itself is synchronous
-        Task {
-            await refreshIfMaybePaused()
-            retryNow()
-        }
+        Task { await refreshIfMaybePaused(); act() }
     }
 
     /// A start's or a move's wait: true once the daemon answers, a resume failed or the link is refused for good; a paused machine resumes once, an ended link redials.
@@ -408,19 +406,6 @@ final class CloudMachineSession {
             beats.beat(ended: linkEnded != nil && !appConnecting, status: machine.status, resume: { attach(origin: .script) }, connect: { connect() })
         }) { [daemon] in
             self.resumeFailure != nil || self.linkRefusal.refused || (daemon.connection != nil && AgentTabStore.registryHost(of: daemon) != nil)
-        }
-    }
-
-    /// A shown chat's automatic retry of an ended link (`AgentPaneMachineLink`'s `EndedLinkRetry`, cmux#74023): the record
-    /// is read first (the idle auto-pause may have parked the machine behind the app), then a machine that still reads live
-    /// connects again. Unlike ``retry()`` it never resumes a paused machine: only a person's send or click wakes one.
-    func retryEndedLink() {
-        guard linkEnded != nil, !appConnecting, daemon.connection == nil, !disconnected else { return }
-        // task-owner: one list read before the redial; the redial itself is synchronous
-        Task {
-            await refreshIfMaybePaused()
-            guard linkEnded != nil, !appConnecting, machine.status.isLive, !machine.shownStatus.isChanging else { return }
-            connect()
         }
     }
 

@@ -201,11 +201,8 @@ extension AgentTabStore {
         tabs.machineLink.use = { [weak services] machine in
             services.map { SidebarBridge.paneUse(machine, in: $0.machines) } ?? .stuck
         }
-        tabs.machineLink.reconnect = { [weak tabs] machine in
-            _ = tabs?.actionRegistry?.perform("machine.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: .page))
-        }
-        // A shown chat's Cloud machine whose link ended connects again on a backoff, never waking a paused one (cmux#74023).
-        tabs.machineLink.retryEnded = { [weak services] machine in services?.machines.session(machine)?.retryEndedLink() }
+        tabs.machineLink.reconnect = { [weak tabs] machine in _ = tabs?.actionRegistry?.perform("machine.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: .page)) }
+        tabs.machineLink.retryEnded = { [weak services] machine in services?.machines.session(machine)?.retry(waking: false) } // never wakes a paused one (cmux#74023)
         // The composer chips and shell commands chat pages held at the last quit (every relaunch's quit).
         tabs.relaunchWake = services.relaunchWake
         // The Chief home's acpmux: the Chief host's subagent tabs attach there.
