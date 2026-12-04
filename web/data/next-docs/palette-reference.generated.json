@@ -6347,7 +6347,7 @@
       "entries": [
         {
           "id": "agent.triage.answer",
-          "title": "Allow and Go to Next Waiting Agent",
+          "title": "Allow and Go to Next Agent",
           "shortcut": "⌃⌘Y",
           "command": null
         },

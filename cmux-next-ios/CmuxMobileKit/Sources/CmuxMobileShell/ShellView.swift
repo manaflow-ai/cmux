@@ -120,12 +120,6 @@ struct ShellView: View {
         .sheet(item: $shell.cloudChats) { item in
             CloudChatsScreen(shell: shell, attention: item.attention)
         }
-        .sheet(item: $shell.messagingChief) { subject in
-            ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
-        }
-        .sheet(item: $shell.messagingChiefText) { draft in
-            ChiefMessageAboutSheet(subject: nil, initialText: draft.text, sending: shell.sendingToChief) { text in shell.sendToChief(text) }
-        }
         .sheet(item: $shell.editingTeam) { team in
             TeamAppearanceEditor(team: team) { shell.saveAppearance($0, for: team) }
         }
@@ -199,8 +193,12 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
-        .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
-            shell.attach(live: live)
+        // `initial`: on a cold launch RootView can build this view again after its coordinator arrived,
+        // with the kept model still attached to none (KeptModel builds it once, at the first creation);
+        // a change-only `onChange` never fired for the new view, so the shell stayed offline: no Agent
+        // Chats, terminals "Still connecting" (pair 1 over a real link, 2026-12-03).
+        .onChange(of: live.map(ObjectIdentifier.init), initial: true) { _, _ in
+            shell.follow(live: live)
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.
             if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
         }
@@ -391,8 +389,8 @@ private struct LiveCallHost: ViewModifier {
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
                 AgentChatLauncher.shared.handler = { [shell] prompt in shell.startAgentChat(prompt: prompt) }
-                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
-                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
+                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messageChief(about: subject) }
+                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
             }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
