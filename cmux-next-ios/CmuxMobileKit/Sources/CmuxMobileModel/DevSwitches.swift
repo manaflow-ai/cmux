@@ -61,10 +61,6 @@ public enum DevSwitches {
         DevSwitch("tabs.history", title: "Tab History", default: "dock", [
             "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
         ]),
-        // Whether a pane's tabs stack in one card in the tab grid (drawn tabs lane).
-        DevSwitch("tabs.paneStacks", title: "Pane Stacks", default: "on", [
-            "on": "On", "off": "Off",
-        ]),
         // Neighbor tabs stay live while sliding between tabs, or show snapshots.
         DevSwitch("tabs.liveNeighbors", title: "Live Neighbor Tabs", default: "on", [
             "on": "On", "off": "Off (snapshots)",

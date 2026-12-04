@@ -137,6 +137,8 @@ public struct RootView: View {
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
+        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
+        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -799,6 +801,16 @@ struct ShellView: View {
                 if store.macLinkStatus[mac.id] != status { store.macLinkStatus[mac.id] = status }
                 if store.macLinkDiagnostics[mac.id] != detail { store.macLinkDiagnostics[mac.id] = detail }
             }
+            // The same for a link a network blocks (`network_blocked`, NetworkBlock): `blocked`, `tls`
+            // or `update` names the relay's answer (`-cmux-mobile-link-block-demo tls`).
+            if auth.isMock, let cause = UserDefaults.standard.string(forKey: "cmux-mobile-link-block-demo"),
+               let mac = store.activeTeam?.macs.first {
+                let relay = ["tls": "tls_rejected", "update": "peer_cannot"][cause] ?? "no_answer"
+                let block = NetworkBlock(udp: "silent", turn: "no_allocation", relay: relay)
+                let phase = LinkMachine.Phase.waiting(.wireGuard, attempt: 3, reason: block.reason, retryIn: .seconds(8))
+                store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
+                store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -1049,7 +1061,13 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
+    var link: CmuxMobileTransport.TransportKind {
+        switch self {
+        case .webrtc: .webRTC
+        case .wireguard: .wireGuard
+        case .tailscale: .tailnet
+        }
+    }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the
