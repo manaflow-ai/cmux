@@ -10,12 +10,6 @@ final class SidebarRowWatchCancel {
     var epoch: UInt64 = 0
 }
 
-/// Read by the structural pass once (``SidebarRowFeed/lists(_:rule:)``); moves when a workspace's listing flips.
-@Observable
-final class SidebarListingFlips {
-    var epoch: UInt64 = 0
-}
-
 /// Row content observed one workspace at a time, so a status change of one
 /// workspace (agent status, OSC 7501, title, unread, progress, favicon) maps
 /// that one row again and never re-runs the structural sidebar pass.
@@ -74,30 +68,6 @@ public final class SidebarRowFeed {
         init(make: Make, row: SidebarWorkspace, pass: UInt64) {
             self.make = make
             self.row = row
-            self.pass = pass
-        }
-    }
-
-    /// Whether one workspace lists (``lists(_:rule:)``), observed apart from the structural pass.
-    @MainActor final class Listing {
-        var value: Bool
-        var rule: () -> Bool
-        /// What the rule read changed since it last ran: the next pass or check runs it again.
-        var stale = false
-        /// The rule's observation is armed.
-        var armed = false
-        /// The armed observation's generation; a callback of an older one is stale.
-        var generation: UInt64 = 0
-        let cancel = SidebarRowWatchCancel()
-        let tracking = SingleArmedTracking()
-        /// The pass that last asked.
-        var pass: UInt64
-        /// No pass asks now and `keeps` held it: a change marks it stale and wakes nothing.
-        var parked = false
-
-        init(value: Bool, rule: @escaping () -> Bool, pass: UInt64) {
-            self.value = value
-            self.rule = rule
             self.pass = pass
         }
     }
