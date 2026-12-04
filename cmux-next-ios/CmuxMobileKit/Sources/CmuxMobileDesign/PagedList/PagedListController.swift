@@ -572,6 +572,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The previous sample's interval as the detail shows it (its source, trail and the correction
     /// UIKit still owed when it was taken): a shift can start in one interval and land in the next.
     private var previousInterval = ""
+    /// Who moved the offset in an `n` move (no list callback, pass, update, finger or correction of ours): the
+    /// UIKit frames under `scrollViewDidScroll`, with the size and insets then, for the probe's detail only.
+    private var unclassifiedMover = ""
+    private var lastContentHeight: CGFloat = 0
+    private var lastInsets = UIEdgeInsets.zero
     /// Depth of the controller's own reads of the layout outside a pass (an anchor, the measure):
     /// UIKit may apply layout work it deferred inside one.
     private var querying = 0
@@ -1569,6 +1574,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
             ledger.reset()
             trail.removeAll(keepingCapacity: true)
+            unclassifiedMover = ""
         }
         guard let last = shiftSample, abs(last.width - width) < 0.5,
               let indexPath = dataSource.indexPath(for: last.id), let now = windowY(of: last.id, bottom: last.bottom) else { return }
@@ -1589,7 +1595,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 + "pending=\(ledger.pending) follows=\(followsNewest) tracking=\(collectionView.isTracking) "
                 + "decelerating=\(collectionView.isDecelerating) spring=\(spring.isRunning) arriving=\(arriving) "
                 + "insetTop=\(insets.top) insetBottom=\(insets.bottom) gap=\(bottomGap) rows=\(order.count) "
-                + "trail=\(trail.joined(separator: ",")) prev=\(previousInterval)")
+                + "trail=\(trail.joined(separator: ",")) prev=\(previousInterval)"
+                + (unclassifiedMover.isEmpty ? "" : " nby=\(unclassifiedMover)"))
         }
     }
 
@@ -1599,6 +1606,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard probe?.shiftDetail != nil, trail.count < 24 else { return }
         let nested = kind.hasPrefix("A") ? scrollDepth > 0 : scrollDepth > 1
         trail.append("\(kind)\(nested ? "^" : "")\(String(format: "%+.1f", delta))")
+    }
+
+    /// An offset move nothing of the list's explains (`n`): the UIKit frames that made it, and whether the content
+    /// size or the insets changed since the last move, to find who moves the offset under a resting reader
+    /// (stress run 47375821739, down-medium-inserts: `n+2.3` while the list slid to its newest row).
+    private func moverSample(_ delta: CGFloat) -> String {
+        let frames = Thread.callStackSymbols.dropFirst(2).compactMap { line -> String? in
+            guard let range = line.range(of: #"[-+]\[[^\]]+\]|\$s\S+|_?UI\w+"#, options: .regularExpression) else { return nil }
+            let name = String(line[range])
+            return name.contains("scrollViewDidScroll") || name.contains("moverSample") ? nil : name
+        }.prefix(8)
+        let insets = collectionView.adjustedContentInset
+        let size = collectionView.contentSize.height
+        return "\(String(format: "%+.2f", delta))"
+            + "{size\(String(format: "%+.1f", size - lastContentHeight))"
+            + ",insetTop\(String(format: "%+.1f", insets.top - lastInsets.top))"
+            + ",insetBottom\(String(format: "%+.1f", insets.bottom - lastInsets.bottom))"
+            + ",bounds=\(Int(collectionView.bounds.height)),offset=\(String(format: "%.2f", collectionView.contentOffset.y))}"
+            + "[\(frames.joined(separator: "<"))]"
     }
 
     /// The row being read as the last pass saw it (``passReading``), while it is in view, as the measure
@@ -1770,6 +1796,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         } else {
             note("n", delta)
+            if probe?.shiftDetail != nil, unclassifiedMover.isEmpty { unclassifiedMover = moverSample(delta) }
+        }
+        if probe?.shiftDetail != nil {
+            lastContentHeight = scrollView.contentSize.height
+            lastInsets = scrollView.adjustedContentInset
         }
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own
