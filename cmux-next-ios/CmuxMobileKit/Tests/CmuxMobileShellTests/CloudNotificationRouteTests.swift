@@ -5,10 +5,10 @@ import Testing
 @testable import CmuxMobileShell
 
 @Suite struct CloudNotificationRouteTests {
-    static let info: [AnyHashable: Any] = ["cmux": ["cloud": [
+    static var info: [AnyHashable: Any] { ["cmux": ["cloud": [
         "kind": "permission", "event_id": "event-1", "machine_id": "vm-1",
         "session_id": "shared-id", "team_id": "team-1",
-    ]]]
+    ]]] }
 
     /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03): a Cloud push routes nowhere.
     @Test func aCloudPushRoutesNowhereWhileCloudIsRemoved() {
