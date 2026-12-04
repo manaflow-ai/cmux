@@ -61,8 +61,8 @@ import Testing
                 for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                     let where_ = "\(name):\(number + 1)"
                     for literal in NoRawTimeoutCopyTests.literals(in: String(line)) {
-                        let lower = literal.lowercased()
-                        if let banned = Self.bannedLiterals.first(where: { lower.contains($0.lowercased()) }) {
+                        // Case-sensitive: "Chief is offline." (the Mac Chief's own line) is not the card.
+                        if let banned = Self.bannedLiterals.first(where: { literal.contains($0) }) {
                             hits.append("\(where_): \"\(banned)\"")
                         }
                     }
@@ -86,6 +86,14 @@ import Testing
         let shell = try String(contentsOf: kit.appendingPathComponent("CmuxMobileShell/ShellModel.swift"), encoding: .utf8)
         #expect(shell.contains("func messageChief(about subject: ChiefMessageAbout)"))
         #expect(shell.contains("func messageChief(text: String)"))
+    }
+
+    /// The Mac Chief's "Chief is offline." stays: only the card's exact copy is banned.
+    @Test func theMacChiefsOfflineLineIsNotTheCard() {
+        let line = #"String(localized: "mobile.chief.offline", defaultValue: "Chief is offline.", bundle: .module)"#
+        let hits = NoRawTimeoutCopyTests.literals(in: line).filter { literal in Self.bannedLiterals.contains { literal.contains($0) } }
+        #expect(hits.isEmpty)
+        #expect(NoRawTimeoutCopyTests.literals(in: #"Text("Chief Is Off")"#).contains { $0.contains("Chief Is Off") })
     }
 
     @Test func theScannerDropsComments() {
