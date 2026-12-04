@@ -268,14 +268,17 @@ const idMapOf = (part: PromptHeadsPart): Map<string, number> => {
 /// Where the prompt keyed by `id` first is, or -1. O(parts) map lookups, each part's map built once.
 function indexOfPromptId(heads: PromptHeads, id: string): number {
   if (!id) return -1;
+  // Every part's map is built on the first lookup, so later ones (a hover each) build none.
+  let found = -1;
   for (let part = 0; part < heads.parts.length; part += 1) {
     const first = heads.partStarts[part]!;
-    if (first >= heads.length) break;
     if (heads.parts[part]!.promptIds === undefined) continue;
-    const local = idMapOf(heads.parts[part]!).get(id);
-    if (local !== undefined) return first + local < heads.length ? first + local : -1;
+    const map = idMapOf(heads.parts[part]!);
+    if (found >= 0) continue;
+    const local = map.get(id);
+    if (local !== undefined) found = first + local;
   }
-  return -1;
+  return found < heads.length ? found : -1;
 }
 
 const text = (heads: PromptHeads, index: number): string => {
