@@ -69,6 +69,11 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // The keys above a streamed browser page's keyboard (CmuxMobileBrowserStream `StreamKeyBarStyle`;
+        // Glass Groups ships).
+        DevSwitch("browser.keybar", title: "Browser Key Bar", default: "groups", [
+            "groups": "Glass Groups", "capsule": "One Capsule", "caps": "Key Caps",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

@@ -1,0 +1,287 @@
+import XCTest
+
+/// I30, Aziz on a real iPhone 16 Plus: "a weird momentary resize occurs when the keyboard comes
+/// up. that shouldn't happen. the streamed height alone should change, not the width", "the
+/// navigation < > buttons should be aligned with the show keyboard button" and "the bar pinned
+/// to the keyboard after it shows is too ugly, redesign it."
+///
+/// The page is `-cmux-mobile-browser-events resize`: the real browser tab, model and decoder
+/// over a synthetic Mac that renders a web page at each size the phone asks for, 400 ms late
+/// as a Mac is. Its picture has magenta bars down both side edges, a navy header at its top
+/// and a green band at its bottom, so a screenshot says where the picture is drawn.
+///
+/// Before the fix, every keyboard show drew the old picture fitted into the shortened page:
+/// its magenta edges stood about 90 pt in from each side for the Mac's latency.
+final class BrowserKeyboardResizeUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .unspecified
+    }
+
+    @MainActor
+    func testKeyboardChangesOnlyTheStreamedHeightLight() throws {
+        try keyboardChangesOnlyTheStreamedHeight(.light)
+    }
+
+    @MainActor
+    func testKeyboardChangesOnlyTheStreamedHeightDark() throws {
+        try keyboardChangesOnlyTheStreamedHeight(.dark)
+    }
+
+    /// Each key bar variant (`browser.keybar`) in light and dark, for the design review; the
+    /// shipped one is `groups`. Its layout is checked as the shipped one's is.
+    @MainActor
+    func testKeyBarVariants() throws {
+        for style in ["groups", "capsule", "caps"] {
+            for appearance in [XCUIDevice.Appearance.light, .dark] {
+                XCUIDevice.shared.appearance = appearance
+                let app = launch(style: style)
+                let page = try waitForPicture(app)
+                tap(app.buttons["browser.keyboard"])
+                let done = app.buttons["browser.key.done"]
+                XCTAssertTrue(done.waitForExistence(timeout: 10), "\(style): Hide Keyboard\n\(app.debugDescription)")
+                pause(1.2)
+                attach(XCUIScreen.main.screenshot(), "bar-\(style)-\(Self.name(appearance))")
+                checkBar(app, page: page, style: style)
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor
+    private func keyboardChangesOnlyTheStreamedHeight(_ appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        let mode = Self.name(appearance)
+        let app = launch(style: nil)
+        let page = try waitForPicture(app)
+        let screen = XCUIScreen.main.screenshot()
+        attach(screen, "\(mode)-1-before")
+
+        // The Keyboard button on the ‹ › dock's line: same center line, size and inset.
+        let keyboard = app.buttons["browser.keyboard"]
+        let back = app.buttons["Page Back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the page's ‹ › dock\n\(app.debugDescription)")
+        let dock = back.frame.union(app.buttons["Page Forward"].frame)
+        let width = page.width
+        XCTAssertEqual(keyboard.frame.midY, dock.midY, accuracy: 0.5, "the Keyboard button is off the dock's center line")
+        XCTAssertEqual(keyboard.frame.height, dock.height, accuracy: 0.5, "the Keyboard button is not the dock's height")
+        XCTAssertEqual(keyboard.frame.width, keyboard.frame.height, accuracy: 0.5, "the Keyboard button is not a circle")
+        XCTAssertEqual(width - keyboard.frame.maxX, dock.minX, accuracy: 0.5, "the Keyboard button is not at the dock's inset")
+        let keyboardCenterX = keyboard.frame.midX
+
+        // Show: every frame through the keyboard's rise and the Mac's answer.
+        tap(keyboard)
+        let shown = burst(seconds: 1.6)
+        check(shown, page: page, label: "\(mode) show")
+        attachEvery(shown, "\(mode)-2-show")
+        pause(0.6)
+        attach(XCUIScreen.main.screenshot(), "\(mode)-3-keyboard-up")
+
+        // The bar: Hide Keyboard under where the Keyboard button sat, the keys on its line,
+        // the first one at the dock's inset, all above the keyboard's keys.
+        let done = app.buttons["browser.key.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "Hide Keyboard\n\(app.debugDescription)")
+        XCTAssertEqual(done.frame.midX, keyboardCenterX, accuracy: 0.5, "Hide Keyboard is not under the Keyboard button")
+        checkBar(app, page: page, style: "groups", dockInset: dock.minX)
+
+        // The Mac's shorter picture: still the full width, its bottom above the bar.
+        let up = Pixels(XCUIScreen.main.screenshot())
+        if let bottom = up.greenBand(x: width / 2, from: page.minY) {
+            XCTAssertLessThanOrEqual(bottom, done.frame.minY + 1, "the shortened page reaches under the key bar")
+        } else {
+            XCTFail("no bottom edge of the shortened picture found")
+        }
+
+        // Hide: the same, the other way.
+        tap(done)
+        let hidden = burst(seconds: 1.6)
+        check(hidden, page: page, label: "\(mode) hide")
+        attachEvery(hidden, "\(mode)-4-hide")
+        pause(0.6)
+        attach(XCUIScreen.main.screenshot(), "\(mode)-5-after")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the Keyboard button came back")
+        XCTAssertEqual(keyboard.frame.midY, dock.midY, accuracy: 0.5, "the Keyboard button came back off the dock's line")
+    }
+
+    // MARK: Checks
+
+    /// In every frame the picture spans the page's full width (its magenta edges at the
+    /// screen's edges) and starts at the page's top (its navy header there).
+    @MainActor
+    private func check(_ shots: [XCUIScreenshot], page: CGRect, label: String) {
+        XCTAssertGreaterThan(shots.count, 4, "\(label): too few frames sampled")
+        let probe = page.minY + 120
+        for (index, shot) in shots.enumerated() {
+            let pixels = Pixels(shot)
+            guard let edges = pixels.magentaEdges(y: probe) else {
+                attach(shot, "\(label)-frame-\(index)-no-picture")
+                XCTFail("\(label) frame \(index): no picture edge on the probe row (the picture moved or shrank)")
+                return
+            }
+            if edges.left > 1.5 || edges.right < page.width - 1.5 {
+                attach(shot, "\(label)-frame-\(index)-narrow")
+                XCTFail("\(label) frame \(index): the picture spans \(edges.left)...\(edges.right) pt of \(page.width): its width changed")
+                return
+            }
+            if !pixels.isHeader(x: page.width / 2, y: page.minY + 8) {
+                attach(shot, "\(label)-frame-\(index)-moved")
+                XCTFail("\(label) frame \(index): the picture's top is not at the page's top")
+                return
+            }
+        }
+    }
+
+    /// The bar's keys: each 44 pt tall on Hide Keyboard's center line, the first at the dock's
+    /// inset, all above the keyboard's own keys.
+    @MainActor
+    private func checkBar(_ app: XCUIApplication, page: CGRect, style: String, dockInset: CGFloat = 20) {
+        let done = app.buttons["browser.key.done"]
+        XCTAssertEqual(done.frame.height, 44, accuracy: 0.5, "\(style): Hide Keyboard is not 44 pt")
+        XCTAssertEqual(done.frame.width, 44, accuracy: 0.5, "\(style): Hide Keyboard is not a circle")
+        let escape = app.buttons["browser.key.escape"]
+        XCTAssertTrue(escape.exists, "\(style): no Escape key\n\(app.debugDescription)")
+        XCTAssertEqual(escape.frame.minX, dockInset, accuracy: 4.5, "\(style): the keys do not start at the dock's inset")
+        for id in ["escape", "tab", "left", "up", "down", "right"] {
+            let key = app.buttons["browser.key.\(id)"]
+            XCTAssertTrue(key.exists, "\(style): no \(id) key")
+            XCTAssertEqual(key.frame.midY, done.frame.midY, accuracy: 0.5, "\(style): \(id) is off the bar's line")
+            XCTAssertGreaterThanOrEqual(key.frame.height, 40, "\(style): \(id) is under 40 pt tall")
+        }
+        let q = app.keys["q"]
+        if q.exists {
+            XCTAssertLessThan(done.frame.maxY, q.frame.minY, "\(style): the bar overlaps the keyboard's keys")
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(style: String?) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-cmux-mobile-browser-events", "resize"]
+        if let style { app.launchArguments += ["-devswitch.browser.keybar", style] }
+        app.launch()
+        return app
+    }
+
+    /// Waits for the synthetic page's picture; returns the page's frame (the stream view).
+    @MainActor
+    private func waitForPicture(_ app: XCUIApplication) throws -> CGRect {
+        let page = app.descendants(matching: .any)["browser.page"]
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "browser page\n\(app.debugDescription)")
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            if Pixels(XCUIScreen.main.screenshot()).magentaEdges(y: page.frame.minY + 120) != nil { return page.frame }
+            pause(0.2)
+        }
+        XCTFail("the synthetic page never drew")
+        return page.frame
+    }
+
+    /// Screenshots as fast as the simulator gives them, for `seconds`.
+    @MainActor
+    private func burst(seconds: TimeInterval) -> [XCUIScreenshot] {
+        var shots: [XCUIScreenshot] = []
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline { shots.append(XCUIScreen.main.screenshot()) }
+        return shots
+    }
+
+    @MainActor
+    private func tap(_ element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(element)")
+        element.tap()
+    }
+
+    /// UI-test pacing between captures (XCTWaiter, no thread sleep).
+    @MainActor
+    private func pause(_ seconds: TimeInterval) {
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "pace")], timeout: seconds)
+    }
+
+    private static func name(_ appearance: XCUIDevice.Appearance) -> String {
+        appearance == .dark ? "dark" : "light"
+    }
+
+    @MainActor
+    private func attach(_ shot: XCUIScreenshot, _ name: String) {
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func attachEvery(_ shots: [XCUIScreenshot], _ name: String) {
+        for (index, shot) in shots.enumerated() { attach(shot, String(format: "%@-%02d", name, index)) }
+    }
+}
+
+/// A screenshot's pixels, read in points.
+private struct Pixels {
+    let data: [UInt8]
+    let width: Int
+    let height: Int
+    let scale: CGFloat
+
+    @MainActor
+    init(_ shot: XCUIScreenshot) {
+        let image = shot.image
+        scale = image.scale
+        guard let cg = image.cgImage else {
+            data = []
+            width = 0
+            height = 0
+            return
+        }
+        width = cg.width
+        height = cg.height
+        var bytes = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(data: raw.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
+                                          bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        }
+        data = bytes
+    }
+
+    private func rgb(_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
+        guard x >= 0, y >= 0, x < width, y < height else { return (0, 0, 0) }
+        let i = (y * width + x) * 4
+        return (Int(data[i]), Int(data[i + 1]), Int(data[i + 2]))
+    }
+
+    private func isMagenta(_ x: Int, _ y: Int) -> Bool {
+        let p = rgb(x, y)
+        return p.r > 170 && p.b > 170 && p.g < 120
+    }
+
+    /// The leftmost and rightmost magenta on the row `y` (points), in points.
+    func magentaEdges(y: CGFloat) -> (left: CGFloat, right: CGFloat)? {
+        let row = Int(y * scale)
+        guard let first = (0..<width).first(where: { isMagenta($0, row) }),
+              let last = (0..<width).last(where: { isMagenta($0, row) }), last > first else { return nil }
+        return (CGFloat(first) / scale, CGFloat(last + 1) / scale)
+    }
+
+    /// The page's navy header band.
+    func isHeader(x: CGFloat, y: CGFloat) -> Bool {
+        let p = rgb(Int(x * scale), Int(y * scale))
+        return p.b > 60 && p.r < 60 && p.b > p.r + 30
+    }
+
+    /// The bottom of the picture's green band below `from` (points), scanning down column `x`.
+    func greenBand(x: CGFloat, from: CGFloat) -> CGFloat? {
+        let column = Int(x * scale)
+        var found: Int?
+        for row in Int(from * scale)..<height {
+            let p = rgb(column, row)
+            if p.g > 150 && p.r < 90 && p.b < 90 { found = row } else if found != nil { break }
+        }
+        return found.map { CGFloat($0 + 1) / scale }
+    }
+}

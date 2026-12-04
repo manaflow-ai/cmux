@@ -45,6 +45,27 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// After each shown frame, on the decode queue.
     public var shown: @Sendable (Shown) -> Void = { _ in }
 
+    /// Draws a picture on the layer once the host has laid the layer out for it.
+    public typealias Draw = @Sendable () -> Void
+    /// A picture of a new pixel size is ready (on the decode queue): the host lays the layer
+    /// out for it on the main thread, then calls `draw` there, in the same turn, so the
+    /// picture never shows in the frame laid out for the previous size (I30: the old
+    /// picture fitted, shrunk in both dimensions, into the keyboard-shortened page).
+    public typealias PictureResize = @Sendable (_ pixels: CGSize, _ draw: @escaping Draw) -> Void
+    private struct Shared {
+        var resize: PictureResize?
+        var size: CGSize?
+    }
+    private let shared = OSAllocatedUnfairLock(initialState: Shared())
+    /// The pixel size of the picture on the layer (nil before the first one).
+    public var pictureSize: CGSize? { shared.withLock { $0.size } }
+    /// Sets (or clears) the host's layout hook for a picture of a new size.
+    public func setPictureResize(_ resize: PictureResize?) { shared.withLock { $0.resize = resize } }
+    /// A new-size picture waits for the host's layout: pictures decoded meanwhile wait too
+    /// (only the newest), so none reaches the layer before the layout.
+    private var awaitingLayout = false
+    private var waitingPixels: CVPixelBuffer?
+
     public init(layer: AVSampleBufferDisplayLayer = AVSampleBufferDisplayLayer()) {
         self.layer = layer
         layer.videoGravity = .resizeAspect
@@ -79,12 +100,12 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
             guard !frozen else { return }
             guard let held = heldPixels else {
                 // The layer may have lost its picture meanwhile (flushed in the background).
-                if let lastPixels { enqueue(lastPixels) }
+                if let lastPixels { show(lastPixels) }
                 return thawed(false)
             }
             heldPixels = nil
             lastPixels = held
-            enqueue(held)
+            show(held)
             thawed(true)
         }
     }
@@ -93,7 +114,7 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// frame: iOS may have flushed the layer in the background, and a frozen
     /// decoder draws nothing new until it thaws).
     public func redrawLastPicture() {
-        queue.async { [self] in if let lastPixels { enqueue(lastPixels) } }
+        queue.async { [self] in if let lastPixels { show(lastPixels) } }
     }
 
     /// Drops the decoder (link gone, or the page stalled); the next keyframe
@@ -167,7 +188,7 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
             heldPixels = pixels
         } else {
             lastPixels = pixels
-            enqueue(pixels)
+            show(pixels)
         }
         let done = now()
         let decodeMicros = UInt32(clamping: done >= started ? done - started : 0)
@@ -228,6 +249,38 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         needKeyframe = true
         return true
     }
+
+    /// Draws `pixels`, or, when its size differs from the picture on the layer, hands it to
+    /// the host to lay the layer out first (`setPictureResize`). On the decode queue.
+    private func show(_ pixels: CVPixelBuffer) {
+        if awaitingLayout {
+            waitingPixels = pixels
+            return
+        }
+        let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+        let resize: PictureResize? = shared.withLock { state in
+            guard state.size != size else { return nil }
+            state.size = size
+            return state.resize
+        }
+        guard let resize else { return enqueue(pixels) }
+        awaitingLayout = true
+        let picture = Picture(pixels: pixels)
+        resize(size) { [self] in
+            enqueue(picture.pixels)
+            queue.async { [self] in
+                awaitingLayout = false
+                guard let next = waitingPixels else { return }
+                waitingPixels = nil
+                // A newer picture of yet another size lays the layer out again.
+                show(next)
+            }
+        }
+    }
+
+    /// A decoded picture handed to the main thread for one draw (the layer's renderer
+    /// takes pictures from any thread; nothing else touches it there).
+    private struct Picture: @unchecked Sendable { let pixels: CVPixelBuffer }
 
     private func enqueue(_ pixels: CVPixelBuffer) {
         var description: CMVideoFormatDescription?
