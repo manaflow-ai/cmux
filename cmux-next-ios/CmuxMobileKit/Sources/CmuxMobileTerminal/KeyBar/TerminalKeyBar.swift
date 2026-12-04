@@ -109,16 +109,12 @@ struct KeyBarScrollerKey: View {
 
     var body: some View {
         let isClipped = clipped.keys.contains(key)
-        Group {
-            if key == .paste {
-                // The system paste control: no "Allow Paste" prompt (Codex QA F14).
-                PasteKeyCap(model: model)
-                    .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
-                    .keyGlass(armed: false)
-            } else {
-                KeyCap(key: key, model: model)
-            }
-        }
+        // Paste is a glyph key like Tab or Esc: the same glass cap, size and press. A system
+        // `UIPasteControl` (no "Allow Paste" prompt, Codex QA F14) cannot be one: iOS draws it
+        // itself, with an opaque background (a clear one came out as a black slab on a phone,
+        // Aziz 2026-12-03 and 2026-12-04) at no less than 41 x 34 pt, and draws nothing, nor
+        // pastes, when anything covers it or it is made smaller.
+        KeyCap(key: key, model: model)
         .onGeometryChange(for: Bool.self) { proxy in
             // The scroll view starts after the pinned keys, so its visible
             // bounds are exactly where a key can be seen.
@@ -251,30 +247,6 @@ extension View {
     func keyGlass(armed: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
         return glassEffect(armed ? .regular.tint(Color.cmuxMobileAccent).interactive() : .regular.interactive(), in: shape)
-    }
-}
-
-/// The key row's Paste: a `UIPasteControl` that pastes into the terminal
-/// surface. A tap on it is the explicit paste gesture iOS trusts, so it never
-/// raises the "Allow Paste" prompt (Codex QA F14).
-struct PasteKeyCap: UIViewRepresentable {
-    let model: TerminalModel
-
-    func makeUIView(context: Context) -> UIPasteControl {
-        let configuration = UIPasteControl.Configuration()
-        configuration.displayMode = .iconOnly
-        configuration.cornerStyle = .medium
-        // The glass behind it is drawn by SwiftUI (`keyGlass`), like every other key.
-        configuration.baseBackgroundColor = .clear
-        configuration.baseForegroundColor = .label
-        let control = UIPasteControl(configuration: configuration)
-        control.target = model.controller?.surface
-        control.accessibilityIdentifier = "terminal.key.paste"
-        return control
-    }
-
-    func updateUIView(_ control: UIPasteControl, context: Context) {
-        if control.target == nil { control.target = model.controller?.surface }
     }
 }
 #endif
