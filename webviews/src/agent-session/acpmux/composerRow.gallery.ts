@@ -218,6 +218,21 @@ export default agentPaneEntry({
       note: "Auto on the left; one model button, Opus 5.5  Medium, then the context ring on the right; mic and Send in the box.",
       snapshot: row(),
     },
+    // Leo, 2026-12-04: "for these pickers i think we can get rid of them on the bottom and only have it in session
+    // info", then "machine and local". With AutoCloud's lab on and the place's modes offered, the row still draws no
+    // machine chip and no Local chip: Session Info's machine row picks both (agent-pane.hybrid-session-info-cloud).
+    "no-machine-or-place": {
+      composerLook: "claude",
+      note: "AutoCloud's lab on and Local/AutoCloud offered: no machine chip and no Local chip in the row; Session Info's machine row picks where the chat runs.",
+      display: { "labs.autoCloud": true },
+      snapshot: row(),
+      play: async (ctx) => {
+        const { setHeaderState } = await import("./header/headerState");
+        setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-composer-foot .acpmux-model"));
+        await frames(ctx, 4);
+      },
+    },
     "router-opus-on-codex": {
       composerLook: "claude",
       note: "Codex running Opus 5.5 through a router (Lawrence 2026-11-10): the chip's logo is the model's own provider, Claude's, beside Opus 5.5  Medium, never the harness's OpenAI mark (chipFace.ts).",
