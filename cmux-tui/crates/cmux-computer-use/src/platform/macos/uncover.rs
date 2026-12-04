@@ -341,6 +341,10 @@ mod tests {
                 continue;
             }
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            // Test files name the actions they fake; they raise nothing.
+            if name.ends_with("tests.rs") {
+                continue;
+            }
             let src = std::fs::read_to_string(&path).unwrap();
             let got = (src.matches(raise).count(), src.matches(front).count());
             let want = known.iter().find(|(n, ..)| *n == name).map_or((0, 0), |(_, r, f)| (*r, *f));
