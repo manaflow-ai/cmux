@@ -57,8 +57,9 @@ const DROP_MEMORY: Duration = Duration::from_secs(300);
 /// goes: about this long plus one probe after its last packet.
 pub(super) const DIRECT_LIVENESS: Duration = Duration::from_millis(2500);
 /// A probe on a dead route at least this old (or two of its round trips) is
-/// given up when the route is heard again: it went out into the cut.
-/// Bounds the fresh probes to one per this long, however much arrives.
+/// replaced by a fresh one when the route is heard again: it most likely went
+/// out into the cut. Bounds the fresh probes to one per this long, however
+/// much arrives; the replaced probe's answer still counts if it comes.
 const FRESH_PROBE_MIN_AGE: Duration = Duration::from_millis(50);
 
 struct Entry {
@@ -72,6 +73,12 @@ struct Entry {
     /// Probes this direct route lost while it still received traffic
     /// ([`DIRECT_LIVENESS`]): reported together once it goes silent.
     deferred_losses: u8,
+    /// The probe out on this route and when it left, until it is answered or lost.
+    probe_out: Option<(u64, Instant)>,
+    /// The probe a fresh one replaced (the route was heard while dead): its
+    /// answer, if it comes after all, still counts, so a route slower than
+    /// [`FRESH_PROBE_MIN_AGE`] that keeps receiving is not probed forever.
+    given_up: Option<(u64, Instant)>,
 }
 
 /// One route the underlay may use, and whether it rides a TURN server.
@@ -166,6 +173,8 @@ impl Paths {
                         retry_at: None,
                         last_heard: None,
                         deferred_losses: 0,
+                        probe_out: None,
+                        given_up: None,
                     });
                     break;
                 }
@@ -266,21 +275,54 @@ impl Paths {
     /// and give up a probe still out on it that went into the cut, rather
     /// than wait out its 1 s timeout ([`FRESH_PROBE_MIN_AGE`]).
     pub fn heard(&mut self, route: Route, now: Instant) {
+        let timeout = self.probes.timeout;
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.route == route) else { return };
         entry.watch.heard();
         entry.last_heard = Some(now);
         entry.deferred_losses = 0;
-        if let Some(view) = self.selector.path(entry.id).filter(|view| view.state == PathState::Dead) {
-            let rtt = Duration::from_micros(view.rtt_us.unwrap_or(0));
-            entry.watch.probe_now_fresh(now, FRESH_PROBE_MIN_AGE.max(rtt.saturating_mul(2)));
+        let Some(view) = self.selector.path(entry.id).filter(|view| view.state == PathState::Dead) else {
+            return;
+        };
+        // One probe given up per probe timeout: the fresh one then has its
+        // whole timeout to be answered, however slow the route.
+        if entry.given_up.is_some_and(|(_, sent)| now.saturating_duration_since(sent) < timeout) {
+            entry.watch.probe_now(now);
+            return;
         }
+        entry.given_up = None;
+        let rtt = Duration::from_micros(view.rtt_us.unwrap_or(0));
+        let min_age = FRESH_PROBE_MIN_AGE.max(rtt.saturating_mul(2));
+        // The watch gives up the same probe (same send time, same test); one
+        // past the timeout is no longer out (the watch never holds one longer).
+        let age = |sent: Instant| now.saturating_duration_since(sent);
+        if entry.probe_out.is_some_and(|(_, sent)| age(sent) >= min_age && age(sent) < timeout) {
+            entry.given_up = entry.probe_out.take();
+        }
+        entry.watch.probe_now_fresh(now, min_age);
     }
 
     /// The answer to probe `probe` of path `id` arrived.
     pub fn on_pong(&mut self, id: PathId, probe: u64, now: Instant) {
         let config = self.probes;
+        let timeout = config.timeout;
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else { return };
-        if let Some(rtt_us) = entry.watch.answer(&config, probe, now) {
+        let rtt_us = match entry.watch.answer(&config, probe, now) {
+            Some(rtt_us) => {
+                entry.probe_out = None;
+                Some(rtt_us)
+            }
+            None => match entry.given_up {
+                // Like any answer, it counts within the probe timeout.
+                Some((given_up, sent))
+                    if given_up == probe && now.saturating_duration_since(sent) < timeout =>
+                {
+                    entry.given_up = None;
+                    Some(u64::try_from(now.saturating_duration_since(sent).as_micros()).unwrap_or(u64::MAX))
+                }
+                _ => None,
+            },
+        };
+        if let Some(rtt_us) = rtt_us {
             // An answer also says the path is not silent.
             entry.watch.heard();
             entry.last_heard = Some(now);
@@ -366,7 +408,11 @@ impl Paths {
             let roles = (current == Some(entry.id), chosen == Some(entry.id));
             let step = entry.watch.step(&config, &view, roles, &mut self.last_probe_id, now);
             if step.lost {
+                entry.probe_out = None;
                 lost.push(entry.id);
+            }
+            if let Some(probe) = step.ping {
+                entry.probe_out = Some((probe, now));
             }
             if step.silent {
                 silent.push(entry.id);
@@ -813,6 +859,62 @@ mod tests {
         assert!(
             took < ms(300),
             "back on the LAN {took:?} after the peer reached us, not after the cut probe's timeout"
+        );
+    }
+
+    /// A dead direct route slower than [`FRESH_PROBE_MIN_AGE`] that the peer
+    /// keeps sending on. Each datagram could replace the probe out on it, and
+    /// a replaced probe's answer was ignored, so the session stayed on the
+    /// relay. One probe is replaced per probe timeout, and the replaced
+    /// probe's answer still counts: back one round trip after the first probe.
+    #[test]
+    fn a_slow_dead_route_the_peer_keeps_sending_on_comes_back_in_one_round_trip() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let direct = udp("198.51.100.7:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: direct, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        assert_eq!(paths.current(), Some(direct));
+        let on_relay = drive(
+            &mut paths,
+            start,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("the relay takes over once the direct path dies");
+        // 1.5 s on the relay: the probe sent into the cut times out.
+        let healed = drive(&mut paths, on_relay, ms(1500), |route| route == relay, |_| false)
+            .map_or(on_relay + ms(1500), |at| at);
+        // The direct path works again, now 200 ms round trip, and the peer sends on it every 10 ms.
+        let mut pending: Vec<(Instant, PathId, u64)> = Vec::new();
+        let mut now = healed;
+        let mut back = None;
+        while now.duration_since(healed) < std::time::Duration::from_secs(10) {
+            now += ms(10);
+            paths.sent(relay, now);
+            paths.heard(direct, now);
+            for (_, id, probe) in pending.iter().filter(|(at, _, _)| *at <= now) {
+                paths.on_pong(*id, *probe, now);
+            }
+            pending.retain(|(at, _, _)| *at > now);
+            for (id, probe) in paths.poll(now).pings {
+                if paths.route_of(id) == Some(direct) {
+                    pending.push((now + ms(200), id, probe));
+                } else {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            if paths.current() == Some(direct) {
+                back = Some(now.duration_since(healed));
+                break;
+            }
+        }
+        let back = back.expect("a slow direct route the peer sends on comes back");
+        assert!(
+            back <= ms(230),
+            "back on the direct path {back:?} after it healed, not one 200 ms round trip"
         );
     }
 
