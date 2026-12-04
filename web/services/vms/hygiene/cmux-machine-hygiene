@@ -271,8 +271,8 @@ fi
 # /proc on Linux, lsof elsewhere. With neither, nothing counts as idle.
 # On Linux only the user's own processes are read (it never runs as root,
 # and another user's cwd, exe and fds are unreadable), with one readlink per
-# process where readlink takes several paths, not one per open file: a busy
-# shared host has tens of thousands of open files.
+# process (per 2048 paths) where readlink takes several paths, not one per open
+# file: a busy shared host has tens of thousands of open files.
 in_use_evidence=1
 if [ -d /proc/self/fd ]; then
   readlink_many=0
@@ -280,7 +280,14 @@ if [ -d /proc/self/fd ]; then
   for pid_dir in /proc/[0-9]*; do
     [ -O "$pid_dir" ] || continue
     if [ "$readlink_many" = 1 ]; then
-      readlink "$pid_dir/cwd" "$pid_dir/exe" "$pid_dir"/fd/* 2>/dev/null
+      # Batches of 2048 paths stay far below execve's argument limit (E2BIG would
+      # drop the whole call silently), however many files a process holds.
+      paths=("$pid_dir/cwd" "$pid_dir/exe" "$pid_dir"/fd/*)
+      i=0
+      while [ "$i" -lt "${#paths[@]}" ]; do
+        readlink "${paths[@]:i:2048}" 2>/dev/null
+        i=$((i + 2048))
+      done
     else
       readlink "$pid_dir/cwd" 2>/dev/null
       readlink "$pid_dir/exe" 2>/dev/null

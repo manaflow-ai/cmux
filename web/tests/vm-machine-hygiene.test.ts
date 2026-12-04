@@ -395,44 +395,54 @@ describe("cmux-machine-hygiene", () => {
 
   // A shared CI host has thousands of processes and tens of thousands of open files: one readlink per
   // open file made a run take 15-20s there and tests time out. The scan reads only this user's processes,
-  // one readlink per process.
+  // one readlink per process, in batches of 2048 paths so a process holding very many files never
+  // overflows execve's argument limit.
   const linuxTest = existsSync("/proc/self/fd") ? test : test.skip;
-  linuxTest("reads open files with one readlink per own process, not per file", async () => {
+  linuxTest("reads a process's open files in a few batched readlinks, not one per file", async () => {
     const m = machine();
     const app = project(m, "app", "node_modules", "package.json");
     age(app, 30);
     const held = path.join(app, "node_modules", "pkg", "index.js");
-    const FILES = 600;
+    // More than one 2048-path batch.
+    const FILES = 3000;
     // cwd outside the project: only the open files say the project is in use.
     const holder = spawn(
       process.execPath,
       ["-e", `const fs = require("fs"); for (let i = 0; i < ${FILES}; i++) fs.openSync(${JSON.stringify(held)}, "r"); setInterval(() => {}, 1e6);`],
       { cwd: m.root, stdio: "ignore" },
     );
+    // Listen before anything can fail, so an early exit (it could not open its files) is never missed.
+    let holderExited = false;
+    const exited = new Promise((resolve) => holder.once("exit", () => { holderExited = true; resolve(undefined); }));
     const realReadlink = (process.env.PATH ?? "/usr/bin:/bin").split(":").map((dir) => path.join(dir, "readlink")).find(existsSync);
     expect(realReadlink).toBeDefined();
+    // Each call's arguments, one line per call.
     const calls = path.join(m.root, "readlink.calls");
-    writeFileSync(path.join(m.bin, "readlink"), ["#!/bin/sh", `echo x >> ${JSON.stringify(calls)}`, `exec ${JSON.stringify(realReadlink)} "$@"`, ""].join("\n"));
+    writeFileSync(path.join(m.bin, "readlink"), ["#!/bin/sh", `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}`, `exec ${JSON.stringify(realReadlink)} "$@"`, ""].join("\n"));
     chmodSync(path.join(m.bin, "readlink"), 0o755);
-    const ownProcesses = () =>
-      readdirSync("/proc").filter((name) => /^\d+$/.test(name) && statSync(`/proc/${name}`, { throwIfNoEntry: false })?.uid === process.getuid?.()).length;
+    // The script batches only where readlink takes several paths (GNU); BusyBox's takes one.
+    const many = await runChild(realReadlink!, ["/proc/self/cwd", "/proc/self/cwd"]);
+    const readlinkTakesMany = many.stdout.split("\n").filter((line) => line.startsWith("/")).length === 2;
     try {
       const deadline = Date.now() + 10_000;
-      while ((readdirSync(`/proc/${holder.pid}/fd`, { withFileTypes: true }).length) < FILES && Date.now() < deadline) {
+      const heldOpen = () => (holderExited ? 0 : readdirSync(`/proc/${holder.pid}/fd`).length);
+      while (!holderExited && heldOpen() < FILES && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      const before = ownProcesses();
+      expect(holderExited).toBe(false);
+      expect(heldOpen()).toBeGreaterThanOrEqual(FILES);
       const report = await run(m, ["--apply", "--only", "project-artifacts"]);
-      const after = ownProcesses();
       expect(report.items).toContainEqual(
         expect.objectContaining({ path: path.join(app, "node_modules"), action: "skipped", reason: "project-in-use" }),
       );
-      const readlinks = readFileSync(calls, "utf8").split("\n").filter(Boolean).length;
-      // The probe, then at most one per own process (the run's own come and go): far below one per open file.
-      expect(readlinks).toBeLessThanOrEqual(Math.max(before, after) + 20);
-      expect(readlinks).toBeLessThan(FILES);
+      if (readlinkTakesMany) {
+        // Counted for the holder alone, so other processes of this user on a shared host do not matter:
+        // two batches for its ~3000 paths, where the old scan made one call per file.
+        const holderCalls = readFileSync(calls, "utf8").split("\n").filter((line) => line.includes(`/proc/${holder.pid}/`)).length;
+        expect(holderCalls).toBeGreaterThanOrEqual(2);
+        expect(holderCalls).toBeLessThanOrEqual(3);
+      }
     } finally {
-      const exited = new Promise((resolve) => holder.once("exit", resolve));
       holder.kill();
       await exited;
     }
