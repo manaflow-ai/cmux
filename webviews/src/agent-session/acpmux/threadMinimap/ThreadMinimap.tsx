@@ -31,6 +31,7 @@ import {
   scrollRunning,
 } from "./scrollMotion";
 import { RAIL_SCROLLS_ATTRIBUTE } from "./railWheel";
+import type { MoverRide, TranscriptMover } from "./transcriptMover";
 import { wheelPixels } from "../wheelPassThrough";
 import { retryIndexWhileOpen } from "./indexRetry";
 import { PreviewCard } from "./PreviewCard";
@@ -130,6 +131,10 @@ function keyboardFocused(node: HTMLElement): boolean {
 }
 
 type Jump = "click" | "step" | "scrub" | "bookmark";
+/// A step's and a bookmark jump's ride as the list's own mover takes them (`TranscriptMover`): the
+/// durations and curves of the rides `jump` gives the shipped list.
+const STEP_RIDE: MoverRide = { ms: () => STEP_MS, curve: STEP_CURVE };
+const JUMP_RIDE: MoverRide = { ms: jumpDuration, curve: JUMP_CURVE };
 /// A jump to a prompt not held yet, run once it is (ThreadMinimap `jump`). `row` is set for a pending
 /// tick (model.ts `pendingCount`); `loading` while a requested page is under way; `asked` is the
 /// oldest held prompt's seq at its last page request; `indexed` once it asked for `loadPromptIndex`;
@@ -287,6 +292,7 @@ function ThreadMinimapView({
   width,
   columnWidth = width,
   placed,
+  mover,
   topInset = 0,
 }: {
   /// The transcript's rows, layout and offset (MinimapSource): read when the rail draws.
@@ -328,6 +334,11 @@ function ThreadMinimapView({
   /// so the band reads where the reader was put. It passes the offset (layout coordinates) when known,
   /// so the rail reads no layout.
   placed?: React.MutableRefObject<((top?: number) => void) | undefined>;
+  /// The transcript's own mover (transcriptMover.ts), from a list that places its rows and writes
+  /// its scroll offset itself (the anchored list): every jump asks it, and the rail writes no
+  /// offset of the transcript, rides none and corrects no landing. Not given (the shipped list):
+  /// the rail moves the scroller itself.
+  mover?: TranscriptMover;
   /// CSS pixels of the scroller's top a floating tab row covers (VirtualTranscript `topInset`): a jump
   /// lands its prompt LANDING_OFFSET below the row.
   topInset?: number;
@@ -959,6 +970,8 @@ function ThreadMinimapView({
   loadThroughNow.current = loadThrough;
   const loadPromptIndexNow = useRef(loadPromptIndex);
   loadPromptIndexNow.current = loadPromptIndex;
+  const moverNow = useRef(mover);
+  moverNow.current = mover;
   /// The rail's one prompt-index ask per chat, shared by a hover sweep over a hundred pending ticks
   /// and a click. One that named the prompts is kept; one that did not may be asked again (the client
   /// backs off a failed read).
@@ -1009,6 +1022,11 @@ function ThreadMinimapView({
       }
       if (!turn.pending) {
         waiting.current = undefined;
+        // The list's own mover lands on a row in the commit that draws it: no frame to wait for.
+        if (moverNow.current) {
+          jump(pending.row, pending.how);
+          return;
+        }
         // Next frame: the commit that held the prompt prepended rows above the reader, and the transcript
         // restores the reader's place after it with a scroll that would undo a jump made now. One frame,
         // once; a newer jump, another chat or an unmount drops it.
@@ -1095,6 +1113,20 @@ function ThreadMinimapView({
         }, drop);
         return undefined;
       }
+      const own = moverNow.current;
+      if (own) {
+        // The list moves itself and keeps the row at its landing. A click and a scrub cut; a step and
+        // a bookmark jump ride to a row that is drawn, and cut to one that is not or under Reduce Motion.
+        const ride = how === "step" ? STEP_RIDE : how === "bookmark" ? JUMP_RIDE : undefined;
+        const flash = how === "click" || how === "bookmark";
+        const moved = own.toRow(
+          turn.id,
+          LANDING_OFFSET,
+          ride && !reducedMotion() ? ride : undefined,
+          flash ? (drawn) => highlightBubble(bubbleOf(drawn)) : undefined,
+        );
+        return moved ? turnScrollTop(turn, live.current.tops) : undefined;
+      }
       const targetRef: TickRef = { key: turn.key, id: turn.id };
       // Prepended history moves the turn's index; read its top by key so the landing tracks it.
       const target = () => {
@@ -1165,6 +1197,12 @@ function ThreadMinimapView({
     );
     if (index < 0) return;
     waiting.current = undefined;
+    // The list's own mover takes the jump in this commit, the one that draws the prompt's row: the
+    // view is there before the frame paints.
+    if (moverNow.current) {
+      jump(index, pending.how);
+      return;
+    }
     // Run on the next frame: the commit holding the prompt prepended rows, and the transcript's place-restore undid a jump made now, so the click stayed put. A newer jump, another chat or an unmount drops it; the row is re-found by its prompt.
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
@@ -1632,6 +1670,7 @@ function ThreadMinimapView({
         scrolls={scrolls}
         placement={placement}
         marks={marks}
+        mover={mover}
         change={change}
         // The map numbers loaded turns from 0, one per prompt; the rail's `turns` include earlier and pending ones and fold runs of other chats' messages, so find the turn by row.
         jump={(turn, how) => {

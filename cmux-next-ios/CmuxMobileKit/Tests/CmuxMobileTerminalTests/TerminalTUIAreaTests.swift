@@ -206,12 +206,21 @@ import UIKit
         if !firstRowShown {
             #expect(!header.isHidden && screen.tuiHeaderRows > 0, "the app's first rows are clipped and no header is pinned. \(where_)")
             #expect(abs(header.frame.minY - area.minY) < 0.5, "the header is not at the top of the area. \(where_)")
-            #expect(abs(header.frame.height - CGFloat(screen.tuiHeaderRows) * cell) < 0.5, "the header is not whole rows. \(where_)")
+            let content = screen.tuiHeaderContent
+            #expect(abs(content.frame.height - CGFloat(screen.tuiHeaderRows) * cell) < 0.5, "the header's rows are not whole rows. \(where_)")
+            #expect(abs(content.frame.maxY - header.bounds.height) < 0.5, "the header's rows do not end at the band's bottom. \(where_)")
             let frameLayer = try #require(surface.layer.sublayers?.first, "\(where_)")
-            #expect(header.layer.contents != nil, "the header shows no frame. \(where_)")
+            #expect(content.contents != nil, "the header shows no frame. \(where_)")
             // The header's source starts at the host's first row.
-            let sourceTop = header.layer.contentsRect.minY * frameLayer.bounds.height + frameLayer.frame.minY + surface.frame.minY
+            let sourceTop = content.contentsRect.minY * frameLayer.bounds.height + frameLayer.frame.minY + surface.frame.minY
             #expect(abs(sourceTop) < 0.5, "the header shows host y \(sourceTop), not the app's first row. \(where_)")
+            // Aziz, 2026-12-04 (Claude Code, keyboard up): the band ended inside a
+            // body row, which showed only its bottom part under the header. Its
+            // bottom is a row boundary of the body: no body row is cut.
+            let rowTop = surface.convert(CGPoint(x: 0, y: frameLayer.frame.minY), to: view).y
+            let past = (header.frame.maxY - rowTop).truncatingRemainder(dividingBy: cell)
+            let cut = min(abs(past), cell - abs(past))
+            #expect(cut < 0.5, "the header's bottom cuts a body row \(cut) pt from its edge. \(where_)")
             bodyTop = header.frame.maxY
         }
         #expect(drawnCursor.minY >= bodyTop - 0.5, "the cursor's row is under the header or above the area. \(where_)")
