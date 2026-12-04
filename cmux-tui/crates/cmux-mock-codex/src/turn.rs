@@ -120,8 +120,10 @@ impl<'a> Builder<'a> {
     }
 
     fn note(&self, method: &str, mut params: Value) -> Step {
-        params["threadId"] = json!(self.thread);
-        params["turnId"] = json!(self.turn);
+        if let Some(fields) = params.as_object_mut() {
+            fields.insert("threadId".to_owned(), json!(self.thread));
+            fields.insert("turnId".to_owned(), json!(self.turn));
+        }
         Step::Emit(json!({"method": method, "params": params}))
     }
 
@@ -135,7 +137,7 @@ impl<'a> Builder<'a> {
         let mut i = 0;
         while i < words.len() {
             let n = self.rng.range(2, 6) as usize;
-            let chunk: String = words[i..(i + n).min(words.len())].concat();
+            let chunk: String = words.get(i..(i + n).min(words.len())).unwrap_or_default().concat();
             i += n;
             let mut p = json!({"itemId": item, "delta": chunk});
             if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
@@ -187,9 +189,9 @@ impl<'a> Builder<'a> {
     /// A command: started, output streamed line by line, completed with its exit code.
     fn exec(&mut self, out: &mut Vec<Step>, failing: bool, ask: bool) {
         let (command, output) = if failing {
-            *self.rng.pick(&content::FAILING_RUNS)
+            self.rng.pick(&content::FAILING_RUNS)
         } else {
-            *self.rng.pick(&content::RUNS)
+            self.rng.pick(&content::RUNS)
         };
         let id = self.item_id("exec");
         out.push(self.item(false, self.exec_item(&id, command, "inProgress", None, None)));
@@ -223,38 +225,52 @@ impl<'a> Builder<'a> {
     }
 
     fn read(&mut self, out: &mut Vec<Step>) {
-        let path = *self.rng.pick(&content::FILES);
+        let path = self.rng.pick(&content::FILES);
         let name = path.rsplit('/').next().unwrap_or(path);
         let id = self.item_id("read");
         let mut item =
             self.exec_item(&id, &format!("sed -n 1,120p {path}"), "inProgress", None, None);
-        item["commandActions"] = json!([{"type": "read", "command": format!("sed -n 1,120p {path}"), "name": name, "path": path}]);
+        set(
+            &mut item,
+            "commandActions",
+            json!([{"type": "read", "command": format!("sed -n 1,120p {path}"), "name": name, "path": path}]),
+        );
         out.push(self.item(false, item.clone()));
         out.push(Step::Wait(self.rng.range(60, 200)));
-        item["status"] = json!("completed");
-        item["exitCode"] = json!(0);
-        item["aggregatedOutput"] = json!(format!("// {path}\nuse std::time::Duration;\n…\n"));
+        set(&mut item, "status", json!("completed"));
+        set(&mut item, "exitCode", json!(0));
+        set(
+            &mut item,
+            "aggregatedOutput",
+            json!(format!("// {path}\nuse std::time::Duration;\n…\n")),
+        );
         out.push(self.item(true, item));
     }
 
     fn search(&mut self, out: &mut Vec<Step>) {
-        let q = *self.rng.pick(&content::SEARCHES);
+        let q = self.rng.pick(&content::SEARCHES);
         let id = self.item_id("grep");
         let cmd = format!("rg -n \"{q}\" src");
         let mut item = self.exec_item(&id, &cmd, "inProgress", None, None);
-        item["commandActions"] =
-            json!([{"type": "search", "command": cmd, "query": q, "path": "src"}]);
+        set(
+            &mut item,
+            "commandActions",
+            json!([{"type": "search", "command": cmd, "query": q, "path": "src"}]),
+        );
         out.push(self.item(false, item.clone()));
         out.push(Step::Wait(self.rng.range(60, 200)));
-        item["status"] = json!("completed");
-        item["exitCode"] = json!(0);
-        item["aggregatedOutput"] =
-            json!(format!("src/net/retry.rs:42:    // {q}\nsrc/store/workspace.rs:118:    {q}\n"));
+        set(&mut item, "status", json!("completed"));
+        set(&mut item, "exitCode", json!(0));
+        set(
+            &mut item,
+            "aggregatedOutput",
+            json!(format!("src/net/retry.rs:42:    // {q}\nsrc/store/workspace.rs:118:    {q}\n")),
+        );
         out.push(self.item(true, item));
     }
 
     fn edit(&mut self, out: &mut Vec<Step>, ask: bool) {
-        let rel = *self.rng.pick(&content::FILES);
+        let rel = self.rng.pick(&content::FILES);
         let path = format!("{}/{rel}", self.scratch.trim_end_matches('/'));
         let (before, _after, diff) = content::edit(&mut self.rng, rel);
         let id = self.item_id("edit");
@@ -290,7 +306,7 @@ impl<'a> Builder<'a> {
     }
 
     fn web(&mut self, out: &mut Vec<Step>) {
-        let q = *self.rng.pick(&content::QUERIES);
+        let q = self.rng.pick(&content::QUERIES);
         let id = self.item_id("web");
         out.push(
             self.item(false, json!({"type": "webSearch", "id": id, "query": "", "action": null})),
@@ -390,7 +406,7 @@ impl<'a> Builder<'a> {
 
 /// The error a failed turn carries, as Codex reports a stream or server failure.
 pub fn failure(rng: &mut Rng) -> Value {
-    let (message, info) = *rng.pick(&[
+    let (message, info) = rng.pick(&[
         (
             "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)",
             "responseStreamDisconnected",
@@ -401,6 +417,13 @@ pub fn failure(rng: &mut Rng) -> Value {
     // The marker stays below every UI: a log line, never the error the chat shows.
     eprintln!("cmux-mock-codex: failing this turn on purpose ({info})");
     json!({"message": message, "codexErrorInfo": info, "additionalDetails": null})
+}
+
+/// Sets one field of a JSON object (`value` stays as is when it is not an object).
+fn set(value: &mut Value, key: &str, field: Value) {
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert(key.to_owned(), field);
+    }
 }
 
 #[cfg(test)]

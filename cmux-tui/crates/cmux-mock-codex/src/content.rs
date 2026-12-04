@@ -170,18 +170,15 @@ const CLOSERS: [&str; 8] = [
 ];
 
 pub fn thought(rng: &mut Rng) -> &'static str {
-    let line: &&'static str = rng.pick(&THOUGHTS);
-    line
+    rng.pick(&THOUGHTS)
 }
 
 pub fn opener(rng: &mut Rng) -> &'static str {
-    let line: &&'static str = rng.pick(&OPENERS);
-    line
+    rng.pick(&OPENERS)
 }
 
 pub fn closer(rng: &mut Rng) -> &'static str {
-    let line: &&'static str = rng.pick(&CLOSERS);
-    line
+    rng.pick(&CLOSERS)
 }
 
 /// A long markdown answer: `sections` headed sections, for long transcripts.
@@ -223,15 +220,19 @@ pub fn edit(rng: &mut Rng, path: &str) -> (String, String, String) {
     let before: Vec<String> =
         (0..n).map(|i| format!("{lang_comment} line {} of {path}", i + 1)).collect();
     let at = rng.range(2, (n - 3) as u64) as usize;
+    let changed = format!("{lang_comment} changed: keep the budget per host (line {})", at + 1);
+    let added = format!("{lang_comment} added: cap the delay at backoff.max_ms");
     let mut after = before.clone();
-    after[at] = format!("{lang_comment} changed: keep the budget per host (line {})", at + 1);
-    after.insert(at + 1, format!("{lang_comment} added: cap the delay at backoff.max_ms"));
+    if let Some(line) = after.get_mut(at) {
+        line.clone_from(&changed);
+    }
+    after.insert(at + 1, added.clone());
     let lo = at.saturating_sub(2);
     let hi_old = (at + 3).min(n);
     let mut diff = format!("@@ -{},{} +{},{} @@\n", lo + 1, hi_old - lo, lo + 1, hi_old - lo + 1);
     for (i, line) in before.iter().enumerate().take(hi_old).skip(lo) {
         if i == at {
-            diff.push_str(&format!("-{line}\n+{}\n+{}\n", after[at], after[at + 1]));
+            diff.push_str(&format!("-{line}\n+{changed}\n+{added}\n"));
         } else {
             diff.push_str(&format!(" {line}\n"));
         }

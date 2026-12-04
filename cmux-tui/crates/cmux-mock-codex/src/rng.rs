@@ -40,8 +40,14 @@ impl Rng {
         self.next_u64() % 100 < percent
     }
 
-    /// One element of a non-empty slice.
-    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.next_u64() as usize % items.len()]
+    /// One element of `items` (its default when `items` is empty).
+    pub fn pick<T: Copy + Default>(&mut self, items: &[T]) -> T {
+        let len = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        self.next_u64()
+            .checked_rem(len)
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| items.get(i))
+            .copied()
+            .unwrap_or_default()
     }
 }

@@ -46,8 +46,15 @@ pub struct Server<W: Write + Send + 'static> {
 fn thread_id(pid: u32, n: u64) -> String {
     let mut rng = Rng::from_text(&format!("thread:{pid}:{n}"));
     let (a, b) = (rng.next_u64(), rng.next_u64());
-    let hex = format!("{a:016x}{b:016x}");
-    format!("{}-{}-7{}-a{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32])
+    // The same digits as slicing `{a:016x}{b:016x}` at 0..8, 8..12, 13..16, 17..20 and 20..32.
+    format!(
+        "{:08x}-{:04x}-7{:03x}-a{:03x}-{:012x}",
+        a >> 32,
+        (a >> 16) & 0xffff,
+        a & 0xfff,
+        (b >> 48) & 0xfff,
+        b & 0xffff_ffff_ffff
+    )
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -238,7 +245,7 @@ impl<W: Write + Send + 'static> Server<W> {
         self.write(&json!({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "inProgress", "items": []}}}));
         if ephemeral {
             // The bridge's title thread: one short message is the title.
-            let title = *rng.pick(&content::TITLES);
+            let title = rng.pick(&content::TITLES);
             let item =
                 json!({"type": "agentMessage", "id": format!("{turn_id}-title"), "text": title});
             self.write(&json!({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": item}}));
@@ -277,8 +284,8 @@ impl<W: Write + Send + 'static> Server<W> {
             t.cancel = None;
         }
         let mut turn = json!({"id": turn_id, "status": status, "items": [], "durationMs": started.elapsed().as_millis() as u64});
-        if let Some(e) = error {
-            turn["error"] = e;
+        if let (Some(e), Some(fields)) = (error, turn.as_object_mut()) {
+            fields.insert("error".to_owned(), e);
         }
         self.write(&json!({"method": "turn/completed", "params": {"threadId": tid, "turn": turn}}));
     }

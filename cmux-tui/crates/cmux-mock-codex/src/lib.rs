@@ -44,7 +44,7 @@ pub fn command(args: &[String]) -> Command {
     while let Some(a) = args.get(i) {
         match a.as_str() {
             "app-server" => return Command::AppServer,
-            "exec" | "e" => return Command::Exec(args[i + 1..].to_vec()),
+            "exec" | "e" => return Command::Exec(args.get(i + 1..).unwrap_or_default().to_vec()),
             "login" if args.get(i + 1).map(String::as_str) == Some("status") => {
                 return Command::LoginStatus;
             }
