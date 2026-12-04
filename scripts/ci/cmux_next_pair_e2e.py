@@ -69,6 +69,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
 from tag_teardown import TagTeardown  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_proof, run_cloud_leg  # noqa: E402
+from cmux_next_pair_mac_order import mac_order_leg  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -551,6 +552,10 @@ def main():
     ap.add_argument("--screens", action="store_true")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
+    # The mac-order leg (cmux_next_pair_mac_order.py): only that leg after pairing: groups seeded on the Mac, its
+    # sidebar beside the phone's list, a live sidebar.move, group folds. Turned on by the commit's
+    # `Pair-E2E-Mac-Order: 1` trailer (below), since the step script and the controller's words are reviewed-only.
+    ap.add_argument("--mac-order", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
     # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
     # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
@@ -711,6 +716,8 @@ def main():
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
     # word allowlist are reviewed-only, so a trailer runs it with neither changed).
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    # The same for the mac-order leg: `Pair-E2E-Mac-Order: 1` on the commit under test.
+    a.mac_order = a.mac_order or commit_trailer("Pair-E2E-Mac-Order") == "1"
     if a.hold:
         # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
         a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
@@ -850,6 +857,13 @@ def main():
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
                 theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and a.mac_order:
+                # Only the mac-order leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                theme_ok = mac_order_leg(simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env,
+                                         phone_log=phone_log, rpc=rpc, tag=tag, mac_app=a.mac_app, sock=sock,
+                                         home=pwd.getpwuid(os.getuid()).pw_dir, screens=screens, out=a.out,
+                                         work=a.work, note=note)
             elif paired and connect_runs:
                 # A measurement run (the commit's Connect-Timeline-Runs trailer): only the connect
                 # leg; the theme, upload and restart legs are left to the ordinary pair-e2e runs.
@@ -865,7 +879,7 @@ def main():
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if paired and a.screens:
                 screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
-            if paired and probe and not connect_runs and not a.web_pane:
+            if paired and probe and not connect_runs and not a.web_pane and not a.mac_order:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -874,20 +888,20 @@ def main():
                 note(f"- upload: {line}")
             # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
             # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
-            attach_ok = attach_ok if a.web_pane else run_attachment_leg(
+            attach_ok = attach_ok if a.web_pane or a.mac_order else run_attachment_leg(
                 paired,
                 attach,
                 connect_runs,
                 lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
             )
-            if drops and paired and not connect_runs and not a.web_pane:
+            if drops and paired and not connect_runs and not a.web_pane and not a.mac_order:
                 try:
                     reconnect_ok = reconnect_after_drop(app, drops, simctl, a.udid, a.out, status, phone_log,
                                                         phone_shot, note)
                 except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
                     reconnect_ok = False
                     note(f"- reconnect after drop: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if a.flaps and paired and not connect_runs and not a.web_pane:
+            if a.flaps and paired and not connect_runs and not a.web_pane and not a.mac_order:
                 def phone_link_launch(path):
                     """The phone again, its link library logging handshakes to PATH (CMUX_MOBILE_LOG, stderr)."""
                     subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
@@ -908,7 +922,7 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     live_ok = False
                     note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if discovery and paired and not connect_runs and not a.web_pane:  # last: it quits and restarts the Mac
+            if discovery and paired and not connect_runs and not a.web_pane and not a.mac_order:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
         if not a.hold:
