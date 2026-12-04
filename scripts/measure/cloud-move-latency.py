@@ -338,7 +338,8 @@ def main() -> int:
     sel = parsed(so) if code == 0 else {}
     receipt["backend"] = {k: sel.get(k) for k in ("name", "api_origin", "stack_project_id", "backend_override")}
     print(f"CML backend {receipt['backend']}", flush=True)
-    signed, note = cmv.wait_signed_in(out)
+    # CML_SIGNED_IN: the app is already signed in (a Mac's own NIGHTLY, not a prepared side copy).
+    signed, note = (True, "app already signed in") if os.environ.get("CML_SIGNED_IN") else cmv.wait_signed_in(out)
     receipt["signed_in"] = {"ok": signed, "note": note}
     if not signed:
         print(f"CML FAIL sign-in: {note}")
