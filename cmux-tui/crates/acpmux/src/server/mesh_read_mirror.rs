@@ -122,10 +122,12 @@ impl Mirror {
         kept.used = tick;
         let mut reply = kept.reply.clone();
         // The newest `lastSeq` this daemon read of the chat: the page is the same, the log is not.
-        if let Some(n) = newest {
-            reply["lastSeq"] = n.last_seq.into();
+        if let Some(obj) = reply.as_object_mut() {
+            if let Some(n) = newest {
+                obj.insert("lastSeq".into(), n.last_seq.into());
+            }
+            obj.insert("mirror".into(), true.into());
         }
-        reply["mirror"] = true.into();
         Some(reply)
     }
 
