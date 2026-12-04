@@ -17,10 +17,9 @@ pub(crate) fn mark(meta: &SessionMeta, summary: &mut Value) {
     if meta.restricted {
         summary.set(crate::hub::restricted::FIELD, Value::Bool(true));
     }
-    // Opened in the app as one of the person's chats (`hub/opened_for_person.rs`): it starts as
-    // theirs does.
+    // Opened in the app as one of the person's chats (`hub/host_level.rs`): it starts as theirs.
     if meta.opened_for_person {
-        summary.set(crate::hub::opened_for_person::FIELD, Value::Bool(true));
+        summary.set(super::session_new::OPENED_FOR_PERSON, Value::Bool(true));
     }
     // Whether its agent came warm from the pool (`SessionMeta::start_pool`).
     if let Some(pool) = meta.start_pool {

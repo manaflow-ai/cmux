@@ -158,7 +158,7 @@ pub struct NewRequest {
     /// `_meta.acpmux.restricted` (`restricted.rs`): read-only work in a folder the person chose
     /// not to trust; its policy was already held to review by the caller.
     pub restricted: bool,
-    /// `_meta.acpmux.openedForPerson` from a local connection (`opened_for_person.rs`): the
+    /// `_meta.acpmux.openedForPerson` from a local connection (`host_level.rs`): the
     /// chat opens in the app as one of the person's, so it starts as theirs does.
     pub opened_for_person: bool,
     /// The person asks for this chat (`Session::person`): this host's app, or a connection that

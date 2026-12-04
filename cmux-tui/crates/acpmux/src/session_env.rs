@@ -239,15 +239,28 @@ pub fn workspace_id(
     }
 }
 
-/// `env` without the workspace it names (`CMUX_WORKSPACE_ID`): what the session pool weighs.
-/// The workspace says where the chat shows, not what its agent runs, and a pooled agent starts
-/// before any chat names one; `cmux agents chat new` names it where New Agent Chat sends
-/// `workspaceId`, so with it counted every Chief-started chat started cold (cmux#74099).
-pub fn without_workspace(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    env.iter()
-        .filter(|(k, _)| k.as_str() != "CMUX_WORKSPACE_ID")
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
+/// The env keys a session pool key never weighs (`hub/pool` `key_env`): the sr2 person mark says
+/// who made the chat, and the workspace (`CMUX_WORKSPACE_ID`) where it shows, not what its agent
+/// runs. A pooled agent starts before any chat names a workspace, and `cmux agents chat new` names
+/// it where New Agent Chat sends `workspaceId`: counted, every Chief-started chat started cold
+/// (cmux#74099).
+pub const POOL_KEY_IGNORES: [&str; 2] = [crate::sr2_priority::PERSON_ENV, "CMUX_WORKSPACE_ID"];
+
+/// `env` with no key the pool weighs but the workspace's ([`POOL_KEY_IGNORES`]).
+fn weighed(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let ignored = |k: &str| k == "CMUX_WORKSPACE_ID";
+    env.iter().filter(|(k, _)| !ignored(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// Whether a chat's session env leaves it a plain pool shape: none but its workspace.
+pub fn bare(env: &BTreeMap<String, String>) -> bool {
+    weighed(env).is_empty()
+}
+
+/// Whether a chat's session env still fits a pooled agent: its workspace and a Claude auth choice
+/// at most (`claude_cloud_auth::only_auth_choice`, which keys its own entry).
+pub fn pool_shape_ok(env: &BTreeMap<String, String>) -> bool {
+    crate::claude_cloud_auth::only_auth_choice(&weighed(env))
 }
 
 /// Keys whose value is a secret: never shown back (`_acpmux/info`).

@@ -677,7 +677,7 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         meta.insert("env".into(), json!({"CMUX_WORKSPACE_ID": uuid_form(workspace_key)}));
         // It opens as one of the person's chats, the one New Agent Chat makes, so it starts as
         // theirs does: a warm spare, prompt suggestions, the person's class at the gateway
-        // (acpmux `hub/opened_for_person.rs`, cmux#74099). Its creator stays the caller.
+        // (acpmux `hub/host_level.rs`, cmux#74099). Its creator stays the caller.
         meta.insert("openedForPerson".into(), json!(true));
     } else if chat.name.is_some() {
         // On another machine it keeps its name: a taken one gets a `-N` suffix there, never the

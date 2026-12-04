@@ -253,7 +253,7 @@ impl Hub {
     /// sent the last prompt: a lane a coordinator made stays background when a person prompts it.
     fn gated(&self, session: &Session) -> bool {
         let meta = session.meta();
-        let for_person = super::super::opened_for_person::starts_as_persons(
+        let for_person = super::super::host_level::starts_as_persons(
             meta.created_by.as_ref(),
             session.person.load(Ordering::SeqCst),
             meta.opened_for_person,
