@@ -200,6 +200,16 @@ public final class ChiefSources {
         refresh()
     }
 
+    /// The App Review demo account (server-flagged `cmuxReviewDemoContent`): its simulated Mac's Chief, which
+    /// answers in the phone with written replies and sends nothing anywhere (``ReviewDemoChiefBackend``).
+    /// Without it the demo account's Chief has no Mac and no Cloud, and sits offline.
+    public func useReviewDemo(macName: String) {
+        mac.macName = macName
+        mac.status = nil
+        guard !(mac.backend is ReviewDemoChiefBackend) else { return }
+        mac.use(ReviewDemoChiefBackend(identity: mac.identity))
+    }
+
     /// Back in the foreground or on a new network: a ready Cloud Chief checks
     /// its socket now; one that was not reachable is looked up again.
     func wake() {
@@ -248,6 +258,8 @@ public final class ChiefSources {
         lastPath = nil
         // Signed out: the next account starts without this one's Mac pin.
         mac.macName = nil
+        // The demo account's Chief is that account's alone.
+        if mac.backend is ReviewDemoChiefBackend { mac.use(ChiefSession.defaultBackend()) }
         if !(cloud.backend is ChiefOfflineBackend) {
             cloud.use(ChiefOfflineBackend(reason: Self.signedOutReason))
         }

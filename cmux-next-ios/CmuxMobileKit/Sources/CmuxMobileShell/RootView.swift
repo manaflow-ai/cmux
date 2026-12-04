@@ -635,6 +635,8 @@ public struct RootView: View {
                 }
                 reviewDemoChief = true
             }
+            // The demo Mac's Chief answers in the phone, as its terminals do (no Cloud, no Mac, no AI).
+            ChiefSources.shared.useReviewDemo(macName: store.teams.first?.macs.first?.name ?? "MacBook Pro")
             planSetup()
             return
         }
