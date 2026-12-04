@@ -21,9 +21,6 @@
 name: cmux NEXT Intel build
 
 on:
-  # TRY ONLY, removed before merge: registers the workflow from this branch so it can be dispatched.
-  push:
-    branches: [lane/intel-build-bin-acpmux]
   workflow_dispatch:
     inputs:
       launch_seconds:
