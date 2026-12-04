@@ -274,10 +274,7 @@ fn holder_command(opts: &SurfaceOptions) -> HolderCommand {
         .collect();
     let cwd =
         opts.cwd.clone().or_else(platform::default_terminal_cwd).unwrap_or_else(|| "/".into());
-    // A frontend's shell starts through login(1) (`login_shell`): a login
-    // shell, a utmpx record, and "Last login" as the first paint. The
-    // holder's CLOSE signals every process group on the PTY, so the shell
-    // under login(1) ends with it.
+    // Start the frontend's shell in login mode; keep the recorded argv intact.
     let spawn_argv = crate::login_shell::wrap(&launch.command, &launch.env)
         .unwrap_or_else(|| launch.command.clone());
     HolderCommand { spawn_argv, argv: launch.command, env, cwd }
