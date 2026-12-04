@@ -11,6 +11,7 @@ import {
   ItemCard,
   ItemRow,
   ItemSettings,
+  PermissionList,
   ScreenshotStrip,
   ShowsUpIn,
   StateBadge,
@@ -273,4 +274,35 @@ test("the detail keeps the owner's contributions and drops untitled ones", () =>
       { kind: "panel", title: "Inbox" },
     ]),
   ).toEqual([{ kind: "panel", title: "Inbox" }]);
+});
+
+// The listing names what the Install click grants, no more (the native card's rule): a row the
+// owner marks `granted_on_install: false` (a scope this app's tier never holds, an elevated one
+// with its own sheet) is left off.
+test("the permission list leaves off the scopes an install does not grant", () => {
+  const html = renderToStaticMarkup(
+    <PermissionList
+      scopes={[
+        {
+          scope: "workspace:read",
+          reason: "Read your workspaces",
+          risk: "standard",
+          optional: false,
+          granted_on_install: true,
+        },
+        {
+          scope: "fs:write",
+          reason: "Write your files",
+          risk: "restricted",
+          optional: false,
+          granted_on_install: false,
+        },
+        { scope: "net:api.example.com", reason: "Fetch forecasts", risk: "sensitive", optional: false },
+      ]}
+      strings={strings}
+    />,
+  );
+  expect(html).toContain("Read your workspaces");
+  expect(html).toContain("Fetch forecasts");
+  expect(html).not.toContain("Write your files");
 });

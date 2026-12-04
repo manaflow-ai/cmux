@@ -772,6 +772,18 @@ impl Daemon {
         profile: Option<&Path>,
         session: &str,
     ) -> (u64, u64, Value) {
+        // The run before this wrote a fixture of up to 1.2 GB and the daemon its journal; a
+        // runner's disk still flushing that makes every fsync of the stop and the new start wait
+        // (run 47244232091: shutdown 1473 ms, the startup marks between "owner return" and
+        // "carrier" 750 ms, all of it fsync-bound writes). The flush is not the daemon's restart,
+        // so it is done first and reported as `flushMs`.
+        let flush = Instant::now();
+        #[cfg(unix)]
+        // SAFETY: sync(2) takes no arguments and touches no memory.
+        unsafe {
+            libc::sync()
+        };
+        let flush_ms = ms(flush);
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
@@ -802,8 +814,8 @@ impl Daemon {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (phases, marks) = startup_axes(&status["gauges"]);
         let split = json!({
-            "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
-            "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
+            "flushMs": flush_ms, "shutdownMs": shutdown_ms, "startMs": start_ms,
+            "initializeMs": initialized_ms, "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
         });
         (total_ms, shutdown_ms, split)
     }

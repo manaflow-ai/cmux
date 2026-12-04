@@ -34,6 +34,48 @@ fn non_verbs() -> &'static HashMap<String, String> {
 /// Whether the app action named `action` (its id or its CLI name) takes an argument called `argument`
 /// (plans/cmux-next/action-surfaces.json `args`).
 pub(super) fn action_takes_argument(action: &str, argument: &str) -> bool {
+    action_arguments(action).is_some_and(|names| names.iter().any(|name| name == argument))
+}
+
+/// Argument names the app takes for another (ControlRouter+Validation.swift `renamedArguments`).
+const RENAMED_ARGUMENTS: &[(&str, &str)] = &[("room", "space"), ("machine", "host")];
+
+/// `prompt-id`, `prompt_id` and `promptId` as one name, as the app folds them.
+fn folded(name: &str) -> String {
+    name.chars().filter(|c| !matches!(c, '-' | '_')).flat_map(char::to_lowercase).collect()
+}
+
+/// Whether the CLI refuses argument `key` for `action` before it reaches the app: the catalog
+/// knows the action and no argument of it is `key`, in the spellings and old names the app's own
+/// check takes (ControlRouter+Validation.swift, which refuses the rest as `invalid_params` once
+/// connected). An action the catalog does not know (an extension's, or one newer than this CLI)
+/// goes as typed, for the app to judge.
+pub(super) fn refuses_argument(action: &str, key: &str) -> bool {
+    action_arguments(action).is_some_and(|names| {
+        let renamed = RENAMED_ARGUMENTS.iter().find(|(old, _)| *old == key).map(|(_, new)| *new);
+        !names.iter().any(|name| {
+            name == key || Some(name.as_str()) == renamed || folded(name) == folded(key)
+        })
+    })
+}
+
+/// `keepFocus` as the flag a person types, `keep-focus`.
+pub(super) fn flag_name(key: &str) -> String {
+    let mut flag = String::with_capacity(key.len() + 2);
+    for character in key.chars() {
+        if character.is_ascii_uppercase() {
+            flag.push('-');
+            flag.push(character.to_ascii_lowercase());
+        } else {
+            flag.push(character);
+        }
+    }
+    flag
+}
+
+/// The argument names of the catalog action `action` (its id or CLI name); `None` when the
+/// catalog has no such action.
+pub(super) fn action_arguments(action: &str) -> Option<&'static Vec<String>> {
     static ARGS: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     ARGS.get_or_init(|| {
         let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
@@ -53,7 +95,6 @@ pub(super) fn action_takes_argument(action: &str, argument: &str) -> bool {
         map
     })
     .get(action)
-    .is_some_and(|names| names.iter().any(|name| name == argument))
 }
 
 /// `cmux <noun> <verb> VALUE…` for an offered app action: the action's CLI name
@@ -84,6 +125,32 @@ pub(super) fn positional_action(words: &[String]) -> Option<(String, Vec<String>
             .flat_map(|(argument, value)| [format!("--{argument}"), value.clone()])
             .collect();
         Some((name, flags))
+    })
+}
+
+/// `<verb words> VALUE…` with more VALUEs than the offered action takes without a flag
+/// (`apps install REF extra`): the refusal, which names the action and its usage. `None` when no
+/// leading run of `words` is an offered CLI name, or [`positional_action`] takes the words.
+pub(super) fn extra_values(words: &[String]) -> Option<String> {
+    if offered_app_action(&words.join(" ")) {
+        return None;
+    }
+    (1..words.len()).rev().find_map(|n| {
+        let name = words[..n].join(" ");
+        if !offered_app_action(&name) {
+            return None;
+        }
+        let required = required_arguments(&name);
+        let extra = words.get(n + required.len())?;
+        Some(
+            crate::localization::catalog()
+                .app_control
+                .extra_values
+                .replace("{action}", &name)
+                .replace("{count}", &required.len().to_string())
+                .replace("{value}", extra)
+                .replace("{usage}", &super::app_action_help::usage_hint(&name)),
+        )
     })
 }
 

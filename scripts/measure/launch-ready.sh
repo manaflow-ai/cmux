@@ -262,7 +262,7 @@ main() {
   echo "LR session $session workspaces ${workspaces:-add60} windows $windows prerun $prerun copy $copy machines $machines engines ${engines:-none}"
   local sides=(head)
   if [[ -n "$engines" ]]; then
-    IFS=, read -r -a sides <<<"$engines"
+    IFS=, read -r -a sides < <(printf '%s\n' "$engines")
     for side in "${sides[@]}"; do
       mkdir -p "$out/home-$side" && chmod 0777 "$out/home-$side"
       printf '{"browser": {"defaultEngine": "%s"}}\n' "$side" >"$out/home-$side/cmux-next.json" && chmod 0666 "$out/home-$side/cmux-next.json" || exit 3
@@ -853,7 +853,7 @@ guest_forget() {
   [[ -n "${LR_GUEST_APPS:-}" && -x "$lsregister" ]] || return 0
   while IFS= read -r app; do
     [[ -z "$app" ]] || "$lsregister" -u "$app" >/dev/null 2>&1 || true
-  done <<<"$LR_GUEST_APPS"
+  done < <(printf '%s\n' "$LR_GUEST_APPS")
   return 0
 }
 

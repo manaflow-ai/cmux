@@ -55,6 +55,8 @@ describe("createVm", () => {
       metadata: { cmux_tenant: TENANT_A, cmux_id: id, cmux_env: "local", cmux_actor: expect.stringMatching(/^key:/), cmux_create: expect.stringMatching(/^[A-Za-z0-9_-]+$/) },
       firewall: { rules: [] },
       customer: { customerId: TENANT_A },
+      // A VM with an idle timeout is made with no automatic restart (outside the digests).
+      automaticRestart: false,
     });
     const upstreamId = [...t.upstream.vms.keys()][0] ?? "missing";
     expect(text).not.toContain(upstreamId);
@@ -120,6 +122,19 @@ describe("createVm", () => {
       expect.objectContaining({ idleTimeoutSeconds: -1, metadata: expect.objectContaining({ cmux_tenant: TENANT_A, cmux_env: "production" }), customer: { customerId: TENANT_A } }),
       expect.objectContaining({ idleTimeoutSeconds: 300, metadata: expect.objectContaining({ cmux_tenant: TENANT_B }), customer: { customerId: TENANT_B } }),
     ]);
+  });
+
+  it("makes a product machine that asks for an idle timeout with no automatic restart, and one that asks none as before", async () => {
+    const t = await harness({ environment: "production" });
+    const product = await t.addKey(TENANT_A, ["vm:write"]);
+
+    expect((await createVm(t, product, { idleTimeoutSeconds: 1800 })).status).toBe(201);
+    expect((await createVm(t, product)).status).toBe(201);
+
+    const [backstop, never] = t.upstream.callsTo("POST", /^\/v5\/vms$/).map((call) => call.json);
+    expect(backstop).toMatchObject({ idleTimeoutSeconds: 1800, automaticRestart: false });
+    expect(never).toMatchObject({ idleTimeoutSeconds: -1 });
+    expect(never).not.toHaveProperty("automaticRestart");
   });
 
   it("tags a Stack team's VM with the vault's production tenant key, outside the create digest", async () => {

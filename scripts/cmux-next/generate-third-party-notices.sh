@@ -148,7 +148,7 @@ rbh_crate=cmux-tui/crates/cmux-remote-browser-host
 # pushes it), as cmux-tui-src-<pin> does for the cmux-tui pin; the first-party links name the tag.
 rbh_ref="cmux-rbh-src-${rbh_rev:0:11}"
 rbh_tag_lines="$(remote_refs "$ROOT" origin "refs/tags/$rbh_ref^{}" "refs/tags/$rbh_ref")" || exit 1
-if ! grep -q "^$rbh_rev" <<<"$rbh_tag_lines"; then
+if ! grep -q "^$rbh_rev" < <(printf '%s\n' "$rbh_tag_lines"); then
   echo "error: source tag $rbh_ref (the remote browser host pin's source_commit) is not on origin at $rbh_rev; push it: git push origin $rbh_rev:refs/tags/$rbh_ref" >&2
   exit 1
 fi
@@ -177,7 +177,7 @@ if [[ "$TUI_SOURCE" == pin ]]; then
   [[ "$local_rev" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit= line in scripts/cmux-next/notices/local-src.pin" >&2; exit 1; }
   local_ref="cmux-notices-src-${local_rev:0:11}"
   local_tag_lines="$(remote_refs "$ROOT" origin "refs/tags/$local_ref^{}" "refs/tags/$local_ref")" || exit 1
-  if ! grep -q "^$local_rev" <<<"$local_tag_lines"; then
+  if ! grep -q "^$local_rev" < <(printf '%s\n' "$local_tag_lines"); then
     echo "error: source tag $local_ref (the local-src pin) is not on origin at $local_rev; push it: git push origin $local_rev:refs/tags/$local_ref" >&2
     exit 1
   fi

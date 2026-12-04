@@ -54,8 +54,8 @@ while :; do  # until acquire prints a lease or exits (it bounds itself)
 done
 acquired=$(date +%s)
 info=$(capture-host slot-info "$lease")
-host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' <<<"$info")
-slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' <<<"$info")
+host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
+slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
 echo "lease $lease host $host slot $slot mode $mode" | tee "$out/slot.txt"
 
 commit=${HTF_COMMIT:-$(cmux-ci status "$job" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("ref", ""))' 2>/dev/null || true)}
