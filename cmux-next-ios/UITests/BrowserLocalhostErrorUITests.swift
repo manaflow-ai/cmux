@@ -26,7 +26,10 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
         for look in ["light", "dark"] {
             let app = launch("localhost-down", choice: "automatic", look: look)
             XCTAssertTrue(app.descendants(matching: .any)["browser.placement.caption"].waitForExistence(timeout: 20))
-            pause(5)
+            // The phone tried the page, the Mac refused it, and the tab went back to the mirror.
+            let mirrored = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "then mirrored")).firstMatch
+            XCTAssertTrue(mirrored.waitForExistence(timeout: 25), "back to the mirror\n\(app.debugDescription)")
+            pause(3)
             attach(app, "new-automatic-\(look)")
             app.terminate()
         }

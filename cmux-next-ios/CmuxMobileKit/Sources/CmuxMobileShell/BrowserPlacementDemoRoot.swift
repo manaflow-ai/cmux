@@ -36,10 +36,12 @@ public struct BrowserPlacementDemoRoot: View {
             .overlay(alignment: .top) { caption }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
-                // The stream page can come (or be made again) a moment after the switch: keep the
-                // Mac's page on whichever stream page shows.
-                for _ in 0..<20 {
-                    do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
+                // At once, then again while the stream page comes (or is made again) after the
+                // switch: the Mac's page shows on whichever stream page is there.
+                for attempt in 0..<30 {
+                    if attempt > 0 {
+                        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                    }
                     guard !Task.isCancelled else { return }
                     fixture.prepareCapture()
                 }
@@ -85,7 +87,9 @@ private final class BrowserPlacementDemoFixture {
     let directory: StreamedBrowserDirectory
     let native: NativeBrowserTabs
     let source: WorkspaceTabsSource
-    private var backdrop: UIView?
+    /// The Mac's synthetic pages drawn on the stream pages, so `close()` can take them away.
+    private let backdrops = NSHashTable<UIView>.weakObjects()
+    private static let backdropTag = 0x1_61
 
     static let addresses: [String: String] = [
         "public": "https://example.com/",
@@ -175,27 +179,30 @@ private final class BrowserPlacementDemoFixture {
         var errorDescription: String? { "/private/tmp/outside-workspace isn't inside a workspace folder on this Mac." }
     }
 
-    /// The Mac's page is drawn behind the stream view.
-    var showsBackdrop: Bool { backdrop?.window != nil }
-
     /// The tab's page is the phone's own now (else it is mirrored from the Mac).
     var isOnPhone: Bool { native.isNative(tab: "placement-tab", macID: "demo") }
 
     func close() {
-        backdrop?.removeFromSuperview()
-        backdrop = nil
+        for backdrop in backdrops.allObjects { backdrop.removeFromSuperview() }
+        backdrops.removeAllObjects()
         directory.reset()
     }
 
     /// A streamed page shows the Mac's synthetic page inside the real stream view.
     func prepareCapture() {
-        // A backdrop on the phone's own page, which went away when the page went back to the mirror.
-        if let backdrop, backdrop.window == nil { backdrop.removeFromSuperview(); self.backdrop = nil }
-        guard !isOnPhone, backdrop == nil,
+        guard !isOnPhone,
               let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-                .flatMap(\.windows).first(where: \.isKeyWindow),
-              let page = findPage(in: window) else { return }
-        let background = UIView(frame: page.bounds)
+                .flatMap(\.windows).first(where: \.isKeyWindow) else { return }
+        // Every stream page in the window that has none yet: a page made again after the tab went
+        // back to the mirror is a new view.
+        for page in pages(in: window) where page.viewWithTag(Self.backdropTag) == nil {
+            page.addSubview(makeBackdrop(page.bounds))
+        }
+    }
+
+    private func makeBackdrop(_ frame: CGRect) -> UIView {
+        let background = UIView(frame: frame)
+        background.tag = Self.backdropTag
         background.backgroundColor = UIColor(white: 0.13, alpha: 1)
         background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         background.isUserInteractionEnabled = false
@@ -223,14 +230,13 @@ private final class BrowserPlacementDemoFixture {
             stack.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -24),
         ])
-        page.addSubview(background)
-        backdrop = background
+        backdrops.add(background)
+        return background
     }
 
-    private func findPage(in view: UIView) -> UIView? {
-        if view.accessibilityIdentifier == "browser.page", !view.isHidden, view.window != nil { return view }
-        for child in view.subviews { if let page = findPage(in: child) { return page } }
-        return nil
+    private func pages(in view: UIView) -> [UIView] {
+        if view.accessibilityIdentifier == "browser.page" { return [view] }
+        return view.subviews.flatMap { pages(in: $0) }
     }
 
     static let reportHTML = """
