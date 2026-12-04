@@ -88,7 +88,9 @@ import Testing
         defer { live.stop() }
         live.showing(macIDs: nil)
         await settle { store.macConnection["m1"] == .connected }
-        try #require(store.readLinkReports)()
+        // Two steps: `try #require(x)()` crashes the Swift 27.2 type checker (recordArgumentList assertion).
+        let read = try #require(store.readLinkReports)
+        read()
         #expect(store.macLinkReport.isEmpty)
     }
 }
