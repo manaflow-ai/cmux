@@ -6,9 +6,9 @@ scripts/ci/cmux-next-ios-sim.sh --sign-in agent --arg pair-e2e --ref SHA`); the 
 pair-e2e words are reviewed-only, as for `Pair-E2E-Screens`.
 
 1. The Mac opens a new workspace and New Agent Chat in it, and sends nothing: the tab is unbound.
-2. The phone launches into that tab (`CMUX_MOBILE_OPEN_URL=cmux://tab/<id>`, as a tapped link opens it), waits for
-   its live data, and `cmux-dev://chat-send?text=...` (DEBUG) types the message into the chat's composer and sends
-   it, as a person does.
+2. The phone launches into that tab (`CMUX_MOBILE_OPEN_URL=cmux://tab/<id>`, as a tapped link opens it), and once
+   its live data is in, the app opens `cmux-dev://chat-send?text=...` itself (DEBUG, `CMUX_MOBILE_THEN_OPEN_URL`),
+   which types the message into the chat's composer and sends it, as a person does.
 3. Judged from the phone's own `agent-start` log: the start began, and the daemon bound a session ("chat started"),
    never "not started" (the old "Update cmux" give-back). Then the Mac's pane for that tab shows the agent's reply.
 4. The phone's screen is recorded throughout (start-on-send.mp4) and captured with the reply, in light and dark
@@ -28,6 +28,7 @@ BACK = re.compile(r"not started(?::|,) ")
 LIVE = re.compile(r"live data on")
 TAB_ID = re.compile(r"^tab_[0-9a-f]{32}$")
 SETUP_DONE = ["-cmuxMobile.setupComplete", "YES"]
+SEND_AFTER_S = 40  # the app opens the send link this long after launch (CMUX_MOBILE_THEN_OPEN_URL)
 
 
 def _wait_for(fn, seconds, every=1.0):
@@ -92,22 +93,24 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
         subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
         time.sleep(2)
         since = time.monotonic()
-        env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
-        subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
-        live = phone_log.wait_at(LIVE, 90, since=since)
-        time.sleep(5)  # the chat opens on the Mac's tree: an unbound tab's first-message source
-        note(f"- start-on-send: phone {'live' if live else 'NOT live in 90 s'}, the tab's chat open before Send: "
-             f"{phone_shot('start-on-send-1-open')}")
-        sent_at = time.monotonic()
+        # The app opens the send link itself, SEND_AFTER_S after launch: `simctl openurl` of a custom scheme on a
+        # running app stops at the system's "Open in cmux?" alert (2026-12-04 run), which nothing here answers.
         url = "cmux-dev://chat-send?text=" + urllib.parse.quote(PROMPT, safe="")
-        subprocess.run(simctl + ["openurl", udid, url], capture_output=True, timeout=60)
-        sent = phone_log.wait_at(SENT, 30, since=sent_at)
+        env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}",
+                   SIMCTL_CHILD_CMUX_MOBILE_THEN_OPEN_URL=url, SIMCTL_CHILD_CMUX_MOBILE_THEN_AFTER_S=str(SEND_AFTER_S))
+        subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+        live = phone_log.wait_at(LIVE, SEND_AFTER_S - 6, since=since)
+        time.sleep(4)  # the chat opens on the Mac's tree: an unbound tab's first-message source
+        note(f"- start-on-send: phone {'live' if live else f'NOT live in {SEND_AFTER_S - 6} s'}, the tab's chat open "
+             f"before Send: {phone_shot('start-on-send-1-open')}")
+        sent_at = since
+        sent = phone_log.wait_at(SENT, SEND_AFTER_S + 40, since=since)
         time.sleep(1.5)
-        note(f"- start-on-send: Send {'took the message' if sent else 'NOT seen in 30 s'}: "
+        note(f"- start-on-send: Send {'took the message' if sent else f'NOT seen in {SEND_AFTER_S + 40} s'}: "
              f"{phone_shot('start-on-send-2-sent')}")
-        bound = phone_log.wait_at(BOUND, 120, since=sent_at)
+        bound = phone_log.wait_at(BOUND, 120, since=sent_at) if sent else None
         back = phone_log.wait_at(BACK, 0, since=sent_at)
-        took = f"{bound[0] - sent_at:.1f} s after Send" if bound else "none in 120 s"
+        took = f"{bound[0] - sent[0]:.1f} s after Send" if bound and sent else ("none in 120 s" if not bound else "no Send seen")
         note(f"- start-on-send: the Mac started the chat ({took}); "
              f"{'a give-back (the message came back: FAIL)' if back else 'no give-back'}")
         bound_session = None
