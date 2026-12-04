@@ -25,7 +25,8 @@ APP = ROOT / "cmux-next-ios"
 KIT = APP / "CmuxMobileKit/Sources"
 BILLING = ROOT / "Packages/iOS/CmuxMobileBilling/Sources"
 GATE = KIT / "CmuxMobileModel/BillingGate.swift"
-CATALOG = KIT / "CmuxMobileModel/DevSwitches.swift"
+SWITCH = KIT / "CmuxMobileModel/DevSwitches/DevSwitch+BillingEnabled.swift"
+CATALOG = KIT / "CmuxMobileModel/DevSwitches/DevSwitchCatalog.swift"
 AUTH = KIT / "CmuxMobileAuth/CmuxMobileAuthModel.swift"
 ROOT_VIEW = KIT / "CmuxMobileShell/RootView.swift"
 MANAGE = KIT / "CmuxMobileSettings/ManageSubscriptions.swift"
@@ -63,10 +64,10 @@ class BillingGateSourceTests(unittest.TestCase):
         self.assertRegex(text, r"#if DEBUG\s+public static let readsDevSwitch = true\s+#else\s+public static let readsDevSwitch = false")
 
     def test_the_dev_switch_is_in_the_catalog_off_by_default(self) -> None:
-        catalog = CATALOG.read_text()
-        body = catalog[catalog.index("public static let all: [DevSwitch] = ["):]
-        match = re.search(r'DevSwitch\(\s*"billing\.enabled",\s*title:\s*"[^"]*",\s*default:\s*"([^"]*)",\s*\[(.*?)\]\s*\)', body, re.S)
-        self.assertIsNotNone(match, "DevSwitches.all lists billing.enabled in the form switch.sh reads")
+        self.assertRegex(CATALOG.read_text(), r"(?m)^\s*\.billingEnabled,$", "DevSwitches.all lists billing.enabled")
+        match = re.search(r'static let billingEnabled = DevSwitch\(\s*"billing\.enabled",\s*title:\s*"[^"]*",\s*default:\s*"([^"]*)",\s*\[(.*?)\]\s*\)',
+                          SWITCH.read_text(), re.S)
+        self.assertIsNotNone(match, "billing.enabled is declared in the form switch.sh reads")
         self.assertEqual(match.group(1), "off")
         self.assertEqual(sorted(re.findall(r'"(\w+)"\s*:', match.group(2))), ["off", "on"])
 

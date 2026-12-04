@@ -1,0 +1,119 @@
+#if os(iOS)
+import CmuxMobileBilling
+import CmuxMobileAgentChat
+import CmuxMobileAuth
+import CmuxMobileArtifacts
+import CmuxMobileBrowserStream
+import CmuxMobileChief
+import CmuxConnectivityTelemetry
+import CmuxMobileDesign
+import CmuxMobileFeed
+import CmuxMobileLive
+import CmuxMobileModel
+import CmuxMobileNotifications
+import CmuxMobileTransport
+import CmuxMobileOnboarding
+import CmuxMobileScreenSharing
+import CmuxMobileSettings
+import CmuxMobileVoice
+import CmuxMobileWorkspaces
+import CmuxMobileSupport
+import CmuxMobileTerminal
+import SwiftUI
+import OSLog
+import UIKit
+
+private let theme = CmuxMobileTheme.standard
+
+/// Exactly four tabs: Home, Workspaces, Feed, Settings. The selected tab is
+/// `label` (neutral accent), never blue. The bar stays fully visible while
+/// content scrolls: it never minimizes to the selected tab's pill. Whether it
+/// shows at all is ``ShellModel/showsTabBar(on:)``, set here on each tab's
+/// content, outside its stack.
+struct ShellTabs: View {
+    let shell: ShellModel
+
+    var body: some View {
+        @Bindable var shell = shell
+        TabView(selection: $shell.tab) {
+            Tab("Home", systemImage: "house", value: RootTab.home) {
+                HomeScreen(shell: shell)
+                    .modifier(TabBarVisibility(shell: shell, tab: .home))
+                    .modifier(TabBarProbeHost())
+            }
+            Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
+                WorkspacesScreen(shell: shell)
+                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
+                                   started: { shell.startedTask($0) })
+                    .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
+                    .modifier(TabBarProbeHost())
+            }
+            .badge(shell.store.attentionCount)
+            Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
+                FeedTabContent(shell: shell)
+                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
+                                   started: { shell.startedTask($0) })
+                    .modifier(TabBarVisibility(shell: shell, tab: .feed))
+                    .modifier(TabBarProbeHost())
+            }
+            .badge(FeedStore.shared.needsYouCount)
+            Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
+                SettingsScreen(
+                    auth: shell.auth,
+                    store: shell.store,
+                    settings: shell.settings,
+                    path: $shell.settingsPath,
+                    scrollRequest: shell.settingsScrollTarget,
+                    directory: shell.deviceDirectory,
+                    sizing: shell.sizingService,
+                    callChief: { shell.callChief() },
+                    screenSharing: shell.screenSharing,
+                    cloudPages: shell.live == nil || ChiefCloudConfig.current(buildSpace: .nightly) == nil ? nil : SettingsCloudPages(
+                        machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })) },
+                        automations: { AnyView(CloudAutomationsScreen()) },
+                        connectGitHub: { AnyView(GitHubConnectRow()) }
+                    ),
+                    inviteToTeam: { shell.invite(to: $0) },
+                    saveAppearance: { shell.saveAppearance($0, for: $1) }
+                ) {
+                    SidebarToolbarItem(sidebar: shell.sidebar)
+                }
+                .modifier(TabBarVisibility(shell: shell, tab: .settings))
+                .modifier(TabBarProbeHost())
+            }
+        }
+        .tabBarMinimizeBehavior(.never)
+        .tint(theme.colors.label.color)
+        .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
+        // A closed ask's notification leaves Notification Center; only when an ask opens or
+        // closes, or the Feed finishes reading its Macs.
+        .task(id: NeedsYouNotices.key(FeedStore.shared)) { await NeedsYouNotices.sync(FeedStore.shared) }
+    }
+}
+
+/// The UI tests' tab bar probe (``TabBarProbe``) in a tab's content, outside
+/// its stack; nothing outside DEBUG builds launched with its argument.
+private struct TabBarProbeHost: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        content.overlay(alignment: .topLeading) { TabBarProbe() }
+        #else
+        content
+        #endif
+    }
+}
+
+/// The Feed tab's content. `ShellTabs` re-renders on every Mac tree update
+/// (its badges read the workspaces); this view's only input is the shell
+/// model, so the Feed screen is not rebuilt with it.
+private struct FeedTabContent: View {
+    let shell: ShellModel
+
+    var body: some View {
+        @Bindable var shell = shell
+        CmuxMobileFeed.FeedScreen(path: $shell.feedPath, reconnect: {
+            await shell.live?.reconnectFeeds()
+        }) { SidebarToolbarItem(sidebar: shell.sidebar) }
+    }
+}
+#endif
