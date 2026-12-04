@@ -1,7 +1,7 @@
 {
-  "description": "有了 cmux，编程智能体随身携带。给 Chief 发消息，这个负责调度你其他智能体的智能体会像队友一样，在同一个对话里向你汇报。\n\n• 让它修复问题、审查代码或汇报进度。Chief 会把工作交给你的编程智能体，再告诉你结果。\n• 附上照片和文件，或发送语音消息。语音消息会直接在 iPhone 上转成文字。\n• 在 App 内、通过 Siri、快捷指令或操作按钮给 Chief 打电话，直接用语音沟通。通话使用你自己的 API 密钥。\n\n你与 Chief 和各个智能体的所有对话都在同一个列表里。置顶重要对话，标记为已读，并在所有对话中搜索。\n\n智能体需要你时，你会立刻知道。通知会提醒你有待回答的问题、权限请求、已完成的任务，以及让智能体停下的错误，你可以直接在 iPhone 上回复。\n\niPhone 版 cmux 需配合 Mac 上的 cmux 使用。用同一个账户登录，你的 Mac 会自动出现。打开它的工作区，查看它的智能体与 Claude 和 Codex 的聊天，审阅差异并预览文件。\n\n可设置打开 cmux 时需要面容 ID，并可随时在 App 中删除你的账户。\n\niPhone 版 cmux 需要 cmux 账户。使用条款：https://cmux.com/terms-of-service",
-  "keywords": "编程,智能体,AI,人工智能,开发者,代码,聊天,助手,代码审查,语音消息,Mac",
-  "promotionalText": "Chief 调度你的编程智能体，并在同一个对话里向你汇报。随时随地提出需求，智能体需要你时第一时间知道。",
+  "description": "iPhone 版 cmux 需配合 Mac 上的 cmux 使用。用同一个账户登录，你的 Mac 会自动出现。\n\n• 打开 Mac 的工作区，使用其中的终端和浏览器标签页。\n• 查看编程智能体的聊天，并在 iPhone 上回复它们。\n• 给 Chief 发消息，它是你 Mac 上负责调度其他智能体的智能体。\n• 智能体提出问题、需要权限或完成任务时，你会收到通知。\n\n可以要求用面容 ID 打开 cmux，也可以随时在设置中删除你的账户。\n\niPhone 版 cmux 需要 cmux 账户和 Mac 上的 cmux。\n\n使用条款：https://cmux.com/terms-of-service\n隐私政策：https://cmux.com/privacy-policy",
+  "keywords": "终端,编程,智能体,AI,人工智能,开发者,代码,工作区,远程,Mac",
+  "promotionalText": "把 Mac 上的终端、浏览器标签页和编程智能体带到 iPhone 上。",
   "marketingUrl": "https://cmux.com",
   "supportUrl": "https://cmux.com/support"
 }

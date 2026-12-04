@@ -110,6 +110,20 @@ APP"):
 | `review-notes.sign-in` | 2.1 | a submission lane's notes give no demo account |
 | `metadata.keyword-trademark` | 2.3.7 | keywords that name another company or product |
 | `metadata.iap-claim` (warning) | 2.3.1 | a build that sells nothing whose en-US description says it sells in the app |
+| `metadata.hidden-feature` | 2.3.1, 2.3.3 | a listing field in any locale, or a screenshot file name, that names a feature whose release gate is off in the sources the app links: the Feed (`FeedGate.feedShipped`), cmux Cloud (`CloudGate.enabled`), Screen Sharing and Claude/Codex Teams (`UnfinishedFeature.releaseEnabled`), billing (`BillingGate.billingEnabled`) |
+
+## Standing rule: the store page is the app as it ships
+
+Aziz, 2026-12-03: "the App Store page must always reflect the true state of the app." The
+description, promotional text, keywords, subtitle and screenshots of every locale show only
+what the build under review has: no hidden, unfinished or removed feature, no plan or price
+while billing is off, no screen the reviewer cannot reach. `metadata.hidden-feature` holds it
+for every feature behind a release gate; a change that hides a feature updates the listing,
+the screenshots and the review notes in the same PR, and a new release gate adds its row to
+`HIDDEN_FEATURE_GATES` in `app_review_gate.py`. What a file name cannot show (a screenshot
+whose picture has a hidden tab) is checked by looking: every new screenshot set is viewed
+before upload, and the live App Store Connect page is compared with the repo after any
+change (`asc metadata plan` shows no drift; `asc screenshots list` matches `screenshots/`).
 
 App Review buys in the Sandbox against production. Production grants a
 Sandbox purchase only to the emails in `APPLE_IAP_SANDBOX_ACCOUNT_EMAILS`

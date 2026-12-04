@@ -566,6 +566,53 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_common_rejection_rules({})
         self.assertEqual([f for f in lint.findings if f.rule == "metadata.iap-claim"], [])
 
+    def hidden_feature_findings(self) -> list:
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        return [f for f in lint.findings if f.rule == "metadata.hidden-feature"]
+
+    def test_the_listing_names_no_feature_the_build_hides(self) -> None:
+        # Aziz, 2026-12-03: "the App Store page must always reflect the true state of the app".
+        self.privacy_link()
+        kit = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel"
+        write(self.root, f"{kit}/FeedGate.swift", "public enum FeedGate {\n    public static let feedShipped = false\n}\n")
+        write(self.root, f"{kit}/CloudGate.swift", "public enum CloudGate {\n    @TaskLocal public static var enabled = false\n}\n")
+        write(self.root, f"{kit}/UnfinishedFeatures.swift",
+              "public enum UnfinishedFeature {\n    case screenSharing\n    public var releaseEnabled: Bool { false }\n}\n")
+        write(self.root, self.BILLING_GATE, "public enum BillingGate {\n    public static let billingEnabled = false\n}\n")
+        version = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0"
+        write(self.root, f"{version}/en-US.json", json.dumps({
+            "description": "A Cloud Chief answers. Read the Feed. Screen Sharing and Claude Teams. cmux Pro plans.",
+            "supportUrl": "https://cmux.com/support"}))
+        write(self.root, f"{version}/de-DE.json", json.dumps({"promotionalText": "Ein Cloud Chief", "keywords": "Feed,Mac"}))
+        write(self.root, "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/03-feed.png", "png")
+        messages = [f.message for f in self.hidden_feature_findings()]
+        for word in ("'Cloud'", "'Feed'", "'Screen Sharing'", "'Claude Teams'", "'cmux Pro'", "03-feed.png"):
+            with self.subTest(word=word):
+                self.assertTrue(any(word in m for m in messages), messages)
+        self.assertTrue(all(f.severity == "blocker" for f in self.hidden_feature_findings()))
+        # The same listing, true to the build: only the Mac, its terminals and the account.
+        write(self.root, f"{version}/en-US.json", json.dumps({
+            "description": "cmux for iPhone works with cmux on your Mac. Terms of Use: https://cmux.com/terms-of-service",
+            "supportUrl": "https://cmux.com/support"}))
+        write(self.root, f"{version}/de-DE.json", json.dumps({"promotionalText": "Dein Mac", "keywords": "Terminal,Mac"}))
+        (self.root / "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/03-feed.png").unlink()
+        self.assertEqual(self.hidden_feature_findings(), [])
+
+    def test_a_feature_that_ships_may_be_named(self) -> None:
+        # A gate that is on, or not in the tree, hides nothing: the rule follows the build, not a word list.
+        self.privacy_link()
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/FeedGate.swift",
+              "public enum FeedGate {\n    public static let feedShipped = true\n}\n")
+        write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
+              json.dumps({"description": "Read the Feed. A Cloud Chief answers.", "supportUrl": "https://cmux.com/support"}))
+        self.assertEqual(self.hidden_feature_findings(), [])
+
+    def test_the_repository_listing_matches_the_build(self) -> None:
+        lint = gate.Lint(ROOT, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertEqual([f for f in lint.findings if f.rule == "metadata.hidden-feature"], [])
+
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.
         self.write_no_sale('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n')

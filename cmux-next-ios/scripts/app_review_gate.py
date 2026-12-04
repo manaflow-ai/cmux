@@ -218,6 +218,22 @@ APPS_WITHOUT_SUBSCRIPTIONS = re.compile(r"\bappsWithoutSubscriptions\s*:\s*Set<S
 # app shows no plan, price, purchase, restore or manage control and calls no StoreKit API: the
 # review notes and the store listing promise none, and the selling rules do not apply.
 BILLING_ENABLED = re.compile(r"\bstatic\s+let\s+billingEnabled\s*=\s*(true|false)\b")
+# metadata.hidden-feature: (feature, its release gate off in the app's sources, listing words that name
+# it in any locale, screenshot file names that show it). A gate that is not in the tree hides nothing.
+HIDDEN_FEATURE_GATES = (
+    ("the Feed", re.compile(r"\bstatic\s+let\s+feedShipped\s*=\s*false\b"), re.compile(r"\bFeed\b"),
+     re.compile(r"(?i)feed")),
+    ("cmux Cloud", re.compile(r"\benum\s+CloudGate\b[\s\S]{0,4000}?\bstatic\s+var\s+enabled\s*=\s*false\b"),
+     re.compile(r"\bCloud\b"), re.compile(r"(?i)cloud")),
+    ("Screen Sharing, Claude Teams and Codex Teams",
+     re.compile(r"\benum\s+UnfinishedFeature\b[\s\S]{0,4000}?\bvar\s+releaseEnabled\s*:\s*Bool\s*\{\s*false\s*\}"),
+     re.compile(r"(?i)\bscreen[ -]?shar\w*|\b(Claude|Codex) Teams\b"), re.compile(r"(?i)screen.?shar|teams")),
+)
+BILLING_LISTING_TERMS = (
+    "billing (BillingGate.billingEnabled = false)",
+    re.compile(r"(?i)\bsubscriptions?\b|\bin-app purchases?\b|\bcmux (Go|Plus|Pro|Max)\b|\bplans?\b|\bprices?\b"),
+    re.compile(r"(?i)plans?|paywall|pricing|subscri"),
+)
 # What review notes or a listing must not promise while billing is off.
 BILLING_OFF_PROMISES = re.compile(r'"Subscribe"|"Restore Purchases"|"Manage Subscription"|"Plans?"|\bSandbox\b|\bIn-app purchases?\b', re.I)
 # Blockers the app already had when pushes and pull requests started failing on
@@ -986,6 +1002,7 @@ class Lint:
                     self.add("metadata.iap-claim", "2.3.1", "blocker" if billing_off else "warning",
                              f"{bundle} sells nothing in the app{' (BillingGate.billingEnabled = false)' if billing_off else ''}, "
                              f"but the store description says {claim.search(description).group(0)!r}", rel)
+        self.check_listing_matches_app(texts, meta)
         # 2.1: the reviewer gets sign-in steps (a demo account) in the notes.
         if self.strict:
             notes_rel = REVIEW_NOTES_BY_LANE.get(self.lane, REVIEW_NOTES)
@@ -994,6 +1011,30 @@ class Lint:
             if not re.search(r"\{\{DEMO_ACCOUNT_[A-Z_]+\}\}|(?i:demo account)", text):
                 self.add("review-notes.sign-in", "2.1", "blocker",
                          "the App Review notes give no demo account or sign-in steps", notes_rel)
+
+    def check_listing_matches_app(self, texts: dict[Path, str], meta: dict[str, dict]) -> None:
+        """2.3.1 / 2.3.3: the store page shows the app as it ships (Aziz, 2026-12-03: "the App Store page
+        must always reflect the true state of the app"). For every feature whose release gate is off in the
+        sources the app links, no listing field in any locale and no screenshot file names it."""
+        self.ran("listing-matches-app")
+        joined = "\n".join(texts.values())
+        hidden = [(name, words, slug) for name, gate_off, words, slug in HIDDEN_FEATURE_GATES if gate_off.search(joined)]
+        if billing_enabled(texts) is False:
+            hidden.append(BILLING_LISTING_TERMS)
+        for name, words, slug in hidden:
+            for rel, body in meta.items():
+                if not isinstance(body, dict):
+                    continue
+                for key, value in body.items():
+                    if isinstance(value, str) and not key.lower().endswith("url") and words.search(value):
+                        self.add("metadata.hidden-feature", "2.3.1", "blocker",
+                                 f"{key} names {words.search(value).group(0)!r}, but {name} is off in the build "
+                                 "this listing ships with: the store page must show only what the app has", rel)
+            shots = self.root / SCREENSHOTS_DIR
+            for shot in sorted(shots.rglob("*")) if shots.is_dir() else []:
+                if shot.suffix.lower() in (".png", ".jpg", ".jpeg") and slug.search(shot.stem):
+                    self.add("metadata.hidden-feature", "2.3.3", "blocker",
+                             f"screenshot {shot.name} shows {name}, which is off in this build", self.rel(shot))
 
     def check_common_rejections(self) -> list[dict]:
         """Every entry of the common-rejections mapping is either gated by a
