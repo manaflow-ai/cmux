@@ -84,6 +84,11 @@ public struct TerminalConnectingView: View {
             }
         }
         .allowsHitTesting(false)
+        #if DEBUG
+        // An element of its own while it is up, so a UI test can tell a page still waiting from an
+        // attached one (TerminalAttachUITests); its children are all hidden.
+        .accessibilityElement(children: .ignore)
+        #endif
         .accessibilityIdentifier("terminal.connecting")
         .environment(\.colorScheme, .dark)
     }
