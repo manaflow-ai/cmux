@@ -1045,3 +1045,6 @@ fn an_agent_question_reaches_the_notification_and_its_row_in_memory_only() {
 
 #[path = "dismissed_dialog.rs"]
 mod dismissed_dialog;
+
+#[path = "agent_resume_offer.rs"]
+mod agent_resume_offer;
