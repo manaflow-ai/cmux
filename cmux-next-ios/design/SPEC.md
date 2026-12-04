@@ -1327,10 +1327,11 @@ icon and snippet).
 
 ### 12.1 File list
 
-- Toolbar: back, principal "Changes" with `meta` second line "<branch> · 8 files", trailing
-  `ellipsis` (Unified / Split, Wrap lines, Hide whitespace, Show viewed files).
-- Summary header row: "8 files changed" `headline`, then `+120 −34` in diff colors and a
-  5-segment bar (GitHub style: green/red/gray squares, 8 x 8, radius 2).
+- Toolbar: back, principal "Changes" with `meta` second line naming the source ("This turn",
+  "Edits in this chat"; no file count, the summary row says it), trailing `ellipsis` (Unified /
+  Split, Wrap lines, Hide whitespace, Show viewed files).
+- Summary header row: "8 files changed" `headline`, then `+120 −34` in diff colors and "2 of 8
+  viewed" (no five-square bar: the Mac's toolbar shows only the counts).
 - File rows 56 h: status letter badge (M/A/D/R, 20 x 20, radius 5, `caption` semibold mono:
   M `warning`, A `success`, D `danger`, R `label2`), file name `body` + directory `footnote`
   `label2` (truncates head), trailing `+12 −4` `meta` mono in diff colors and a viewed toggle
@@ -1358,9 +1359,10 @@ icon and snippet).
   `CommentThreadRow` insertion between any two lines), Copy line, Copy with line number, Open
   file at line. Tapping the gutter selects a line range (drag to extend) for future comments
   (GitHub mobile comments on any line, changelog 2026-02-03).
-- Bottom glass toolbar (system bottom toolbar): `chevron.up` prev file, `chevron.down` next
-  file, `ToolbarSpacer`, "Mark viewed" glass capsule. Viewed files collapse to their header in
-  the all-files scroll mode.
+- Bottom glass toolbar (system bottom toolbar): `chevron.up` / `chevron.down` previous and next
+  file, `ToolbarSpacer`, `chevron.up.2` / `chevron.down.2` previous and next change. Viewed is the
+  sticky header's toggle only. A viewed file collapses to its header, with no text under it (the
+  Mac's diff viewer collapses a file marked viewed); the header's toggle opens it again.
 - Performance: `UICollectionView` with compositional list layout for diffs > 2,000 lines; text
   laid out with TextKit 2 per row; syntax highlight off the main actor.
 

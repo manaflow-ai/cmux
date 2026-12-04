@@ -1488,11 +1488,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       : undefined;
   const catalogCwd = isCloneFolder(catalogFolder) ? undefined : catalogFolder;
   const catalog = useHarnessCatalog(catalogSource, clientSnapshot.catalog, undefined, catalogCwd);
-  // A Cmd-T adoption re-reads the folder's harnesses (the parked spare had no roots); the catalog keeps drawing until the answer lands.
+  // A Cmd-T adoption re-reads the folder's harnesses when the adopted folder differs from the last one
+  // (the parked spare had no roots); when adopting into the same folder, skip the redundant re-fetch.
   const adoptedCatalog = useRef(newTabAdoptions);
+  const adoptedCatalogCwd = useRef(catalogCwd);
   useEffect(() => {
     if (adoptedCatalog.current === newTabAdoptions || !catalogSource) return;
+    const prevCwd = adoptedCatalogCwd.current;
     adoptedCatalog.current = newTabAdoptions;
+    adoptedCatalogCwd.current = catalogCwd;
+    if (prevCwd === catalogCwd) return;
     void queryClient.invalidateQueries({ queryKey: harnessCatalogKey(catalogSource.id, catalogCwd), exact: true });
   }, [newTabAdoptions, catalogSource, catalogCwd, queryClient]);
   // For host actions that read it when they run (`chat.new`'s remembered model).
@@ -4777,12 +4782,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudOptions: cloudOptions.pick,
     ...(autoRow ? { auto: autoRow } : {}),
     /// The person's pick: the next new chat, in this pane or a new workspace, starts there too (cmux#46019).
-    onMode: (mode: RunMode) => {
+    onMode: (mode: RunMode, options?: { remember?: boolean }) => {
       // Another Where pick: an earlier Auto decision isn't this send's.
       setAutoArrival(undefined);
       autoDecided.current = undefined;
       const place = placeOfRunMode(mode);
-      if (place) rememberNewChatPlace(place);
+      if (place && options?.remember !== false) rememberNewChatPlace(place);
       applyRunMode(mode);
     },
   };
