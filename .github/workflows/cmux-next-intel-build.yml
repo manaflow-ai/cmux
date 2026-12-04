@@ -176,6 +176,72 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
 
+      # The build above is "deferred": it bundles no cmux-tui client, so Contents/Resources/bin had no cmux, cmux-tui,
+      # acpmux, cmux-tui-host, cmux-holder and the other helpers (run 47302760603: no bin/acpmux). NIGHTLY runs
+      # `Contents/Resources/bin/acpmux daemon run`, so an Intel app without it has no chat daemon. Install the
+      # published universal client of the newest published tree the way nightly does (app-bundle-cmux-tui-client.sh):
+      # install-cmux-tui-client.sh lipos both slices and makes bin/cmux, with cmux-tui and acpmux as links to it.
+      - name: Install the universal cmux-tui client (bin/cmux, cmux-tui, acpmux and its companions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The published cmux-tui manifest has no x86_64 slice (run 47315898666: "manifest lacks
+          # cmux-tui-x86_64-apple-darwin"), so this job builds the client set for both targets from this
+          # checkout, lipos each program, and places them with the same phase script Xcode runs
+          # (bundle-cmux-tui.sh with CMUX_NEXT_TUI_BIN: a local build, no download).
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          sha="$(git rev-parse HEAD)"
+          ghostty_dir=ghostty; [[ -d ghostty-next && -n "$(ls -A ghostty-next 2>/dev/null)" ]] && ghostty_dir=ghostty-next
+          ghostty_commit="$(git -C "$ghostty_dir" rev-parse HEAD 2>/dev/null || true)"
+          tgt="$RUNNER_TEMP/tui-target"
+          stage="$RUNNER_TEMP/tui-client"
+          rm -rf "$stage"; mkdir -p "$stage" "$tgt"
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            echo "==> cmux-tui and cmux-tui-host for $t"
+            (cd cmux-tui && env CMUX_TUI_BUILD_COMMIT="$sha" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" CARGO_TARGET_DIR="$tgt" \
+              cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked --target "$t")
+            for name in cmux-holder cmux-launch-preread; do
+              [[ -f "cmux-tui/crates/$name/Cargo.toml" ]] || { echo "no $name in this checkout"; continue; }
+              echo "==> $name for $t"
+              (cd cmux-tui && env CMUX_TUI_BUILD_COMMIT="$sha" CARGO_TARGET_DIR="$tgt" \
+                cargo build -p "$name" --bin "$name" --release --locked --target "$t")
+            done
+            if [[ -f cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.toml ]]; then
+              echo "==> cmux-agent-screen-detection for $t"
+              (cd cmux-tui/bindings/examples/rust-agent-screen-detection && env CARGO_TARGET_DIR="$tgt" \
+                cargo build --bin cmux-agent-screen-detection --release --locked --target "$t")
+            fi
+            if [[ -f first-party-apps/cloud/server/Cargo.toml ]]; then
+              echo "==> cmux-cloud for $t"
+              (cd first-party-apps/cloud/server && env CARGO_TARGET_DIR="$tgt" \
+                cargo build --bin cmux-cloud --release --locked --target "$t")
+            fi
+          done
+          # One universal file per program: lipo the two targets' builds (each program only when both exist).
+          for pair in cmux-tui:cmux-tui cmux-tui-host:cmux-tui-host cmux-holder:cmux-holder cmux-launch-preread:cmux-launch-preread cmux-agent-screen-detection:cmux-agent-screen-detection cmux-cloud:cmux-cloud-plugin; do
+            built="${pair%%:*}" placed="${pair##*:}"
+            a="$tgt/aarch64-apple-darwin/release/$built" x="$tgt/x86_64-apple-darwin/release/$built"
+            if [[ -f "$a" && -f "$x" ]]; then
+              lipo -create "$a" "$x" -output "$stage/$placed"
+              chmod 755 "$stage/$placed"
+              echo "$placed: $(lipo -archs "$stage/$placed")"
+            else
+              echo "::warning title=cmux-tui client::$built was not built for both targets; the bundle has no $placed"
+            fi
+          done
+          [[ -f "$stage/cmux-tui" ]] || { echo "::error::no universal cmux-tui was built" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/tui-phase"
+          env SRCROOT="$PWD" CONFIGURATION=Release ARCHS="arm64 x86_64" \
+            TARGET_BUILD_DIR="$PWD/build-universal/Build/Products/Release" \
+            UNLOCALIZED_RESOURCES_FOLDER_PATH=cmux.app/Contents/Resources \
+            TARGET_TEMP_DIR="$RUNNER_TEMP/tui-phase" CMUX_NEXT_TUI_MODE=tree \
+            CMUX_NEXT_TUI_BIN="$stage/cmux-tui" \
+            scripts/cmux-next/bundle-cmux-tui.sh
+          ls -l "$APP/Contents/Resources/bin"
+          for arch in arm64 x86_64; do lipo "$APP/Contents/Resources/bin/cmux" -verify_arch "$arch"; done
+          [[ -e "$APP/Contents/Resources/bin/acpmux" ]] || { echo "::error::no bin/acpmux in the bundle" >&2; exit 1; }
+
       # 4. Every Mach-O and its architectures; the ones without x86_64 are what an Intel Mac cannot run.
       - name: Report the bundle's architectures
         shell: bash
@@ -185,7 +251,9 @@ jobs:
           for arch in arm64 x86_64; do lipo "$APP/Contents/MacOS/cmux" -verify_arch "$arch"; done
 
       - name: Ad-hoc sign
-        run: codesign --force --deep --sign - "$APP"
+        run: |
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
 
       # 5. The x86_64 slice under Rosetta, when this Mac has it. The version comes from the bundle; the
       # launch passes when the x86_64 process is still alive after launch_seconds.
@@ -267,6 +335,12 @@ jobs:
           minos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo unknown)"
           echo "version $version ($build), minimum macOS $minos"
           xattr -cr "$app" || true
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # The chat daemon NIGHTLY runs is bin/acpmux (a link to bin/cmux): it must run on this x86_64 Mac.
+          acpmux="$app/Contents/Resources/bin/acpmux"
+          [[ -e "$acpmux" ]] || { echo "::error::no Contents/Resources/bin/acpmux in the app" >&2; exit 1; }
+          echo "acpmux archs: $(lipo -archs "$(cd "$(dirname "$acpmux")" && pwd -P)/$(readlink "$acpmux" || basename "$acpmux")")"
+          "$acpmux" --version | tee -a "$GITHUB_STEP_SUMMARY"
           home="$RUNNER_TEMP/intel-home"
           mkdir -p "$home"
           log="$RUNNER_TEMP/intel-launch.log"
