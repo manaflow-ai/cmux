@@ -1399,6 +1399,14 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func path()  -> LinkPath
     
     /**
+     * Where the direct path's peer address is: `lan`, `tailnet` (100.64.0.0/10 or Tailscale's
+     * IPv6 range), `wan`, or empty on a relayed path or before a route
+     * (`cmux_mobile_link::dial::peer_scope`). The app's DEBUG hand-off receipt names it, so a dev
+     * link over Tailscale says so.
+     */
+    func peerScope()  -> String
+    
+    /**
      * Round-trip one ping; milliseconds.
      */
     func ping() async throws  -> UInt32
@@ -1419,6 +1427,14 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      * heartbeat probes only a link quiet for a whole beat.
      */
     func receivedAgoMs()  -> UInt64
+    
+    /**
+     * What the link travels on right now, for Settings → Connection and the terminal's debug
+     * overlay: the path as a person names it, the candidate types at each end, the round trip,
+     * recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+     * poll it once a second while it is on screen.
+     */
+    func report()  -> LinkReport
     
     /**
      * The latest WireGuard roam of this link (`network_changed`,
@@ -1682,6 +1698,20 @@ open func path() -> LinkPath  {
 }
     
     /**
+     * Where the direct path's peer address is: `lan`, `tailnet` (100.64.0.0/10 or Tailscale's
+     * IPv6 range), `wan`, or empty on a relayed path or before a route
+     * (`cmux_mobile_link::dial::peer_scope`). The app's DEBUG hand-off receipt names it, so a dev
+     * link over Tailscale says so.
+     */
+open func peerScope() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_peer_scope(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
      * Round-trip one ping; milliseconds.
      */
 open func ping()async throws  -> UInt32  {
@@ -1734,6 +1764,20 @@ open func probe(timeoutMs: UInt32)async throws  -> UInt32?  {
 open func receivedAgoMs() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_received_ago_ms(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * What the link travels on right now, for Settings → Connection and the terminal's debug
+     * overlay: the path as a person names it, the candidate types at each end, the round trip,
+     * recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+     * poll it once a second while it is on screen.
+     */
+open func report() -> LinkReport  {
+    return try!  FfiConverterTypeLinkReport_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_report(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -2753,6 +2797,26 @@ public struct ConnectOptions: Equatable, Hashable {
      */
     public var blockUdp: Bool
     /**
+     * Debug "simulate a network whose only way out is its proxy": like
+     * `block_udp`, and TURN over TLS must leave through the system's proxy
+     * (Settings > Wi-Fi > HTTP Proxy, PAC, an MDM profile); with none for the
+     * TURN server the dial fails at once and says so. WebRTC ignores it.
+     */
+    public var proxyOnly: Bool
+    /**
+     * Debug "simulate a firewall that drops WireGuard": STUN and TURN's own
+     * requests pass, every UDP datagram carrying WireGuard (plain, or inside
+     * TURN over UDP) is dropped both ways, so WireGuard falls through to TURN
+     * over TLS (path `TurnTls`). WebRTC ignores it.
+     */
+    public var dropWireguard: Bool
+    /**
+     * Debug "Relay via cmux (HTTPS) only": WireGuard sends no plain UDP and
+     * takes no TURN allocation; it joins cmux's WebSocket relay at once and
+     * rides it (path `HttpsRelay`). WebRTC ignores it.
+     */
+    public var forceRelay: Bool
+    /**
      * Debug: do not offer the media lane, so browser video rides its
      * reliable channel on either transport (the comparison baseline).
      */
@@ -2786,6 +2850,23 @@ public struct ConnectOptions: Equatable, Hashable {
          * TLS on 443 (path `TurnTls`). WebRTC ignores it.
          */blockUdp: Bool = false, 
         /**
+         * Debug "simulate a network whose only way out is its proxy": like
+         * `block_udp`, and TURN over TLS must leave through the system's proxy
+         * (Settings > Wi-Fi > HTTP Proxy, PAC, an MDM profile); with none for the
+         * TURN server the dial fails at once and says so. WebRTC ignores it.
+         */proxyOnly: Bool = false, 
+        /**
+         * Debug "simulate a firewall that drops WireGuard": STUN and TURN's own
+         * requests pass, every UDP datagram carrying WireGuard (plain, or inside
+         * TURN over UDP) is dropped both ways, so WireGuard falls through to TURN
+         * over TLS (path `TurnTls`). WebRTC ignores it.
+         */dropWireguard: Bool = false, 
+        /**
+         * Debug "Relay via cmux (HTTPS) only": WireGuard sends no plain UDP and
+         * takes no TURN allocation; it joins cmux's WebSocket relay at once and
+         * rides it (path `HttpsRelay`). WebRTC ignores it.
+         */forceRelay: Bool = false, 
+        /**
          * Debug: do not offer the media lane, so browser video rides its
          * reliable channel on either transport (the comparison baseline).
          */noVideoLane: Bool = false, 
@@ -2802,6 +2883,9 @@ public struct ConnectOptions: Equatable, Hashable {
          */ultra: String = "auto") {
         self.relayOnly = relayOnly
         self.blockUdp = blockUdp
+        self.proxyOnly = proxyOnly
+        self.dropWireguard = dropWireguard
+        self.forceRelay = forceRelay
         self.noVideoLane = noVideoLane
         self.noWebrtcMedia = noWebrtcMedia
         self.ultra = ultra
@@ -2825,6 +2909,9 @@ public struct FfiConverterTypeConnectOptions: FfiConverterRustBuffer {
             try ConnectOptions(
                 relayOnly: FfiConverterBool.read(from: &buf), 
                 blockUdp: FfiConverterBool.read(from: &buf), 
+                proxyOnly: FfiConverterBool.read(from: &buf), 
+                dropWireguard: FfiConverterBool.read(from: &buf), 
+                forceRelay: FfiConverterBool.read(from: &buf), 
                 noVideoLane: FfiConverterBool.read(from: &buf), 
                 noWebrtcMedia: FfiConverterBool.read(from: &buf), 
                 ultra: FfiConverterString.read(from: &buf)
@@ -2834,6 +2921,9 @@ public struct FfiConverterTypeConnectOptions: FfiConverterRustBuffer {
     public static func write(_ value: ConnectOptions, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.relayOnly, into: &buf)
         FfiConverterBool.write(value.blockUdp, into: &buf)
+        FfiConverterBool.write(value.proxyOnly, into: &buf)
+        FfiConverterBool.write(value.dropWireguard, into: &buf)
+        FfiConverterBool.write(value.forceRelay, into: &buf)
         FfiConverterBool.write(value.noVideoLane, into: &buf)
         FfiConverterBool.write(value.noWebrtcMedia, into: &buf)
         FfiConverterString.write(value.ultra, into: &buf)
@@ -2968,6 +3058,119 @@ public func FfiConverterTypeKeychainLeftover_lift(_ buf: RustBuffer) throws -> K
 #endif
 public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) -> RustBuffer {
     return FfiConverterTypeKeychainLeftover.lower(value)
+}
+
+
+/**
+ * One snapshot of a link (`LinkHandle::report`).
+ */
+public struct LinkReport: Equatable, Hashable {
+    public var transport: Transport
+    public var path: LinkPathLabel
+    public var localCandidate: LinkCandidateKind?
+    public var remoteCandidate: LinkCandidateKind?
+    public var rttMillis: UInt32?
+    public var rttP50Millis: UInt32?
+    public var bytesSent: UInt64
+    public var bytesReceived: UInt64
+    /**
+     * Bytes per second over the last five whole seconds.
+     */
+    public var sendBytesPerSecond: UInt64
+    public var receiveBytesPerSecond: UInt64
+    /**
+     * Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+     */
+    public var echoMillis: UInt32?
+    public var echoP50Millis: UInt32?
+    public var echoSamples: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(transport: Transport, path: LinkPathLabel, localCandidate: LinkCandidateKind?, remoteCandidate: LinkCandidateKind?, rttMillis: UInt32?, rttP50Millis: UInt32?, bytesSent: UInt64, bytesReceived: UInt64, 
+        /**
+         * Bytes per second over the last five whole seconds.
+         */sendBytesPerSecond: UInt64, receiveBytesPerSecond: UInt64, 
+        /**
+         * Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+         */echoMillis: UInt32?, echoP50Millis: UInt32?, echoSamples: UInt64) {
+        self.transport = transport
+        self.path = path
+        self.localCandidate = localCandidate
+        self.remoteCandidate = remoteCandidate
+        self.rttMillis = rttMillis
+        self.rttP50Millis = rttP50Millis
+        self.bytesSent = bytesSent
+        self.bytesReceived = bytesReceived
+        self.sendBytesPerSecond = sendBytesPerSecond
+        self.receiveBytesPerSecond = receiveBytesPerSecond
+        self.echoMillis = echoMillis
+        self.echoP50Millis = echoP50Millis
+        self.echoSamples = echoSamples
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkReport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkReport {
+        return
+            try LinkReport(
+                transport: FfiConverterTypeTransport.read(from: &buf), 
+                path: FfiConverterTypeLinkPathLabel.read(from: &buf), 
+                localCandidate: FfiConverterOptionTypeLinkCandidateKind.read(from: &buf), 
+                remoteCandidate: FfiConverterOptionTypeLinkCandidateKind.read(from: &buf), 
+                rttMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                rttP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                bytesSent: FfiConverterUInt64.read(from: &buf), 
+                bytesReceived: FfiConverterUInt64.read(from: &buf), 
+                sendBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                receiveBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                echoMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                echoP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                echoSamples: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkReport, into buf: inout [UInt8]) {
+        FfiConverterTypeTransport.write(value.transport, into: &buf)
+        FfiConverterTypeLinkPathLabel.write(value.path, into: &buf)
+        FfiConverterOptionTypeLinkCandidateKind.write(value.localCandidate, into: &buf)
+        FfiConverterOptionTypeLinkCandidateKind.write(value.remoteCandidate, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.bytesSent, into: &buf)
+        FfiConverterUInt64.write(value.bytesReceived, into: &buf)
+        FfiConverterUInt64.write(value.sendBytesPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.receiveBytesPerSecond, into: &buf)
+        FfiConverterOptionUInt32.write(value.echoMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.echoP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.echoSamples, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkReport_lift(_ buf: RustBuffer) throws -> LinkReport {
+    return try FfiConverterTypeLinkReport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkReport_lower(_ value: LinkReport) -> RustBuffer {
+    return FfiConverterTypeLinkReport.lower(value)
 }
 
 
@@ -3767,6 +3970,97 @@ public func FfiConverterTypeCmuxMobileError_lower(_ value: CmuxMobileError) -> R
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * The kind of address at one end of the route, in ICE's terms.
+ */
+
+public enum LinkCandidateKind: Equatable, Hashable {
+    
+    case host
+    case serverReflexive
+    case peerReflexive
+    case relay
+    case tailnet
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LinkCandidateKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkCandidateKind: FfiConverterRustBuffer {
+    typealias SwiftType = LinkCandidateKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkCandidateKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .host
+        
+        case 2: return .serverReflexive
+        
+        case 3: return .peerReflexive
+        
+        case 4: return .relay
+        
+        case 5: return .tailnet
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LinkCandidateKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .host:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .serverReflexive:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .peerReflexive:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .relay:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .tailnet:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCandidateKind_lift(_ buf: RustBuffer) throws -> LinkCandidateKind {
+    return try FfiConverterTypeLinkCandidateKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCandidateKind_lower(_ value: LinkCandidateKind) -> RustBuffer {
+    return FfiConverterTypeLinkCandidateKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Link state events, in order: `Connecting`, then `Connected` (or
  * `Disconnected` when the dial fails), then any number of `PathChanged`,
  * `Rtt` and `Media`, then one `Disconnected`.
@@ -3990,6 +4284,11 @@ public enum LinkPath: Equatable, Hashable {
      */
     case turnTls
     /**
+     * Through cmux's own WebSocket relay over HTTPS (neither UDP nor TURN
+     * gets through: a network that allows only cmux's hosts, or only HTTPS).
+     */
+    case httpsRelay
+    /**
      * No working route at the moment.
      */
     case noPath
@@ -4020,7 +4319,9 @@ public struct FfiConverterTypeLinkPath: FfiConverterRustBuffer {
         
         case 3: return .turnTls
         
-        case 4: return .noPath
+        case 4: return .httpsRelay
+        
+        case 5: return .noPath
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -4042,8 +4343,12 @@ public struct FfiConverterTypeLinkPath: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
         
         
-        case .noPath:
+        case .httpsRelay:
             writeInt(&buf, Int32(4))
+        
+        
+        case .noPath:
+            writeInt(&buf, Int32(5))
         
         }
     }
@@ -4062,6 +4367,120 @@ public func FfiConverterTypeLinkPath_lift(_ buf: RustBuffer) throws -> LinkPath 
 #endif
 public func FfiConverterTypeLinkPath_lower(_ value: LinkPath) -> RustBuffer {
     return FfiConverterTypeLinkPath.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * The path as a person names it (`cmux_mobile_link::link_report::PathLabel`).
+ */
+
+public enum LinkPathLabel: Equatable, Hashable {
+    
+    /**
+     * Peer to peer on this network.
+     */
+    case directLan
+    /**
+     * Peer to peer across the internet.
+     */
+    case directInternet
+    /**
+     * Peer to peer over a tailnet address.
+     */
+    case directTailnet
+    case turn
+    case turnTls
+    case httpsRelay
+    case noPath
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LinkPathLabel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkPathLabel: FfiConverterRustBuffer {
+    typealias SwiftType = LinkPathLabel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkPathLabel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .directLan
+        
+        case 2: return .directInternet
+        
+        case 3: return .directTailnet
+        
+        case 4: return .turn
+        
+        case 5: return .turnTls
+        
+        case 6: return .httpsRelay
+        
+        case 7: return .noPath
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LinkPathLabel, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .directLan:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .directInternet:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .directTailnet:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .turn:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .turnTls:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .httpsRelay:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .noPath:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkPathLabel_lift(_ buf: RustBuffer) throws -> LinkPathLabel {
+    return try FfiConverterTypeLinkPathLabel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkPathLabel_lower(_ value: LinkPathLabel) -> RustBuffer {
+    return FfiConverterTypeLinkPathLabel.lower(value)
 }
 
 
@@ -4241,6 +4660,113 @@ public func FfiConverterTypeTabFace_lower(_ value: TabFace) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * Why a Tailscale-only dial failed, from its error text (the app's message
+ * and its fallback to the built-in transport).
+ */
+
+public enum TailnetFailure: Equatable, Hashable {
+    
+    /**
+     * Tailscale is off or not connected on this iPhone.
+     */
+    case phoneOff
+    /**
+     * Tailscale is off on the Mac.
+     */
+    case macOff
+    /**
+     * The Mac's tailnet address did not answer.
+     */
+    case unreachable
+    /**
+     * The Mac never answered (its cmux predates Tailscale-only links, or it slept).
+     */
+    case noAnswer
+    /**
+     * The cmux service does not relay Tailscale-only dials yet.
+     */
+    case serviceTooOld
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TailnetFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTailnetFailure: FfiConverterRustBuffer {
+    typealias SwiftType = TailnetFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TailnetFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .phoneOff
+        
+        case 2: return .macOff
+        
+        case 3: return .unreachable
+        
+        case 4: return .noAnswer
+        
+        case 5: return .serviceTooOld
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TailnetFailure, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .phoneOff:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .macOff:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unreachable:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .noAnswer:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .serviceTooOld:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTailnetFailure_lift(_ buf: RustBuffer) throws -> TailnetFailure {
+    return try FfiConverterTypeTailnetFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTailnetFailure_lower(_ value: TailnetFailure) -> RustBuffer {
+    return FfiConverterTypeTailnetFailure.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * What a tap on face `to` does.
  */
 
@@ -4342,6 +4868,11 @@ public enum Transport: Equatable, Hashable {
     
     case webRtc
     case wireGuard
+    /**
+     * Tailscale only: plain TCP over the person's tailnet, through the
+     * Tailscale app's VPN; the built-in WireGuard never runs.
+     */
+    case tailnet
 
 
 
@@ -4367,6 +4898,8 @@ public struct FfiConverterTypeTransport: FfiConverterRustBuffer {
         
         case 2: return .wireGuard
         
+        case 3: return .tailnet
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -4381,6 +4914,10 @@ public struct FfiConverterTypeTransport: FfiConverterRustBuffer {
         
         case .wireGuard:
             writeInt(&buf, Int32(2))
+        
+        
+        case .tailnet:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -4652,6 +5189,54 @@ fileprivate struct FfiConverterOptionTypePredictionLayout: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePredictionLayout.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLinkCandidateKind: FfiConverterRustBuffer {
+    typealias SwiftType = LinkCandidateKind?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLinkCandidateKind.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLinkCandidateKind.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTailnetFailure: FfiConverterRustBuffer {
+    typealias SwiftType = TailnetFailure?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTailnetFailure.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTailnetFailure.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5038,6 +5623,27 @@ public func setKeepaliveAlignment(on: Bool)  {try! rustCall() {
 }
 }
 /**
+ * The Tailscale-only failure `message` (a dial error's text) names, if any.
+ */
+public func tailnetFailure(message: String) -> TailnetFailure?  {
+    return try!  FfiConverterOptionTypeTailnetFailure.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tailnet_failure(
+        FfiConverterString.lower(message),$0
+    )
+})
+}
+/**
+ * Whether this device has a tailnet address now (the Tailscale app's VPN is
+ * connected): Settings > Connection shows it, and a Tailscale-only dial
+ * fails at once without it.
+ */
+public func tailscaleConnected() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tailscale_connected($0
+    )
+})
+}
+/**
  * Whether this launch should run the cleanup: the marker is missing, not a
  * number, or from an older version of the rules.
  */
@@ -5219,6 +5825,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_keepalive_alignment() != 23404) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tailnet_failure() != 62433) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_due() != 41191) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5297,6 +5909,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_path() != 46489) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_peer_scope() != 11861) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_ping() != 22934) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5304,6 +5919,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_received_ago_ms() != 55134) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_report() != 56406) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_roam_timings() != 26202) {

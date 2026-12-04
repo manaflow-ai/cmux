@@ -574,15 +574,36 @@ def list_runs(repo: str, branch: str, api=None, before: int = 0, batches: int = 
     return out
 
 
+# A run's jobs are read this many a page, at most JOBS_MAX in all. GitHub answers a full page of a big batch run's
+# jobs (their steps included) with HTTP 502 every time: from 2026-12-03 every tick failed reading batch run
+# 47012618671's (135 jobs) at per_page=100 while per_page=50 answered, so no batch started for over a day and the
+# kit's base reds went unjudged. A page that still fails that way is read again in halves, down to JOBS_PAGE_MIN.
+JOBS_PAGE = 50
+JOBS_PAGE_MIN = 10
+JOBS_MAX = 500
+
+
 def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
+    size = JOBS_PAGE
+    while True:
+        try:
+            return _run_jobs_paged(repo, run_id, api, size)
+        except RuntimeError as error:
+            if size <= JOBS_PAGE_MIN or not TRANSIENT_READ.search(str(error)):
+                raise
+            size = max(JOBS_PAGE_MIN, size // 2)
+            print(f"run {run_id}'s jobs: {str(error)[-120:]}; reading {size} a page", file=sys.stderr)
+
+
+def _run_jobs_paged(repo: str, run_id: int, api, size: int) -> list[dict]:
     jobs: list[dict] = []
     page = 1
     while True:
-        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}") or {}
+        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={size}&page={page}") or {}
         batch = list(data.get("jobs") or [])
         jobs += batch
-        if len(batch) < 100 or page >= 5:
+        if len(batch) < size or page * size >= JOBS_MAX:
             return jobs
         page += 1
 
@@ -1070,6 +1091,13 @@ def cadence_last(suite: Suite, earlier: list[dict], ran, now: datetime) -> tuple
     return False, None
 
 
+def fallback_base(sha: str, runs: list[dict]) -> str:
+    """The newest earlier completed batch run's head ("" when none): the base a plan that could not read the
+    earlier runs' jobs still hands gallery-health, whose standing reds are judged against it."""
+    return next((r["head_sha"] for r in runs if is_batch(r) and r.get("status") == "completed"
+                 and r.get("head_sha") and r.get("head_sha") != sha), "")
+
+
 def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since, judged=lambda run_id: True,
                branch: str = "", tip_verified=lambda run_id: False, ran=lambda run_id, key: True,
                now: datetime | None = None) -> dict:
@@ -1190,8 +1218,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
     def judged(run_id: int) -> bool:
         return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
 
+    runs: list[dict] = []
     try:
-        plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
+        runs = list_runs(args.repo, args.branch)
+        plan = plan_batch(args.sha, runs, suites, lambda base: changed_files(base, args.sha),
                           judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)),
                           lambda rid, key: batch_ran_suite(jobs_for(rid), key))
     except RuntimeError as err:
@@ -1200,12 +1230,18 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(f"plan: earlier batch runs unreadable, running every suite: {err}", file=sys.stderr)
         summary(args.summary, "- Earlier batch runs could not be read (rate limit): every suite runs.")
         plan = plan_batch(args.sha, [], suites, lambda base: [], branch=args.branch)
+        # The run list itself was read (one run's jobs were not): keep the newest earlier batch's head as
+        # gallery-health's base, so its standing reds stay warnings. An empty base failed every red state:
+        # run 46725375268 (2026-12-01, one HTTP 502 on a jobs read) turned 22 gallery-health legs red on base.
+        plan["base"] = fallback_base(args.sha, runs)
     write_outputs(
         args.github_output,
         {"suites": " " + " ".join(plan["suites"]) + " ", "sha": args.sha, "only": "", "base": plan["base"],
          "tip_compile_base": plan["tip_compile_base"], "states": ""},
     )
-    covered = f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] else "with no earlier batch run (every suite)"
+    covered = (f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] and plan["files"] is not None
+               else f"judged against `{plan['base'][:11]}` (every suite)" if plan["base"]
+               else "with no earlier batch run (every suite)")
     summary(args.summary, f"Batch on `{args.sha[:11]}` {covered}: {', '.join(plan['suites']) or 'no suite reached'}.")
     if plan.get("held"):
         summary(args.summary, f"- Held by their cadence (ran inside every_hours): {', '.join(plan['held'])}.")
