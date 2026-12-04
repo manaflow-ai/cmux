@@ -1219,13 +1219,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let source = source
         quickSlide.previews = quickPreviews
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
-            // The page at its full size scaled into the card, as the swipe's neighbours draw it.
-            AnyView(ScaledContent(pageSize: page) {
-                source.card(for: tab)
-                    .environment(\.tabsKitCardPageSize, page)
-                    .environment(\.tabsKitFrozenPreview, true)
-            }
-            .frame(width: card.width, height: card.height)
+            // The page at its full size scaled into the card, as the swipe's neighbours draw it. The
+            // scale is fixed here, not read from a `GeometryReader` (`ScaledContent`): drawn off
+            // screen that way, agent and terminal stills came out one flat colour (fleet run
+            // dc5753fe, 2026-12-03).
+            let scale = page.width > 0 ? card.width / page.width : 1
+            return AnyView(source.card(for: tab)
+                .environment(\.tabsKitCardPageSize, page)
+                .environment(\.tabsKitFrozenPreview, true)
+                .frame(width: page.width, height: page.height, alignment: .top)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: card.width, height: card.height, alignment: .topLeading)
+                .clipped()
             .background(Color(uiColor: .systemBackground))
             .environment(\.colorScheme, scheme)
             .environment(\.dynamicTypeSize, typeSize)
