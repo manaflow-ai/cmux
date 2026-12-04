@@ -126,10 +126,13 @@ import { postNative } from "./native";
 import {
   COMMANDS_KIND,
   CONFIG_KIND,
+  FIRST_PAGE_BYTES,
+  FIRST_PAGE_RECORDS,
   PRESET_APPROVAL_KINDS,
   SECRET_KINDS,
   SETTLED_ATTACH_CAPABILITY,
   USAGE_KIND,
+  attachKinds,
   attachedDetail,
   OPEN_PAGE_BYTES,
   forwardAttachRefused,
@@ -137,7 +140,13 @@ import {
   settledAttachFailed,
 } from "./attachParams";
 import { initializeParams } from "./initializeParams";
-export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
+export {
+  FIRST_PAGE_BYTES,
+  FIRST_PAGE_RECORDS,
+  SETTLED_ATTACH_CAPABILITY,
+  attachedDetail,
+  settledAttachFailed,
+} from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
 import { HOLD_RECORDS_PER_KIND, holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
 import {
@@ -153,6 +162,7 @@ import {
   rememberTail,
   shareReadAhead,
   hostTailOf,
+  tailStaleAgainstListed,
   type TailHandOver,
 } from "./tailCache";
 import { HOVER_RECENT, HoverPrefetch, type HoverOptions } from "./hoverPrefetch";
@@ -695,13 +705,6 @@ const sentByChief = (msg: { promptId?: unknown }) =>
 /// `rebuildHeld`'s rows after a rail jump.
 const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 
-/// acpmux maxBytes caps (`OPEN_PAGE_BYTES`, attachParams.ts); 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
-/// of work, but it's too slow. It needs to do more. It needs to do a lot").
-/// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
-/// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). The rest comes back via
-/// `backfillOpen`; a reconnect's forward page still asks OPEN_PAGE_BYTES to get every missed record.
-export const FIRST_PAGE_BYTES = 16 * 1024;
-export const FIRST_PAGE_RECORDS = 64;
 /// Whether an open's page may have been cut by first-page bounds: FIRST_PAGE_RECORDS, or a quarter
 /// of FIRST_PAGE_BYTES (the daemon stops before the crossing record). Smaller: nothing to backfill.
 export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
@@ -721,6 +724,11 @@ const OLDER_PAGE_BYTES = 1024 * 1024;
 /// (chat_switch.god.unread.settled, #42298).
 export const OLDER_REST_PAGE_BYTES = 256 * 1024;
 export const OLDER_REST_PAGE_RECORDS = 400;
+/// An underfilled viewport (`loadOlder` `fill` true, `rising` false): large enough to land a heavy
+/// folded coding turn whole in one round trip (avoiding partial-turn rebuild cascades), while keeping
+/// record count bounded so dense tiny-record chats do not regress switch settle time (#42298).
+export const OLDER_FILL_PAGE_BYTES = 512 * 1024;
+export const OLDER_FILL_PAGE_RECORDS = 600;
 /// `loadPromptIndex` cap (old page size).
 const PROMPT_INDEX_BYTES = 256 * 1024;
 /// `readOlderAhead`: next top ask answers from memory.
@@ -1739,8 +1747,21 @@ export class AcpmuxDirectClient {
   private hostHidden = false;
   /// Failed `readMissedAfterLag`, socket open.
   private lagReadOwed?: { sessionId: string; generation: number; afterSeq: number };
-  /// `readMissedAfterLag` out or retrying; `again`: oldest lag cursor since.
-  private lagRead?: { sessionId: string; generation: number; again?: number; at: number };
+  /// `readMissedAfterLag` out or retrying; `from`: cursor it started at; `again`: oldest lag cursor
+  /// since; `tailCheck`: a redundant hidden lag arrived while this read was out, so only records past
+  /// this read's end need checking once it lands.
+  private lagRead?: {
+    sessionId: string;
+    generation: number;
+    from: number;
+    again?: number;
+    tailCheck?: boolean;
+    at: number;
+  };
+  /// Last landed lag resync for the current show episode: lets a trailing hidden-lag notice from the
+  /// other layer (Swift `host_hidden` vs Rust `quietHidden`) clamp its cursor to `through` instead of
+  /// re-downloading the entire hidden gap a second time. Cleared whenever the page hides again or resets.
+  private lastResync?: { sessionId: string; generation: number; from: number; through: number };
   private gapReadKeys = 0;
   private turnOpen = false;
   /// Kept tail's turn acpmux lists ended: drawn ended (`endKeptTurn`) until a record
@@ -2378,7 +2399,8 @@ export class AcpmuxDirectClient {
       const sessionId = session.sessionId;
       if (this.leftRows.has(sessionId) || session.coldArchive || this.chatRows.holds(sessionId)) continue;
       const tail = keptTail(sessionId);
-      if (!tail || olderThanShown(sessionId, tail)) continue;
+      if (!tail || olderThanShown(sessionId, tail) || tailStaleAgainstListed(tail, session, FIRST_PAGE_RECORDS))
+        continue;
       if (++folds > WARMED_ROWS_KEPT) return undefined;
       if (!this.warmedRows.has(sessionId) && tail !== this.warmedTails.get(sessionId)) return sessionId;
     }
@@ -2390,7 +2412,14 @@ export class AcpmuxDirectClient {
   warmRows(sessionId: string): WarmedChat | undefined {
     if (this.closed || this.fedMode || sessionId === this.selectedSessionId) return undefined;
     const tail = keptTail(sessionId);
-    if (!tail || olderThanShown(sessionId, tail) || this.chatRows.holds(sessionId)) return undefined;
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
+    if (
+      !tail ||
+      olderThanShown(sessionId, tail) ||
+      tailStaleAgainstListed(tail, listed, FIRST_PAGE_RECORDS) ||
+      this.chatRows.holds(sessionId)
+    )
+      return undefined;
     // Refold waits for a new tail.
     this.warmedTails.delete(sessionId);
     this.warmedTails.set(sessionId, tail);
@@ -2685,6 +2714,7 @@ export class AcpmuxDirectClient {
       this.hostHidden = false;
       this.hiddenHole = undefined;
       this.quietHiddenHole = undefined;
+      this.lastResync = undefined;
       let opened = false;
       // Binary frames inflating, ordered.
       let inflating: Promise<void> | undefined;
@@ -3213,6 +3243,7 @@ export class AcpmuxDirectClient {
     this.rowsPeer = undefined;
     // An in-flight page drops on landing.
     this.loadingOlder = undefined;
+    this.olderRequestedLanding = 0;
     this.rows.clear();
     this.clearIndexedHistory();
     this.latestRecap = undefined;
@@ -3246,6 +3277,7 @@ export class AcpmuxDirectClient {
     // A `lagOwed` marker for an out attach stays.
     this.lagReadOwed = undefined;
     this.lagRead = undefined;
+    this.lastResync = undefined;
     this.quietHiddenHole = undefined;
     this.clockOffset = undefined;
     this.summary = undefined;
@@ -3818,17 +3850,20 @@ export class AcpmuxDirectClient {
     return true;
   }
 
-  private drawKeptTail(sessionId: string, kept = keptTail(sessionId)): number {
+  private drawKeptTail(sessionId: string, kept = keptTail(sessionId), allowStale = false): number {
     // A copy older than what this page showed is never drawn over it; wait for attach
     // (tailCache.ts `olderThanShown`).
     if (!kept || olderThanShown(sessionId, kept)) return 0;
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
+    // A tail known stale against acpmux's live list (newer turns or further behind than an attach
+    // page meets) would flash old turns and immediately be dropped by attach: hold the switch cleanly.
+    if (!allowStale && tailStaleAgainstListed(kept, listed, FIRST_PAGE_RECORDS)) return 0;
     if (kept.peerCopy) this.peerCopy = { ...kept.peerCopy, attaching: true };
     this.drawnGeneration = typeof kept.summary?.createdAt === "number" ? kept.summary.createdAt : undefined;
     this.rowsGeneration = this.drawnGeneration;
     this.drawnForkThrough = kept.forkedThrough;
     const keptPeer = (kept.summary as { peer?: unknown } | undefined)?.peer;
     this.rowsPeer = typeof keptPeer === "string" ? keptPeer : undefined;
-    const listed = this.sessions.find((session) => session.sessionId === sessionId);
     this.events = [...kept.events];
     this.turnOpener = kept.turnOpener;
     this.historyExhausted = kept.historyExhausted;
@@ -4288,9 +4323,39 @@ export class AcpmuxDirectClient {
       this.lagOwed = { sessionId, generation: this.selectionGeneration };
       return;
     }
-    this.emit("resyncing");
+    const isHiddenLag = params?.reason === "hidden";
+    const smallDrop = typeof params?.dropped === "number" && params.dropped > 0 && params.dropped <= FIRST_PAGE_RECORDS;
+    let cursor = lagCursor(params, this.lastSeq);
+    let silentIfEmpty = false;
+    if (isHiddenLag) {
+      const done = this.lastResync;
+      if (
+        done &&
+        done.sessionId === sessionId &&
+        done.generation === this.selectionGeneration &&
+        done.from <= cursor &&
+        done.through > cursor
+      ) {
+        // Another hidden-resync path (`host_hidden`) already caught up through `done.through`;
+        // check only for any tiny tail written between that read and `_acpmux/view { visible: true }`.
+        cursor = done.through;
+        silentIfEmpty = true;
+      }
+      const out = this.lagRead;
+      if (out && out.sessionId === sessionId && out.generation === this.selectionGeneration && out.from <= cursor) {
+        // An in-flight read already covers `cursor`; only verify the tail once it lands if needed.
+        out.tailCheck = true;
+        void this.permissions.refresh().catch(() => {});
+        return;
+      }
+    }
+    if (!isHiddenLag) this.emit("resyncing");
     void this.permissions.refresh().catch(() => {});
-    this.readMissedAfterLag(sessionId, this.selectionGeneration, lagCursor(params, this.lastSeq), 0);
+    this.readMissedAfterLag(sessionId, this.selectionGeneration, cursor, 0, {
+      hidden: isHiddenLag,
+      silentIfEmpty,
+      preferNewestTail: isHiddenLag && !smallDrop,
+    });
   }
 
   /// The chat's journal on its machine went back to `lastSeq` (`_acpmux/rewound`: a Cloud machine
@@ -4476,6 +4541,7 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (params?.phase === "start") {
       this.hostHidden = true;
+      this.lastResync = undefined;
       if (sessionId && this.attachedGeneration === this.selectionGeneration)
         this.hiddenHole ??= { sessionId, generation: this.selectionGeneration, afterSeq: this.lastSeq };
       return;
@@ -4494,8 +4560,30 @@ export class AcpmuxDirectClient {
     }
     const whole =
       hole?.sessionId === sessionId && hole.generation === this.selectionGeneration ? hole.afterSeq : this.lastSeq;
-    this.emit("resyncing");
-    this.readMissedAfterLag(sessionId, this.selectionGeneration, Math.min(whole, this.lastSeq), 0);
+    const smallDrop = typeof params?.dropped === "number" && params.dropped > 0 && params.dropped <= FIRST_PAGE_RECORDS;
+    let cursor = Math.min(whole, this.lastSeq);
+    let silentIfEmpty = false;
+    const done = this.lastResync;
+    if (
+      done &&
+      done.sessionId === sessionId &&
+      done.generation === this.selectionGeneration &&
+      done.from <= cursor &&
+      done.through > cursor
+    ) {
+      cursor = done.through;
+      silentIfEmpty = true;
+    }
+    const out = this.lagRead;
+    if (out && out.sessionId === sessionId && out.generation === this.selectionGeneration && out.from <= cursor) {
+      out.tailCheck = true;
+      return;
+    }
+    this.readMissedAfterLag(sessionId, this.selectionGeneration, cursor, 0, {
+      hidden: true,
+      silentIfEmpty,
+      preferNewestTail: !smallDrop,
+    });
   }
 
   /// Rereads a lag's dropped events, retrying: a busy acpmux dropped chunks for good, cutting
@@ -4505,33 +4593,61 @@ export class AcpmuxDirectClient {
   ///
   /// One read per chat; later lags read after, from the oldest cursor. One per lag kept the
   /// page busy (Leo, 2026-11-09: 125% CPU).
-  private readMissedAfterLag(sessionId: string, generation: number, afterSeq: number, attempt: number): void {
+  private readMissedAfterLag(
+    sessionId: string,
+    generation: number,
+    afterSeq: number,
+    attempt: number,
+    options: { hidden?: boolean; silentIfEmpty?: boolean; preferNewestTail?: boolean } = {},
+  ): void {
     // Past `newerLeft`: `loadNewer` brings it.
     if (this.newerLeft && afterSeq >= this.newerLeft.after) return;
     const out = this.lagRead;
     if (attempt === 0 && out && out.sessionId === sessionId && out.generation === generation) {
+      if (options.hidden && out.from <= afterSeq) {
+        out.tailCheck = true;
+        return;
+      }
       out.again = Math.min(out.again ?? Infinity, afterSeq);
       return;
     }
-    if (attempt === 0) this.lagRead = { sessionId, generation, at: Date.now() };
+    if (attempt === 0) this.lagRead = { sessionId, generation, from: afterSeq, at: Date.now() };
     const read = this.lagRead;
     const settle = () => {
       if (this.lagRead !== read) return undefined;
       this.lagRead = undefined;
-      return read?.again;
+      return { again: read?.again, tailCheck: read?.tailCheck === true };
     };
-    void this.fetchMissedEvents(sessionId, generation, afterSeq).then(
+    const visibleBefore = this.shownToAcpmux?.sessionId === sessionId && this.shownToAcpmux.visible === true;
+    void this.fetchMissedEvents(
+      sessionId,
+      generation,
+      afterSeq,
+      true,
+      options.silentIfEmpty === true,
+      options.preferNewestTail === true,
+    ).then(
       () => {
-        const again = settle();
-        if (again !== undefined && !this.closed && generation === this.selectionGeneration)
-          this.readMissedAfterLag(sessionId, generation, again, 0);
+        const done = settle();
+        if (!done || this.closed || generation !== this.selectionGeneration) return;
+        if (done.again !== undefined) {
+          this.readMissedAfterLag(sessionId, generation, done.again, 0);
+        } else if (done.tailCheck && !visibleBefore) {
+          // The hidden resync ran before `_acpmux/view { visible: true }` resumed the daemon stream:
+          // check only past `this.lastSeq` (silent if empty) so no events in that tiny window are missed.
+          this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0, {
+            hidden: true,
+            silentIfEmpty: true,
+            preferNewestTail: true,
+          });
+        }
       },
       () => {
         if (this.closed || generation !== this.selectionGeneration) return void settle();
         const delay = LAG_RETRY_MS[attempt];
         if (delay === undefined || this.socket?.readyState !== WebSocket.OPEN) {
           // Lags heard while this read was out are owed with it.
-          afterSeq = Math.min(afterSeq, settle() ?? Infinity);
+          afterSeq = Math.min(afterSeq, settle()?.again ?? Infinity);
           // Given up on an open socket: reread on machine/row return (`retryOwedLagRead`) or with a
           // reconnect's attach (`wholeSeq`).
           if (this.socket?.readyState === WebSocket.OPEN) {
@@ -4545,7 +4661,7 @@ export class AcpmuxDirectClient {
         setTimeout(() => {
           // Reset or newer read took the lag read.
           if (!this.closed && generation === this.selectionGeneration && this.lagRead === read)
-            this.readMissedAfterLag(sessionId, generation, afterSeq, attempt + 1);
+            this.readMissedAfterLag(sessionId, generation, afterSeq, attempt + 1, options);
         }, delay);
       },
     );
@@ -4681,6 +4797,8 @@ export class AcpmuxDirectClient {
     generation: number,
     afterSeq: number,
     replayLiveState = true,
+    silentIfEmpty = false,
+    preferNewestTail = false,
   ): Promise<void> {
     const key = ++this.gapReadKeys;
     let rewound = false;
@@ -4688,9 +4806,115 @@ export class AcpmuxDirectClient {
     let epoch = this.rewindEpoch;
     // Hole stays at `afterSeq` until all reads land; partial failure draws none.
     this.gapReads.set(key, { sessionId, seq: afterSeq });
+    const kinds = attachKinds(this.localOrigin);
+    const canTailJump = () => replayLiveState && this.following && !this.newerLeft;
+
+    const landNewestTail = async (tailResult: any): Promise<boolean> => {
+      if (!this.readCurrent(sessionId, generation, epoch)) return true;
+      const rawPage = records(tailResult?.events).sort((a, b) => a.seq - b.seq);
+      if (rawPage.length === 0) return false;
+      const pageHasMore = tailResult?.hasMore === true;
+      const page = firstTurnOnward(rawPage, pageHasMore);
+      const trimmed = page.length < rawPage.length;
+      const hasMore = pageHasMore || trimmed;
+      const served = servedTurnOpener(tailResult, page, page, sessionId);
+      let opener: EventRecord | undefined;
+      if (served === undefined) {
+        opener = await this.fetchTurnOpener(sessionId, page, hasMore);
+        if (!this.readCurrent(sessionId, generation, epoch)) return true;
+      } else opener = served ?? undefined;
+      // Preserve any live records that landed past the tail page while the RPC was in flight.
+      const tailNewest = page.at(-1)?.seq ?? 0;
+      const newerLive = this.events.filter((event) => event.seq > tailNewest);
+      const held = newerLive.length > 0 ? mergeEventRecords(page, newerLive) : page;
+      this.events = held;
+      this.turnOpener = opener;
+      this.splits.clear();
+      this.historyExhausted = !hasMore;
+      this.historyEpoch += 1;
+      this.olderCarry = undefined;
+      this.cancelOlderPaging();
+      this.promptIndex?.cancel?.();
+      this.promptIndex = undefined;
+      this.clearIndexedHistory();
+      this.usageFromSeq = hasMore && held.length > 0 ? held[0]!.seq : 0;
+      acpmuxPerf.recordsTaken("read", held.length, held.at(-1)!.seq);
+      this.sawPrompts(held);
+      this.rebuildKeepingLiveState();
+      for (const [other, gap] of this.gapReads)
+        if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq)) this.gapReads.delete(other);
+      const through = Math.max(
+        this.lastSeq,
+        typeof tailResult?.pageThrough === "number" ? tailResult.pageThrough : 0,
+        typeof tailResult?.lastSeq === "number" ? tailResult.lastSeq : 0,
+      );
+      this.lastResync = { sessionId, generation, from: afterSeq, through };
+      this.emit("resynced");
+      return true;
+    };
+
+    const jumpToNewestTail = async (): Promise<boolean> => {
+      const tailResult: any = await this.typed("_acpmux/events", {
+        sessionId,
+        beforeSeq: Number.MAX_SAFE_INTEGER,
+        limit: OLDER_REST_PAGE_RECORDS,
+        maxBytes: OLDER_REST_PAGE_BYTES,
+        kinds,
+      });
+      return landNewestTail(tailResult);
+    };
+
+    // Fast path for hidden-tab resync while following latest: read newest-first bounded by `afterSeq`
+    // in one RPC. Small gaps (`hasMore === false`) merge seamlessly with zero history lost; huge gaps
+    // (`hasMore === true`) land directly as the fresh newest tail without scanning megabytes forward.
+    if (canTailJump() && preferNewestTail) {
+      try {
+        const result: any = await this.typed("_acpmux/events", {
+          sessionId,
+          afterSeq,
+          beforeSeq: Number.MAX_SAFE_INTEGER,
+          limit: OLDER_REST_PAGE_RECORDS,
+          maxBytes: OLDER_REST_PAGE_BYTES,
+          kinds,
+        });
+        if (!this.readCurrent(sessionId, generation, epoch)) return;
+        const read = records(result?.events).sort((a, b) => a.seq - b.seq);
+        const observed =
+          typeof result?.lastSeq === "number" && Number.isFinite(result.lastSeq) ? result.lastSeq : afterSeq;
+        if (result?.hasMore === true && read.length > 0) {
+          if (await landNewestTail(result)) return;
+        } else {
+          if (read.length > 0) {
+            mergeIntoHeld(this.events, read);
+            acpmuxPerf.recordsTaken("read", read.length, read.at(-1)!.seq);
+            this.sawPrompts(read);
+            this.rebuildKeepingLiveState(afterSeq, afterSeq + 1);
+          }
+          for (const [other, gap] of this.gapReads)
+            if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq)) this.gapReads.delete(other);
+          this.lastResync = { sessionId, generation, from: afterSeq, through: Math.max(this.lastSeq, observed) };
+          if (read.length > 0 || !silentIfEmpty) this.emit("resynced");
+          return;
+        }
+      } catch (error) {
+        // Rewind (`cursor_future`): fall through to the forward loop's rewind repair path.
+        const end = journalEndOf(error);
+        if (end === undefined || end >= afterSeq) throw error;
+      }
+    } else if (canTailJump()) {
+      const listed = this.sessions.find((session) => session.sessionId === sessionId);
+      const listedSeq =
+        transcriptSeq(listed) ??
+        (typeof listed?.lastSeq === "number" && Number.isFinite(listed.lastSeq) ? listed.lastSeq : undefined);
+      if (listedSeq !== undefined && listedSeq - afterSeq > HELD_RECORDS) {
+        if (await jumpToNewestTail()) return;
+      }
+    }
+
     // Draw once after all reads: per-read draws swapped rows and replayed live state onto stale
     // records (hours-old Thinking clock).
     const missed: EventRecord[] = [];
+    let observedEnd = afterSeq;
     // ends: continued pages advance the cursor; a final or window-cut page breaks; more with no progress throws.
     for (let cursor = afterSeq; ;) {
       this.gapReads.set(key, { sessionId, seq: cursor });
@@ -4700,6 +4924,7 @@ export class AcpmuxDirectClient {
           sessionId,
           afterSeq: cursor,
           limit: BRIDGE_MAX_SEQS,
+          maxBytes: OLDER_PAGE_BYTES,
         });
       } catch (error) {
         // Refused because the cursor is past the chat's journal: its machine went back to a
@@ -4726,6 +4951,8 @@ export class AcpmuxDirectClient {
         epoch = this.rewindEpoch;
         continue;
       }
+      if (typeof result?.lastSeq === "number" && Number.isFinite(result.lastSeq))
+        observedEnd = Math.max(observedEnd, result.lastSeq);
       // With `newerLeft`, take only the window; the rest comes via `loadNewer`.
       const window = this.newerLeft?.after;
       const read = records(result?.events);
@@ -4740,17 +4967,25 @@ export class AcpmuxDirectClient {
         // l10n-allow: daemon bug; never shown.
         throw new StalledReadError(`gap read: a page after ${cursor} said more but held nothing past it`);
       }
+      // Huge hidden/lag gap while following latest: stop scanning forward through turns we would
+      // immediately shed, and jump directly to the newest tail in one backward RPC.
+      if (canTailJump() && observedEnd - next > HELD_RECORDS) {
+        if (await jumpToNewestTail()) return;
+      }
       cursor = next;
     }
-    mergeIntoHeld(this.events, missed);
-    if (missed.length) acpmuxPerf.recordsTaken("read", missed.length, missed.at(-1)!.seq);
-    this.sawPrompts(missed);
-    // Refold from the hole (`changedFrom`).
-    this.rebuildKeepingLiveState(replayLiveState ? afterSeq : undefined, afterSeq + 1);
+    if (missed.length > 0) {
+      mergeIntoHeld(this.events, missed);
+      acpmuxPerf.recordsTaken("read", missed.length, missed.at(-1)!.seq);
+      this.sawPrompts(missed);
+      // Refold from the hole (`changedFrom`).
+      this.rebuildKeepingLiveState(replayLiveState ? afterSeq : undefined, afterSeq + 1);
+    }
     // Also clears older failed reads starting at or past `afterSeq`.
     for (const [other, gap] of this.gapReads)
       if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq)) this.gapReads.delete(other);
-    this.emit("resynced");
+    this.lastResync = { sessionId, generation, from: afterSeq, through: Math.max(this.lastSeq, observedEnd) };
+    if (missed.length > 0 || !silentIfEmpty) this.emit("resynced");
   }
 
   /// NEXT workspaces for a browser sidebar (`_acpmux/browser_workspaces`); newer reads win,
@@ -5139,6 +5374,8 @@ export class AcpmuxDirectClient {
       this.onHarnessesChanged?.();
       startModeChanged();
     }
+    const lagReadInFlight =
+      this.lagRead?.sessionId === this.selectedSessionId && this.lagRead?.generation === this.selectionGeneration;
     if (this.listChangedWhileHidden && pageShown() && !this.closed) {
       this.listChangedWhileHidden = false;
       // Hidden notices weren't reduced: refresh once on show. An owed read ahead waits for it, else
@@ -5150,7 +5387,7 @@ export class AcpmuxDirectClient {
         },
         () => this.rereadSessionsLater(),
       );
-      this.emitInFrame("session changed");
+      if (!lagReadInFlight) this.emitInFrame("session changed");
     }
     if (this.closed) return;
     if (pageShown()) this.wake();
@@ -5159,8 +5396,9 @@ export class AcpmuxDirectClient {
       this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
     }
     // Publish hidden changes in `visibilitychange` (discrete, urgent), not a frame callback, whose
-    // render paints a frame late: the page jumped 254 px (bench workspace_switch.idle).
-    if (pageShown() && this.hiddenEmit !== undefined && !this.closed) {
+    // render paints a frame late: the page jumped 254 px (bench workspace_switch.idle). Skip when a
+    // hidden resync is already in flight for this chat so stale pre-resync rows are not re-emitted first.
+    if (pageShown() && this.hiddenEmit !== undefined && !this.closed && !lagReadInFlight) {
       const connection = this.hiddenEmit;
       this.hiddenEmit = undefined;
       this.frameSnapshot = undefined;
@@ -5278,8 +5516,10 @@ export class AcpmuxDirectClient {
     const selected = this.selectedSessionId;
     // Mark a daemon `quietHidden` hole synchronously when going hidden, so a turn boundary arriving
     // before `_acpmux/view` settles never looks contiguous in `wholeSeq` / `currentTail`.
-    if (!visible && selected && this.attachedGeneration === generation)
+    if (!visible && selected && this.attachedGeneration === generation) {
+      this.lastResync = undefined;
       this.quietHiddenHole ??= { sessionId: selected, generation, afterSeq: this.lastSeq };
+    }
     const onScreen = this.onScreen;
     const seenSeq = onScreen && onScreen.sessionId === this.selectedSessionId ? onScreen.seq : undefined;
     const line = this.since;
@@ -5951,6 +6191,16 @@ export class AcpmuxDirectClient {
           return sessions().find((row) => row.sessionId === chat)?.harness;
         },
       };
+    },
+    freshness: (chat) => {
+      const listed = this.sessions.find((row) => row.sessionId === chat);
+      if (!listed || listed.stale === true || listed.status === "unreachable") return undefined;
+      const seq =
+        transcriptSeq(listed) ??
+        (typeof listed.lastSeq === "number" && Number.isFinite(listed.lastSeq) ? listed.lastSeq : undefined);
+      const turnCount =
+        typeof listed.turnCount === "number" && Number.isFinite(listed.turnCount) ? listed.turnCount : undefined;
+      return { createdAt: listed.createdAt, seq, turnCount };
     },
     rows: (sessionId) => {
       if (sessionId !== this.selectedSessionId) return;
@@ -7108,7 +7358,6 @@ export class AcpmuxDirectClient {
     if (keptCommands && !this.commandsApplied) {
       this.commands = keptCommands;
       rememberCommands(sessionId, keptCommands);
-      this.emit("commands");
     }
     // Read back once this attach is kept: an abandoned attempt is retried under the same
     // generation, so its read could answer for the retry's session.
@@ -7350,12 +7599,18 @@ export class AcpmuxDirectClient {
     }
   }
 
+  /// `attachLandings` value for which an older load has already started, so `backfillOpen` skips
+  /// chaining a redundant read when `VirtualTranscript.checkOlder` already filled the viewport.
+  private olderRequestedLanding = 0;
+
   /// Reads the older page under an open's first page (FIRST_PAGE_BYTES) after paint, on an idle main
   /// thread, in the background. One at-rest read (OLDER_REST_PAGE_BYTES); `loadOlder` keeps the reader's place.
   private backfillOpen(sessionId: string, generation: number): void {
     if (!this.seqHistoryLeft()) return;
+    const landing = this.attachLandings;
     const run = () => {
       if (this.closed || this.selectedSessionId !== sessionId || generation !== this.selectionGeneration) return;
+      if (this.loadingOlder || this.olderRequestedLanding === landing) return;
       if (!this.seqHistoryLeft()) return;
       this.loadOlder(undefined, false, false).catch(ignore);
     };
@@ -14938,7 +15193,7 @@ export class AcpmuxDirectClient {
     // tail. A chat left on the store draws its kept window instead of its v1 tail.
     const keptWindow = this.chatRows.drawKept(sessionId, this.capabilities);
     const tailToDraw = fullRefreshTail ?? (onScreen ? leftTail : undefined);
-    let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw);
+    let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw, fullRefreshTail !== undefined);
     if (keptThrough === 0 && !onScreen && !keptWindow) {
       // A chat only another tab read: the host's tail draws it here, one in-process round trip versus
       // a daemon one. A read-ahead already out (hover before press) is waited on briefly.
@@ -15642,19 +15897,24 @@ export class AcpmuxDirectClient {
       if (nothingAt !== undefined && nothingAt === transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId)))
         return false;
       const readAt = this.readAheadAt.get(sessionId);
-      // A chat this page opened keeps its own tail; one read ahead is re-read only when it ran on since,
-      // and at most every READ_AHEAD_REFRESH_MS.
-      if (readAt === undefined) return !keptTail(sessionId);
-      if (now - readAt < READ_AHEAD_REFRESH_MS) return false;
       const listed = this.sessions.find((session) => session.sessionId === sessionId);
+      const held = keptTail(sessionId);
+      // A chat this page opened keeps its own tail; refresh it when it ran on since (once idle),
+      // so clicking back draws current history instead of a stale tail.
+      if (readAt === undefined) {
+        if (!held) return true;
+        if (!first && listed?.status === "running") return false;
+        return tailStaleAgainstListed(held, listed, 0);
+      }
+      if (now - readAt < READ_AHEAD_REFRESH_MS) return false;
       // A running chat is re-read once its turn ends, not on each list change while streaming (dozens of
       // busy chats re-read 12 pages every few seconds). The attach a switch sends lays the turn over
       // the stale tail. A hover (`first`) still reads it.
-      if (!first && listed?.status === "running" && keptTail(sessionId)) return false;
+      if (!first && listed?.status === "running" && held) return false;
       const seq = transcriptSeq(listed);
       const seen = this.readAheadSeq.get(sessionId);
       const ranOn = seq !== undefined && seen !== undefined ? seq !== seen : Number(listed?.updatedAt ?? 0) > readAt;
-      return ranOn || !keptTail(sessionId);
+      return ranOn || !held;
     });
     const rest = this.readAheadQueue.filter((sessionId) => !wanted.includes(sessionId));
     this.readAheadQueue = first ? [...wanted, ...rest] : [...rest, ...wanted];
@@ -17699,6 +17959,7 @@ export class AcpmuxDirectClient {
     const wait = this.olderRetryAt - Date.now();
     const generation = this.selectionGeneration;
     const pagingEpoch = this.olderPagingEpoch;
+    this.olderRequestedLanding = this.attachLandings;
     const read =
       wait > 0
         ? this.olderDelay
@@ -17754,19 +18015,28 @@ export class AcpmuxDirectClient {
       return result;
     });
   }
-  /// Older page before `before`: read-ahead, else a read (`rest`: OLDER_REST_PAGE_BYTES).
-  private olderPage(sessionId: string, before: number, pagingEpoch: number, rest = false): Promise<any> {
+  /// Older page before `before`: read-ahead, else a read (`sizing`: rest 256 KiB, fill 512 KiB, big 1 MiB).
+  private olderPage(
+    sessionId: string,
+    before: number,
+    pagingEpoch: number,
+    sizing: "rest" | "fill" | "big" = "big",
+  ): Promise<any> {
     const ahead = this.olderAhead;
     const kept = ahead?.key === this.olderKey(sessionId, pagingEpoch) ? ahead.pages.get(before) : undefined;
     if (kept) {
       ahead!.pages.delete(before);
       return kept;
     }
+    const limit =
+      sizing === "rest" ? OLDER_REST_PAGE_RECORDS : sizing === "fill" ? OLDER_FILL_PAGE_RECORDS : OLDER_PAGE_RECORDS;
+    const maxBytes =
+      sizing === "rest" ? OLDER_REST_PAGE_BYTES : sizing === "fill" ? OLDER_FILL_PAGE_BYTES : OLDER_PAGE_BYTES;
     return this.sealedEvents({
       sessionId,
       beforeSeq: before,
-      limit: rest ? OLDER_REST_PAGE_RECORDS : OLDER_PAGE_RECORDS,
-      maxBytes: rest ? OLDER_REST_PAGE_BYTES : OLDER_PAGE_BYTES,
+      limit,
+      maxBytes,
       // "transcript" omits preset approvals (paging.rs); locally they come with the older page
       // that holds them.
       kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
@@ -17888,7 +18158,7 @@ export class AcpmuxDirectClient {
   private async fetchOlder(
     pagingEpoch = this.olderPagingEpoch,
     through?: number,
-    _fill = false,
+    fill = false,
     rising = false,
   ): Promise<void> {
     if (!this.canPageOlder(pagingEpoch)) return;
@@ -17988,25 +18258,34 @@ export class AcpmuxDirectClient {
     const cutAt = through === undefined && !carried && this.hasTranscriptTail() ? this.cutTurnOpener() : undefined;
     if (cutAt !== undefined && before > cutAt) {
       const read: EventRecord[][] = [];
+      let readMore = true;
       for (let pages = 0; more && before > cutAt && pages < CUT_TURN_PAGES; pages++) {
         if (!this.canPageOlder(pagingEpoch)) return;
-        // Bounded at the prompt: the read holds the cut turn alone, never older turns.
+        // When `fill` is true (viewport underfilled), do not artificially stop the page at
+        // `cutAt - 1`: carry the rest of the cut turn AND older whole turns above it in one round trip.
+        const cutLimit = fill && !rising && through === undefined ? OLDER_FILL_PAGE_RECORDS : OLDER_PAGE_RECORDS;
+        const cutMaxBytes = fill && !rising && through === undefined ? OLDER_FILL_PAGE_BYTES : OLDER_PAGE_BYTES;
         const result = await this.typed("_acpmux/events", {
           sessionId,
-          afterSeq: cutAt - 1,
+          ...(fill ? {} : { afterSeq: cutAt - 1 }),
           beforeSeq: before,
-          limit: OLDER_PAGE_RECORDS,
-          maxBytes: OLDER_PAGE_BYTES,
+          limit: cutLimit,
+          maxBytes: cutMaxBytes,
           kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
         });
         if (stale()) return;
-        const page = records(result?.events).filter((event) => event.seq < before && event.seq >= cutAt);
+        const page = records(result?.events).filter((event) => event.seq < before && (fill || event.seq >= cutAt));
         if (page.length === 0) break;
         read.push(page);
         before = page[0]!.seq;
-        // The bound ends a read at the prompt: what lies under it is the next ask's.
-        if (result?.hasMore !== true) before = Math.min(before, cutAt);
-        more = before > cutAt || cutAt > 1;
+        readMore = result?.hasMore === true;
+        if (!fill) {
+          // The bound ends a read at the prompt: what lies under it is the next ask's.
+          if (!readMore) before = Math.min(before, cutAt);
+          more = before > cutAt || cutAt > 1;
+        } else {
+          more = readMore && before > 1;
+        }
       }
       if (read.length > 0) {
         publish(read.reverse().flat(), more);
@@ -18014,13 +18293,16 @@ export class AcpmuxDirectClient {
         foundThrough = before <= cutAt;
       }
     }
-    // Reader asked: big page and read-ahead.
+    // Reader asked: big page and read-ahead. An underfilled viewport (`fill`) uses the mid-sized
+    // fill page so heavy folded turns land whole in one step without partial-turn rebuild cascades
+    // or over-fetching dense chats, while keeping idle read-ahead off until the reader scrolls.
     const reading = rising || through !== undefined;
+    const sizing = reading ? "big" : fill ? "fill" : "rest";
     // Pages may draw nothing (big pastes, long turns): read OLDER_PAGES_PER_ASK; moving
     // `historyFrom` makes the transcript ask again.
     for (let pages = 0; more && pages < OLDER_PAGES_PER_ASK && (!windowed || !foundThrough); pages++) {
       if (!this.canPageOlder(pagingEpoch)) return;
-      const result = await this.olderPage(sessionId, before, pagingEpoch, !reading);
+      const result = await this.olderPage(sessionId, before, pagingEpoch, sizing);
       trace?.("reply", performance.now(), -1);
       if (stale()) return;
       const page = records(result?.events);

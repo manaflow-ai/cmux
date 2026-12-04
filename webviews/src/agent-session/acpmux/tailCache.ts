@@ -61,8 +61,51 @@ const shownThrough = new Map<string, { through: number; generation: unknown }>()
 const SHOWN_CHATS = KEPT_TAILS;
 
 /// The newest record a tail draws: its newest event, or how far its Mac's copy covers.
-function tailThrough(tail: KeptTail): number {
+export function tailThrough(tail: KeptTail): number {
   return Math.max(tail.events.at(-1)?.seq ?? 0, tail.peerCopy?.lastSeq ?? 0);
+}
+
+export type ListedFreshness = Record<string, unknown> & {
+  createdAt?: unknown;
+  lastSeq?: unknown;
+  transcriptSeq?: unknown;
+  turnCount?: unknown;
+  stale?: unknown;
+  status?: unknown;
+};
+
+/// True when `tail` is known stale against `listed`: the session was recreated, completed newer turns,
+/// or moved more than `maxDeltaSeq` records ahead (past what an attach page meets). Offline/stale peer
+/// copies and unlisted sessions return false so offline history still draws.
+export function tailStaleAgainstListed(
+  tail: KeptTail,
+  listed: ListedFreshness | undefined,
+  maxDeltaSeq: number,
+): boolean {
+  if (!listed || tail.peerCopy || listed.stale === true || listed.status === "unreachable") return false;
+  if (
+    typeof tail.summary?.createdAt === "number" &&
+    typeof listed.createdAt === "number" &&
+    tail.summary.createdAt !== listed.createdAt
+  )
+    return true;
+  if (
+    typeof tail.summary?.turnCount === "number" &&
+    typeof listed.turnCount === "number" &&
+    Number.isFinite(tail.summary.turnCount) &&
+    Number.isFinite(listed.turnCount) &&
+    listed.turnCount > tail.summary.turnCount
+  )
+    return true;
+  const keptSeq = tailThrough(tail);
+  if (keptSeq <= 0) return false;
+  const listedSeq =
+    typeof listed.transcriptSeq === "number" && Number.isFinite(listed.transcriptSeq)
+      ? listed.transcriptSeq
+      : typeof listed.lastSeq === "number" && Number.isFinite(listed.lastSeq)
+        ? listed.lastSeq
+        : undefined;
+  return listedSeq !== undefined && listedSeq - keptSeq > maxDeltaSeq;
 }
 
 /// A client's own tail is what it had on screen, so it sets the mark even below an older one: a
@@ -94,9 +137,22 @@ export function readAheadTail(sessionId: string): KeptTail | undefined {
   return keptTails.has(sessionId) ? undefined : readAheadTails.get(sessionId);
 }
 
-/// Keeps a read-ahead tail in this page only. A tail this page read itself is newer and kept.
+/// Keeps a read-ahead tail in this page only. A tail this page read itself is kept unless the
+/// read-ahead brings strictly newer records of the same session (the chat ran on while away).
 export function rememberReadAhead(sessionId: string, tail: KeptTail): void {
-  if (keptTails.has(sessionId)) return;
+  const existing = keptTails.get(sessionId);
+  if (existing) {
+    const sameSession =
+      existing.summary?.createdAt === undefined ||
+      tail.summary?.createdAt === undefined ||
+      existing.summary.createdAt === tail.summary.createdAt;
+    if (sameSession && tailThrough(tail) > tailThrough(existing)) {
+      noteShown(sessionId, tail);
+      keptTails.delete(sessionId);
+      keptTails.set(sessionId, tail);
+    }
+    return;
+  }
   readAheadTails.delete(sessionId);
   readAheadTails.set(sessionId, tail);
   // ends: each pass deletes the oldest key, down to READ_AHEAD_TAILS

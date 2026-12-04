@@ -17,14 +17,17 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
-const { AcpmuxDirectClient, FIRST_PAGE_BYTES, FIRST_PAGE_RECORDS } = await importWithDom(
-  () => import("../src/agent-session/acpmux/direct"),
+const { AcpmuxDirectClient, FIRST_PAGE_BYTES, FIRST_PAGE_RECORDS, OLDER_FILL_PAGE_BYTES, OLDER_FILL_PAGE_RECORDS } =
+  await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { keptTail, rememberReadAhead, rememberTail, resetKeptTailsForTests, tailStaleAgainstListed, tailThrough } =
+  await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
+const { ChatSource, HOLD_ATTACH_CAPABILITY, resetChatRowsState } = await importWithDom(
+  () => import("../src/agent-session/acpmux/rows/chatSource"),
 );
-const { keptTail, rememberReadAhead, rememberTail, resetKeptTailsForTests } = await importWithDom(
-  () => import("../src/agent-session/acpmux/tailCache"),
+const { receiveChatRows, resetChatRowsReceiver } = await importWithDom(
+  () => import("../src/agent-session/acpmux/rows/receiver"),
 );
-const { resetChatRowsState } = await importWithDom(() => import("../src/agent-session/acpmux/rows/chatSource"));
-const { resetChatRowsReceiver } = await importWithDom(() => import("../src/agent-session/acpmux/rows/receiver"));
+const { syncLanes } = await importWithDom(() => import("./support/chatRowsFeed"));
 const { BridgeSocket } = await importWithDom(() => import("../src/agent-session/acpmux/bridgeSocket"));
 const { postNative } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
 const { EARLY_OPEN_GLOBAL, askEarlyOpen } = await importWithDom(
@@ -405,6 +408,27 @@ const hasAnswer = (snap: AcpmuxSnapshot | undefined, turn: number) =>
 // 1. Stale v1 kept tails & read-ahead refresh
 // =========================================================================
 
+test("tailStaleAgainstListed detects newer turns/seqs while allowing unchanged and offline peer copies", () => {
+  const baseTail = {
+    events: makeTurn("s1", 1, 1),
+    summary: { sessionId: "s1", createdAt: 100, turnCount: 1 },
+    turnOpener: undefined,
+    historyExhausted: true,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  };
+  const seq = tailThrough(baseTail);
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 1, lastSeq: seq }, 64)).toBe(false);
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 1, lastSeq: seq + 10 }, 64)).toBe(false);
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 2, lastSeq: seq + 8 }, 64)).toBe(true);
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 1, lastSeq: seq + 65 }, 64)).toBe(true);
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 200, turnCount: 1, lastSeq: seq }, 64)).toBe(true);
+  // Offline / stale peer copies must never be dropped as stale.
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 5, stale: true }, 64)).toBe(false);
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 5, status: "unreachable" }, 64)).toBe(false);
+});
+
 test("switching back to a v1 chat that advanced while away never flashes stale kept rows", async () => {
   const daemon = new FakeDaemon();
   daemon.addSession("chat-a", 2);
@@ -466,7 +490,7 @@ test("rememberReadAhead updates a previously visited kept tail only when strictl
     configSeq: 0,
     usageFromSeq: 0,
   });
-  expect(keptTail("chat-r")!.events.at(-1)!.seq).toBe(olderEvents.at(-1)!.seq);
+  expect(tailThrough(keptTail("chat-r")!)).toBe(olderEvents.at(-1)!.seq);
   // Strictly newer tail of the same session refreshes keptTails in place.
   rememberReadAhead("chat-r", {
     events: newerEvents,
@@ -477,11 +501,91 @@ test("rememberReadAhead updates a previously visited kept tail only when strictl
     configSeq: 0,
     usageFromSeq: 0,
   });
-  expect(keptTail("chat-r")!.events.at(-1)!.seq).toBe(newerEvents.at(-1)!.seq);
+  expect(tailThrough(keptTail("chat-r")!)).toBe(newerEvents.at(-1)!.seq);
 });
 
 // =========================================================================
-// 2. Hidden-tab resync: coalescing, 1-RPC tail jump, small gap & scrolled-up
+// 2. Stale v2 ChatSource kept windows
+// =========================================================================
+
+test("v2 ChatSource draws kept window when unchanged and drops it when the chat advanced while away", async () => {
+  const lanes = syncLanes();
+  const freshness = new Map<string, { createdAt?: number; seq?: number; turnCount?: number }>([
+    ["v2-a", { createdAt: 1, seq: 10, turnCount: 1 }],
+    ["v2-b", { createdAt: 1, seq: 20, turnCount: 2 }],
+  ]);
+  const caps = new Set([HOLD_ATTACH_CAPABILITY]);
+  let nextSid = 0;
+  const sids = new Map<string, string>();
+  const post = async (method: string, params: Record<string, unknown>) => {
+    if (method === "chat.rows.open") {
+      sids.set(String(params.chat), String(params.sid));
+      return { sid: params.sid };
+    }
+    return {};
+  };
+  const source = new ChatSource(
+    post,
+    {
+      context: (sessionId) => ({ sessionId }),
+      freshness: (chat) => freshness.get(chat),
+      rows: () => {},
+      fell: () => {},
+    },
+    () => `rows.${++nextSid}`,
+  );
+  try {
+    const pushWindow = (chat: string, turn: number) => {
+      receiveChatRows(
+        {
+          batch: nextSid * 10 + turn,
+          changes: [
+            JSON.stringify({
+              kind: "chatWindow",
+              sid: sids.get(chat)!,
+              replaces: true,
+              window: {
+                sid: sids.get(chat)!,
+                cursor: turn * 10,
+                edition: 1,
+                rows: [
+                  { id: turn * 10 + 1, rev: 1, kind: "user", at: 1, open: false, est: 1, body: { text: `P${turn}` } },
+                  { id: turn * 10 + 2, rev: 1, kind: "text", at: 2, open: false, est: 2, body: { text: `A${turn}` } },
+                ],
+                hasBefore: false,
+                hasAfter: false,
+                open: [],
+                queue: { entries: [], count: 0 },
+                folds: [],
+                refused: [],
+              },
+            }),
+          ],
+        },
+        lanes,
+      );
+    };
+
+    // Open v2-b, populate window, leave for v2-a (saves kept window for v2-b).
+    expect(await source.choose("v2-b", caps)).toBe(true);
+    pushWindow("v2-b", 2);
+    expect(source.view("v2-b")?.rows.length).toBe(2);
+    expect(await source.choose("v2-a", caps)).toBe(true);
+
+    // Unchanged v2-b: drawKept succeeds immediately.
+    expect(source.drawKept("v2-b", caps)).toBe(true);
+    expect(source.view("v2-b")?.rows.length).toBe(2);
+
+    // Advance v2-b while away -> drawKept drops stale kept window instead of flashing it.
+    freshness.set("v2-b", { createdAt: 1, seq: 80, turnCount: 5 });
+    expect(source.drawKept("v2-b", caps)).toBe(false);
+  } finally {
+    source.close();
+  }
+});
+
+// =========================================================================
+// 3. Hidden-tab resync: coalescing, 1-RPC tail jump, small gap & scrolled-up
 // =========================================================================
 
 test("hidden-tab return coalesces host_hidden + quietHidden into a bounded tail jump with 0 stale emits and preserves newer live records", async () => {
@@ -738,8 +842,8 @@ test("backfillOpen skips duplicate older load after viewport fill ran, and fill=
   expect(olderReads.length).toBe(1);
   // fill=true must not artificially bound cut-turn reads with afterSeq, and uses OLDER_FILL_PAGE bounds.
   expect(olderReads[0]!.params.afterSeq).toBeUndefined();
-  expect(olderReads[0]!.params.maxBytes).toBe(512 * 1024);
-  expect(olderReads[0]!.params.limit).toBe(600);
+  expect(olderReads[0]!.params.maxBytes).toBe(OLDER_FILL_PAGE_BYTES);
+  expect(olderReads[0]!.params.limit).toBe(OLDER_FILL_PAGE_RECORDS);
   // Should have loaded older whole turns beyond turn 10 in that single fill RPC!
   expect(hasAnswer(latest, 9)).toBe(true);
 });
