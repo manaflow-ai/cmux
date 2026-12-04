@@ -547,6 +547,25 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
+    },
+    {
+      "id": "app-review-demo-walk",
+      "title": "App Review's demo account: every screen walked with no v1-hidden copy, the demo Mac's Chief answers, Chief asks before sending to AI and offers Report a Response",
+      "source": ["regression:28"],
+      "kit": [
+        "CmuxMobileChiefTests/ReviewDemoChiefTests",
+        "CmuxMobileChiefTests/ChiefAIConsentTests"
+      ],
+      "ui": ["ReviewerWalkUITests", "ReviewDemoUITests"],
+      "scripts": ["python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/ReviewDemoContent.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+        "cmux-next-ios/App/PrivacyInfo.xcprivacy",
+        "cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/**"
+      ]
     }
   ]
 }
