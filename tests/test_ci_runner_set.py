@@ -47,6 +47,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'compile-check'}),
+    'ci-guards.yml': ('the four guard jobs on the owned lane-host label, written out literally as in cmux#71832 (linux-pickers-gone)',
+     {'workflow-guard-submodule-forward-only', 'workflow-guard-history', 'workflow-guard-source-lints', 'guard-status'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
