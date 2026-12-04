@@ -1,6 +1,7 @@
 {
   "about": "One row per daemon surface cmux serves: its spec, its method lists, and the method that describes it over its own socket (null: it does not yet). hq RFD versioned-method-registry. Counts and digests are written by `cargo run -p cmux-api-compat --bin api-compat-check --locked -- --registry --write` from cmux-tui/; CI fails when they drift or a method-list spec has no row.",
   "not_api": {
+    "cmux-tui/spec/app-client-contract.json": "the `cmux` subcommands the Mac app spawns from its bundled client (argv lines, scripts/ci/app_client_contract.py), not a served surface; the client prints it with `cmux --contract`",
     "cmux-tui/spec/inventory.json": "derived index of the mux protocol's command names per profile, not a served surface; sdk-schema.json is the source"
   },
   "registry": "cmux.api-registry/1",
@@ -27,10 +28,10 @@
       "compat": null,
       "counts": {
         "errors": 29,
-        "operations": 399
+        "operations": 400
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:b8cb74a4807ed0e7",
+      "digest": "fnv1a64:2abbf03ad043a4b1",
       "gap": "only settings.schema is served; operations are not",
       "id": "resource-api-v2",
       "lists": {
@@ -44,10 +45,10 @@
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 538
+        "methods": 539
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:68bed40d9677ab1d",
+      "digest": "fnv1a64:10ddd5776cca2a4a",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"
