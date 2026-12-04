@@ -24,11 +24,13 @@ struct ChromiumNewTabFrameTests {
     private static let size = NSSize(width: 813, height: 611)
 
     /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium.
-    private func chromiumNewTabPage(size: NSSize = ChromiumNewTabFrameTests.size) async throws -> (AgentPaneView, FakeChromiumHosting) {
+    private func chromiumNewTabPage(size: NSSize = ChromiumNewTabFrameTests.size, draft: String? = nil) async throws -> (AgentPaneView, FakeChromiumHosting) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
+        var newTab = AgentPaneNewTab(kind: .agent)
+        newTab.draft = draft
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: newTab),
                                               source: .bundled(file), pageHost: true, testRoot: true, chromium: hosting))
         if let page = view.page { await page.chromiumStart?.value }
         view.frame = NSRect(origin: .zero, size: size)
@@ -87,7 +89,7 @@ struct ChromiumNewTabFrameTests {
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
         AgentPaneNewTabFrame.shared.pageMade(view.model)
         await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
-        let look = view.newTabLook(scale: 2, in: size)
+        let look = AgentPaneNewTabFrame.shared.look(in: view, size: size, row: view.newTabRow(in: size)) // out of a window: scale 2
         #expect(look.row == row, "the page's look in its pane has row \(look.row), not the omnibar row's \(row)")
         let image = try #require(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: look),
                                  "no New Tab picture for the pane's size and row: the page's picture under its row was dropped")
@@ -99,6 +101,39 @@ struct ChromiumNewTabFrameTests {
         other.row = row + 8
         #expect(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: other) == nil,
                 "a pane with another row height finds the picture: each pixel would show 8 points off")
+    }
+
+    /// A parked New Tab page that a person used (a draft typed in its field) gives no picture: the next Cmd-T drew that
+    /// draft in a new tab until its own page painted (2026-12-04 review). Only an untouched page is pictured.
+    @Test func aParkedPageWithATypedDraftGivesNoPicture() async throws {
+        let size = NSSize(width: 789, height: 597)
+        let (view, hosting) = try await chromiumNewTabPage(size: size, draft: "a draft the person typed")
+        let page = try #require(hosting.made.last)
+        let png = try Self.clearPNG(size)
+        page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
+        try #require(view.model.newTab?.draft?.isEmpty == false, "setup: the page has no typed draft")
+        AgentPaneNewTabFrame.shared.pageMade(view.model)
+        await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
+        #expect(page.calls.filter { $0.method == "Page.captureScreenshot" }.isEmpty, "a page with a typed draft was pictured")
+        #expect(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua) == nil, "a page with a typed draft gave the next Cmd-T its picture")
+    }
+
+    /// A row height that is not on the pixel grid, on a 3x screen: the picture's row (its pane less its whole pixels)
+    /// and a page's row (its pane less its area) are made by other sums. Compared as points, they differed, and the
+    /// picture of that pane was never found.
+    @Test func aFractionalRowOnA3xScreenFindsItsPicture() throws {
+        let size = NSSize(width: 781, height: 589), row: CGFloat = 40.3, scale: CGFloat = 3
+        let high = Int(((size.height - row) * scale).rounded())
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: high, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = NSSize(width: size.width, height: CGFloat(high) / scale)
+        let picture = NSImage(size: rep.size)
+        picture.addRepresentation(rep)
+        let frames = AgentPaneNewTabFrame.shared
+        frames.store(picture, size: size, appearance: .darkAqua, generation: frames.generation, theme: "fractional-row")
+        let look = AgentPaneNewTabFrame.Look(scale: scale, theme: "fractional-row", row: row)
+        #expect(frames.image(size: size, appearance: .darkAqua, look: look) === picture,
+                "a pane with a row of \(row) points at \(scale)x does not find the picture stored with row \(AgentPaneNewTabFrame.row(over: picture, in: size))")
     }
 
     @Test func aChromiumNewTabPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints() async throws {
