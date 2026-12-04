@@ -20,7 +20,7 @@ import Testing
     private func reporter(bundleID: String, defaults: UserDefaults) -> CrashReporter {
         CrashReporter.forThisLaunch(bundleID: bundleID, info: ["CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "1"],
                                     defaults: defaults, managed: FixedManagedPreferenceReader(ManagedPreferences()),
-                                    environment: [:], processName: "cmux")
+                                    environment: [:], processName: "cmux", isDebugBuild: false)
     }
 
     private let member = CrashTeamMember(id: "u1", name: "Lawrence")
@@ -86,7 +86,7 @@ import Testing
         let reporter = CrashReporter.forThisLaunch(bundleID: "com.cmuxterm.app.nightly",
                                                    info: ["CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "1"],
                                                    defaults: defaults, managed: FixedManagedPreferenceReader(forced),
-                                                   environment: [:], processName: "cmux")
+                                                   environment: [:], processName: "cmux", isDebugBuild: false)
         #expect(!reporter.policy.shouldStart)
     }
 }
