@@ -295,10 +295,18 @@ rc=0; out="$(FAKE_DF_FREE=39 bash "$HOST_SH" slot-take agent-w soon 2>&1)" || rc
 n="$(FAKE_DF_FREE=39 bash "$HOST_SH" slot-take agent-y 20 2>&1 | tail -n 1)"
 [[ "$n" == 2 ]] || fail "agent-y's renewal of slot 2 under the floor: got $n"
 tail -n 1 "$IOS_LIVE_ROOT/leases.jsonl" | grep -q '"event": "renew".*"owner": "agent-y"' || fail "not logged as a renewal: $(tail -n 1 "$IOS_LIVE_ROOT/leases.jsonl")"
-n="$(FAKE_DF_FREE=40 bash "$HOST_SH" slot-take agent-w 20 2>&1 | tail -n 1)"
-[[ "$n" == 3 ]] || fail "a take at exactly the floor (40 GiB free) was refused: got $n"
+# At exactly the floor a take goes on, but slot 3 was never built, and a cold slot needs IOS_LIVE_COLD_SLOT_GIB (35) over
+# the floor (the disk cap), and 35 more for each cold slot still building: agent-x took slot 1 cold within 90 min and it is
+# not up and has run no test yet. Refused at 40 and at 75 GiB free with that reason, taken at 110.
+rc=0; out="$(FAKE_DF_FREE=40 bash "$HOST_SH" slot-take agent-w 20 2>&1)" || rc=$?
+[[ "$rc" == 3 && "$out" == *"Data 40 GiB free, under the 110 GiB a cold slot needs (the 40 GiB floor, 35 GiB to build it and 35 GiB for each of 1 slots still building); no new cold slot here"* ]] \
+  || fail "a cold take at exactly the floor: rc $rc ($out)"
+rc=0; FAKE_DF_FREE=75 bash "$HOST_SH" slot-take agent-w 20 >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 3 ]] || fail "a cold take with room for one cold slot, while another is still building: rc $rc, not 3"
+n="$(FAKE_DF_FREE=110 bash "$HOST_SH" slot-take agent-w 20 2>&1 | tail -n 1)"
+[[ "$n" == 3 ]] || fail "a cold take with room for two cold slots over the floor was refused: got $n"
 IOS_LIVE_SLOT=3 bash "$HOST_SH" lease release agent-w >/dev/null
-pass "under the floor a new take exits 3 and says why; a holder renews; at the floor a take goes on"
+pass "under the floor a new take exits 3 and says why; a holder renews; at the floor only room for a cold slot takes one"
 
 rc=0; out="$(FAKE_DF_FREE=12 IOS_LIVE_SLOT=2 bash "$HOST_SH" test-start agent-y 0123456789abcdef0123456789abcdef01234567 test 2>&1)" || rc=$?
 [[ "$rc" == 3 && "$out" == *"Data 12 GiB free, under the 40 GiB floor; no test run here"* ]] || fail "test-start under the floor: rc $rc ($out)"
@@ -313,22 +321,39 @@ warm=(env CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$WORK/fleet-git" IOS_LIVE_WARM_SLOTS=3
 rm -f "$IOS_LIVE_ROOT/logs/warm.stamp"
 FAKE_DF_FREE=39 "${warm[@]}" bash "$HOST_SH" supervise >"$WORK/warm.log" 2>&1 || fail "supervise under the floor: $(cat "$WORK/warm.log")"
 grep -q 'warm: Data 39 GiB free, under the 40 GiB floor; no warm build' "$WORK/warm.log" || fail "the keeper did not say why: $(cat "$WORK/warm.log")"
-[[ "$(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)" == "{}" ]] || fail "the keeper leased slot 3 under the floor"
+# The disk cap holds the free slot 3 under the floor (so an old client's take skips it); the keeper never leased it.
+[[ "$(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)" == *'"owner": "ios-live-disk-cap"'* ]] || fail "the disk cap did not hold the free slot 3 under the floor: $(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)"
+! grep -q '"owner": "ios-live-warm"' "$IOS_LIVE_ROOT/leases.jsonl" || fail "the keeper leased a slot under the floor"
 [[ ! -s "$IOS_LIVE_ROOT/logs/warm.log" ]] || fail "the keeper started a warm build under the floor: $(cat "$IOS_LIVE_ROOT/logs/warm.log")"
 [[ -f "$IOS_LIVE_ROOT/logs/warm.stamp" ]] || fail "the keeper will say it again on every tick (no warm.stamp)"
 FAKE_DF_FREE=39 "${warm[@]}" bash "$HOST_SH" supervise >"$WORK/warm.log" 2>&1
 ! grep -q 'no warm build' "$WORK/warm.log" || fail "the keeper said it again within IOS_LIVE_WARM_EVERY"
-# The same host with a 30 GiB floor (host.conf, as the last take left it): the keeper leases slot 3 and starts its
-# build (which ends at once here: no Xcode tools in the fake checkout) and gives the lease back.
+# A 30 GiB floor in host.conf (the last take's) does not lower the supervisor's: it keeps 40 at least, so at 39 GiB free
+# it still starts nothing.
 rm -f "$IOS_LIVE_ROOT/logs/warm.stamp"
 printf 'slots=3\nmin_free_gib=30\n' >"$IOS_LIVE_ROOT/host.conf"
-FAKE_DF_FREE=39 "${warm[@]}" bash "$HOST_SH" supervise >"$WORK/warm.log" 2>&1 || fail "supervise over a 30 GiB floor: $(cat "$WORK/warm.log")"
-! grep -q 'no warm build' "$WORK/warm.log" || fail "the keeper held back over a 30 GiB floor: $(cat "$WORK/warm.log")"
-for _ in $(seq 1 300); do grep -q 'warm slot 3: up exit' "$IOS_LIVE_ROOT/logs/warm.log" 2>/dev/null && break; sleep 0.1; done
-grep -q "warm slot 3 at $(git -C "$WORK/tip" rev-parse --short=12 HEAD): start" "$IOS_LIVE_ROOT/logs/warm.log" \
-  || fail "over the floor the keeper did not build slot 3: $(cat "$IOS_LIVE_ROOT/logs/warm.log" 2>/dev/null)"
-for _ in $(seq 1 100); do [[ "$(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)" == "{}" ]] && break; sleep 0.1; done
-[[ "$(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)" == "{}" ]] || fail "the warm build kept slot 3's lease"
-pass "under the floor the warm keeper starts no build and says so once; over it (IOS_LIVE_MIN_FREE_GIB) it builds"
+FAKE_DF_FREE=39 "${warm[@]}" bash "$HOST_SH" supervise >"$WORK/warm.log" 2>&1 || fail "supervise with a 30 GiB host.conf floor: $(cat "$WORK/warm.log")"
+grep -q 'warm: Data 39 GiB free, under the 40 GiB floor; no warm build' "$WORK/warm.log" || fail "host.conf lowered the supervisor's floor: $(cat "$WORK/warm.log")"
+# The keeper asks for 3 warm slots (IOS_LIVE_WARM_SLOTS=3, as an old client's host.conf asks 6): the supervisor keeps 2 at
+# most, so slot 3 is never its to build. With slot 2 freed and room for one cold slot over the floor, the
+# cap lets go (110 GiB free: one more for agent-x's slot 1, still building), the keeper says the clamp, leases slot 2 and starts its build (which ends at once here: no Xcode tools in
+# the fake checkout) and gives the lease back.
+IOS_LIVE_SLOT=2 bash "$HOST_SH" lease release agent-y >/dev/null
+grep -qx 'warm_slots=3 warm_every=1800' "$IOS_LIVE_ROOT/logs/warm.clamp" || fail "the clamp was not recorded on the first tick"
+rm -f "$IOS_LIVE_ROOT/logs/warm.stamp" "$IOS_LIVE_ROOT/logs/warm.clamp"  # said again here, to read it
+FAKE_DF_FREE=110 "${warm[@]}" bash "$HOST_SH" supervise >"$WORK/warm.log" 2>&1 || fail "supervise over the floor: $(cat "$WORK/warm.log")"
+! grep -q 'no warm build' "$WORK/warm.log" || fail "the keeper held back with room for a cold slot: $(cat "$WORK/warm.log")"
+grep -q 'warm: host.conf asks warm_slots=3 warm_every=1800; the supervisor keeps 2 slots warm, one start per 1800 s at most' "$WORK/warm.log" \
+  || fail "the keeper did not say it clamped 3 warm slots to 2: $(cat "$WORK/warm.log")"
+for _ in $(seq 1 300); do grep -q 'warm slot 2: up exit' "$IOS_LIVE_ROOT/logs/warm.log" 2>/dev/null && break; sleep 0.1; done
+grep -q "warm slot 2 at $(git -C "$WORK/tip" rev-parse --short=12 HEAD): start" "$IOS_LIVE_ROOT/logs/warm.log" \
+  || fail "over the floor the keeper did not build slot 2: $(cat "$IOS_LIVE_ROOT/logs/warm.log" 2>/dev/null)"
+for _ in $(seq 1 100); do [[ "$(IOS_LIVE_SLOT=2 bash "$HOST_SH" lease show)" == "{}" ]] && break; sleep 0.1; done
+[[ "$(IOS_LIVE_SLOT=2 bash "$HOST_SH" lease show)" == "{}" ]] || fail "the warm build kept slot 2's lease"
+! grep -q 'warm slot 3' "$IOS_LIVE_ROOT/logs/warm.log" || fail "the keeper built slot 3, past the cap of 2 warm slots"
+# Said once per change of what host.conf asks, not on every tick (the clamp is read before the interval's stamp).
+FAKE_DF_FREE=110 "${warm[@]}" bash "$HOST_SH" supervise >"$WORK/warm.log" 2>&1
+! grep -q 'host.conf asks' "$WORK/warm.log" || fail "the clamp was said again: $(cat "$WORK/warm.log")"
+pass "under the floor the warm keeper starts no build and says so once; host.conf cannot lower the floor; with room it builds"
 
 echo "PASS: ios-live person slots and supervision"
