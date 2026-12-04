@@ -52,6 +52,7 @@ fn unset_home_uses_a_private_process_directory() {
         assert!(std::env::var_os("ACPMUX_HOME").is_none());
         let path = home();
         assert_ne!(path, default_home());
+        assert!(default_home().starts_with(&path), "{}", default_home().display());
         if let Some(account) = dirs::home_dir() {
             assert!(!path.starts_with(default_home_in(&account)));
         }

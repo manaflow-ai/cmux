@@ -56,7 +56,8 @@ pub fn set_home_override(path: PathBuf) {
 }
 
 pub fn home() -> PathBuf {
-    if let Some(v) = env_path("ACPMUX_HOME") {
+    // A value that is not UTF-8 is ignored, as before (`std::env::var`).
+    if let Some(v) = env_path("ACPMUX_HOME").and_then(|v| v.into_string().ok()) {
         return PathBuf::from(v);
     }
     if let Some(path) = HOME_OVERRIDE.get() {
@@ -68,23 +69,9 @@ pub fn home() -> PathBuf {
     default_home()
 }
 
-/// `ACPMUX_HOME` or `ACPMUX_SOCKET` as the environment has it. The lib's unit tests take one
-/// only inside the temp folder: every agent shell exports its live daemon's, and a `cargo test`
-/// run from a chat must neither write that home nor dial that socket. Elsewhere, as is.
-pub(crate) fn env_path(name: &str) -> Option<std::ffi::OsString> {
-    let value = std::env::var_os(name)?;
-    #[cfg(test)]
-    {
-        let temp = std::env::temp_dir();
-        let inside = |path: &Path| {
-            path.starts_with(&temp) || temp.canonicalize().is_ok_and(|real| path.starts_with(real))
-        };
-        if !inside(Path::new(&value)) {
-            return None;
-        }
-    }
-    Some(value)
-}
+// `ACPMUX_HOME` and `ACPMUX_SOCKET` as the environment has them (`config/env_path.rs`).
+mod env_path;
+pub(crate) use env_path::env_path;
 
 // The implicit test home (`config/test_home.rs`): a test-only module, as its setup may panic.
 #[cfg(test)]
