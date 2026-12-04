@@ -12,14 +12,14 @@ usual land queue merges it on green CI. Anything that fails a rule waits for a p
   1. base: into feat-cmux-next or main, from this repository (no fork), not a draft, open.
   2. claim: the title or body says it fixes a base red ("base red", "base-red", or a `Base-red-job:` line).
   3. evidence: the base is red, the head is not. "Red on the base" is a failed job in the newest decided
-     (success or failure, never cancelled or skipped) push run on the base branch of each workflow the head
+     (success or failure, never cancelled or skipped) push, dispatch or scheduled run on the base branch of each workflow the head
      ran, or whose name the head's reusable-workflow prefix spells ("Swift packages on Linux / Swift targets
      on Linux (ratchet)" on a PR is swift-linux-packages.yml on a push), red both now and in the newest
      decided run at a commit the head contains (a
      branch cut before the break proves nothing). The head has finished every check and none is red. A
      base red the head ran is listed as fixed; one the pull request's CI skips (the Mac package suites run
      on the base only, cmux#74286) is listed "not run on the head", and the merge's own base run proves it.
-     Every `Base-red-job:` line the body has must name a base red that passed on the head.
+     Every `Base-red-job:` line the body has must name a base red (the head is not red, by the rule above).
   4. scope: every changed file is a test, a CI or measure script, a ratchet/floor/baseline list, or a
      workflow file whose changed lines touch no permission, secret, trigger, action, runner, environment,
      condition or error swallowing (at most MAX_WORKFLOW_LINES of them). No path names a security, CLA,
@@ -42,7 +42,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
 
 BASES = ("feat-cmux-next", "main")
@@ -52,6 +52,8 @@ MAX_FILES = 12
 MAX_LINES = 300
 MAX_WORKFLOW_LINES = 10
 MAX_COMPARES = 6
+BASE_EVENTS = ("push", "workflow_dispatch", "schedule")
+WORKFLOW_NAME = re.compile(r"^name:\s*(.+?)\s*$", re.M)
 RED = ("failure", "timed_out", "action_required", "startup_failure")
 SELF_PATHS = (
     "scripts/ci/base_red_fix_qualifier.py",
@@ -201,10 +203,8 @@ def evidence(head_checks: list[dict], base_red: dict[str, str], named: Iterable[
     if pending:
         reasons.append(f"{len(pending)} head checks still running ({', '.join(pending[:3])})")
     for n in named:
-        if leaf(n) not in base_red:
+        if leaf(n) not in base_red and not any(k.startswith("(") for k in base_red):
             reasons.append(f"Base-red-job: {n} is not red on the base")
-        elif leaf(n) not in green:
-            reasons.append(f"Base-red-job: {n} did not pass on the head")
     # Green on the head when the head ran it; a job the pull request's CI skips (a Mac package suite, run on the
     # base only) is listed as "not run on the head" and the merge's own base run proves it.
     fixed = [n if n in green else f"{n} (not run on the head)" for n in sorted(base_red)
@@ -268,27 +268,48 @@ def head_check_runs(api: Callable[[str], object], repo: str, sha: str) -> list[d
     return runs
 
 
+def workflow_names(directory: str) -> dict[str, str]:
+    """Display name -> workflow path, from a checkout of the base branch's .github/workflows (data, never run)."""
+    out: dict[str, str] = {}
+    for path in sorted(Path(directory).glob("*.y*ml")):
+        m = WORKFLOW_NAME.search(path.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            out.setdefault(m.group(1).strip().strip("'\""), f".github/workflows/{path.name}")
+    return out
+
+
 def base_reds(api: Callable[[str], object], repo: str, base: str, sha: str, checks: list[dict],
-              at: str | None) -> dict[str, str]:
+              at: str | None, workflows_dir: str | None = None) -> dict[str, str]:
     """Leaf job name -> base run URL, for each workflow the head ran (or names as a reusable prefix) whose newest
     decided push run on the base failed."""
     head_runs = api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100")["workflow_runs"]
     wanted = {r["workflow_id"] for r in head_runs}
+    have = {str(r.get("path", "")).split("@")[0] for r in head_runs}
     # A caller job the head skipped still names the base workflow behind it ("Swift packages on Linux"), so a red
     # the pull request's CI did not run is still found and listed.
-    prefixes = {p for p in (prefix(c["name"]) or c["name"] for c in checks) if p}
-    if prefixes:
-        for page in range(1, 6):
-            got = api(f"repos/{repo}/actions/workflows?per_page=100&page={page}")["workflows"]
-            wanted |= {w["id"] for w in got if w["name"] in prefixes}
-            if len(got) < 100:
-                break
     created = f"&created=%3C%3D{at}" if at else ""
+    prefixes = {p for p in (prefix(c["name"]) or c["name"] for c in checks) if p}
+    # The workflows API names a workflow that is not on the default branch by its path, and a run's name is its
+    # run-name ("cmux-next fast gates pr=72575"), so the display names come from the base's own workflow files.
+    names = workflow_names(workflows_dir) if workflows_dir else {}
+    missing = {names[p] for p in prefixes if p in names} - have
+    # The workflows API finds a workflow by file name only on the default branch, so the id comes off a base run.
+    for page in range(1, 4) if missing else ():
+        got = api(f"repos/{repo}/actions/runs?branch={base}&per_page=100&page={page}{created}")["workflow_runs"]
+        for r in got:
+            if str(r.get("path", "")).split("@")[0] in missing:
+                wanted.add(r["workflow_id"])
+                missing.discard(str(r.get("path", "")).split("@")[0])
+        if not missing or len(got) < 100:
+            break
     reds: dict[str, str] = {}
     for wid in sorted(wanted):
-        runs = api(f"repos/{repo}/actions/workflows/{wid}/runs?branch={base}&event=push&status=completed"
+        runs = api(f"repos/{repo}/actions/workflows/{wid}/runs?branch={base}&status=completed"
                    f"&per_page=30{created}")["workflow_runs"]
-        decided = [r for r in runs if r.get("conclusion") in ("success", "failure")]
+        # The base tier is a push run for some workflows and a dispatch for others (cmux-next fast gates is
+        # dispatched by the base tier kick, cmux#74247's red).
+        decided = [r for r in runs if r.get("conclusion") in ("success", "failure") and r.get("event") in BASE_EVENTS
+                   and r.get("head_branch") == base]
         if not decided or decided[0]["conclusion"] != "failure":
             continue  # green now (or nothing decided): no base red here
         # The newest decided base run the head contains must be red on the same job too: a branch cut before the
@@ -315,7 +336,7 @@ def failed_jobs(api: Callable[[str], object], repo: str, run_id: int) -> set[str
     return {leaf(j["name"]) for j in jobs if j.get("conclusion") in RED}
 
 
-def judge_pr(repo: str, number: int, at: str | None, pace: float) -> Verdict:
+def judge_pr(repo: str, number: int, at: str | None, pace: float, workflows: dict[str, str] | None = None) -> Verdict:
     api = lambda p: gh_api(p, pace)  # noqa: E731
     pr = api(f"repos/{repo}/pulls/{number}")
     files: list[dict] = []
@@ -326,18 +347,17 @@ def judge_pr(repo: str, number: int, at: str | None, pace: float) -> Verdict:
             break
     if at:  # a replay of a merged pull request: judge it as it stood when it was open
         pr = {**pr, "state": "open"}
-    v = Verdict(pr=number, head_sha=pr["head"]["sha"], base=pr["base"]["ref"],
-                labeled=any(lb.get("name") == LABEL for lb in pr.get("labels") or []))
-    early = scope_reasons(files)
-    if early or pr["base"]["ref"] not in BASES:  # no need to spend the evidence reads
-        v.reasons = early or [f"base {pr['base']['ref']} is not one of {', '.join(BASES)}"]
-        return v
+    # Rules 1, 2, 4 and 5 need no CI reads: a pull request that fails them is answered without the evidence reads.
+    early = judge(pr, files, [], {"(evidence not read)": ""})
+    if not early.in_scope:
+        return early
     checks = head_check_runs(api, repo, pr["head"]["sha"])
     if any(c.get("conclusion") is None or c.get("conclusion") in RED for c in checks):
         # Running or red on the head: it cannot qualify yet, so the base's runs are not read (most of a pass's
         # API calls). The placeholder keeps "no base red" out of the reasons.
         return judge(pr, files, checks, {"(base not read: the head is not finished green)": ""})
-    return judge(pr, files, checks, base_reds(api, repo, pr["base"]["ref"], pr["head"]["sha"], checks, at))
+    wdir = (workflows or {}).get(pr["base"]["ref"])
+    return judge(pr, files, checks, base_reds(api, repo, pr["base"]["ref"], pr["head"]["sha"], checks, at, wdir))
 
 
 def scan(repo: str, pace: float) -> list[int]:
@@ -354,6 +374,8 @@ def main(argv: list[str] | None = None) -> int:
     j = sub.add_parser("judge")
     j.add_argument("--pr", type=int, action="append", required=True, help="repeat to judge several in one pass")
     j.add_argument("--at", help="judge the base as of this time (a replay of a merged pull request)")
+    j.add_argument("--workflows", action="append", default=[], metavar="BASE=DIR",
+                   help="a checkout of BASE's .github/workflows, to map caller job names to base workflows")
     s = sub.add_parser("scan")
     for p in (j, s):
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
@@ -371,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     qualified = unread = False
     for n in a.pr:
         try:
-            v = judge_pr(a.repo, n, a.at, a.pace)
+            v = judge_pr(a.repo, n, a.at, a.pace, dict(w.split("=", 1) for w in a.workflows))
         except Unread as e:  # this one is judged again next pass; the others still are now
             print(f"unread #{n}: {e}", file=sys.stderr)
             unread = True

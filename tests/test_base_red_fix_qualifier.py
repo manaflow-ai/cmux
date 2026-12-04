@@ -126,6 +126,13 @@ class Refusals(unittest.TestCase):
         v = q.judge(labeled, [f("ios/Sources/App.swift")], GREEN, BASE_RED)
         self.assertEqual((v.qualifies, v.in_scope, v.labeled), (False, False, True))
 
+    def test_base_workflow_names_come_from_the_base_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "cmux-next-fast-gates.yml").write_text("name: cmux-next fast gates\nrun-name: x\n", encoding="utf-8")
+            (Path(d) / "noname.yml").write_text("on: push\n", encoding="utf-8")
+            self.assertEqual(q.workflow_names(d), {"cmux-next fast gates": ".github/workflows/cmux-next-fast-gates.yml"})
+
     def test_named_job_must_be_a_base_red_the_head_passed(self):
         v = q.judge(pr(body="Base-red-job: rust workspaces"), [f("tests/test_x.py")], GREEN, BASE_RED)
         self.assertFalse(v.qualifies)

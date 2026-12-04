@@ -62,7 +62,19 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
+          sparse-checkout-cone-mode: true
+
+      # feat-cmux-next's workflow files, read as data only: they map a caller job's name ("cmux-next fast gates")
+      # to the base workflow behind it, since the API names a workflow that is not on main by its path.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: feat-cmux-next
+          path: base-next
+          sparse-checkout: .github/workflows
           sparse-checkout-cone-mode: true
 
       - name: Judge the candidates
@@ -82,7 +94,8 @@ jobs:
           args=(); for n in $prs; do args+=(--pr "$n"); done
           if [[ ${#args[@]} -gt 0 ]]; then
             # One process for the pass, so each base workflow's runs are read once for every candidate.
-            rc=0; python3 -I scripts/ci/base_red_fix_qualifier.py judge "${args[@]}" --json >> "$out" || rc=$?
+            rc=0; python3 -I scripts/ci/base_red_fix_qualifier.py judge "${args[@]}" --json \
+              --workflows "main=.github/workflows" --workflows "feat-cmux-next=base-next/.github/workflows" >> "$out" || rc=$?
             [[ $rc -le 1 ]] || echo "::warning::a pull request could not be read; it is judged again next pass"
           fi
           python3 -I - "$out" <<'PY' >> "$GITHUB_STEP_SUMMARY"
