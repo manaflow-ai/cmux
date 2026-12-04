@@ -31,15 +31,22 @@ extension SidebarStyle {
     /// that box, as it does on a tab, so the two keep the tab bar's balance. https://github.com/manaflow-ai/cmux/issues/49583
     /// (user, 2026-11-22): "the icon sizes should be the same size as the horizontal tabs"; fitting a favicon's ink to
     /// the glyphs' optical side drew it about 1.4x smaller than on its tab.
+    ///
+    /// Never wider than the leading icon column (`iconColumnBox`), the one slot a pin, a symbol and a favicon share: the
+    /// title starts one gap after that column, so a favicon past it eats the gap (Lawrence 2026-12-04 1:12 AM, Gmail's M
+    /// 2 pt from its title). A larger text size grew the tab size twice (the text step and the column's), past the column.
     static var rowFaviconOpticalSide: CGFloat {
         let glyphInk = Metrics.densityToken("sidebarGlyphInk") ?? Metrics.tabIconSize * 11 / 16
-        return (rowGlyphOpticalSide * Metrics.tabIconSize / max(1, glyphInk) * 2).rounded() / 2
+        let tabSized = (rowGlyphOpticalSide * Metrics.tabIconSize / max(1, glyphInk) * 2).rounded() / 2
+        return min(tabSized, (iconColumnBox * 2).rounded(.down) / 2)
     }
     /// ``rowGlyphOptics`` at the favicon's side, its raster box grown by the same share, so a favicon's bitmap holds
     /// the pixels its larger frame draws (a margined app icon draws past its ink's square).
     static var rowFaviconOptics: SidebarOpticalGlyph {
         let grow = rowFaviconOpticalSide / max(1, rowGlyphOpticalSide)
-        return SidebarOpticalGlyph(target: rowFaviconOpticalSide, box: rowGlyphOptics.box.map { ($0 * grow * 2).rounded(.up) / 2 })
+        // A favicon is a picture: its larger side fills the square, never past it into the title's gap.
+        return SidebarOpticalGlyph(target: rowFaviconOpticalSide, box: rowGlyphOptics.box.map { ($0 * grow * 2).rounded(.up) / 2 },
+                                   fit: .picture)
     }
 }
 

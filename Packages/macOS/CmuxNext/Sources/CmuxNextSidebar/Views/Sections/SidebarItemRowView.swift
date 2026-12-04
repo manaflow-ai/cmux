@@ -370,9 +370,9 @@ class SidebarItemRowView: NSView {
             : info.workspace != nil ? SidebarStyle.rowGlyphOpticalSide : SidebarStyle.kindGlyphSize
         // A bare glyph beside a title is fitted to the one optical size (`rowGlyphOptics`): it is drawn at 4/3 of it, as
         // a favicon's bitmap is, so the fit only scales it down (Lucas 2026-11-13: drawn at the title's size and scaled
-        // up, Home's house looked uneven at Spacious).
-        let glyphSide = style == .builtIn && !isRailButton && info.workspace == nil
-            ? (SidebarStyle.rowGlyphOpticalSide * 4 / 3).rounded(.up) : baseSide
+        // up, Home's house looked uneven at Spacious). A favicon beside a title is its list row's picture (Lawrence 2026-12-04).
+        let glyphSide = style == .builtIn && !isRailButton && info.favicon != nil ? SidebarIconView.pageSide
+            : style == .builtIn && !isRailButton && info.workspace == nil ? (SidebarStyle.rowGlyphOpticalSide * 4 / 3).rounded(.up) : baseSide
         if bare {
             icon.image = nil
             shownGlyph = nil
@@ -630,11 +630,11 @@ class SidebarItemRowView: NSView {
 
     /// A `side` square whose drawn ink, not its square, sits in the icon column `column` and on the column's center line,
     /// on the device pixel grid: the ink centers in the rows' one optical glyph square (`SidebarOpticalGlyph`, #42431), so
-    /// a wide glyph starts on the column's leading edge and a narrow one centers under it. Without measurable ink, the square itself takes the rule.
+    /// a wide glyph starts on the column's leading edge and a narrow one centers under it. Without measurable ink, the square itself takes the rule. A favicon: `rowFaviconOptics`.
     private func inkColumnGlyphFrame(side: CGFloat, column: NSRect) -> NSRect {
         let scale = window?.backingScaleFactor ?? 2
         if let image = icon.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: glyphKey),
-           let frame = SidebarStyle.rowGlyphOptics.frame(imageSize: image.size, ink: ink, leading: column.minX,
+           let frame = (info.favicon != nil ? SidebarStyle.rowFaviconOptics : SidebarStyle.rowGlyphOptics).frame(imageSize: image.size, ink: ink, leading: column.minX,
                                                          centerY: column.midY, flipped: isFlipped, scale: scale) {
             return frame
         }
