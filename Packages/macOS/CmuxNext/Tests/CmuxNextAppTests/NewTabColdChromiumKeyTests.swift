@@ -102,9 +102,9 @@ struct NewTabColdChromiumKeyTests {
                 let clock = ManualClock()
                 let (page, kept) = try await Self.coldKey(services, pane, clock: clock)
                 let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
-                let look = frames.look(in: host, size: size, row: page.newTabRow(in: size))
+                let look = try #require(frames.look(in: host, size: size, row: page.newTabRow(in: size)), "setup: the pane is in no window")
                 frames.store(try NewTabPageAtItsFrameTests.newTabPicture(size, look), size: size, appearance: pane.view.launchImageAppearance,
-                             generation: frames.generation, theme: look.theme)
+                             generation: frames.generation, look: look)
                 try await clock.waitForSleeper()
                 let end = try #require(await Self.holdEnd(of: kept, pane, page) { clock.advance(by: PanePaintHold.limit) }, "the hold ended before the row could wait for its end")
                 try #require(!page.model.hasPainted && pane.view.launchImageView != nil, "setup: no picture came under the page at the limit")

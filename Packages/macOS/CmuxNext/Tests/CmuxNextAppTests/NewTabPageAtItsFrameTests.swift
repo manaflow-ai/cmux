@@ -93,7 +93,7 @@ struct NewTabPageAtItsFrameTests {
     /// selected tabs.
     static func pictureState(_ pane: PaneController, stored: AgentPaneNewTabFrame.Look) -> String {
         let host = pane.view.contentHost, size = host.bounds.size, page = pane.view.content as? AgentPaneView
-        let lookup = page.map { AgentPaneNewTabFrame.shared.look(in: host, size: size, row: $0.newTabRow(in: size)) }
+        let lookup = page.flatMap { AgentPaneNewTabFrame.shared.look(in: host, size: size, row: $0.newTabRow(in: size)) }
         return "page row \(page.map { $0.newTabRow(in: size) } ?? -1), stands in \(page?.standsInAtOnce ?? false), lookup \(String(describing: lookup)), "
             + "stored \(stored), window scale \(host.window?.backingScaleFactor ?? 0), shown \(pane.currentTabKey ?? "none"), selected \(pane.stripModel.selectedID?.rawValue ?? "none")"
     }
@@ -218,11 +218,11 @@ struct NewTabPageAtItsFrameTests {
             let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
             let strip = pane.view.stripView, host = pane.view.contentHost, size = host.bounds.size
             let frames = AgentPaneNewTabFrame.shared, appearance = pane.view.launchImageAppearance
-            let look = frames.look(in: host, size: size, row: shown.newTabRow(in: size))
+            let look = try #require(frames.look(in: host, size: size, row: shown.newTabRow(in: size)), "setup: the pane is in no window")
             try #require(look.row > 0 && look.row < size.height, "setup: the New Tab page shows no omnibar row (row \(look.row) in \(size))")
             let picture = try Self.newTabPicture(size, look)
             Self.dropNewTabPictures()
-            frames.store(picture, size: size, appearance: appearance, generation: frames.generation, theme: look.theme)
+            frames.store(picture, size: size, appearance: appearance, generation: frames.generation, look: look)
             try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: the store does not give the picture for this pane's look")
             let had = Set(pane.stripModel.tabs.map(\.id.rawValue))
             try Self.cmdT(services, pane)
@@ -256,11 +256,12 @@ struct NewTabPageAtItsFrameTests {
             defer { workspace.themeScope.setOverride(nil, input: nil, animated: false) }
             let paneTheme = frames.theme(in: host)
             try #require(paneTheme != nil && paneTheme != windowTheme, "setup: the workspace draws with its window's theme (\(paneTheme ?? "none"))")
-            let look = frames.look(in: host, size: size, row: shown.newTabRow(in: size))
+            let look = try #require(frames.look(in: host, size: size, row: shown.newTabRow(in: size)), "setup: the pane is in no window")
+            try #require(look.theme == paneTheme, "setup: the pane's look has theme \(look.theme ?? "none"), not the workspace's")
             let picture = try Self.newTabPicture(size, look)
             Self.dropNewTabPictures()
             let appearance = pane.view.launchImageAppearance
-            frames.store(picture, size: size, appearance: appearance, generation: frames.generation, theme: paneTheme)
+            frames.store(picture, size: size, appearance: appearance, generation: frames.generation, look: look)
             var windowLook = look
             windowLook.theme = windowTheme
             try #require(frames.image(size: size, appearance: appearance, look: windowLook) == nil, "setup: the store gives a picture for the window's theme")
@@ -426,8 +427,8 @@ struct NewTabPageAtItsFrameTests {
             try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
             // A picture of the first page's look comes meanwhile: at the limit that page could stand in with it and show.
             let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
-            let look = frames.look(in: host, size: size, row: first.newTabRow(in: size))
-            frames.store(try Self.newTabPicture(size, look), size: size, appearance: pane.view.launchImageAppearance, generation: frames.generation, theme: look.theme)
+            let look = try #require(frames.look(in: host, size: size, row: first.newTabRow(in: size)), "setup: the pane is in no window")
+            frames.store(try Self.newTabPicture(size, look), size: size, appearance: pane.view.launchImageAppearance, generation: frames.generation, look: look)
             var ends: [(agrees: Bool, cell: [String], shown: String?)] = []
             try #require(pane.view.paintHold.afterHold(of: kept) { ends.append(Self.stripAgrees(pane)) }, "setup: the hold ended at the second key")
             clock.advance(by: PanePaintHold.limit)

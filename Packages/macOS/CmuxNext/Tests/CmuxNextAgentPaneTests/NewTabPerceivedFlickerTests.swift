@@ -12,7 +12,7 @@ struct NewTabPerceivedFlickerTests {
     @Test func newTabFirstFrameMatchesSettledFramePixels() throws {
         let frames = AgentPaneNewTabFrame()
         let firstFrame = try Self.sample(size: Self.newTabSize)
-        frames.store(firstFrame, size: Self.newTabSize, appearance: .darkAqua, generation: frames.generation)
+        frames.store(firstFrame, size: Self.newTabSize, appearance: .darkAqua, generation: frames.generation, look: AgentPaneNewTabFrame.Look(scale: 2, theme: nil))
         let first = try #require(frames.image(size: Self.newTabSize, appearance: .darkAqua))
         let settled = try Self.sample(size: Self.newTabSize)
         #expect(Self.pixelDifference(first, settled) == 0)
@@ -23,7 +23,7 @@ struct NewTabPerceivedFlickerTests {
     @Test func splitFirstFrameMatchesSettledFramePixelsAtItsTargetSize() throws {
         let frames = AgentPaneNewTabFrame()
         let firstFrame = try Self.sample(size: Self.splitSize)
-        frames.store(firstFrame, size: Self.splitSize, appearance: .darkAqua, generation: frames.generation)
+        frames.store(firstFrame, size: Self.splitSize, appearance: .darkAqua, generation: frames.generation, look: AgentPaneNewTabFrame.Look(scale: 2, theme: nil))
         let first = try #require(frames.image(size: Self.splitSize, appearance: .darkAqua))
         let settled = try Self.sample(size: Self.splitSize)
         #expect(Self.pixelDifference(first, settled) == 0)

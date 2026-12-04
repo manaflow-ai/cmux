@@ -86,7 +86,8 @@ struct AgentPaneChromiumMoveTests {
         window.contentView?.addSubview(host)
         let frames = AgentPaneNewTabFrame.shared
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-        frames.store(NSImage(size: size), size: size, appearance: appearance, generation: frames.generation)
+        let look = try #require(frames.look(in: host, size: size, row: view.newTabRow(in: size)), "setup: the pane is in no window")
+        frames.store(NSImage(size: size), size: size, appearance: appearance, generation: frames.generation, look: look)
         view.coverMove(in: host, size: size, limit: .seconds(3), mark: { _ in })
         #expect(host.launchImageView != nil, "the first split frame uses the exact-size cached composer")
         var sawCoverWhileWaiting = false

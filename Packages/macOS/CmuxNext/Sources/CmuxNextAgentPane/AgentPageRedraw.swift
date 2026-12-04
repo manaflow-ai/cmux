@@ -149,6 +149,8 @@ public final class AgentPageRedraw {
         // checked before and after, as the page can move to or from Chromium while its picture is taken.
         guard page?.snapshotKeepsClearAreas ?? true else { return rememberChromiumFrame(of: pane, model: model, appearance: appearance, completion: completion) }
         let (size, place, generation) = (pane.frame.size, pane.superview, AgentPaneNewTabFrame.shared.generation)
+        // Its look in the window it is taken in; none out of a window.
+        guard let look = AgentPaneNewTabFrame.shared.look(in: pane, size: size, row: view.newTabRow(in: size)) else { return completion() }
         // task-owner: one snapshot; dropped when the page moved or resized meanwhile
         Task { @MainActor [weak self, weak page, weak pane, weak place] in
             defer { completion() }
@@ -156,7 +158,7 @@ public final class AgentPageRedraw {
                   let pane, pane.superview === place, pane.frame.size == size, (pane as? AgentPaneView)?.isUntouchedNewTab == true else { return }
             self?.remembered = (image, size, appearance, generation)
             guard generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
-            AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation, theme: AgentPaneNewTabFrame.shared.theme(in: pane), window: pane.window)
+            AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation, look: look, window: pane.window)
         }
     }
 
@@ -167,14 +169,14 @@ public final class AgentPageRedraw {
     private func rememberChromiumFrame(of pane: NSView, model: AgentPaneModel, appearance: NSAppearance.Name?, completion: @escaping @MainActor () -> Void) {
         let frames = AgentPaneNewTabFrame.shared
         let (size, place, generation) = (pane.frame.size, pane.superview, frames.generation)
-        let look = frames.look(in: pane, size: size, row: (pane as? AgentPaneView)?.newTabRow(in: size) ?? 0)
-        guard let page, size != .zero, frames.image(size: size, appearance: appearance, look: look) == nil else { return completion() }
+        guard let page, size != .zero, let look = frames.look(in: pane, size: size, row: (pane as? AgentPaneView)?.newTabRow(in: size) ?? 0),
+              frames.image(size: size, appearance: appearance, look: look) == nil else { return completion() }
         // task-owner: one snapshot; dropped when the page moved, resized or drew other content meanwhile
         Task { [weak page, weak pane, weak place, weak model] in
             defer { completion() }
             guard let image = await page?.clearAreaSnapshot(), let pane, pane.superview === place, pane.frame.size == size,
                   (pane as? AgentPaneView)?.isUntouchedNewTab == true, generation == frames.generation, let model, frames.shows(model).0 else { return }
-            frames.store(image, size: size, appearance: appearance, generation: generation, theme: look.theme, window: pane.window)
+            frames.store(image, size: size, appearance: appearance, generation: generation, look: look, window: pane.window)
         }
     }
 

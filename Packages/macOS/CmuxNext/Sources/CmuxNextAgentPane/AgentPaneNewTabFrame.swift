@@ -75,17 +75,21 @@ public final class AgentPaneNewTabFrame {
     /// the points of the row over it; nil when none has the look of a page there (``look(in:size:row:)``).
     public func picture(for view: AgentPaneView, in host: NSView, size: CGSize? = nil) -> (image: NSImage, row: CGFloat)? {
         let size = size ?? host.bounds.size
-        let look = look(in: host, size: size, row: view.newTabRow(in: size))
-        guard let image = image(size: size, appearance: host.launchImageAppearance, look: look) else { return nil }
+        guard let look = look(in: host, size: size, row: view.newTabRow(in: size)),
+              let image = image(size: size, appearance: host.launchImageAppearance, look: look) else { return nil }
         return (image, Self.row(over: image, in: size))
     }
 
     /// The look of a New Tab page in `host` (a pane's content area, or the parking of a spare) of `size` under a row of
-    /// `row` points: `host`'s screen scale and the theme of `host`'s scope, which the page draws with there. Before
-    /// 2026-12-04 a lookup read the theme of the page itself, and a cold Cmd-T's page is not in its pane yet: it read the
-    /// app's scope, not the workspace's, and a themed workspace showed a picture in the default theme.
-    public func look(in host: NSView, size: CGSize, row: CGFloat) -> Look {
-        Look(scale: host.window?.backingScaleFactor ?? 2, theme: theme(in: host), row: row)
+    /// `row` points: the backing scale of `host`'s window and the theme of `host`'s scope, which the page draws with
+    /// there. The one source of a picture's look, at its store (the window it was taken in) and at its lookup (the
+    /// pane's window). Nil for a host in no window: no picture is kept or looked up for it. Before 2026-12-04 a lookup
+    /// read the theme of the page itself (a cold Cmd-T's page is not in its pane yet: the default theme's picture in a
+    /// themed workspace), took scale 2 out of a window, and the store read the scale from the picture's pixels, which an
+    /// image made from decoded pixels gave as 1 for a 2x picture: a scale-1 host never found its pictures.
+    public func look(in host: NSView, size: CGSize, row: CGFloat) -> Look? {
+        guard let window = host.window else { return nil }
+        return Look(scale: window.backingScaleFactor, theme: theme(in: host), row: row)
     }
 
     /// What ``theme(in:)`` made last: a cold Cmd-T asks for the theme 2 or 3 times in its key's turn, and each digest is a
@@ -120,13 +124,13 @@ public final class AgentPaneNewTabFrame {
     /// The points of a pane of `size` above `page`'s top: the row the pane draws there (the picture shows under it).
     public static func row(over page: NSImage, in size: CGSize) -> CGFloat { max(0, size.height - page.size.height) }
 
-    /// Keeps `image` (the page's own area, ``fits(_:in:)``) as the frame of a pane of `size` and `appearance`, the newest one.
-    /// `window`: the window it was taken in; its pictures go when it closes.
-    func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, theme: String? = nil, window: NSWindow? = nil) {
+    /// Keeps `image` (the page's own area, ``fits(_:in:)``) as the frame of a pane of `size` and `appearance`, the newest one,
+    /// drawn with `look` (``look(in:size:row:)`` in the window it was taken in). `window`: that window; its pictures go
+    /// when it closes.
+    func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, look: Look, window: NSWindow? = nil) {
         guard Self.fits(image, in: size) else { return }
         frames.removeAll { $0.size == size && $0.appearance == appearance }
-        let pixels = image.representations.first.map { CGFloat($0.pixelsWide) } ?? 0, row = Self.row(over: image, in: size)
-        frames.append((image, size, appearance, generation, Look(scale: pixels > 0 ? (pixels / size.width).rounded() : 0, theme: theme, row: row), window.map(ObjectIdentifier.init)))
+        frames.append((image, size, appearance, generation, look, window.map(ObjectIdentifier.init)))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
     }
 
@@ -187,14 +191,15 @@ public final class AgentPaneNewTabFrame {
                       view.superview is PageOffscreenParking, view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model)
-                let look = self.look(in: view, size: size, row: view.newTabRow(in: size))
-                guard size != .zero, before.0, self.image(size: size, appearance: appearance, look: look) == nil else { return }
+                guard size != .zero, before.0, let look = self.look(in: view, size: size, row: view.newTabRow(in: size)),
+                      self.image(size: size, appearance: appearance, look: look) == nil else { return }
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
                       view.superview is PageOffscreenParking, view.isUntouchedNewTab, let snapshot = await redraw.snapshot(), view.snapshotKeepsClearAreas,
-                      !view.pageDrawsOverCovers, takenAt == self.generation, self.shows(view.model) == before else { return } // the engine read before the await
-                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: self.theme(in: view), window: view.window)
+                      !view.pageDrawsOverCovers, takenAt == self.generation, self.shows(view.model) == before, // the engine read before the await
+                      self.look(in: view, size: size, row: view.newTabRow(in: size)) == look else { return }
+                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, look: look, window: view.window)
             }
         }
     }

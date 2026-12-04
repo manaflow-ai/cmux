@@ -53,8 +53,22 @@ struct ChromiumNewTabFrameTests {
         return try #require(rep.representation(using: .png, properties: [:])).base64EncodedString()
     }
 
+    /// `view` in a window of its own, as a parked spare lies in its window's parking: a picture takes the look of the
+    /// window it is taken in, and a page in no window gives none.
+    private func parked(_ view: AgentPaneView) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.frame.size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSView(frame: NSRect(origin: .zero, size: view.frame.size))
+        window.contentView = host
+        host.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        return window
+    }
+
     @Test func aParkedChromiumSpareGivesTheAppsNewTabFrameAPictureWithItsClearAreas() async throws {
         let (view, hosting) = try await chromiumNewTabPage()
+        let window = parked(view)
+        defer { window.close() }
         let page = try #require(hosting.made.last)
         let png = try Self.clearPNG(Self.size)
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
@@ -84,12 +98,15 @@ struct ChromiumNewTabFrameTests {
         let (view, hosting) = try await chromiumNewTabPage(size: size)
         view.topBar.set(NSView(), height: { row })
         view.layoutSubtreeIfNeeded()
+        let window = parked(view)
+        defer { window.close() }
         let page = try #require(hosting.made.last)
         let png = try Self.clearPNG(NSSize(width: size.width, height: size.height - row))
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
         AgentPaneNewTabFrame.shared.pageMade(view.model)
         await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
-        let look = AgentPaneNewTabFrame.shared.look(in: view, size: size, row: view.newTabRow(in: size)) // out of a window: scale 2
+        // The look of the window it was taken in (a 2x picture on a 1x screen is keyed 1x, as the pane there looks it up).
+        let look = try #require(AgentPaneNewTabFrame.shared.look(in: view, size: size, row: view.newTabRow(in: size)), "the parked page is in no window")
         #expect(look.row == row, "the page's look in its pane has row \(look.row), not the omnibar row's \(row)")
         let image = try #require(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: look),
                                  "no New Tab picture for the pane's size and row: the page's picture under its row was dropped")
@@ -130,7 +147,9 @@ struct ChromiumNewTabFrameTests {
         let picture = NSImage(size: rep.size)
         picture.addRepresentation(rep)
         let frames = AgentPaneNewTabFrame.shared
-        frames.store(picture, size: size, appearance: .darkAqua, generation: frames.generation, theme: "fractional-row")
+        // Stored with the row over the picture (the pane less its whole pixels), looked up with the page's own row.
+        frames.store(picture, size: size, appearance: .darkAqua, generation: frames.generation,
+                     look: AgentPaneNewTabFrame.Look(scale: scale, theme: "fractional-row", row: AgentPaneNewTabFrame.row(over: picture, in: size)))
         let look = AgentPaneNewTabFrame.Look(scale: scale, theme: "fractional-row", row: row)
         #expect(frames.image(size: size, appearance: .darkAqua, look: look) === picture,
                 "a pane with a row of \(row) points at \(scale)x does not find the picture stored with row \(AgentPaneNewTabFrame.row(over: picture, in: size))")
