@@ -307,7 +307,11 @@ enum Op {
     /// Put the tip at this point (global desktop points, top-left origin) and show it,
     /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen),
     /// or floating above every window only when `spotlight` is true.
-    Show { tip: Point, window_id: Option<u32>, spotlight: bool },
+    Show {
+        tip: Point,
+        window_id: Option<u32>,
+        spotlight: bool,
+    },
     Hide,
 }
 
@@ -392,11 +396,7 @@ fn glide_loop(rx: Receiver<Msg>) {
             // A cursor on a window re-checks visibility and z-order meanwhile: see REPLACE.
             (false, true) => {
                 let linger = LINGER.saturating_sub(last_event.elapsed());
-                if tip.is_some() && active_window.is_some() {
-                    linger.min(REPLACE)
-                } else {
-                    linger
-                }
+                if tip.is_some() && active_window.is_some() { linger.min(REPLACE) } else { linger }
             }
             (false, false) => Duration::from_secs(3600),
         };
@@ -576,7 +576,8 @@ fn apply(op: Op) {
                             let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
                             // NSWindowOrderingModeAbove = 1: right above the target window on the
                             // same layer, behind any foreground app covering it.
-                            let _: () = msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
+                            let _: () =
+                                msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
                         }
                         Placement::AlwaysOnTop => {
                             // Show Cursor spotlight only: above menus and full-screen apps.
@@ -789,7 +790,10 @@ mod z_order_tests {
         let target = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 });
         let stacked = vec![own, app2, cmux, target];
 
-        assert_eq!(placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stacked, 999), Placement::Hidden);
+        assert_eq!(
+            placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stacked, 999),
+            Placement::Hidden
+        );
         assert_eq!(
             placement_for(Point { x: 970.0, y: 200.0 }, Some(20), &stacked, 999),
             Placement::AboveWindow { window_id: 20, level: 0 }

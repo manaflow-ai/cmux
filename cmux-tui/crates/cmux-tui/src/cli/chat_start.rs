@@ -137,8 +137,9 @@ pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
 
 /// The list spellings acpmux answers, typed to cmux (ask-cbd4994acf), rewritten in place before
 /// dispatch; true when one was. `chat ls …` is `chats ls …` (it started a chat whose prompt was
-/// "ls"); `agents ls|list …`, `sessions ls|list …` and a bare `sessions` are `agent ls …`, the
-/// engine's session list (`acpmux ls`). `session ls` stays the mux daemon's.
+/// "ls"); `agents ls|list …` is `agent ls …`, the engine's session list (`acpmux ls`).
+/// `session ls` stays the mux daemon's, and `sessions …` is the agent session ledger
+/// (sessions_cli.rs, docs/program-resume.md).
 pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
     let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
     let word = |i: usize| raw_args.get(i).map(String::as_str);
@@ -146,13 +147,9 @@ pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
     let listed = matches!(next, Some("ls" | "list"));
     match head {
         Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
-        Some("agents" | "sessions") if listed => {
+        Some("agents") if listed => {
             put(raw_args, at, "agent");
             put(raw_args, at + 1, "ls");
-        }
-        Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
-            put(raw_args, at, "agent");
-            raw_args.insert(at + 1, "ls".to_owned());
         }
         _ => return false,
     }
@@ -712,7 +709,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {

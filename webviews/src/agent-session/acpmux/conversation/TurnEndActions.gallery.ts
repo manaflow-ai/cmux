@@ -46,7 +46,7 @@ const leos = [
   woke("gallery-end-a", 10, "Background task finished: run pool iam.sh --apply (WIF providers)"),
   ran("gallery-end-a", 9.9, ["lane-gh send coord-deputy-3 -", "tail -n 40 iam.log", "gcloud iam list"]),
   woke("gallery-end-b", 9, "Background task finished: tail iam.log"),
-  ran("gallery-end-b", 8.9, ["tail -n 5 iam.log", "lane-gh send gcp-codex-lane-10/coord-deputy-3 -"]),
+  ran("gallery-end-b", 8.9, ["tail -n 5 iam.log", "lane-gh send box-codex-lane-10/coord-deputy-3 -"]),
 ];
 
 /// One such turn alone after the answer.

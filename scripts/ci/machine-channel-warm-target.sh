@@ -69,15 +69,16 @@
 # fingerprint is pinned to the triple, so it keeps this output on every host.
 set -euo pipefail
 
-# A pool runner is a cmux-runner-pool-* slot or a slot on our own boxes (hetzner-2-6, ovh-3-4): both
-# are pool.sh slots whose HOME is the slot's own directory, kept across jobs, and whose runner .env
-# sets CMUX_RUNNER_HOME. Why: #71130 (2026-12-01) moved the shipped tree legs to cmux-owned-build-x64,
-# whose slots are named after their host, so the name check alone found no tree and every darwin
-# leg built cold: the build step took 66 min on hetzner-2-6 (job 142573412669, run 46627521622),
-# 61 and 64 min on ovh-3-4 (runs 46621536689, 46631549516).
+# A pool runner is a slot whose HOME is the slot's own directory, kept across jobs: a GCP pool VM's
+# cmux-runner-pool-* slot, or a pool-startup.sh slot on our own boxes (hetzner-2-6, ovh-3-4, owned-2-2),
+# which run under their host's name and whose runner .env sets CMUX_RUNNER_HOME and the job-done hook
+# below. Keyed on the name alone, the darwin leg on those slots found no tree and built cold: 66 min on
+# hetzner-2-6 (job 142573412669, run 46627521622), 61 and 64 min on ovh-3-4 (runs 46621536689,
+# 46631549516), 65 min on an owned server (Chip run 46640264235).
 pool_runner() {
-  [[ "${HOME:-}" == /* && "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || return 1
-  [[ "$RUNNER_NAME" == cmux-runner-pool-* || -n "${CMUX_RUNNER_HOME:-}" ]]
+  [[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "${HOME:-}" == /* ]] || return 1
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || -n "${CMUX_RUNNER_HOME:-}" \
+    || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
 }
 pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
 

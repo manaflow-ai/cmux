@@ -373,9 +373,11 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.disk = Path(self.pool_dir())
 
     def pool_dir(self, **env: str) -> str:
+        # The runner this test runs on may be an owned slot: its own marks never leak into a case.
+        base = {k: v for k, v in self.env.items() if k not in ("CMUX_RUNNER_HOME", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED")}
         out = subprocess.run(
             ["bash", str(self.repo / "scripts/ci/machine-channel-warm-target.sh"), "pool-dir", "aarch64-apple-darwin"],
-            env={**self.env, **env}, capture_output=True, text=True, check=True,
+            env={**base, **env}, capture_output=True, text=True, check=True,
         )
         return out.stdout.strip()
 
@@ -395,6 +397,18 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertNotEqual(self.pool_dir(RUNNER_NAME="ovh-3-4", CMUX_RUNNER_HOME="/home/runner4"), owned)
         self.assertEqual(self.pool_dir(RUNNER_NAME="hetzner-2-6"), "")
         self.assertEqual(self.pool_dir(RUNNER_NAME="../escape", CMUX_RUNNER_HOME="/home/runner6"), "")
+
+    def test_an_owned_server_slot_is_a_pool_runner_by_its_job_done_hook(self) -> None:
+        # Run 46640264235 (2026-12-01): the darwin leg on an owned server's pool-startup.sh slot that keeps
+        # HOME, was not recognized by name and rebuilt every workspace crate (65 min).
+        hook = "/usr/local/sbin/cmux-runner-job-done.sh"
+        self.assertEqual(self.pool_dir(RUNNER_NAME="owned-2-2"), "")
+        self.assertEqual(
+            self.pool_dir(RUNNER_NAME="owned-2-2", ACTIONS_RUNNER_HOOK_JOB_COMPLETED=hook),
+            f"{self.tmp}/home/.cache/cmux-next-ci/cmux-tui-fat-warm/owned-2-2/aarch64-apple-darwin",
+        )
+        self.assertEqual(self.pool_dir(RUNNER_NAME="../x", ACTIONS_RUNNER_HOOK_JOB_COMPLETED=hook), "")
+        self.assertEqual(self.pool_dir(RUNNER_NAME="owned-2-2", ACTIONS_RUNNER_HOOK_JOB_COMPLETED="/tmp/x.sh"), "")
 
     def test_a_recorded_pool_tree_is_a_hit_and_probes_as_one(self) -> None:
         self.assertEqual(self.warm("probe", self.STAMP).strip(), "miss")
@@ -536,6 +550,7 @@ class PoolRunnerWarmTarget(ToolchainStamp):
     def test_workflow_routes_the_pool_darwin_leg_to_its_own_tree(self) -> None:
         locate = step("Locate the slot warm target (fat, aarch64 macOS on Linux)")
         cond = str(locate["if"])
+        self.assertNotIn("cmux-runner-pool-", cond)  # the script decides: owned servers keep HOME too
         for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", DISPATCH_OR_PUSH, "inputs.lto != 'thin'"):
             self.assertIn(part, cond)
         # pool-dir picks the runner (pool and owned-box slots), and a chip build of a lane branch warms too.

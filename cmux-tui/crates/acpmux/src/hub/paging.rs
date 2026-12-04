@@ -59,6 +59,7 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // (`silent_turn.rs`).
     "turn_silent",
     "turn_heard",
+    "turn_alive",
     // A bounded tool-call loop started or made progress (`loop_detector.rs`).
     "loop_detected",
     "loop_cleared",
@@ -249,6 +250,13 @@ impl EventFilter {
                 !kinds.is_empty()
                     && kinds.iter().all(|k| crate::store::INDEXED_KINDS.contains(&k.as_str()))
             })
+    }
+
+    /// The exact kinds of a page [`Self::reads_indexed_kinds`] holds, as `Store::scan_kinds_after`
+    /// takes them; None for every other page.
+    fn indexed_kinds(&self) -> Option<Vec<&str>> {
+        self.reads_indexed_kinds()
+            .then(|| self.kinds.iter().flatten().map(String::as_str).collect())
     }
 
     pub fn is_all(&self) -> bool {
@@ -727,7 +735,7 @@ impl Hub {
                         .as_deref()
                         .is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
             };
-            self.store.scan_matching(id, after, &may_match, &mut |rec| {
+            let mut visit = |rec: EventRecord| {
                 if rec.seq >= before {
                     return false;
                 }
@@ -745,7 +753,17 @@ impl Hub {
                 found += 1;
                 page.events.push(rec);
                 true
-            })?;
+            };
+            // A page of kinds the log keeps copies of reads the copies (`store/kind_index.rs`),
+            // as the newest-first page below does: read forward, it still looked at every line's
+            // head. A peer's outbox checks whether a chat holds its message by paging that chat's
+            // `_acpmux/message` records from seq 0, once a minute per held message, and with 8
+            // held against 1-3 GB chats the reads took 38% of a core of the NIGHTLY daemon on a
+            // person's Mac (227 s busy in 10 min, 2,514 pages, 2026-12-03).
+            match filter.indexed_kinds() {
+                Some(kinds) => self.store.scan_kinds_after(id, after, &kinds, &mut visit)?,
+                None => self.store.scan_matching(id, after, &may_match, &mut visit)?,
+            }
             if proves && let (Some(start), Some(first)) = (start, first_match) {
                 self.page_replies.starts.put(id, &start.subagent, &start.kinds, start.stamp, first);
             }
@@ -1090,6 +1108,9 @@ impl Hub {
         Ok(())
     }
 }
+
+#[path = "turn_window.rs"]
+mod turn_window;
 
 #[path = "subagent_starts.rs"]
 pub(crate) mod subagent_starts;

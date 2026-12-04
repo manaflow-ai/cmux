@@ -17,6 +17,7 @@ mod dir;
 mod docs;
 mod doctor;
 mod expire;
+mod github;
 mod go;
 mod library;
 pub(super) mod pr;
@@ -58,7 +59,8 @@ cmux customize: change cmux by asking, watch it change, keep it or put it back.
     dir:PATH [--watch]                        your working copy, built here: no push, no CI; --watch
                                               builds and applies it again on every save
     OWNER/REPO@REF                            a fork's branch, from the layer the fork's own CI published
-                                              (cmux-web-layer-fork.yml): it runs that fork's code in your cmux
+                                              (cmux-web-layer-fork.yml): it runs that fork's code in your cmux;
+                                              a private one reads with your GitHub sign-in (GH_TOKEN or gh)
                                               (`library off NAME` puts back what was under any of them)
   cmux customize try CODE [--minutes N]       Try code on: as `use`, then off by itself in N minutes (10);
                                               `library on NAME` keeps it, `library off NAME` ends it now

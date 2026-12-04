@@ -5,13 +5,15 @@ import Foundation
 ///
 /// - `folder`: names the chat's local folder sets in its `.env` files (``files``). The page sees names only
 ///   (`cloud.folderEnv.read`); a start names the ones picked by `secretRef` `folder:<file>#<NAME>`, and the
-///   app reads each value from that file on this Mac when it delivers them, sealed to the chat's machine
-///   (CloudHandlers+FolderEnv.swift). A value never enters the page, the start request, the platform or a log.
+///   app reads each value from that file on this Mac when it delivers them (CmuxNextAccounts `CloudChatEnv`): a
+///   plain one sealed to the chat's machine, a secret into the vault, pinned to its hosts and kept off the machine.
+///   A value never enters the page, the start request or a log.
 /// - `dependency`: the plain variables of a Cloud environment the chat depends on (another repository's,
 ///   `cloud.environment.list`), already stored on the platform and shown in Settings; `secretRef`
 ///   `env:<environment id>` says where it came from. An environment's secrets stay edge-routed by host and are
 ///   never variables here.
-public nonisolated enum AgentPaneCloudFolderEnv {
+public nonisolated struct AgentPaneCloudFolderEnv {
+    public nonisolated init() {}
     /// The files read, in order; a later file's value wins, as dotenv loaders layer `.env.local` over `.env`.
     public static let files = [".env", ".env.local"]
     /// The largest file read; a bigger one is skipped whole.
@@ -19,8 +21,9 @@ public nonisolated enum AgentPaneCloudFolderEnv {
     /// The most names one folder offers.
     public static let maxNames = 200
 
-    /// One name the folder sets: the file that sets it last, and whether its name looks like a credential
-    /// (the section then marks it as a secret; every folder value is delivered sealed either way).
+    /// One name the folder sets: the file that sets it last, and whether its name looks like a credential. A
+    /// secret never reaches the machine as a value: it goes to the vault and the machine's network adds it to requests
+    /// toward its ``hosts(for:)`` (``CloudChatSecrets``); a plain one is delivered sealed, a variable on the machine.
     public nonisolated struct Entry: Equatable, Sendable {
         public var name: String
         public var file: String
@@ -40,7 +43,7 @@ public nonisolated enum AgentPaneCloudFolderEnv {
         return letter(first) && name.utf8.allSatisfy { letter($0) || ($0 >= 48 && $0 <= 57) }
     }
 
-    private static let secretWords = ["KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "PASS", "PRIVATE", "CREDENTIAL",
+    private static let secretWords = ["KEY", "APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "PASS", "PRIVATE", "CREDENTIAL",
                                       "AUTH", "DSN", "COOKIE", "SESSION", "SIGNING", "SALT", "CERT"]
     /// Whether a name looks like a credential: a word of ``secretWords`` in it, or a URL that usually holds a
     /// password (`DATABASE_URL`, `REDIS_URL`, ...).
@@ -164,8 +167,28 @@ public nonisolated enum AgentPaneCloudFolderEnv {
     /// `cloud.folderEnv.read {cwd}`'s answer: `{files: [...], variables: [{name, file, secret}]}`.
     public static func answer(_ found: (files: [String], entries: [Entry])) -> [String: Any] {
         ["files": found.files,
-                "variables": found.entries.map { ["name": $0.name, "file": $0.file, "secret": $0.secret] as [String: Any] }]
+         "variables": found.entries.map { ["name": $0.name, "file": $0.file, "secret": $0.secret, "hosts": $0.secret ? hosts(for: $0.name) : []] as [String: Any] }]
     }
+
+    private static let github = ["api.github.com", "github.com", "uploads.github.com"]
+    private static let gemini = ["generativelanguage.googleapis.com"]
+    /// The hosts a well-known secret is sent to (cmux-platform api/Vault.ts `KNOWN_DEFAULT_HOSTS`, less the model keys,
+    /// which go with a session's launch credentials). A folder secret reaches its Cloud machine only as a header
+    /// toward these (``CloudChatSecrets``, never as a value on the machine); one with none isn't sent.
+    public static let knownHosts: [String: [String]] = [
+        "CODEX_API_KEY": ["api.openai.com"], "GITHUB_TOKEN": github, "GH_TOKEN": github, "GITHUB_PAT": github,
+        "OPENROUTER_API_KEY": ["openrouter.ai"], "GEMINI_API_KEY": gemini, "GOOGLE_API_KEY": gemini,
+        "GOOGLE_GENERATIVE_AI_API_KEY": gemini, "GROQ_API_KEY": ["api.groq.com"], "MISTRAL_API_KEY": ["api.mistral.ai"],
+        "XAI_API_KEY": ["api.x.ai"], "DEEPSEEK_API_KEY": ["api.deepseek.com"], "TOGETHER_API_KEY": ["api.together.xyz"],
+        "FIREWORKS_API_KEY": ["api.fireworks.ai"], "PERPLEXITY_API_KEY": ["api.perplexity.ai"],
+        "CEREBRAS_API_KEY": ["api.cerebras.ai"], "HF_TOKEN": ["huggingface.co"], "HUGGING_FACE_HUB_TOKEN": ["huggingface.co"],
+        "STRIPE_API_KEY": ["api.stripe.com"], "STRIPE_SECRET_KEY": ["api.stripe.com"], "VERCEL_TOKEN": ["api.vercel.com"],
+        "CLOUDFLARE_API_TOKEN": ["api.cloudflare.com"], "LINEAR_API_KEY": ["api.linear.app"], "SLACK_BOT_TOKEN": ["slack.com"],
+        "SLACK_TOKEN": ["slack.com"], "NPM_TOKEN": ["registry.npmjs.org"], "SENTRY_AUTH_TOKEN": ["sentry.io"],
+    ]
+
+    /// The hosts `name` is sent to when it is a secret; empty: it has none, so it can't reach a Cloud machine safely.
+    public static func hosts(for name: String) -> [String] { knownHosts[name] ?? [] }
 }
 
 /// `cloud.folderEnv.read {cwd}`: the names the chat's folder sets (``AgentPaneCloudFolderEnv``). Passive: it

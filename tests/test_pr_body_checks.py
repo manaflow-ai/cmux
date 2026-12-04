@@ -139,6 +139,10 @@ class BodyChecksTests(unittest.TestCase):
                   "scripts/ci/pr_design_spec_check.py", ".github/design-surfaces.json",
                   "scripts/ci/pr_perf_section_check.py", "scripts/ci/pr_cloud_backend_check.py",
                   ".github/cloud-backend-paths.json", "ci/steps.toml", "ci/steps.d/", "scripts/ci/ci_steps.py",
+                  # A step's inputs_from: ci_steps.load reads it, so every sparse step-table checkout holds it (#68507).
+                  "ci/test-reads.txt",
+                  # Its shell-guard read list, which the same sparse step-table checkouts carry (#70777, #73078).
+                  "ci/shell-guard-reads.txt",
                   ".gitmodules",
                   # The token pool the checks read GitHub through, and gh_http's own import.
                   "scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",

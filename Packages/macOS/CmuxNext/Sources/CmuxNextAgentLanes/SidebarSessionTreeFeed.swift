@@ -206,7 +206,7 @@ public final class SidebarSessionTreeFeed {
 
     /// `pass` into `tree`: the badges whenever the feed runs, the tree itself only while it shows.
     static func publish(_ pass: Pass?, to tree: SidebarSessionTree) {
-        let state = pass?.showsTree == true ? pass?.state : nil
+        let state = tree.pinningFixture(pass?.showsTree == true ? pass?.state : nil)
         if tree.state != state { tree.state = state }
         let badges = pass?.state.pullRequests ?? [:]
         if tree.pullRequests != badges { tree.pullRequests = badges }

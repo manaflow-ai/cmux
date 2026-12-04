@@ -51,7 +51,7 @@ probe='printf "cmux=%s rc=%s zdotdir=%s histfile=%s leak=%s\n" "$(command -v cmu
 
 check() {
   local name="$1" out="$2" want_zdotdir="${3-}"
-  local line; line=$(grep -aoE 'cmux=/.* leak=[0-9]+' <<<"$out" | tail -1 || true)
+  local line; line=$(grep -aoE 'cmux=/.* leak=[0-9]+' < <(printf '%s\n' "$out") | tail -1 || true)
   if [[ "$line" != "cmux=$bundled rc=1 "* ]]; then
     echo "FAIL: $name: $line" >&2; printf "%s\n" "$out" | tail -20 | cat -v >&2; fail=1; return
   fi
@@ -66,12 +66,12 @@ check() {
 # $decoy (never printed, still there).
 check_replay() {
   local name="$1" out="$2" file="$3"
-  local answer; answer=$(grep -aoE 'replay-env=(unset|/)[^[:space:]]*' <<<"$out" | tail -1 || true)
+  local answer; answer=$(grep -aoE 'replay-env=(unset|/)[^[:space:]]*' < <(printf '%s\n' "$out") | tail -1 || true)
   if [[ "$answer" != "replay-env=unset" ]]; then
     echo "FAIL: $name: replay variable reached the shell: ${answer:-no answer}" >&2; printf "%s\n" "$out" | tail -20 | cat -v >&2; fail=1; return
   fi
   local before="${out%%replay-env=*}" printed
-  printed=$(grep -ac 'saved scrollback line' <<<"$out" || true)
+  printed=$(grep -ac 'saved scrollback line' < <(printf '%s\n' "$out") || true)
   if [[ "$file" == "$replay" ]]; then
     if [[ "$printed" != 1 || "$before" != *'saved scrollback line'* || -e "$replay" ]]; then
       echo "FAIL: $name: replay printed $printed time(s); file $([[ -e $replay ]] && echo kept || echo gone)" >&2
@@ -176,7 +176,7 @@ shim_env=(CMUX_TUI_AGENT_SHIMS="$shims" PATH="$shims:$resources/bin:/usr/bin:/bi
 codex_probe='printf "codex=%s\n" "$(command -v codex)"'
 check_codex() {
   local name="$1" out="$2" line
-  line=$(grep -aoE 'codex=[^[:space:]]*.*' <<<"$out" | tr -d '\r' | tail -1 || true)
+  line=$(grep -aoE 'codex=[^[:space:]]*.*' < <(printf '%s\n' "$out") | tr -d '\r' | tail -1 || true)
   if [[ "$line" != "codex=$shims/codex" ]]; then
     echo "FAIL: $name: plain codex skipped the agent shim: ${line:-no answer}" >&2
     printf "%s\n" "$out" | tail -20 | cat -v >&2; fail=1; return
