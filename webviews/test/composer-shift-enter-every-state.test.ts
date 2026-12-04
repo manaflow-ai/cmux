@@ -11,12 +11,12 @@
 // goes in at the caret (the prompt's plain text gains one line break there), the caret lands after
 // it, and nothing is sent. composer-newline.test.ts covers caret placement and scrolling.
 //
-// Real Chromium and WebKit from Playwright; CI fails the file when it cannot launch them.
-// Locally: CMUX_BROWSER_TESTS=1 bun test test/composer-shift-enter-every-state.test.ts
+// Real Chromium and WebKit from Playwright, in CI's browser lane (never on a Mac):
+// cmux-ci test --setup webviews -- 'cd webviews && CMUX_BROWSER_TESTS=1 bun test test/composer-shift-enter-every-state.test.ts'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { requireBrowserLane } from "./support/requireBrowserLane";
+import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { COMPOSER_EDITOR, COMPOSER_MD_FIELD } from "../src/agent-session/acpmux/composerSelectors";
 
@@ -45,19 +45,9 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
   for (const [name, engine] of [
     ["chromium", chromium],
     ["webkit", webkit],
-  ] as const) {
-    try {
-      await (await engine.launch({ headless: true, timeout: 30_000 })).close();
-      engines.push([name, engine]);
-    } catch {
-      if (process.env.GITHUB_ACTIONS === "true") throw new Error(`composer-shift-enter: ${name} did not launch`);
-      console.warn(`composer-shift-enter: skipping ${name} (run \`bunx playwright install ${name}\`)`);
-    }
-  }
-  if (!engines.length) {
-    describe.skip("composer Shift-Return in every state", () => test("browsers", () => {}));
-    return;
-  }
+  ] as const)
+    if (await probeEngineOrSkip("composer Shift-Return in every state", name, engine)) engines.push([name, engine]);
+  if (!engines.length) return;
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -208,6 +198,35 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
           expect((await read(page)).text).toBe(`>\n${LINE}\n`);
           await page.keyboard.type("next", { delay: 5 });
           expect((await read(page)).text).toBe(`>\n${LINE}\nnext`);
+          await page.close();
+        });
+
+        test("a script's key during a live composition leaves it to the input method", async () => {
+          const page = await newChat(engine);
+          await page.keyboard.type("say ", { delay: 5 });
+          await strandComposition(page);
+          await page.keyboard.insertText("かな");
+          const before = await read(page);
+          // A page's own key (a popup's dismiss Escape, a probe's Return) is no sign the
+          // composition ended.
+          await page.evaluate(
+            ([editorSelector, alt]) => {
+              document.querySelector(editorSelector)!.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                  key: "Enter",
+                  code: "Enter",
+                  shiftKey: !alt,
+                  altKey: alt,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+            },
+            [COMPOSER_EDITOR, key === "Alt+Enter"] as [string, boolean],
+          );
+          expect((await read(page)).text).toBe(before.text);
+          // The person's own key after it: the line comes.
+          await addsLine(page, key, before.text.length);
           await page.close();
         });
       });
