@@ -208,6 +208,9 @@ class WiringTests(unittest.TestCase):
         self.assertIn('keep_test_logs "$work/ui-base-test.log" "$work/ui-base.xcresult" ui-base', sim)
         self.assertIn('--base "$out/ui-base-attachments" --head "$out/ui-attachments"', sim)
         self.assertIn('if [[ "${parity_status:-0}" -ne 0 ]]; then exit "$parity_status"; fi', sim)
+        # Standard iPhones only: iPhone 17 Pro by default, never an iPad or a foldable.
+        self.assertIn('case "${sim_device:-iPhone,17,Pro}" in', sim)
+        self.assertIn("ux-parity runs only on a standard iPhone", sim)
 
     def test_the_workspaces_suite_covers_every_rule_8_state(self):
         suite = SUITE.read_text()

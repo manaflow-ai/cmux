@@ -44,6 +44,8 @@ on and only one UI suite per step; cold-launch suites (`*ColdUITests`) are refus
 - A state passes when at most 0.5% of its unmasked pixels differ.
 - The status bar (top 62 pt) is masked and overridden to 9:41 on both runs. Add a mask for a caret or a clock
   with `--mask X,Y,W,H` (points) in `scripts/ci/ios_ux_parity.py`.
+- Device: a standard iPhone only, iPhone 17 Pro by default (`device=iPhone,17,Pro,Max`, `iPhone,16e` or the SE
+  also pass). The step refuses an iPad or a foldable or dual-screen variant.
 - Reduce Motion is on, so no shimmer or transition is mid-flight in a still. Animation itself is not judged by
   stills: add `video` to a plain `test ui=SUITE` run of each ref and compare the recordings.
 - A state that either run could not reach (`uimiss~~...`, with its reason) or that one run lacks fails.

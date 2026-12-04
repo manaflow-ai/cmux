@@ -407,6 +407,13 @@ if [[ ( "$mode" == shots || "$mode" == ux-parity ) && $# -eq 3 ]]; then
       { echo "cmux-next-ios-sim.sh: ux-parity wants ui=SUITE (one warm CmuxMobileAppUITests suite, not a cold one), got '$parity_suite'" >&2; exit 2; }
     [[ "$parity_sha" =~ ^[0-9a-f]{40}$ ]] ||
       { echo "cmux-next-ios-sim.sh: ux-parity wants base=SHA (40 hex: the shipped look), got '$parity_sha'" >&2; exit 2; }
+    # Parity stills are compared only on a standard iPhone (Aziz, 2026-12-03: never an iPad, never a
+    # foldable or dual-screen variant): iPhone 17 Pro unless device= names another standard iPhone.
+    case "${sim_device:-iPhone,17,Pro}" in
+      "iPhone,17,Pro"|"iPhone 17 Pro"|"iPhone-17-Pro"|"iPhone,17,Pro,Max"|"iPhone 17 Pro Max"|"iPhone-17-Pro-Max"|\
+      "iPhone,16e"|"iPhone 16e"|"iPhone-16e"|"iPhone-SE-3rd-generation") sim_device="${sim_device:-iPhone,17,Pro}" ;;
+      *) echo "cmux-next-ios-sim.sh: ux-parity runs only on a standard iPhone (iPhone 17 Pro, 17 Pro Max, 16e, SE), got device=$sim_device" >&2; exit 2 ;;
+    esac
     parity_base="$parity_sha"
     reduce_motion=1
     set -- test "ui=$parity_suite" config=demo slim
