@@ -22,22 +22,28 @@ import Testing
     private static func closeOfTheZoomedPane(sendsHiddenPanes: Bool) throws -> String? {
         let machine = FocusMachine(sendsHiddenPanes: sendsHiddenPanes)
         var state = FocusState()
-        _ = try #require(machine.send(.topology(Self.unzoomed(without: nil)), into: &state))
+        let opened = machine.send(.topology(Self.unzoomed(without: nil)), into: &state)
+        try #require(opened != nil, "the first topology was refused")
         for pane in ["a", "b", "d", "c"] { _ = machine.send(.focusPane(pane, source: .keyboard), into: &state) }
-        _ = try #require(machine.send(.topology(Self.zoomed(hidden: [["a", "b", "d"]])), into: &state), "the zoomed topology was refused")
-        #expect(state.pane == "c")
-        _ = try #require(machine.send(.topology(Self.unzoomed(without: "c")), into: &state))
+        let zoomed = machine.send(.topology(Self.zoomed(hidden: [["a", "b", "d"]])), into: &state)
+        try #require(zoomed != nil, "the zoomed topology was refused")
+        let focused = state.pane
+        #expect(focused == "c")
+        let closed = machine.send(.topology(Self.unzoomed(without: "c")), into: &state)
+        try #require(closed != nil, "the topology without c was refused")
         return state.pane
     }
 
     @Test func aReducerThatReadsHiddenPanesGetsThemAndTheCloseGoesToThePaneUsedLast() throws {
-        #expect(try Self.closeOfTheZoomedPane(sendsHiddenPanes: true) == "d")
+        let pick = try Self.closeOfTheZoomedPane(sendsHiddenPanes: true)
+        #expect(pick == "d")
     }
 
     /// Without the capability nothing extra is sent: the reducer sees what it saw before hidden panes existed, so
     /// the hidden panes leave its history and the close falls back to the first pane (today's behavior, a).
     @Test func withoutTheCapabilityTheReducerSeesTheTopologyOfBefore() throws {
-        #expect(try Self.closeOfTheZoomedPane(sendsHiddenPanes: false) == "a")
+        let pick = try Self.closeOfTheZoomedPane(sendsHiddenPanes: false)
+        #expect(pick == "a")
     }
 
     /// A journal entry or checkpoint written before `hidden` existed decodes, with no hidden pane.
@@ -46,6 +52,7 @@ import Testing
         let topology = try JSONDecoder().decode(FocusTopology.self, from: Data(old.utf8))
         #expect(topology.hidden.isEmpty && topology.panes.map(\.id) == ["a"])
         let encoded = try JSONEncoder().encode(Self.zoomed(hidden: [["a", "b", "d"]]))
-        #expect(try JSONDecoder().decode(FocusTopology.self, from: encoded).hidden == [["a", "b", "d"]], "the journal's topology loses the hidden panes")
+        let decoded = try JSONDecoder().decode(FocusTopology.self, from: encoded)
+        #expect(decoded.hidden == [["a", "b", "d"]], "the journal's topology loses the hidden panes")
     }
 }

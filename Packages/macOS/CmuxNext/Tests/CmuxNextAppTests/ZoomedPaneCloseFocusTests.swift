@@ -6,6 +6,9 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
+// CmuxNextLayout has its own PaneID; the daemon tree takes the daemon's.
+private typealias DaemonPaneID = CmuxNextDaemon.PaneID
+
 /// Cmd-W on a pane that Toggle Pane Zoom shows alone (close-focus.md, `layout.closeFocus`): the focus goes to the pane
 /// this window used last on that screen, as it does with no zoom. A zoom hides the screen's other panes; it does not
 /// close them, so they stay in the window's focus history. Driven through the real content controller, its focus
@@ -42,25 +45,26 @@ import Testing
     @Test func cmdWOnAZoomedPaneGoesToThePaneUsedLast() throws {
         let shown = try Self.walked()
         defer { shown.end() }
+        let (c, d) = (try shown.key(3), try shown.key(4))
         Self.show(Self.tree(zoomed: 3), in: shown)
-        #expect(shown.content.focus.currentState().pane == (try shown.key(3)), "set-up: the zoom moved the focus")
+        #expect(shown.content.focus.currentState().pane == c, "set-up: the zoom moved the focus")
         Self.show(Self.tree(without: 3), in: shown)
-        #expect(shown.content.focus.currentState().pane == (try shown.key(4)),
-                "focus: \(String(describing: shown.content.focus.state.pane)), D is \(try shown.key(4))")
-        #expect(shown.content.layoutModel.focusedPane?.rawValue == (try shown.key(4)), "the ring is not on the keys' pane")
+        #expect(shown.content.focus.currentState().pane == d, "focus: \(String(describing: shown.content.focus.state.pane)), D is \(d)")
+        #expect(shown.content.layoutModel.focusedPane?.rawValue == d, "the ring is not on the keys' pane")
     }
 
     /// A zoom and an unzoom leave the history as it was: Cmd-W on C afterwards still goes to D.
     @Test func cmdWAfterAZoomAndAnUnzoomGoesToThePaneUsedLast() throws {
         let shown = try Self.walked()
         defer { shown.end() }
+        let d = try shown.key(4)
         Self.show(Self.tree(zoomed: 3), in: shown)
         Self.show(Self.tree(), in: shown)
-        _ = try #require(try shown.controller(3).showPaneClose(), "C did not close in the key's turn")
-        #expect(shown.content.focus.currentState().pane == (try shown.key(4)),
-                "focus: \(String(describing: shown.content.focus.state.pane)), D is \(try shown.key(4))")
-        #expect(shown.content.layoutModel.focusedPane?.rawValue == (try shown.key(4)), "the ring is not on the keys' pane")
+        let closer = try shown.controller(3)
+        _ = try #require(closer.showPaneClose(), "C did not close in the key's turn")
+        #expect(shown.content.focus.currentState().pane == d, "focus: \(String(describing: shown.content.focus.state.pane)), D is \(d)")
+        #expect(shown.content.layoutModel.focusedPane?.rawValue == d, "the ring is not on the keys' pane")
         Self.show(Self.tree(without: 3), in: shown)
-        #expect(shown.content.focus.currentState().pane == (try shown.key(4)), "the echo moved the focus")
+        #expect(shown.content.focus.currentState().pane == d, "the echo moved the focus")
     }
 }
