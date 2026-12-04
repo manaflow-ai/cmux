@@ -201,6 +201,12 @@ export default settingsPageEntry({
     "cloud-chatgpt-signed-out": { ...cloud, models: mockModels.chatgptSignedOut },
     "cloud-chatgpt-off": { ...cloud, models: mockModels.chatgptOff },
     "cloud-duplicate-rows": { ...cloud, models: mockModels.cloudDuplicates },
+    "cloud-claude-token-expired": { ...cloud, models: mockModels.claudeTokenExpired },
+    "cloud-claude-token-update": {
+      ...cloud,
+      models: mockModels.claudeTokenExpired,
+      steps: [click('[data-connection-action="updateToken"]'), wait("[data-models-dialog]")],
+    },
     "cloud-claude-token-menu": {
       ...cloud,
       models: mockModels.cloudDuplicates,

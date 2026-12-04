@@ -163,6 +163,8 @@ export const mockModels = {
   macOnly,
   signedOut: personalOnly([codexLogin, claudeLogin].map((c) => ({ ...c, signedIn: false }))),
   claudeTokenOnly: personalOnly([claudeToken]),
+  /** A Cloud setup token past its expiry (its row warns and offers Update token). */
+  claudeTokenExpired: personalOnly([{ ...claudeToken, label: "Austin Token", expiresAt: 1_700_000_000 }]),
   claudeApproving: { ...macOnly, cloudClaudeLogin: { phase: "approving", error: null } },
   claudeCode: { ...macOnly, cloudClaudeLogin: { phase: "code", error: null } },
   claudeCancelling: { ...macOnly, cloudClaudeLogin: { phase: "cancelling", error: null } },

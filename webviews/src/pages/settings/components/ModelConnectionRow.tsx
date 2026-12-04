@@ -102,16 +102,32 @@ export function ModelConnectionRow({
         ? t("settingsWindow.models.cloud.expired")
         : t("settingsWindow.models.cloud.renew", date)
       : undefined;
+  // A Cloud setup token says its state in words; only a token that no longer works warns, and its
+  // action is Update token (Edit), never a browser sign-in.
+  const cloudToken = cloud && connection.kind === "claude-token";
+  const tokenState = !cloudToken
+    ? undefined
+    : remaining <= 0
+      ? { invalid: true, words: t("settingsWindow.models.token.expired") }
+      : failure
+        ? { invalid: true, words: t("settingsWindow.models.token.refused") }
+        : !connection.signedIn
+          ? { invalid: true, words: t("settingsWindow.models.status.signInNeeded") }
+          : { invalid: false, words: renewal ?? t("settingsWindow.models.token.saved") };
   const warning = !connection.enabled
     ? undefined
-    : (renewal ??
-      (kimiOtherBuild
-        ? t("settingsWindow.models.kimi.keychainOtherBuild")
-        : failure
-          ? t("settingsWindow.models.status.refused")
-          : !connection.signedIn && !endpoint
-            ? t(otherBuild ? "settingsWindow.models.keychainOtherBuild" : "settingsWindow.models.status.signInNeeded")
-            : undefined));
+    : tokenState
+      ? tokenState.invalid
+        ? tokenState.words
+        : undefined
+      : (renewal ??
+        (kimiOtherBuild
+          ? t("settingsWindow.models.kimi.keychainOtherBuild")
+          : failure
+            ? t("settingsWindow.models.status.refused")
+            : !connection.signedIn && !endpoint
+              ? t(otherBuild ? "settingsWindow.models.keychainOtherBuild" : "settingsWindow.models.status.signInNeeded")
+              : undefined));
   const kind = t(
     endpoint
       ? "settingsWindow.models.kind.custom"
@@ -123,9 +139,8 @@ export function ModelConnectionRow({
   const edit =
     (apiKey && connection.canReplaceKey && !!connection.credentialInstance && provider?.kind === "api-key") ||
     (endpoint && !!connection.endpoint);
-  // Cloud Claude connects only with a setup token: a token row's Reconnect runs `claude setup-token`
-  // again and replaces that token (ModelConnectionDialog), keeping one row.
-  const cloudToken = cloud && connection.kind === "claude-token";
+  // Cloud Claude connects only with a setup token: a token row's Edit (or Update token) runs
+  // `claude setup-token` again and replaces that token (ModelConnectionDialog), keeping one row.
   const reauthProvider =
     connection.id === "claude-cloud-login" || cloudToken
       ? "claude"
@@ -143,7 +158,6 @@ export function ModelConnectionRow({
                 : "codex-login"
               : undefined;
   const reauthTarget = !builtin || connection.id === "claude-cloud-login" ? connection.id : undefined;
-  const reconnect = useRef<HTMLButtonElement>(null);
   const rename =
     tools &&
     !nativeLogin &&
@@ -175,7 +189,13 @@ export function ModelConnectionRow({
   const plan = planName(connection.families[0] ?? "", connection.plan);
   // Two rows of one provider read apart in Cloud: each says its account, and the one used first says so.
   const rowDetail = cloud
-    ? [isDefault ? t("settingsPage.agents.defaultBadge") : undefined, kind].filter(Boolean).join(" · ")
+    ? [
+        isDefault ? t("settingsPage.agents.defaultBadge") : undefined,
+        tokenState ? t("settingsWindow.models.token.kind") : kind,
+        connection.enabled ? tokenState?.words : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : kind;
   const details = [
     connection.email,
@@ -224,18 +244,22 @@ export function ModelConnectionRow({
             {t("settingsWindow.cloud.turnOn")}
           </Button>
         )}
-        {cloudToken && reauthProvider && warning && (
+        {cloudToken && reauthProvider && tokenState?.invalid && connection.enabled && (
           <Button
             variant="solid"
             size="sm"
-            ref={reconnect}
-            data-connection-action="reconnect"
+            data-connection-action="updateToken"
             disabled={busy}
-            onClick={() => {
-              if (reconnect.current) onSetup({ id: reauthProvider, target: reauthTarget }, reconnect.current);
-            }}
+            onClick={() =>
+              action({
+                kind: "edit",
+                connection,
+                reconnect: { id: reauthProvider, target: reauthTarget },
+                canRename: rename,
+              })
+            }
           >
-            {t("settingsWindow.models.reconnect")}
+            {t("settingsWindow.models.token.update")}
           </Button>
         )}
         {(!nativeLogin || details) && (

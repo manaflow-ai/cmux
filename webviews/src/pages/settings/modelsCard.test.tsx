@@ -1936,7 +1936,7 @@ test("a Cloud setup token row's Edit renews that token and renames it", async ()
   expect(dialog.querySelector("h2")?.textContent).toBe("Edit Claude Code token");
   expect(dialog.querySelector("[data-models-claude-form]")).toBeNull();
   expect(action(dialog, "rename")).not.toBeNull();
-  expect(action(dialog, "connectClaudeToken")?.textContent).toBe("Reconnect");
+  expect(action(dialog, "connectClaudeToken")?.textContent).toBe("Update token");
   await click(action(dialog, "connectClaudeToken")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
     action: "connectClaudeToken",
@@ -1952,16 +1952,51 @@ test("a Cloud row's Edit saves a new name", async () => {
   expect(rendered.provider.modelRuns.at(-1)).toMatchObject({ action: "rename", id: "chatgpt", name: "Personal" });
 });
 
-test("an expiring Cloud setup token shows Reconnect on its row", async () => {
+/// The reported "Austin Token" row: a saved token with no known expiry is healthy. It reads its state in
+/// words and shows no Reconnect (the base drew one on every Cloud token row, whatever its state).
+test("a healthy Cloud setup token says Saved and shows no button", async () => {
+  const rendered = await render(mockModels.claudeTokenOnly, "/settings/cloud");
+  const tokenRow = row(rendered, "claude-token");
+  expect(detail(rendered, "claude-token")?.textContent).toBe("Setup token · Saved");
+  expect(tokenRow.querySelector("[data-connection-action]")).toBeNull();
+  expect(tokenRow.querySelector(".models-status-slot[data-warning]")).toBeNull();
+});
+
+test("a Cloud setup token near its expiry says when to renew, without a warning", async () => {
   const models = structuredClone(mockModels.claudeTokenOnly);
   models.personal.connections[0]!.expiresAt = Math.floor(Date.now() / 1000) + 3 * 24 * 60 * 60;
   const rendered = await render(models, "/settings/cloud");
-  await click(row(rendered, "claude-token").querySelector('[data-connection-action="reconnect"]')!);
-  await click(action(panel()!, "connectClaudeToken")!);
+  expect(detail(rendered, "claude-token")?.textContent).toMatch(/^Setup token · Renew by /);
+  expect(row(rendered, "claude-token").querySelector("[data-connection-action]")).toBeNull();
+  expect(row(rendered, "claude-token").querySelector(".models-status-slot[data-warning]")).toBeNull();
+});
+
+test.each([
+  [
+    "expired",
+    "Expired",
+    (c: ModelsState["personal"]["connections"][number]) => (c.expiresAt = Math.floor(Date.now() / 1000) - 60),
+  ],
+  ["signed out", "Sign in needed", (c: ModelsState["personal"]["connections"][number]) => (c.signedIn = false)],
+] as const)("a %s Cloud setup token warns and offers Update token, which edits it", async (_name, words, spoil) => {
+  const models = structuredClone(mockModels.claudeTokenOnly);
+  spoil(models.personal.connections[0]!);
+  const rendered = await render(models, "/settings/cloud");
+  expect(detail(rendered, "claude-token")?.textContent).toBe(`Setup token · ${words}`);
+  expect(row(rendered, "claude-token").querySelector(".models-status-slot[data-warning]")).not.toBeNull();
+  const update = row(rendered, "claude-token").querySelector<HTMLElement>('[data-connection-action="updateToken"]')!;
+  expect(update.textContent).toBe("Update token");
+  await click(update);
+  const dialog = panel()!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Edit Claude Code token");
+  expect(dialog.querySelector("[data-models-claude-paste]")).not.toBeNull();
+  expect(action(dialog, "connectClaudeToken")?.textContent).toBe("Update token");
+  await click(action(dialog, "connectClaudeToken")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
     action: "connectClaudeToken",
     replacement: { id: "claude-token", instance: "fixture-claude-token" },
   });
+  expect(rendered.provider.modelRuns.some(({ action }) => action === "connectClaude")).toBe(false);
 });
 
 test("a Cloud machine's Claude login reconnects with a setup token, not its browser sign-in", async () => {
@@ -1984,7 +2019,7 @@ test("two Cloud ChatGPT rows name their account, the default, and Make Default",
   expect(row(rendered, "chatgpt-2").textContent).toContain("alex@work.example.com");
   expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Default · Subscription");
   expect(detail(rendered, "chatgpt")?.textContent).toBe("Subscription");
-  expect(detail(rendered, "claude-token")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "claude-token")?.textContent).toBe("Setup token · Saved");
   await click(menuButton(rendered, "chatgpt-2"));
   expect(document.querySelector('[data-value="makeDefault"]')).toBeNull();
   await press(menuItem("edit"), "Escape");

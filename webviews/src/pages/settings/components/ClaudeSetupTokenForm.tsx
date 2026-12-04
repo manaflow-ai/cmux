@@ -116,7 +116,7 @@ export function ClaudeSetupTokenForm({
             disabled={busy || !!unavailable}
             onClick={() => void run(connect)}
           >
-            {t(replacement ? "settingsWindow.models.reconnect" : "connect.claude.button")}
+            {t(replacement ? "settingsWindow.models.token.update" : "connect.claude.button")}
           </Button>
         </div>
       )}
