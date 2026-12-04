@@ -23,5 +23,16 @@ struct QuickSlidePreviewFlatTests {
         }
         #expect(!QuickSlidePreviewStore.isFlat(page))
     }
+
+    /// A terminal: one short line of thin text on a dark ground is not flat.
+    @Test func aTerminalLineIsNotFlat() {
+        let size = CGSize(width: 190, height: 400)
+        let term = UIGraphicsImageRenderer(size: size).image {
+            $0.cgContext.setFillColor(UIColor.black.cgColor); $0.cgContext.fill(CGRect(origin: .zero, size: size))
+            ("zsh — cmux-next  $" as NSString).draw(at: CGPoint(x: 12, y: 70), withAttributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 9, weight: .regular), .foregroundColor: UIColor.white])
+        }
+        #expect(!QuickSlidePreviewStore.isFlat(term))
+    }
 }
 #endif

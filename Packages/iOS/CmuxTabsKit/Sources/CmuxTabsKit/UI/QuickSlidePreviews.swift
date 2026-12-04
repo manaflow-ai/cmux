@@ -191,24 +191,26 @@ import SwiftUI
         stills[id] = image
     }
 
-    /// Whether `image` is one colour: drawn down to 8 by 8 and every channel within a few levels.
+    /// Whether `image` is one colour: read point by point (no averaging: a terminal's thin text on
+    /// its dark ground averaged away at 8 by 8 and read as flat) on a 64 by 128 grid, every pixel
+    /// within a few levels of the first.
     nonisolated static func isFlat(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage else { return true }
-        let side = 8
-        var px = [UInt8](repeating: 0, count: side * side * 4)
+        let w = 64, h = 128
+        var px = [UInt8](repeating: 0, count: w * h * 4)
         let drawn = px.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                                      bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.interpolationQuality = .medium
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            ctx.interpolationQuality = .none
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
         guard drawn else { return true }
-        for c in 0..<3 {
-            var lo = UInt8.max, hi = UInt8.min
-            for i in stride(from: c, to: px.count, by: 4) { lo = min(lo, px[i]); hi = max(hi, px[i]) }
-            if hi - lo > 6 { return false }
+        let (r, g, b) = (Int(px[0]), Int(px[1]), Int(px[2]))
+        for i in stride(from: 0, to: px.count, by: 4)
+        where abs(Int(px[i]) - r) > 12 || abs(Int(px[i + 1]) - g) > 12 || abs(Int(px[i + 2]) - b) > 12 {
+            return false
         }
         return true
     }
