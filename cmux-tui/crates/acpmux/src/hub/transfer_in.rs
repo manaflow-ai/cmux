@@ -1022,7 +1022,7 @@ impl Hub {
         // A chat new here is not one until its `transferred_in` is durable: a stop before that
         // leaves the marker, and the next start removes the copy (`recover_unreceipted_moves`).
         let _move_in = (source_store_backup.is_none() && self.session_get(id).is_none())
-            .then(|| self.mark_move_in(id, &manifest["transferId"]))
+            .then(|| self.mark_move_in(id, manifest.get("transferId").unwrap_or(&Value::Null)))
             .flatten();
         steps.step("backup");
         let transfer_id = manifest["transferId"].clone();
