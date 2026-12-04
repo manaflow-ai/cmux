@@ -274,6 +274,8 @@ export class ListEngine {
   private aim: { id: string; under: number; within: number; wanted: () => boolean } | undefined;
   /// The frame that ends a stop heard before its scroll (`heard`), if that scroll never comes.
   private heardFrame: number | undefined;
+  /// How many jumps code asked for (`pin`, `scrollToRow`, `aimRow`).
+  private asked = 0;
   /// The scroller is not shown: it reads 0 and takes no write.
   private hidden = false;
   /// The scroller's offset is not known to be the one last written: the next write sets it whatever it was.
@@ -420,6 +422,13 @@ export class ListEngine {
     const first = this.window.first;
     this.kept = ids.map((id) => ({ id, index: first }));
     if (this.drawn) this.publish();
+  }
+
+  /// The count of jumps code asked for. A feature that keeps a row in view over many frames reads it
+  /// after its own jump: a higher count later is another feature's jump, which takes the view from it
+  /// (Find's hold on its match ends at a link's reveal, a rail jump, Jump to latest).
+  get jumps(): number {
+    return this.asked;
   }
 
   /// A check that holds until the reader's next input on the scroller (a wheel, a press, a scroll
@@ -606,6 +615,7 @@ export class ListEngine {
   pin(glide?: ListGlide): boolean {
     if (!this.current || this.current.input.viewHeight <= 0) return false;
     const from = this.offset;
+    this.asked += 1;
     this.aim = undefined;
     this.hold = undefined;
     this.unheard();
@@ -868,6 +878,7 @@ export class ListEngine {
     const index = indexOfId(current.input.rows, id, this.window.first);
     if (index < 0) return false;
     const from = this.offset;
+    this.asked += 1;
     this.aim = undefined;
     this.hold = undefined;
     this.unheard();
@@ -897,6 +908,7 @@ export class ListEngine {
   aimRow(id: string, under = 0, within = 0): boolean {
     const current = this.current;
     if (!current || current.input.viewHeight <= 0) return false;
+    this.asked += 1;
     this.aim = { id, under, within, wanted: this.untilInput() };
     return true;
   }

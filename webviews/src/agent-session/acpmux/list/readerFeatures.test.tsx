@@ -184,6 +184,68 @@ afterEach(async () => {
   setUnreadBannerMode("off");
 });
 
+/// A turn whose reply is tall, with one match for "needle" at its end.
+const tallTurn: AcpmuxRow[] = [
+  row("tall-user", "user", "Question tall"),
+  row("tall-answer", "assistant", `${"A filler paragraph.\n\n".repeat(60)}The needle is here.`),
+  { ...row("tall-end", "turnSummary"), status: "completed", durationMs: 1_000 },
+];
+
+/// jsdom draws no text: this gives the scroller, the rows and a Find match their boxes, with the
+/// match `within` px under its row's top in a view 600 px high, and a highlight registry for Find to
+/// paint into. `restore` puts the page back.
+function drawMatches(chat: Mounted, within: number) {
+  const registry = new Map<string, Set<Range>>();
+  const rect = (top: number, height: number) =>
+    ({
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 760,
+      width: 760,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  const elementRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
+  const rangeProto = dom.window.Range.prototype as { getBoundingClientRect?: () => DOMRect };
+  const rangeRect = rangeProto.getBoundingClientRect;
+  const drawn = {
+    within,
+    restore() {
+      dom.window.HTMLElement.prototype.getBoundingClientRect = elementRect;
+      if (rangeRect) rangeProto.getBoundingClientRect = rangeRect;
+      else delete rangeProto.getBoundingClientRect;
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete scope[key];
+        else scope[key] = value;
+      }
+    },
+  };
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this === chat.scroller) return rect(0, VIEWPORT);
+    const y = this.classList.contains("acpmux-row") ? chat.screenY(this.dataset.rowId!) : undefined;
+    return y === undefined ? elementRect.call(this) : rect(y, 0);
+  };
+  rangeProto.getBoundingClientRect = function (this: Range) {
+    const held = this.startContainer.parentElement?.closest<HTMLElement>(".acpmux-row");
+    return rect((chat.screenY(held?.dataset.rowId ?? "") ?? 0) + drawn.within, 20);
+  };
+  const before = { CSS: scope.CSS, Highlight: scope.Highlight, NodeFilter: scope.NodeFilter };
+  Object.assign(scope, {
+    CSS: { highlights: registry },
+    Highlight: class extends Set<Range> {
+      priority = 0;
+      constructor(...ranges: Range[]) {
+        super(ranges);
+      }
+    },
+    NodeFilter: dom.window.NodeFilter,
+  });
+  return drawn;
+}
+
 const findOf = (rows: readonly AcpmuxRow[], rowId: string, query: string): ChatFind => ({
   open: true,
   query,
@@ -253,79 +315,61 @@ for (const list of LISTS) {
       });
 
     test("a match deep in a tall row comes a third down the view, and is brought back there until the reader scrolls", async () => {
-      const tall = [
-        row("tall-user", "user", "Question tall"),
-        row("tall-answer", "assistant", `${"A filler paragraph.\n\n".repeat(60)}The needle is here.`),
-        { ...row("tall-end", "turnSummary"), status: "completed", durationMs: 1_000 },
-      ];
-      const rows = turnView([...turns.slice(0, 12), ...tall, ...turns.slice(12)], new Set());
+      const rows = turnView([...turns.slice(0, 12), ...tallTurn, ...turns.slice(12)], new Set());
       const chat = await mount(list, { rows });
-      // jsdom draws no text: the match lies `within` px under its row's top, in a view 600 px high.
-      let within = 700;
-      const registry = new Map<string, Set<Range>>();
-      const rect = (top: number, height: number) =>
-        ({
-          top,
-          bottom: top + height,
-          height,
-          left: 0,
-          right: 760,
-          width: 760,
-          x: 0,
-          y: top,
-          toJSON: () => ({}),
-        }) as DOMRect;
-      const elementRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
-      const rangeProto = dom.window.Range.prototype as { getBoundingClientRect?: () => DOMRect };
-      const rangeRect = rangeProto.getBoundingClientRect;
-      dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-        if (this === chat.scroller) return rect(0, VIEWPORT);
-        const y = this.classList.contains("acpmux-row") ? chat.screenY(this.dataset.rowId!) : undefined;
-        return y === undefined ? elementRect.call(this) : rect(y, 0);
-      };
-      rangeProto.getBoundingClientRect = function (this: Range) {
-        const held = this.startContainer.parentElement?.closest<HTMLElement>(".acpmux-row");
-        return rect((chat.screenY(held?.dataset.rowId ?? "") ?? 0) + within, 20);
-      };
-      const before = { CSS: scope.CSS, Highlight: scope.Highlight, NodeFilter: scope.NodeFilter };
-      Object.assign(scope, {
-        CSS: { highlights: registry },
-        Highlight: class extends Set<Range> {
-          priority = 0;
-          constructor(...ranges: Range[]) {
-            super(ranges);
-          }
-        },
-        NodeFilter: dom.window.NodeFilter,
-      });
-      const matchY = () => chat.screenY("tall-answer")! + within;
+      const drawn = drawMatches(chat, 700);
+      const matchY = () => chat.screenY("tall-answer")! + drawn.within;
       try {
         await chat.render({ find: findOf(rows, "tall-answer", "needle") });
         await chat.scrollEvent();
         expect(Math.abs(matchY() - VIEWPORT / 3)).toBeLessThanOrEqual(1);
         // What holds the match opens above it: the match moves down out of the view, and comes back.
-        within = 1400;
+        drawn.within = 1400;
         await settle(4);
         await chat.scrollEvent();
         expect(Math.abs(matchY() - VIEWPORT / 3)).toBeLessThanOrEqual(1);
         // The reader scrolls: the match is theirs to leave, whatever moves after.
         await chat.wheel(-50);
         const left = chat.scroller.scrollTop;
-        within = 2100;
+        drawn.within = 2100;
         await settle(4);
         expect(chat.scroller.scrollTop).toBe(left);
       } finally {
         await act(async () => chat.root.unmount());
         open = undefined;
-        dom.window.HTMLElement.prototype.getBoundingClientRect = elementRect;
-        if (rangeRect) rangeProto.getBoundingClientRect = rangeRect;
-        else delete rangeProto.getBoundingClientRect;
-        for (const [key, value] of Object.entries(before)) {
-          if (value === undefined) delete scope[key];
-          else scope[key] = value;
-        }
+        drawn.restore();
       }
     });
+
+    // The shipped list's Find brings its match back for as long as it holds it. On the anchored list
+    // the newer jump has the view.
+    test.skipIf(list === "shipped")(
+      "a jump to another row while Find holds its match takes the view: the match is not brought back",
+      async () => {
+        const rows = turnView([...turns.slice(0, 12), ...tallTurn, ...turns.slice(12)], new Set());
+        const chat = await mount(list, { rows });
+        const drawn = drawMatches(chat, 700);
+        try {
+          await chat.render({ find: findOf(rows, "tall-answer", "needle") });
+          await chat.scrollEvent();
+          expect(Math.abs(chat.screenY("tall-answer")! + drawn.within - VIEWPORT / 3)).toBeLessThanOrEqual(1);
+          // A link's reveal of a row above goes there, inside Find's hold on its match.
+          await chat.render({ reveal: { rowId: "t3-user", key: 1, toolId: "t3" } });
+          await chat.scrollEvent();
+          const y = chat.screenY("t3-user")!;
+          expect(y).toBeGreaterThanOrEqual(VIEWPORT / 3);
+          expect(y).toBeLessThanOrEqual(VIEWPORT / 3 + 17);
+          const left = chat.scroller.scrollTop;
+          // Find's hold still has frames to run: they leave the view where the reveal put it.
+          await settle(6);
+          expect(chat.scroller.scrollTop).toBe(left);
+        } finally {
+          await act(async () => chat.root.unmount());
+          open = undefined;
+          drawn.restore();
+        }
+      },
+    );
   });
 
   describe(`a row reveal on the ${list} list`, () => {

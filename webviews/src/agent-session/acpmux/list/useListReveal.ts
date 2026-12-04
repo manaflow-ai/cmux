@@ -88,13 +88,18 @@ export function useListFind(
   useLayoutEffect(() => {
     wanted.current = engine.untilInput();
   }, [engine, targetRowId, occurrence, query]);
+  /// The engine's count of jumps after Find's own last one: a higher count is another feature's jump
+  /// (a link's reveal, a rail jump), which takes the view, so the hold on the match ends.
+  const own = useRef(0);
   const targetMoves = useCommittedEvent(() => {
     revealing.current = targetKey;
     hold.current = 0;
+    own.current = engine.jumps;
     if (!targetKey || drawnId === undefined || !wanted.current?.()) return;
     // Find chooses the reader's new place: a match in view stops the view following where it is.
     if (engine.shows(drawnId)) engine.stay();
     else engine.scrollToRow(drawnId, down(viewHeight));
+    own.current = engine.jumps;
   });
   // Only a new target scrolls, not a layout change.
   useLayoutEffect(() => targetMoves(), [targetMoves, targetKey]);
@@ -104,10 +109,15 @@ export function useListFind(
     const node = scroller.current;
     if (!node) return undefined;
     if (range.getBoundingClientRect().height > 0) scrollRangeInBoxes(node, range);
-    return engine.showPart(range, down(viewHeight));
+    const at = engine.showPart(range, down(viewHeight));
+    own.current = engine.jumps;
+    return at;
   });
-  /// The hold on a match lasts until the reader's own scroll, click or key, or a jump to the latest row.
-  const held = useCommittedEvent(() => Boolean(wanted.current?.()) && !engine.following);
+  /// The hold on a match lasts until the reader's own scroll, click or key, or another jump from code
+  /// (to the latest row, to a row a link or the rail names).
+  /// Another jump took the view since Find's own.
+  const taken = useCommittedEvent(() => engine.jumps !== own.current);
+  const held = useCommittedEvent(() => Boolean(wanted.current?.()) && !engine.following && !taken());
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node) return;
@@ -120,6 +130,8 @@ export function useListFind(
         : undefined,
     );
     if (!current || revealing.current !== targetKey || !wanted.current?.()) return;
+    // The match is left where the other jump put the view.
+    if (taken()) return void (revealing.current = undefined);
     // A match in a closed group is drawn before the group opens (no size) and moves as opened parts
     // measure, so it is kept in view for a while once drawn.
     if (!hold.current) {
@@ -156,6 +168,7 @@ export function useListFind(
     scroller,
     showMatch,
     held,
+    taken,
     drawnCard,
     drawnId,
     query,
