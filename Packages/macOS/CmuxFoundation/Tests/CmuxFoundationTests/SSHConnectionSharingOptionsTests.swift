@@ -81,6 +81,8 @@ struct SSHConnectionSharingOptionsTests {
         ]) == [
             "ControlMaster=auto",
             "ControlPath=/Users/alice/.cmux/ssh/custom-%C",
+            // A custom path stays as written; the missing persist default is still added.
+            "ControlPersist=600",
         ])
     }
 
