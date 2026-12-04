@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextCompat
 @testable import CmuxNextApp
+import CmuxNextBrowser
 import CmuxNextFocus
 import CmuxNextTestSupport
 import Testing
@@ -87,8 +88,39 @@ import Testing
             #expect(NSApp.sendAction(action, to: target, from: plain))
         }
         #expect(page.runs == ["matchStyle", "matchStyle"])
-        // A responder that answers AppKit's selector keeps it: the route never moves its paste.
-        #expect(router.pasteTarget(for: #selector(NSTextView.pasteAsPlainText(_:)), found: Probe(), in: window) == nil)
+        // A text input with the keyboard keeps AppKit's selector: the route never moves its paste.
+        let field = Probe()
+        window.contentView = field
+        #expect(window.makeFirstResponder(field))
+        #expect(router.pasteTarget(for: #selector(NSTextView.pasteAsPlainText(_:)), found: field, in: window) == nil)
+    }
+
+    /// Lawrence 2026-12-03 (⇧⌘V and ⌥⇧⌘V paste plain text in the chat page): a view above the Chromium
+    /// page that answers AppKit's selector (`found`) took the command, so the page pasted nothing while
+    /// the item showed enabled. The page with the keyboard wins, as the first responder does in AppKit.
+    @Test func theChromiumPageWithTheKeyboardWinsOverAViewAboveIt() throws {
+        let menu = try editMenu()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let above = Probe(), page = ChromiumPageProbe()
+        above.addSubview(page)
+        window.contentView = above
+        #expect(window.makeFirstResponder(page))
+        let action = #selector(NSTextView.pasteAsPlainText(_:))
+        #expect(ChromiumPasteAndMatchStyleRoute.chainTarget(for: action, in: window) === above)
+        let registry = ActionRegistry.standard()
+        let router = KeyRouter(registry: registry) // the router holds its registry unowned
+        defer { withExtendedLifetime(registry) {} }
+        for modifiers: NSEvent.ModifierFlags in [[.command, .shift], [.command, .shift, .option]] {
+            let plain = try #require(item(in: menu, key: "v", modifiers: modifiers))
+            let target = try #require(router.pasteTarget(for: action, found: above, in: window))
+            #expect((target as? any NSMenuItemValidation)?.validateMenuItem(plain) == true)
+            #expect(NSApp.sendAction(action, to: target, from: plain))
+        }
+        #expect(page.runs == ["matchStyle", "matchStyle"])
+        #expect(above.runs.isEmpty)
     }
 
     /// The item follows the page view's own validation of Chrome's selector: disabled
