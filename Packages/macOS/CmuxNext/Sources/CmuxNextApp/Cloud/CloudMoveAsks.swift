@@ -56,8 +56,7 @@ final class CloudMoveAsks {
     /// once from an "Always" folder. Throws before anything shows when the chat can't move.
     func ask(_ invocation: ActionInvocation, services: AppServices) throws {
         guard let session = invocation.callerAgentSession else { throw ActionFailure(message: CloudMoveAskStrings.notInChat) }
-        // No tab shows the chat: the daemon asks the person on the chat itself (its card, Needs your input, the feed).
-        guard let (tab, pane) = Self.chat(session, services: services) else { return services.registry.trackOrRefuse(Task { await Self.askDaemon(session, services) }) }
+        guard let (tab, pane) = Self.chat(session, services: services) else { return services.registry.trackOrRefuse(Task { await Self.askDaemon(session, services) }) } // no tab: acpmux asks on the chat
         if let target = invocation.target, target.kind != .tab || (target.id != tab.id && target.id != tab.resourceID?.rawValue) {
             throw ActionFailure(message: CloudMoveAskStrings.onlyOwnChat)
         }
