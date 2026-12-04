@@ -22,7 +22,6 @@ enum FolderText {
     }
     static var loading: String { String(localized: "mobile.folders.loading", defaultValue: "Loading folder…", bundle: .module) }
     static var loadFailed: String { String(localized: "mobile.folders.loadFailed", defaultValue: "Couldn't open this folder", bundle: .module) }
-    static var tryAgain: String { String(localized: "mobile.folders.tryAgain", defaultValue: "Try Again", bundle: .module) }
     static var empty: String { String(localized: "mobile.folders.empty", defaultValue: "Empty Folder", bundle: .module) }
     static var emptyHidden: String {
         String(localized: "mobile.folders.emptyHidden", defaultValue: "Only hidden files are here. Show Hidden Files to see them.", bundle: .module)
@@ -253,7 +252,7 @@ struct MacFolderBrowser: View {
             } description: {
                 Text(message)
             } actions: {
-                RetryButton(FolderText.tryAgain) { Task { await model.open(model.path) } }
+                RetryButton { Task { await model.open(model.path) } }
             }
             .accessibilityIdentifier("folders.failed")
         case .loaded:
