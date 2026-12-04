@@ -174,7 +174,7 @@ export default componentEntry<StageProps>({
       props: { design: "after" },
     },
     "after-menu-open": {
-      note: "Ships. The row's menu: the machine, then Where this chat runs (Local, AutoCloud, Cloud). Picking Cloud is the move, so no Move to Cloud row above it.",
+      note: "Ships. The row's menu: the machine, then Where this chat runs (Local and Cloud; AutoCloud too with `labs.autoCloud` on). Picking Cloud is the move, so no Move to Cloud row above it.",
       props: { design: "after" },
       play: openInfoMachine,
     },
@@ -185,11 +185,11 @@ export default componentEntry<StageProps>({
     },
     "after-segmented": {
       note: "Alternative: the three places side by side at the row's end. One click to any place, but tight beside a long machine name in a 300 px panel, and the moves (devices, Cancel, Retry) need a second control.",
-      props: { design: "after", look: "segmented", pin: "auto", used: 0.34 },
+      props: { design: "after", look: "segmented", used: 0.34 },
     },
     "after-stacked": {
       note: "Alternative: the row as before, the three places as a full-width line under it. Roomy and always visible, costs a row in every chat's Session Info.",
-      props: { design: "after", look: "stacked", pin: "auto", used: 0.34 },
+      props: { design: "after", look: "stacked", used: 0.34 },
     },
   },
 });
