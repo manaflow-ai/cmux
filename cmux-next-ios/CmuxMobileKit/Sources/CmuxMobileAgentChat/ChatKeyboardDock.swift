@@ -130,6 +130,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the offset while the chat follows; under the reader's finger it only shrinks, so a pull past an
     /// end still bounces.
     private var slack = UIEdgeInsets.zero
+    /// `place` is writing the insets and the offset: the scrolls that raises are this controller's,
+    /// never the reader's, so they decide nothing about following (I36: a clamp to the new end while
+    /// the keyboard went down turned following on, and the follow then pulled the reader to the
+    /// newest row).
+    private var placing = false
     /// The follow's move to the newest row (`ChatFollowChase`, I57/I58), written each display frame
     /// while it runs; nil at rest.
     private var chase: ChatFollowChase?
@@ -571,7 +576,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         defer { if scrollView.contentOffset.y != offsetBefore { noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y)) } }
         #endif
         var y = scrollView.contentOffset.y
-        if scrollView.isTracking {
+        // The keyboard's own animation (it was let go after an interactive dismissal, or it shows):
+        // the finger may still be down for this pass, but it no longer moves the stack, so the
+        // content rides the stack (a drag's own frames come with no animation).
+        let keyboardAnimates = scrollView.isTracking && UIView.inheritedAnimationDuration > 0 && bottomDelta != 0
+        if scrollView.isTracking, !keyboardAnimates {
             // The finger owns the offset.
         } else if !positionedInitially, contentHeight > 0 || surfaceIsEmpty {
             positionedInitially = true
@@ -593,7 +602,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // reader's rows still while the taller composer covered the ones above it.
             y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
         }
-        place(y, headerBottom: headerBottom)
+        place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
         // Room held from any pass goes once the content is still (`transcriptLaidOut` restarts the wait).
@@ -630,7 +639,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// Draws the transcript at offset `y`: the pinned insets, with room enough that UIKit keeps `y`
     /// (`slack`), then the offset.
-    private func place(_ y: CGFloat, headerBottom: CGFloat? = nil) {
+    /// - Parameter overFinger: the offset is written even under a finger (the keyboard's own
+    ///   animation moves the stack: `updateInsets`).
+    private func place(_ y: CGFloat, headerBottom: CGFloat? = nil, overFinger: Bool = false) {
         let following = surface.following && positionedInitially && !scrollView.isTracking && !scrollView.isDecelerating
         let height = min(contentHeight, scrollView.contentSize.height)
         let topRoom = max(0, -pinnedTop - y)
@@ -639,12 +650,27 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         slack.top = following ? topRoom : min(slack.top, topRoom)
         slack.bottom = following ? bottomRoom : min(slack.bottom, bottomRoom)
         let insets = UIEdgeInsets(top: pinnedTop + slack.top, left: 0, bottom: pinnedBottom + slack.bottom, right: 0)
+        // Our own writes are not the reader's scroll (`scrollViewDidScroll` leaves following alone).
+        placing = true
+        defer { placing = false }
+        let writesOffset = (!scrollView.isTracking || overFinger) && abs(scrollView.contentOffset.y - y) > 0.001
+        // An inset that shrinks the range (the keyboard going down) would first clamp the offset
+        // where it is to the new end (UIKit's `_adjustContentOffsetIfNecessary`): the offset goes
+        // there first while the old range still holds it, so it never passes through that end.
+        if writesOffset, Self.holds(y, insets: scrollView.contentInset, in: scrollView) { scrollView.contentOffset.y = y }
         if scrollView.contentInset != insets { scrollView.contentInset = insets }
         if let headerBottom {
             let indicators = UIEdgeInsets(top: headerBottom, left: 0, bottom: pinnedBottom, right: 0)
             if scrollView.verticalScrollIndicatorInsets != indicators { scrollView.verticalScrollIndicatorInsets = indicators }
         }
-        if !scrollView.isTracking, abs(scrollView.contentOffset.y - y) > 0.001 { scrollView.contentOffset.y = y }
+        if writesOffset, abs(scrollView.contentOffset.y - y) > 0.001 { scrollView.contentOffset.y = y }
+    }
+
+    /// Whether `y` is in the scroll range `insets` give `scrollView` (no clamp would move it).
+    private static func holds(_ y: CGFloat, insets: UIEdgeInsets, in scrollView: UIScrollView) -> Bool {
+        let top = -insets.top
+        let bottom = max(top, scrollView.contentSize.height + insets.bottom - scrollView.bounds.height)
+        return y >= top - 0.5 && y <= bottom + 0.5
     }
 
     /// The content is about to take `height` (the list's layout pass): a following chat keeps its
@@ -1117,6 +1143,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let away = scrolledDistanceFromBottom > 80
         // A disclosure's glide is not the reader's scroll: following is settled when it ends.
         if foldHolding, !scrollView.isTracking { return }
+        // Nor is this controller's own placing (`place`).
+        if placing { return }
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
         } else if !away, surface.find?.currentMatch == nil {
@@ -1366,8 +1394,14 @@ extension ChatTranscriptController: ChatBottomPinSource {
 
     /// A chase that runs, or drew within the last two frames (the trace's tick and the chase's frame
     /// run in either order in a frame).
+    /// A jump's cut (to one screen short of the newest row) is not part of its motion: until the cut is
+    /// drawn (the drawn offset still half a screen or more from the offset set), the frame is `.none`.
     var chatPinMotion: ChatFollowMotion {
-        if let chase { return chase.mode == .jump ? .jump : .follow }
+        if let chase {
+            guard chase.mode == .jump else { return .follow }
+            let drawn = (scrollView.layer.presentation() ?? scrollView.layer).bounds.minY
+            return abs(drawn - scrollView.contentOffset.y) >= scrollView.bounds.height / 2 ? .none : .jump
+        }
         return CACurrentMediaTime() - chaseDrawnAt < 0.04 ? lastChaseMotion : .none
     }
 

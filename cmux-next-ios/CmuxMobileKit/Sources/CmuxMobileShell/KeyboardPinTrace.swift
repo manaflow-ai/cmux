@@ -173,12 +173,15 @@ final class KeyboardPinTrace: NSObject {
         // ChatBottomPin: the composer's top edge and the content's y at it, as drawn.
         let found = Self.pinSource(in: window)
         let composerTop = found.flatMap { $0.source.chatPinComposerTop(in: window) }
+        var pinnedContentY: CGFloat?
         if let found, let composerTop {
             let transcript = found.transcript
             let frame = MobileKeyboardProbe().onScreen(transcript, in: window)
             let offset = (transcript.layer.presentation() ?? transcript.layer).bounds.minY
             let contentY = ChatBottomPin.contentY(composerTop: composerTop, scrollTop: frame.minY, offset: offset)
-            pin.add(composerTop: composerTop, contentY: contentY, fingerDriving: transcript.isTracking)
+            pinnedContentY = contentY
+            // The reader's own scroll: the finger, and the momentum it left.
+            pin.add(composerTop: composerTop, contentY: contentY, fingerDriving: transcript.isTracking || transcript.isDecelerating)
             parts.append(String(format: "ct=%.2f ca=%.2f ptrk=%d", composerTop, contentY, transcript.isTracking ? 1 : 0))
         } else {
             parts.append("ct=-")
@@ -204,7 +207,8 @@ final class KeyboardPinTrace: NSObject {
             let motion = found.source.chatPinMotion
             let still = keyboardStill && composerStill && !transcript.isTracking && !transcript.isDecelerating && motion == .none
             let now = CACurrentMediaTime() - start
-            followSteps.add(time: now, motion: motion, offset: (transcript.layer.presentation() ?? transcript.layer).bounds.minY)
+            // Where the reader sees the rows: at the composer's edge, so the keyboard carrying them is not the follow.
+            followSteps.add(time: now, motion: motion, offset: pinnedContentY ?? (transcript.layer.presentation() ?? transcript.layer).bounds.minY)
             opening.add(time: now, row: reading?.row, y: reading?.y, content: transcript.contentSize.height, still: still)
             resting.add(time: now, row: reading?.row, y: reading?.y, content: transcript.contentSize.height, still: still)
             let layer = transcript.layer
