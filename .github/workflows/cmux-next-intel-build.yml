@@ -21,6 +21,9 @@
 name: cmux NEXT Intel build
 
 on:
+  # TRY ONLY, removed before merge: registers the workflow from this branch so it can be dispatched.
+  push:
+    branches: [lane/intel-build-bin-acpmux]
   workflow_dispatch:
     inputs:
       launch_seconds:
@@ -176,6 +179,35 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
 
+      # The build above is "deferred": it bundles no cmux-tui client, so Contents/Resources/bin had no cmux, cmux-tui,
+      # acpmux, cmux-tui-host, cmux-holder and the other helpers (run 47302760603: no bin/acpmux). NIGHTLY runs
+      # `Contents/Resources/bin/acpmux daemon run`, so an Intel app without it has no chat daemon. Install the
+      # published universal client of the newest published tree the way nightly does (app-bundle-cmux-tui-client.sh):
+      # install-cmux-tui-client.sh lipos both slices and makes bin/cmux, with cmux-tui and acpmux as links to it.
+      - name: Install the universal cmux-tui client (bin/cmux, cmux-tui, acpmux and its companions)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)"
+          printf '%s\n' "$resolved"
+          commit="$(sed -n 's/^commit=//p' <<<"$resolved" | head -n 1)"
+          key="$(sed -n 's/^key=//p' <<<"$resolved" | head -n 1)"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ ]] || { echo "no published cmux-tui tree" >&2; exit 1; }
+          ./scripts/install-cmux-tui-client.sh "$APP" \
+            --arch universal \
+            --manifest-url "https://files.cmux.com/cmux-tui/${commit}/manifest.json" \
+            --expected-commit "$commit" \
+            --require-capability wireguard-hub \
+            --require-acpmux \
+            --require-companions
+          ./scripts/strip-release-bundle.sh "$APP"
+          ./scripts/cmux-next/write-cmux-tui-version.sh "$APP" "$commit" "$key"
+          ls -l "$APP/Contents/Resources/bin"
+          for arch in arm64 x86_64; do lipo "$APP/Contents/Resources/bin/cmux" -verify_arch "$arch"; done
+          [[ -e "$APP/Contents/Resources/bin/acpmux" ]] || { echo "::error::no bin/acpmux in the bundle" >&2; exit 1; }
+
       # 4. Every Mach-O and its architectures; the ones without x86_64 are what an Intel Mac cannot run.
       - name: Report the bundle's architectures
         shell: bash
@@ -185,7 +217,9 @@ jobs:
           for arch in arm64 x86_64; do lipo "$APP/Contents/MacOS/cmux" -verify_arch "$arch"; done
 
       - name: Ad-hoc sign
-        run: codesign --force --deep --sign - "$APP"
+        run: |
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
 
       # 5. The x86_64 slice under Rosetta, when this Mac has it. The version comes from the bundle; the
       # launch passes when the x86_64 process is still alive after launch_seconds.
@@ -267,6 +301,12 @@ jobs:
           minos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo unknown)"
           echo "version $version ($build), minimum macOS $minos"
           xattr -cr "$app" || true
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # The chat daemon NIGHTLY runs is bin/acpmux (a link to bin/cmux): it must run on this x86_64 Mac.
+          acpmux="$app/Contents/Resources/bin/acpmux"
+          [[ -e "$acpmux" ]] || { echo "::error::no Contents/Resources/bin/acpmux in the app" >&2; exit 1; }
+          echo "acpmux archs: $(lipo -archs "$(cd "$(dirname "$acpmux")" && pwd -P)/$(readlink "$acpmux" || basename "$acpmux")")"
+          "$acpmux" --version | tee -a "$GITHUB_STEP_SUMMARY"
           home="$RUNNER_TEMP/intel-home"
           mkdir -p "$home"
           log="$RUNNER_TEMP/intel-launch.log"
