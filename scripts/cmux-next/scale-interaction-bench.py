@@ -174,6 +174,21 @@ def terminal_room() -> dict:
     return {"limit": limit, "used": used}
 
 
+def host_memory() -> dict:
+    """This Mac's free memory share and swap in use: a state measured while the Mac swaps is not comparable."""
+    out: dict = {}
+    try:
+        text = subprocess.run(["/usr/bin/memory_pressure", "-Q"], capture_output=True, text=True, timeout=20).stdout
+        for line in text.splitlines():
+            if "free percentage" in line:
+                out["free_percent"] = int(line.rsplit(":", 1)[1].strip().rstrip("%"))
+        swap = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=20).stdout
+        out["swap"] = " ".join(swap.split()[:6])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        out["error"] = str(error)[:120]
+    return out
+
+
 class Session:
     """The heavy session, built with perf-stress-session.py's builder (`module.Stress`): every tab is made in a shown
     workspace, aimed at its pane by id. Built before the chats are seeded: the builder reads the whole topology per
@@ -236,11 +251,13 @@ class Session:
         try:
             self.stress.add_tab(workspace, pane, kind)
         except RuntimeError as error:
-            if kind != "chromium":
-                raise
-            self.page_kind = kind = "webkit"
-            self.note(f"Chromium pages do not open in this app, WebKit pages stand in: {error}")
-            self.stress.add_tab(workspace, pane, kind)
+            # One tab that did not open must not end a run of an hour: the counts say what the session has.
+            self.made[f"missing_{kind}"] += 1
+            self.note(f"a {kind} tab did not open: {error}")
+            if kind == "chromium" and self.made["chromium"] == 0 and self.made["missing_chromium"] >= 2:
+                self.page_kind = "webkit"
+                self.note("Chromium pages do not open in this app: WebKit pages stand in from here")
+            return
         asked, tab, fallback = (self.stress.made.get(pane) or [(None, None, False)])[-1]
         if kind == "chat":
             if asked != "chat" or tab is None:
@@ -315,13 +332,50 @@ class Session:
                 self.tab(self.strip, new, "chromium")
         self.stress.settle_pages("the measured workspaces' pages")
 
+    def attempt(self, what, build) -> None:
+        """One background workspace; a step of it that failed is a note, and the build goes on."""
+        try:
+            build()
+        except RuntimeError as error:
+            self.made["failed_workspace"] += 1
+            self.note(f"{what}: {error}")
+
+    def page_workspace(self) -> None:
+        workspace, pane = self.workspace()
+        self.pages.append(workspace)
+        for _ in range(2):
+            self.tab(workspace, pane, "chromium")
+
+    def grid_workspace(self) -> None:
+        workspace, first = self.workspace()
+        self.grids.append(workspace)
+        right = self.split(workspace, first, "splitRight")
+        middle = self.split(workspace, first, "splitRight")
+        for top in (first, middle, right):
+            if top:
+                self.split(workspace, top, "splitDown")
+        self.stress.action("equalizeSplits", target=f"pane:{first}", settle=0.5)
+        panes = self.panes(workspace)
+        for pane in panes:
+            for _ in range(self.opts.grid_terminals - 1):
+                self.tab(workspace, pane, "terminal")
+        self.tab(workspace, first, "chromium")
+        self.tab(workspace, panes[-1], "webkit")
+        self.busy_hidden += self.terminal_tabs(workspace, first_only=True)[:2]
+
+    def column_workspace(self) -> None:
+        workspace, last = self.workspace()
+        self.columns.append(workspace)
+        for _ in range(self.opts.strip_columns - 1):
+            new = self.column(workspace, last)
+            if not new:
+                break
+            last = new
+
     def build_background(self) -> None:
         opts = self.opts
         for index in range(opts.page_workspaces):
-            workspace, pane = self.workspace()
-            for _ in range(2):
-                self.tab(workspace, pane, "chromium")
-            self.pages.append(workspace)
+            self.attempt(f"page workspace {index}", self.page_workspace)
         self.log(f"scale-interaction: {len(self.pages)} page workspaces")
         per_grid = 6 * opts.grid_terminals
         for index in range(opts.grid_workspaces):
@@ -329,34 +383,14 @@ class Session:
                 self.note(f"{index} of {opts.grid_workspaces} grid workspaces: this Mac's terminal limit "
                           f"({self.room['limit']}) is near")
                 break
-            workspace, first = self.workspace()
-            right = self.split(workspace, first, "splitRight")
-            middle = self.split(workspace, first, "splitRight")
-            for top in (first, middle, right):
-                if top:
-                    self.split(workspace, top, "splitDown")
-            self.stress.action("equalizeSplits", target=f"pane:{first}", settle=0.5)
-            panes = self.panes(workspace)
-            for pane in panes:
-                for _ in range(opts.grid_terminals - 1):
-                    self.tab(workspace, pane, "terminal")
-            self.tab(workspace, first, "chromium")
-            self.tab(workspace, panes[-1], "webkit")
-            self.grids.append(workspace)
-            self.busy_hidden += self.terminal_tabs(workspace, first_only=True)[:2]
+            self.attempt(f"grid workspace {index}", self.grid_workspace)
             if (index + 1) % 4 == 0:
                 self.log(f"scale-interaction: {index + 1}/{opts.grid_workspaces} grid workspaces")
         for index in range(opts.column_workspaces):
             if self.terminals_left() < opts.strip_columns:
                 self.note(f"{index} of {opts.column_workspaces} column workspaces: the terminal limit is near")
                 break
-            workspace, last = self.workspace()
-            for _ in range(opts.strip_columns - 1):
-                new = self.column(workspace, last)
-                if not new:
-                    break
-                last = new
-            self.columns.append(workspace)
+            self.attempt(f"column workspace {index}", self.column_workspace)
         self.stress.settle_pages("the background's pages")
         # Terminal workspaces: no topology read per step (hundreds of them), the app's own New Workspace.
         count = min(opts.terminal_workspaces, max(0, self.terminals_left()))
@@ -402,6 +436,7 @@ class Bench:
         self.app, self.pid, self.out, self.opts, self.fixture, self.session = app, pid, out, opts, fixture, session
         self.window = None
         self.sampling = False
+        self.memory: dict = {}  # host memory at the start of each state
         # What `debug.focus` calls the measured workspaces and their first panes (read once, when each is shown).
         self.shown: dict = {}
 
@@ -660,6 +695,8 @@ class Bench:
     def phase(self, name: str) -> dict:
         flows: dict = {}
         only = set(filter(None, (self.opts.flows or "").split(",")))
+        self.memory[name] = host_memory()
+        print(f"scale-interaction: {name}: host memory {json.dumps(self.memory[name])}", flush=True)
 
         def run(flow, body, where="grid", before=None, after=None):
             if only and flow not in only:
@@ -787,6 +824,7 @@ def run(opts) -> dict:
         elif opts.sample:
             bench.sampling = True
             report["phases"]["sampled"] = bench.phase("sampled")
+        report["host_memory"] = bench.memory
         return report
     except Exception as error:  # noqa: BLE001  the report keeps what was measured before the failure
         report["error"] = f"{type(error).__name__}: {error}"
@@ -829,6 +867,7 @@ def compare(before: dict, after: dict) -> str:
     for key in ("made", "page_kind", "chat_workspaces", "terminal_workspaces", "notes"):
         x, y = (before.get("session") or {}).get(key), (after.get("session") or {}).get(key)
         lines.append(f"| session {key} | {json.dumps(x)} | {json.dumps(y)} |")
+    lines.append(f"| host memory | {json.dumps(before.get('host_memory'))} | {json.dumps(after.get('host_memory'))} |")
     names = list(dict.fromkeys(list(before.get("phases") or {}) + list(after.get("phases") or {})))
     for phase in names:
         if phase == "sampled":
