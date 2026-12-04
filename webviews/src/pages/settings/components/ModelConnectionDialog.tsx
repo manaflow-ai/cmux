@@ -278,7 +278,8 @@ export function ModelConnectionDialog({
                 <ConnectionFooter busy={busy} onClose={dismiss} />
               </form>
             ))}
-          {!accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
+          {/* Cloud never signs Claude in through a browser on a machine: its setup token form below. */}
+          {!cloud && !accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
             <ClaudeLoginForm
               models={models}
               cloud={cloud}
