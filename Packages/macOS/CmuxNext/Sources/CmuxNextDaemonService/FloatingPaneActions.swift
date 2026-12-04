@@ -39,7 +39,8 @@ extension DaemonService {
 
 /// The actions of floating panes: Float Pane, New Floating Pane, the debug action that opens the look's knobs, and
 /// the rule that a floating pane has no zoom. Their titles and keys live here until the action catalog has them.
-public enum FloatingPaneActions {
+public struct FloatingPaneActions {
+    public init() {}
     /// The debug action that opens the knobs of the look (the palette's "Debug: Floating Pane Look").
     public static let lookAction: ActionID = "debug.floatingPaneLook"
     /// The Debug Settings section of those knobs (`FloatingPaneTunables.section`).
