@@ -8,6 +8,10 @@ import { MOVES } from "../../place/fixtures";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { environmentSection, type EnvironmentInput } from "./environment";
 import { NativeInfoActions } from "./model";
+import { setChatDisplay } from "../../chatDisplay";
+
+// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+setChatDisplay({ "labs.autoCloud": true });
 
 const cloud = (extra: Partial<SessionInfoCloudControl> = {}): SessionInfoCloudControl => ({
   view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },

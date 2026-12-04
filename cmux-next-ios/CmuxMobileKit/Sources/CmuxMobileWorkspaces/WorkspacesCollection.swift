@@ -948,7 +948,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        pullToRefresh?.endedDecelerating()
         applyDeferredOrder(ended: true)
     }
 
@@ -958,11 +957,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         applyDeferredOrder(ended: true)
-    }
-
-    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        pullToRefresh?.willEndDragging(targetContentOffset: targetContentOffset)
     }
 
     // MARK: Rows
