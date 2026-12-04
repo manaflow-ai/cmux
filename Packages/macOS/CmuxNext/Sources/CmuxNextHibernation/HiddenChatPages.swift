@@ -90,6 +90,23 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static var idleReleaseUnderWarning: Double { 30 }
     /// How many hidden idle chats, the most recently hidden, wait (the class doc's warm set): 2 under warning pressure.
     package static func warmHidden(_ pressure: MemoryPressureLevel) -> Int { pressure == .normal ? 6 : 2 }
+    /// How many hidden working chats (or chats whose turn is unknown: the turn watch is down), the most recently hidden,
+    /// keep their page: one renderer's worth at normal pressure (``CEFSwitches`` puts 8 chat pages in one renderer), 4
+    /// under warning and 2 under critical pressure. A working chat past them gives its page back after
+    /// ``workingRelease``; acpmux keeps its turn, and the page replays it when the chat shows. Leo's Mac, 2026-12-03:
+    /// with the turn watch down or most chats working, every hidden chat kept its page, 143 chat renderers and about
+    /// 43 GB of footprint in the app's helpers, swap full (Leo: "cuz i can still talk to you. so idk why the
+    /// daemon/the gui itself being interactive is so dependent on ram/swap").
+    package static func warmWorking(_ pressure: MemoryPressureLevel) -> Int {
+        switch pressure {
+        case .normal: 8
+        case .warning: 4
+        case .critical: 2
+        }
+    }
+    /// How long a hidden working chat past the warm working set keeps its page at normal pressure (a look away and back
+    /// stays warm); ``idleReleaseUnderWarning`` under warning pressure, ``minimumHidden`` under critical.
+    package static var workingRelease: Double { 120 }
     /// This planner's idle wait at normal pressure, ``idleRelease`` (tests of the freeze alone set it past their clock).
     package var idleWait: Double = HiddenChatPages<Host>.idleRelease
     /// Tab `key` is the chat face of a session whose terminal face its pane draws now (Toggle Terminal and Chat): its
@@ -119,6 +136,10 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static var newTabCapacity: Int { 2 }
     private var newTabs = SurfaceRetention<String>(capacity: HiddenChatPages<Host>.newTabCapacity)
     private var excessNewTabs: Set<String> = []
+    /// Hidden working chats past the warm working set (``warmWorking(_:)``) at the last plan: their work keeps no page.
+    private var workingOverflow: Set<String> = []
+    /// Tab `key` is a hidden working chat past the warm working set (tests).
+    package func isWorkingOverflow(_ key: String) -> Bool { workingOverflow.contains(key) }
     package func newTabIsExcess(_ key: String) -> Bool { excessNewTabs.contains(key) }
     /// Pages a release kept, and when each is asked again (``keptForNow(_:)``).
     private var retryAt: [String: ContinuousClock.Instant] = [:]
@@ -226,6 +247,15 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         }
     }
 
+    /// Seconds a hidden working chat past the warm working set keeps its page.
+    private var workingThreshold: Double {
+        switch pressure {
+        case .normal: return Self.workingRelease
+        case .warning: return min(Self.workingRelease, Self.idleReleaseUnderWarning)
+        case .critical: return Self.minimumHidden
+        }
+    }
+
     /// The browser setting's own wait for a chat that it lets go on its own (auto discard), nil when it does not.
     private var settingThreshold: Double? {
         setting.isEnabled && setting.discardsAutomatically ? HibernationPlanner.threshold(setting, pressure: pressure) : nil
@@ -300,6 +330,14 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         for key in pairedFaces.subtracting(paired) where hiddenAt[key] != nil { hiddenAt[key] = host.pageClock() }
         pairedFaces = paired
         replanFreeze()
+        // Hidden working chats past the warm working set, the least recently seen first, are due too (``warmWorking(_:)``).
+        workingOverflow = []
+        let working = hiddenAt.sorted(by: { $0.value < $1.value }).map(\.key).filter { key in
+            guard !releasing.contains(key) else { return false }
+            let kept = keepsPage(key, onScreen: false)
+            return kept == .agentBusy || kept == .agentTurnsUnknown
+        }
+        workingOverflow = Set(working.dropLast(Self.warmWorking(pressure)))
         // A hidden idle chat's wait: its own, or the setting's when that lets chats go sooner on its own.
         let chatThreshold = max(min(settingThreshold ?? idleThreshold, idleThreshold), Self.minimumHidden)
         let current = host.pageClock()
@@ -310,6 +348,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
             .filter { !releasing.contains($0.key) && keepsPage($0.key, onScreen: false) == nil }
         // The warm set (``warmHidden(_:)``): a chat its release kept, one due at once and an excess New Tab take no place.
         let warm = Set(due.map(\.key).filter { key in retryAt[key] == nil && !workspaceDue.contains(key) && !host.pageArchived(key)
+            && !workingOverflow.contains(key)
             && !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) }.suffix(Self.warmHidden(pressure)))
         for (key, at) in due {
             // Its release kept it a moment ago: it is asked again once its recheck comes.
@@ -322,7 +361,8 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
                 retryAt[key] = nil
             }
             let newTab = excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)
-            let threshold = newTab || !warm.contains(key) ? Self.minimumHidden : chatThreshold
+            let threshold = workingOverflow.contains(key) ? max(workingThreshold, Self.minimumHidden)
+                : newTab || !warm.contains(key) ? Self.minimumHidden : chatThreshold
             // Its workspace hibernates, or the chat is archived: due now.
             let dueNow = workspaceDue.contains(key) || (!newTab && host.pageArchived(key))
             let remaining = dueNow ? 0 : threshold - (current - at).seconds
@@ -354,10 +394,11 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         guard let host, host.pageMayRelease(key, onScreen: onScreen) else { return .unsupported }
         if pairedFace(key) { return .pairedFace }
         if host.pagePinned(key), !setting.includesPinnedTabs { return .pinned }
-        // No watch, no known turn: a chat that looks idle may be working.
-        if !host.pageTurnsKnown() { return .agentTurnsUnknown }
-        // Working (its turn, a permission or question, a subagent or background command): it keeps its page.
-        if host.pageTurnBusy(key) { return .agentBusy }
+        // No watch, no known turn: a chat that looks idle may be working. Past the warm working set it goes all the same.
+        if !host.pageTurnsKnown() { return workingOverflow.contains(key) ? nil : .agentTurnsUnknown }
+        // Working (its turn, a permission or question, a subagent or background command): it keeps its page, unless
+        // more recently hidden working chats fill the warm working set (``warmWorking(_:)``).
+        if host.pageTurnBusy(key) { return workingOverflow.contains(key) ? nil : .agentBusy }
         return nil
     }
 
@@ -378,7 +419,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         let byIdle = !forWorkspace && !bySetting && !newTab
         let requiresFrame = !forWorkspace && !byIdle && !setting.discardsAutomatically
         var cause = forWorkspace ? "workspace-idle hidden=\(hiddenFor)s" : pressure == .normal ? "timeout hidden=\(hiddenFor)s" : "memory-pressure=\(pressure.rawValue) hidden=\(hiddenFor)s"
-        if byIdle { cause = (archived ? "archived-chat " : "idle-chat ") + cause }
+        if byIdle { cause = (archived ? "archived-chat " : workingOverflow.contains(key) ? "working-chat " : "idle-chat ") + cause }
         return (hiddenFor, forWorkspace, cause, requiresFrame)
     }
 

@@ -239,6 +239,34 @@ import Testing
         #expect(Set(host.pages.keys) == ["tab_busy"], "the warm set outlived the idle wait: \(host.pages.keys.sorted())")
     }
 
+    /// Hidden working chats past the warm working set give their page back after ``HiddenChatPages/workingRelease``,
+    /// the least recently seen first; the most recently hidden keep it. Leo's Mac, 2026-12-03: every hidden working
+    /// chat kept its page, 143 chat renderers (Leo: "so idk why the daemon/the gui itself being interactive is so
+    /// dependent on ram/swap").
+    @Test func workingChatsPastTheWarmWorkingSetGiveBackTheirPages() {
+        let (planner, host) = Self.make()
+        let warm = HiddenChatPages<Host>.warmWorking(.normal)
+        let keys = (0..<(warm + 3)).map { "tab_work\($0)" }
+        host.busy = Set(keys)
+        for key in keys {
+            Self.hide(key, planner, host)
+            host.elapsed += .seconds(1)
+        }
+        Self.advance(HiddenChatPages<Host>.workingRelease - 30, planner, host)
+        #expect(host.released.isEmpty, "a working chat went before the working wait: \(host.released)")
+        #expect(planner.isWorkingOverflow("tab_work0"))
+
+        Self.advance(31, planner, host)
+        #expect(host.released == Array(keys.prefix(3)), "working chats past the warm working set kept their page: \(host.released)")
+        #expect(Set(host.pages.keys) == Set(keys.suffix(warm)), "the warm working set lost a page: \(host.pages.keys.sorted())")
+        #expect(planner.keepsPage(keys[warm + 2]) == .agentBusy)
+
+        // Under critical pressure the warm working set shrinks and the rest go after the composer's short wait.
+        planner.update(setting: .fallback, pressure: .critical)
+        Self.advance(HiddenChatPages<Host>.minimumHidden + 1, planner, host)
+        #expect(host.pages.count == HiddenChatPages<Host>.warmWorking(.critical), "critical pressure kept \(host.pages.keys.sorted())")
+    }
+
     /// A chat due at once (archived) takes no place in the warm set: the newest idle chats it would have
     /// pushed out keep their page for the idle wait.
     @Test func aChatDueAtOnceTakesNoWarmPlace() {
