@@ -140,7 +140,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         // A turn of an agent that hands over has ended when no prompt of it waits on a steer:
         // written now, the steer would run in the agent with no turn here to show it, so it
         // goes as its own prompt (`steer_turn`'s fallback).
-        if (bound || (steer && handover::hands_over_now(session))) && session.turn().is_none_or(|t| t.turn_id != turn_id) {
+        if (bound || (steer && handover::hands_over_now(session)))
+            && session.turn().is_none_or(|t| t.turn_id != turn_id)
+        {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
         }
         // A steer that may not go in now (an inbox notice behind a waiting prompt or past the

@@ -10,13 +10,16 @@ const WAIT: Duration = Duration::from_secs(20);
 #[test]
 fn each_harness_steers_as_its_initialize_says() {
     // Claude Code (claude-stdio) and Codex say so.
-    let claude = json!({"_meta": {"steering": {"supported": true}}, "agentInfo": {"name": "claude-stdio"}});
-    let codex = json!({"_meta": {"steering": {"supported": true}}, "agentInfo": {"name": "codex-acp"}});
+    let claude =
+        json!({"_meta": {"steering": {"supported": true}}, "agentInfo": {"name": "claude-stdio"}});
+    let codex =
+        json!({"_meta": {"steering": {"supported": true}}, "agentInfo": {"name": "codex-acp"}});
     // The others as they answer: `agy acp` 1.5.23, `opencode acp` 1.19.6, Gemini CLI 0.72.
     let agy = json!({"agentCapabilities": {"loadSession": true, "_meta": {"antigravity": {"tier": true}}},
                      "agentInfo": {"name": ANTIGRAVITY_AGENT, "version": "1.5.23"}});
     let opencode = json!({"agentInfo": {"name": OPENCODE_AGENT, "version": "1.19.6"}});
-    let gemini = json!({"agentInfo": {"name": GEMINI_AGENT, "title": "Gemini CLI", "version": "0.72.0"}});
+    let gemini =
+        json!({"agentInfo": {"name": GEMINI_AGENT, "title": "Gemini CLI", "version": "0.72.0"}});
     for (init, took) in [
         (&claude, Takes::Not),
         (&codex, Takes::Not),

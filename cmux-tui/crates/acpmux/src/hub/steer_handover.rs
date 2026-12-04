@@ -98,7 +98,10 @@ fn note(session_id: &str, info: Option<&Value>) -> bool {
         let between_tools = takes == Takes::HandsOverBetweenTools;
         let keep = styles.get(session_id).is_some_and(|s| s.between_tools == between_tools);
         if !keep {
-            styles.insert(session_id.to_owned(), Arc::new(Style { between_tools, ..Default::default() }));
+            styles.insert(
+                session_id.to_owned(),
+                Arc::new(Style { between_tools, ..Default::default() }),
+            );
         }
     } else {
         styles.remove(session_id);
@@ -187,13 +190,23 @@ impl<'a> InAgent<'a> {
     /// The chat's [`Style`] when `answer`, the agent's to this prompt of turn `turn_id` (its own,
     /// or this steer), is one it gave only because a later steer took the turn over: the agent
     /// hands over, no Stop is ending the turn, and another steer is still with the agent.
-    pub(super) fn holds_after(&self, turn_id: &str, answer: &Result<Value, RpcError>) -> Option<Arc<Style>> {
+    pub(super) fn holds_after(
+        &self,
+        turn_id: &str,
+        answer: &Result<Value, RpcError>,
+    ) -> Option<Arc<Style>> {
         let style = style(self.session)?;
         if answer.is_err() || super::super::cancel::is_stopping(self.session, turn_id) {
             return None;
         }
-        let own = self.id.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, id)| id.clone());
-        let others = style.in_agent.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|id| Some(id) != own.as_ref());
+        let own =
+            self.id.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, id)| id.clone());
+        let others = style
+            .in_agent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|id| Some(id) != own.as_ref());
         others.then_some(style)
     }
 }
