@@ -38,11 +38,13 @@ extension ActionRegistry {
     }
 
     /// The action, target and arguments a generated menu item runs (nil
-    /// for items the registry did not make). Callers that retitle a row
-    /// (Search Google for "…") and tests read it.
+    /// for items the registry did not make), read as ``ActionMenuTarget``
+    /// runs it: a context row's payload, or a ``makeMenuItem(for:)`` row's
+    /// bare id. Callers that retitle a row (Search Google for "…") and tests read it.
     public static func menuRun(of item: NSMenuItem) -> (id: ActionID, target: ActionTargetRef?, arguments: [String: ActionValue])? {
-        guard let payload = item.representedObject as? ActionMenuPayload else { return nil }
-        return (payload.id, payload.target, payload.arguments)
+        if let payload = item.representedObject as? ActionMenuPayload { return (payload.id, payload.target, payload.arguments) }
+        guard item.action == #selector(ActionMenuTarget.performAction(_:)), let raw = item.representedObject as? String else { return nil }
+        return (ActionID(rawValue: raw), nil, [:])
     }
 }
 
