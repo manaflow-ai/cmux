@@ -1,6 +1,8 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextCompat
 @testable import CmuxNextDaemon
+import CmuxNextLayout
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -19,7 +21,8 @@ import Testing
 /// fired, `row_maps` the rows mapped again.
 @MainActor @Suite(.serialized) struct SidebarRowFanOutTests {
     nonisolated static let count = 40
-    static var keys: [String] { (0..<count).map { String(format: "k%03d", $0) } }
+    static var keys: [String] { keys(count) }
+    static func keys(_ count: Int) -> [String] { (0..<count).map { String(format: "k%03d", $0) } }
     /// The workspace the load works in (never shown).
     static let storm = "k000"
 
@@ -58,18 +61,21 @@ import Testing
         let frames = Frames()
         /// The rows the last pass listed.
         private(set) var listed = 0
+        /// The workspaces the window lists.
+        let keys: [String]
 
-        init() throws {
+        init(count: Int = SidebarRowFanOutTests.count) throws {
+            keys = SidebarRowFanOutTests.keys(count)
             _ = NSApplication.shared
             services = AppServices(environment: AppEnvironment.current([:]))
             let store = services.machines.local.store
             let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
             store.noteHandshake(identity)
             store.connectionState = .connected(identity)
-            store.apply(snapshot: SidebarRowFanOutTests.tree())
+            store.apply(snapshot: SidebarRowFanOutTests.tree(keys))
             let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"fan-out","workspace_key":"fan-out-home"}"#.utf8))
             state = WindowState(record: record)
-            services.windows.registry.provisional[state.id] = SidebarRowFanOutTests.keys
+            services.windows.registry.provisional[state.id] = keys
             feed = SidebarRowFeed(schedule: { [frames] work in frames.work.append(work) })
             pass()
             frame()
@@ -78,7 +84,7 @@ import Testing
         /// The structural pass, as the window's sidebar runs it: every listed row named, new rows mapped and observed.
         func pass() {
             feed.beginPass(inputs: 0)
-            let sections = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: SidebarRowFanOutTests.keys,
+            let sections = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: keys,
                                                   profile: state.profileID, pageFace: services.sidebarPageFace,
                                                   tabTitle: SidebarBridge.tabTitle(services), rows: feed.rowSource)
             listed = feed.fill(sections).flatMap(\.workspaces).count
@@ -91,14 +97,18 @@ import Testing
             work.forEach { $0() }
         }
 
-        /// The rows `body` invalidated and the rows mapped again by the pass and the frame that follow it.
-        func cost(_ body: () -> Void) -> (invalidated: Int, mapped: Int) {
+        /// The rows `body` invalidated, the rows mapped again by the pass and the frame that follow it, and the
+        /// observation trackings all three woke.
+        func cost(_ body: () -> Void) -> (invalidated: Int, mapped: Int, wakes: Int) {
             _ = SidebarPerfCounters.report(reset: true)
-            body()
-            pass()
-            frame()
+            let wakes = ObservationWakes()
+            ObservationWakes.$current.withValue(wakes) {
+                body()
+                pass()
+                frame()
+            }
             let report = SidebarPerfCounters.report(reset: true)
-            return (report["row_invalidations"] ?? 0, report["row_maps"] ?? 0)
+            return (report["row_invalidations"] ?? 0, report["row_maps"] ?? 0, wakes.count)
         }
     }
 
@@ -133,5 +143,25 @@ import Testing
         // The pass names every workspace of the daemon before it keeps the window's members, so the new one is
         // mapped once (its own first map); no listed row is mapped again.
         #expect(made.mapped <= 1 && closed.mapped == 0, "rows mapped again: \(made.mapped), \(closed.mapped) of \(Self.count)")
+    }
+
+    /// A workspace that turns incognito (its window's discarded workspaces, as a closed incognito window leaves them)
+    /// changes how that row names its browser tab, and no other row: each row reads its own workspace's incognito
+    /// answer. The same in a session of 200 workspaces and one of 1,200.
+    @Test(.timeLimit(.minutes(3)))
+    func oneWorkspaceTurningIncognitoMapsOnlyItsRow() throws {
+        var costs: [Int: (invalidated: Int, mapped: Int, wakes: Int)] = [:]
+        for size in [200, 1_200] {
+            let fixture = try Fixture(count: size)
+            defer { fixture.feed.reset() }
+            #expect(fixture.listed == size, "the fixture lists every workspace")
+            let cost = fixture.cost {
+                fixture.services.windows.registry.apply { $0.markDiscarding(["k017"]); return WindowRegistry.Changes() }
+            }
+            print("SIDEBAR-FAN-OUT incognito n=\(size) \(cost)")
+            #expect(cost.invalidated == 1 && cost.mapped == 1, "one workspace turning incognito with \(size) rows: \(cost)")
+            costs[size] = cost
+        }
+        #expect(costs[200]?.wakes == costs[1_200]?.wakes, "one workspace turning incognito wakes more with more rows: \(costs)")
     }
 }

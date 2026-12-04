@@ -133,6 +133,8 @@ public final class SidebarRowFeed {
     private var parkedEntries: [WorkspaceID: Entry] = [:]
     var parkedListings: [WorkspaceID: Listing] = [:]
     private var parkedCheckScheduled = false
+    /// The values every row may read one key of (``sharedInput(_:read:)``), by key.
+    private var sharedInputs: [AnyHashable: SidebarRowSharedInput] = [:]
 
     /// `schedule` defaults to the next main-actor turn. `keeps` defaults to no workspace: a row no pass names is
     /// forgotten at once.
@@ -174,6 +176,23 @@ public final class SidebarRowFeed {
         unarmedListings.removeAll()
         staleListings.removeAll()
         forgetParked()
+        sharedInputs.removeAll()
+    }
+
+    /// The input `key` (made with `read` on first ask; `read` runs outside every row's tracking, never in the pass's).
+    /// A row's mapping reads one key of it (``SidebarRowSharedInput/value(_:)``) in place of the shared dictionary.
+    public func sharedInput(_ key: AnyHashable, read: @escaping () -> [String: String]) -> SidebarRowSharedInput {
+        if let input = sharedInputs[key] { return input }
+        let input = SidebarRowSharedInput(read: read) { [weak self] in self?.sharedInputChanged() }
+        sharedInputs[key] = input
+        return input
+    }
+
+    /// A shared input's dictionary changed: the next flush reads it again before it maps a row.
+    private func sharedInputChanged() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        schedule { [weak self] in self?.flush() }
     }
 
     private func forgetParked() {
@@ -259,6 +278,7 @@ public final class SidebarRowFeed {
     /// in the result: it keeps its last row, its stage stays observed, and the next change it read maps it again
     /// (or the pass that shows its space again: `unparkedEntry`).
     private func map(_ ids: [WorkspaceID]) -> [(Entry, SidebarWorkspace)] {
+        for input in sharedInputs.values { input.refresh() } // the rows below read their keys as they are now
         var seen = Set<WorkspaceID>(), picked: [(id: WorkspaceID, entry: Entry)] = []
         for id in ids where seen.insert(id).inserted {
             guard let entry = entries[id] else { continue }
@@ -338,6 +358,8 @@ public final class SidebarRowFeed {
     }
 
     private func flush() {
+        // A changed key marks its rows dirty here, for this flush (`flushScheduled` is still set: no second flush).
+        for input in sharedInputs.values { input.refresh() }
         flushScheduled = false
         guard !dirty.isEmpty else { return }
         let ids = dirty
