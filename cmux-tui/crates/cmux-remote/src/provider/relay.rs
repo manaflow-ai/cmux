@@ -113,6 +113,8 @@ mod dial_standby;
 mod registration_loop;
 #[path = "relay_registration_state.rs"]
 mod registration_state;
+#[path = "relay_pausing_mark.rs"]
+mod relay_pausing_mark;
 #[path = "relay_standby.rs"]
 mod standby;
 use crate::link::{FrameLink, LinkError};

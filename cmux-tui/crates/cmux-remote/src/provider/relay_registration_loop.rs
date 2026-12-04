@@ -280,6 +280,8 @@ fn pausing_listeners() -> &'static std::sync::Mutex<Vec<mpsc::UnboundedSender<Pa
 }
 
 fn listen_for_pausing() -> mpsc::UnboundedReceiver<PausingAck> {
+    // A process other than acpmux hears the pause from the platform's mark (relay_pausing_mark.rs).
+    super::relay_pausing_mark::watch_once();
     let (sender, receiver) = mpsc::unbounded_channel();
     let mut listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
     listeners.retain(|listener| !listener.is_closed());
