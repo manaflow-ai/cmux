@@ -9,8 +9,13 @@
 //!   [`Schedule::cap`]; a change sets it back.
 //! - A `403`/`429` waits out its `Retry-After`, or the reset when `x-ratelimit-remaining` is 0.
 //!   Under [`LOW_WATER`] calls left the interval stretches to [`LOW_WATER_INTERVAL`].
-//! - `--timeout` is required: a wait without a deadline is the loop this replaces. Past it the
-//!   command exits 3 with the last state it saw.
+//! - Every wait has a deadline: `--timeout`, default [`DEFAULT_TIMEOUT_S`]. Past it the command
+//!   exits 3 with the last state it saw.
+//! - A red wait names what failed: each failing check and the step that failed in it
+//!   (`ci_wait_failed.rs`), one read per failing check, at most [`failed::MAX_NAMED`].
+//!
+//! `acpmux wait pr N` and `acpmux wait run ID` (and so `cmux wait pr|run`) are this command
+//! (`wait_alias`); the target may also be `OWNER/REPO#N` or `OWNER/REPO/RUN_ID`.
 //!
 //! A pull request is green when every check run on its head finished without a failing
 //! conclusion and its commit status is not pending or failing; red at the first failing check (no
@@ -47,6 +52,8 @@ pub const LOW_WATER: u64 = 200;
 pub const LOW_WATER_INTERVAL: Duration = Duration::from_secs(300);
 /// A head with no check run and no status this long into the wait has no CI.
 pub const NO_CHECKS_GRACE: Duration = Duration::from_secs(300);
+/// The deadline of a wait that names none.
+pub const DEFAULT_TIMEOUT_S: u64 = 1800;
 /// Each request's own bound.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Check-run pages read per head (100 runs each).
@@ -83,7 +90,7 @@ pub struct WaitArgs {
     #[arg(long, short = 'R')]
     pub repo: Option<String>,
     /// Give up after this many seconds (exit 3). Size it to the job.
-    #[arg(long)]
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_S)]
     pub timeout: u64,
 }
 
@@ -296,6 +303,8 @@ pub struct Reader {
     pub counts: Counts,
     /// The last `x-ratelimit-remaining` GitHub sent.
     pub remaining: Option<u64>,
+    /// The failing check runs of the last look at a pull request.
+    pub failing: Vec<Value>,
 }
 
 /// What a daemon read gives the look.
@@ -331,6 +340,7 @@ impl Reader {
             seen: HashMap::new(),
             counts: Counts::default(),
             remaining: None,
+            failing: Vec::new(),
         })
     }
 
@@ -540,6 +550,15 @@ async fn look(
         }
     }
     let status = read!(format!("/repos/{repo}/commits/{sha}/status"), changed);
+    reader.failing = crate::acpmux_mcp::pr::newest_runs(&runs)
+        .into_iter()
+        .filter(|r| {
+            r["status"].as_str() == Some("completed")
+                && failed(&r["conclusion"])
+                && r["conclusion"].as_str() != Some("cancelled")
+        })
+        .cloned()
+        .collect();
     Ok(Ok((pr_state(&pull, &runs, &status, waited), changed, Some(sha))))
 }
 
@@ -606,6 +625,54 @@ pub async fn wait(
     }
 }
 
+/// What a red wait names (`ci_wait_failed.rs`). Best effort: a read that fails or is throttled
+/// leaves the check without its step.
+pub async fn failures(
+    reader: &mut Reader,
+    repo: &str,
+    kind: Kind,
+    id: &str,
+) -> Vec<failed::Failure> {
+    if kind == Kind::Run {
+        let path = format!("/repos/{repo}/actions/runs/{id}/jobs?filter=latest&per_page=100");
+        return match reader.get(&path).await {
+            Ok(Read::Body { body, .. }) => failed::of_run(&body),
+            _ => Vec::new(),
+        };
+    }
+    let mut named = Vec::new();
+    for run in reader.failing.clone() {
+        let mut failure = failed::of_check(&run);
+        if named.len() < failed::MAX_NAMED
+            && let Some(job) = failed::job_id(&run)
+            && let Ok(Read::Body { body, .. }) =
+                reader.get(&format!("/repos/{repo}/actions/jobs/{job}")).await
+        {
+            failure.step = failed::failed_step(&body);
+        }
+        named.push(failure);
+    }
+    named
+}
+
+/// `acpmux wait pr N` and `acpmux wait run ID` are `ci wait`: whether the words after `wait`
+/// ask for one. A session named `pr` or `run` is still waited on when no target follows.
+pub fn wait_alias(after_wait: &[&str]) -> bool {
+    matches!(after_wait, [kind, target, ..]
+        if matches!(*kind, "pr" | "run") && split_target(target).is_some())
+}
+
+/// A target's repository and number: `N`, `#N`, `OWNER/REPO#N` or `OWNER/REPO/N`.
+pub fn split_target(target: &str) -> Option<(Option<String>, String)> {
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let bare = target.trim_start_matches('#');
+    if digits(bare) {
+        return Some((None, bare.to_owned()));
+    }
+    let (repo, id) = target.rsplit_once('#').or_else(|| target.rsplit_once('/'))?;
+    (valid_repo(repo) && digits(id)).then(|| (Some(repo.to_owned()), id.to_owned()))
+}
+
 fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Pr => "pr",
@@ -670,11 +737,9 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     if args.timeout == 0 {
         return Err(AppError::usage("--timeout must be more than 0 seconds").into());
     }
-    let id = args.id.trim_start_matches('#').to_owned();
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
-        return Err(AppError::usage(format!("{:?} is not a number", args.id)).into());
-    }
-    let repo = match args.repo {
+    let (named_repo, id) = split_target(&args.id)
+        .ok_or_else(|| AppError::usage(format!("{:?} is not a number or OWNER/REPO#N", args.id)))?;
+    let repo = match args.repo.or(named_repo) {
         Some(repo) => repo,
         None => run_bounded("git", &["config", "--get", "remote.origin.url"], Some(Path::new(".")))
             .await
@@ -712,8 +777,13 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
         Schedule::default(),
     )
     .await;
-    let counts = reader.counts;
     let (state, sha) = outcome?;
+    let failures = if matches!(state, State::Red { .. }) {
+        failures(&mut reader, &repo, args.kind, &id).await
+    } else {
+        Vec::new()
+    };
+    let counts = reader.counts;
     let (verdict, note) = match &state {
         State::Green { note } => ("green", note.as_str()),
         State::Red { note } => ("red", note.as_str()),
@@ -723,7 +793,8 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     if json_out {
         print_json(&json!({
             "repo": repo, "kind": kind_name(args.kind), "id": id, "sha": sha, "verdict": verdict,
-            "note": note, "waitedSecs": started.elapsed().as_secs(),
+            "note": note, "failed": failures.iter().map(failed::Failure::json).collect::<Vec<_>>(),
+            "waitedSecs": started.elapsed().as_secs(),
             "requests": counts.requests, "notModified": counts.not_modified,
             "daemonReads": counts.daemon,
         }));
@@ -737,6 +808,10 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
             counts.requests,
             counts.not_modified
         );
+        for failure in &failures {
+            let url = failure.url.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
+            println!("failed: {}{url}", failure.line());
+        }
     }
     let what = format!("{repo} {} {id}: {note}", kind_name(args.kind));
     match verdict {
@@ -754,6 +829,9 @@ fn api_url(named: Option<String>) -> String {
         .inspect(|u| cmux_egress::allow_named(u))
         .unwrap_or_else(|| "https://api.github.com".into())
 }
+
+#[path = "ci_wait_failed.rs"]
+pub mod failed;
 
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "ci_wait_tests.rs"]
