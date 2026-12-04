@@ -92,6 +92,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// This page's file chooser (its web view holds the UI delegate weakly).
     private(set) var fileChooser: PageOpenPanel?
     var loaded = false
+    /// A main-frame navigation started (``documentStarted()``) and its document has not committed yet.
+    /// `loaded` still describes the outgoing document then, and the incoming one may already carry the
+    /// document-start scripts it was answered with (a pooled spare's parked flag, cmux#73974).
+    var navigationPending = false
     /// The tab closed (``close()``): its web view is retired and never loads again.
     var isClosed = false
     var loadWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []

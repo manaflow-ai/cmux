@@ -37,7 +37,12 @@ extension PageWebView {
         installDocumentStartTheme()
         allowHealthInjection()
         let target = descriptor.url(route: route)
-        guard let current = webView.url, Self.sameDocumentURL(current, target) else {
+        // A document still on its way in (a web update's reload of the parked spare, cmux#73974) is not
+        // the one a claim would reach: the claim goes to the outgoing document, its commit ends the claim,
+        // and the incoming document may already run with the parked flag it was answered with, so it holds
+        // every call for a claim that never comes and Settings stays blank. Load the claimed page instead:
+        // the new load starts after the scripts above, so its document never starts parked.
+        guard let current = webView.url, Self.sameDocumentURL(current, target), !navigationPending else {
             noteLoadedClaim()
             loaded = false
             paintedUptime = nil // the new document has not painted; a pane holds until it does

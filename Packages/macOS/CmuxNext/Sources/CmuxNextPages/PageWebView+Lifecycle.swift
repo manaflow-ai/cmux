@@ -65,12 +65,14 @@ extension PageWebView {
 
     // crash-allow: WebKit delegate signature uses nullable navigation handles.
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
+        navigationPending = webView.isLoading // a newer load that cancelled this one is still on its way
         resumeLoadWaiters()
         noteLoadFailed(error)
     }
 
     // crash-allow: WebKit delegate signature uses nullable navigation handles.
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
+        navigationPending = webView.isLoading // a newer load that cancelled this one is still on its way
         resumeLoadWaiters()
         noteLoadFailed(error)
     }
