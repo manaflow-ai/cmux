@@ -316,6 +316,40 @@ extension PaneCommitMotionTests {
         #expect(lined, "SETUP: the new column came with no new line on its edge")
     }
 
+    /// A new row under `p1`, and in the same apply the column beside it gets narrower on its far side: `p2` is beside
+    /// the new row and got smaller across, but its edge that faces the new row stays where it was and gave it no room.
+    /// The new row takes its room from `p1` above it: it opens down from `p1`'s old bottom edge with its whole width.
+    /// Before, `p2` counted as a neighbour that gave room across, and the row started as a sliver at its trailing edge.
+    @Test func aNewRowBesideAColumnThatGetsNarrowerOnItsFarSideOpensFromThePaneAboveIt() throws {
+        let harness = Commit.Harness(Commit.strip([1, 2]), focused: "p1", holds: false) { $0.rowsEnabledOverride = true }
+        defer { harness.window.closeAfterTest() }
+        Self.movePanes(harness)
+        Commit.rest(harness)
+        let screen = try #require(harness.screen)
+        let rows = [LayoutRow(id: "r1", height: 500, root: .leaf("p1")), LayoutRow(id: "r2", height: 500, root: .leaf("p3"))]
+        let chain = SplitNode.split("vr2", axis: .vertical, ratio: 0.5, a: rows[0].root, b: rows[1].root)
+        let columns = [LayoutColumn(id: "c1", width: 0.5, root: chain, rows: rows), LayoutColumn(id: "c2", width: 0.4, root: .leaf("p2"))]
+        harness.model.apply(screens: [LayoutScreen(id: "s", name: "s", layout: .columns(columns))])
+        harness.model.focus("p3", notify: false)
+        harness.root.syncWithModel()
+        _ = harness.root.advanceFrame(Self.dt)
+        let shown = Self.hosts(of: screen)
+        let layer = try #require(shown["p3"]?.layer, "the frame that shows the new row does not show it")
+        let above = try #require(shown["p1"]?.layer, "SETUP: the pane above the new row does not show")
+        let beside = try #require(shown["p2"]?.layer, "SETUP: the column beside the new row does not show")
+        let end = layer.frame, aboveMove = Self.move(of: above), besideMove = Self.move(of: beside)
+        try #require(aboveMove.moves && aboveMove.start.size.height > aboveMove.end.size.height + 0.5, "SETUP: the pane above the new row does not get shorter")
+        try #require(besideMove.moves && besideMove.start.size.width > besideMove.end.size.width + 0.5, "SETUP: the column beside the new row does not get narrower")
+        try #require(abs(besideMove.start.origin.x - besideMove.end.origin.x) < 0.5, "SETUP: the near edge of the column beside the new row moves")
+        try #require(beside.frame.minY < end.maxY && beside.frame.maxY > end.minY && beside.frame.minX >= end.maxX - 1,
+                     "SETUP: the column is not beside the new row: \(beside.frame), \(end)")
+        let move = Self.move(of: layer)
+        #expect(move.moves, "the new row has no move: it shows whole in the frame that shows it")
+        let start = move.start
+        #expect(abs(start.size.width - end.size.width) < 1 && abs(start.origin.x - end.origin.x) < 1 && abs(start.size.height) < 1,
+                "the new row's move starts at \(start): not with its whole width and no height (its place \(end))")
+    }
+
     /// A close of the middle one of three panes in a row: the panes on both sides grow into its room. The left pane
     /// shows a page that does not ride. It only grows where it is, so it shows at its new rect from the frame that
     /// shows the close; the right pane still moves into the room. Before, the one pane that does not ride showed the
