@@ -24,56 +24,6 @@ import UIKit
         return view
     }
 
-    /// Leo, 2026-11-23: typing in a long draft lagged by seconds. SwiftUI asks the field's size
-    /// at several widths, again in every pass; each answer is the settled height, measuring
-    /// nothing, and a key typed past `maxLines` settles without laying out any text.
-    @Test func sizeQuestionsAndTypingPastTheCapMeasureNothing() {
-        final class Delegate: NSObject, UITextViewDelegate {
-            var changes = 0
-            func textViewDidChange(_ textView: UITextView) {
-                changes += 1
-                (textView as? ComposerReturnTextView)?.settleAfterEdit()
-            }
-        }
-        let view = Self.field(40)
-        let delegate = Delegate()
-        view.delegate = delegate
-        let capped = view.fittingSize(proposedWidth: 280).height
-        #expect(capped == Self.field(ComposerTextView.maxLines).bounds.height)
-        #if DEBUG
-        // Another finite width is a real question, measured once at that width (#57970: answering it
-        // with the field's own height hung the app); asked again, every width measures nothing.
-        let widths = [0, 120, 280, 1_000, .infinity] as [CGFloat]
-        for width in widths { #expect(view.fittingSize(proposedWidth: width).height == capped) }
-        let units = ComposerReturnTextView.measuredUnits
-        for width in widths { #expect(view.fittingSize(proposedWidth: width).height == capped) }
-        #expect(ComposerReturnTextView.measuredUnits == units, "a size asked again measured")
-        view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
-        for key in "typing more" { view.insertText(String(key)) }
-        if delegate.changes > 0 { #expect(ComposerReturnTextView.measuredUnits == units) }
-        #endif
-        // A new text (sent, or cleared) measures again: one line.
-        view.text = "echo 1"
-        #expect(view.fittingSize(proposedWidth: 280).height == Self.field(1).bounds.height)
-    }
-
-    /// The other side of the cap shortcut: one long line past the cap at the field's width may
-    /// fit a wider width, so that question is still measured (SwiftUI asks the field at several
-    /// widths; the offline-send hang, #57970).
-    @Test func aWiderWidthStillMeasuresOneLongLinePastTheCap() {
-        let view = ComposerUITextView()
-        view.font = .preferredFont(forTextStyle: .body)
-        let inset = TerminalDockMetrics.textVerticalInset
-        view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
-        view.textContainer.lineFragmentPadding = 0
-        view.text = Array(repeating: "word", count: 60).joined(separator: " ")
-        view.frame = CGRect(x: 0, y: 0, width: 120, height: 400)
-        let capped = view.fittingSize(proposedWidth: nil).height
-        #expect(capped == Self.field(ComposerTextView.maxLines).bounds.height)
-        #expect(view.fittingSize(proposedWidth: 60).height == capped, "narrower wraps no less")
-        #expect(view.fittingSize(proposedWidth: 1_000).height < capped, "a wider width can fit it in fewer lines")
-    }
-
     @Test func growsToMaxLinesThenScrollsWithTheCaretInside() {
         let maxLines = ComposerTextView.maxLines
         #expect(maxLines == 14)

@@ -53,10 +53,15 @@ export function MachineSizeSection({
             >
               <span className="acpmux-cloud-size-row" data-cloud-size={row.size} data-locked="">
                 <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
-                {row.upgradePlan && (
+                {row.upgradePlan ? (
                   <span className="acpmux-cloud-size-badge" data-plan-lock={row.upgradePlan}>
                     <LockIcon />
                     <span>{cloudPlanBadgeName(row.upgradePlan)}</span>
+                  </span>
+                ) : (
+                  // Fallback when no self-serve plan includes this size: a bare lock, nothing to buy.
+                  <span className="acpmux-cloud-size-badge" data-plan-lock="">
+                    <LockIcon />
                   </span>
                 )}
               </span>

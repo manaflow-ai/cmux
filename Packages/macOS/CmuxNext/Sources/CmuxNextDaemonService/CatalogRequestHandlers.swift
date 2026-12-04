@@ -103,7 +103,7 @@ public struct CatalogRequestHandlers {
                     _ = try await daemon.perform(operation) { try await $0.catalogOperation(operation, params: params, mutation: true) }
                     return .success([:])
                 } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
+                    return .failure(ActionWorkFailure(log: String(describing: error)))
                 }
             }
         case .app:
@@ -123,7 +123,7 @@ public struct CatalogRequestHandlers {
                     _ = try await acpmux.catalogCall(operation, params: params)
                     return .success([:])
                 } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
+                    return .failure(ActionWorkFailure(log: String(describing: error)))
                 }
             }
         }

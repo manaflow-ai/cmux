@@ -1081,7 +1081,7 @@ impl Store for ForkView {
     }
     /// A cold segment keeps every byte and reads back in place (`store/cold_segments.rs`): a fork
     /// that shows the chat's records keeps its reference and reads them through the archive.
-    /// Segment `000000`, a fork's own history, never goes cold.
+    /// Segment `000000`, a fork's history, goes cold too (`agents.chats.coldSegmentsHistory`).
     fn stage_cold_segments(
         &self,
         id: &str,

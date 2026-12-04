@@ -12,10 +12,16 @@ impl Hub {
         self.stopping.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The sessions here a heartbeat lists: every one but a closed one, at most
-    /// [`MAX_HEARTBEAT_SESSIONS`], working ones first, then the most recently changed. Read under
-    /// each one's meta lock (no clone of a meta).
+    /// The sessions here a heartbeat lists to a hub that names no bound: [`Self::mesh_rows_up_to`]
+    /// [`MAX_HEARTBEAT_SESSIONS`].
     pub async fn mesh_rows(&self) -> Vec<SessionRow> {
+        self.mesh_rows_up_to(MAX_HEARTBEAT_SESSIONS).await
+    }
+
+    /// The sessions here a heartbeat lists: every one but a closed one, at most `limit` (the
+    /// hub's bound, `mesh::heartbeat_session_limit`), working ones first, then the most recently
+    /// changed. Read under each one's meta lock (no clone of a meta).
+    pub async fn mesh_rows_up_to(&self, limit: usize) -> Vec<SessionRow> {
         let team_enabled =
             self.config.read().await.mesh_relay.as_ref().is_some_and(|relay| relay.team_messaging);
         let sessions: Vec<Arc<Session>> = self
@@ -107,7 +113,7 @@ impl Hub {
         rows.into_iter()
             .map(|(_, _, row)| row)
             .filter(|row| seen.insert(row.name.clone()))
-            .take(MAX_HEARTBEAT_SESSIONS)
+            .take(limit)
             .collect()
     }
 

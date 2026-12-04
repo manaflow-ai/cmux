@@ -34,7 +34,7 @@ struct AgentPageFreezeTests {
     /// The hibernation rig with every page in Chromium (one freeze control per page).
     static func rig() -> AgentPageHibernationTests.Rig {
         let rig = AgentPageHibernationTests.Rig()
-        // These suites test the freeze alone: a hidden idle chat's release (60 s) would thaw it first.
+        // These suites test freezing in isolation, so the idle release deadline stays out of range.
         rig.hibernation.pages.idleWait = 3600
         var pages: [ObjectIdentifier: Page] = [:]
         rig.hibernation.freezer = { view in

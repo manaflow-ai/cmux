@@ -43,7 +43,6 @@ const pages = [
   "chief-views",
   "cloud",
   "cloud-progress",
-  "cookie-import",
   "debug-settings",
   "feed",
   "files",
@@ -78,12 +77,6 @@ const hostStates = {
   "site-settings": siteSettings,
   "site-data": siteData,
   certificate: certificateChain,
-  "cookie-import": {
-    title: "Import sign-ins from Google Chrome",
-    importTitle: "Import…",
-    notNowTitle: "Not now",
-    neverTitle: "Never for Chrome",
-  },
   "setup-card": {
     agents: [{ id: "codex", name: "Codex", state: "missing" }],
     account: { signedIn: false },

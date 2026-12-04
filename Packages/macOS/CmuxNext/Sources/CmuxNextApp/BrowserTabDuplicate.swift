@@ -1,5 +1,6 @@
 import CmuxNextBrowser
 import CmuxNextDaemon
+import CmuxNextRemoteLocalhostService
 import Foundation
 
 /// Duplicate Tab on a browser tab (cx-d0d.56), as in Chrome: the copy
@@ -38,6 +39,7 @@ struct BrowserTabDuplicate {
                 do {
                     let copy = try await cache.makeCEFTab(configured)
                     guard let pane else { copy.close(); return nil }
+                    if let bound = pane.services.remoteLocalhost.boundMachine(ofTab: tab.id) { pane.services.remoteLocalhost.expectPage(copy, machine: bound) }
                     pane.newBrowserTab(url: url, inherited: tab.browserEngine, adopting: copy, profile: profile, opener: tab.surface)
                     return nil
                 } catch {
