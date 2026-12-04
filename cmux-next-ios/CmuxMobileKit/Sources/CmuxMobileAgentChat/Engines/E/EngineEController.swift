@@ -35,15 +35,24 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
     private var externalRest: NSLayoutConstraint?
     private var externalRestMax: NSLayoutConstraint?
     private var keyboardPin: NSLayoutConstraint?
-    /// The web view's bottom below the stack's bottom: the stack's resting gap to the view's bottom.
+    /// The web view's bottom below the stack's top: the page's bottom room less the gap over the stack, so the
+    /// page's newest row rests on the stack wherever the stack is (the keyboard, a growing draft) with no
+    /// message to the page; at rest the web view's bottom is the view's.
     private var webBottom: NSLayoutConstraint?
     private var stackHeight: CGFloat = 96
     private var restGap: CGFloat = 0
+    /// The stack's height at rest (keyboard down, composer not focused, settled): the page's room is cut to it.
+    /// A focused composer's growth and the keyboard move the web view instead (lockstep in the same frame).
+    private var restStack: CGFloat?
+    private var restSettle: Task<Void, Never>?
     /// The page's insets as last sent (CSS px = points).
     private var sentTop: CGFloat = -1
     private var sentDock: CGFloat = -1
     private var jumpVisibility: JumpToBottomVisibility
     private var place = EngineEPlace(atLatest: true, position: 1, scrollTop: 0, range: 0)
+    /// Where the bench's moves sent the page's scroller before the page reported its place (no child scroll
+    /// view to move directly): successive moves in one turn add up and stop at an end.
+    private var benchScrollTop: CGFloat?
     /// The page's transcript scroller as UIKit draws it (WebKit's child scroll view), once found.
     private weak var childScroll: UIScrollView?
     private var lastChildOffset: CGFloat?
@@ -98,7 +107,7 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
         revealed = host.painted
         webView.alpha = 0
         view.addSubview(webView)
-        let bottom = webView.bottomAnchor.constraint(equalTo: dockGuide.bottomAnchor)
+        let bottom = webView.bottomAnchor.constraint(equalTo: dockGuide.topAnchor)
         webBottom = bottom
         NSLayoutConstraint.activate([
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -239,10 +248,8 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
         case .owned: gap = view.safeAreaInsets.bottom + Self.dockGap
         case .external: gap = max(0, view.bounds.height - (externalRest?.constant ?? view.bounds.height))
         }
-        if abs(gap - restGap) > 0.5 {
-            restGap = gap
-            webBottom?.constant = gap
-        }
+        if abs(gap - restGap) > 0.5 { restGap = gap }
+        noteRestStack()
         let top = headerBottom
         if openAreaTop?.constant != top { openAreaTop?.constant = top }
         let padding = max(0, dockGuide.layoutFrame.height + Self.dockGap)
@@ -294,14 +301,18 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
         return max(0, top)
     }
 
-    /// The room the native stack takes at the page's bottom: its resting gap, its height and the gap over it.
-    private var dockRoom: CGFloat { restGap + stackHeight + Self.contentGap }
+    /// The room the native stack takes at the page's bottom: its resting gap, its resting height and the gap
+    /// over it.
+    private var dockRoom: CGFloat { restGap + (restStack ?? stackHeight) + Self.contentGap }
 
     private func sendInsets() {
         // The header's room only: with the keyboard up the page's top rides under the header (the newest row
         // stays on the composer), and changing the page's top inset then would move a scrolled-up reader's rows.
         let top = headerBottom.rounded()
         let dock = dockRoom.rounded()
+        // The web view's bottom sits the room (less the gap over the stack) under the stack's top.
+        let below = dock - Self.contentGap
+        if let webBottom, abs(webBottom.constant - below) > 0.25 { webBottom.constant = below }
         guard top != sentTop || dock != sentDock else { return }
         sentTop = top
         sentDock = dock
@@ -344,7 +355,36 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
         dockContainer?.interactiveHeight = height
         dockHeight?.constant = height
         view.setNeedsLayout()
-        sendInsets()
+        noteRestStack()
+    }
+
+    /// The keyboard is down and the composer is not being typed in: the stack's height is its resting one.
+    private var stackAtRest: Bool {
+        !surface.composerFocused && view.keyboardLayoutGuide.layoutFrame.minY >= view.bounds.maxY - 1
+    }
+
+    /// Takes the stack's height as its resting one: at once before the page shows (its first frame has the
+    /// room), else once the stack has kept it a moment (a fold or the keyboard's drop plays first). The page's
+    /// room then changes with the web view's place in one step.
+    private func noteRestStack() {
+        guard stackAtRest else {
+            restSettle?.cancel()
+            restSettle = nil
+            return sendInsets()
+        }
+        if restStack == nil || !revealed {
+            restStack = stackHeight
+            return sendInsets()
+        }
+        guard abs((restStack ?? 0) - stackHeight) > 0.5 else { return sendInsets() }
+        restSettle?.cancel()
+        restSettle = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.stackAtRest else { return }
+            self.restSettle = nil
+            self.restStack = self.stackHeight
+            self.sendInsets()
+        }
     }
 
     /// The external stack's place from the surface (a workspace tab's accessory draws it): its resting bottom
@@ -378,6 +418,7 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
     private func placeChanged(_ next: EngineEPlace) {
         let moved = next.scrollTop - place.scrollTop
         place = next
+        benchScrollTop = nil
         if let scroll = childScroll, scroll.isTracking, abs(moved) > 0 { onUserScroll?(-moved) }
         let distance = max(0, next.range - next.scrollTop)
         surface.following = distance <= 80
@@ -485,9 +526,12 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
 
     func benchScroll(by dy: CGFloat) -> CGFloat {
         guard let scroll = childScroll else {
-            host.evaluate("window.cmuxPhoneHost?.scrollBy(\(Double(dy)))")
-            let to = min(max(place.scrollTop + dy, 0), place.range)
-            return to - place.scrollTop
+            let from = benchScrollTop ?? place.scrollTop
+            let to = min(max(from + dy, 0), place.range)
+            guard to != from else { return 0 }
+            benchScrollTop = to
+            host.evaluate("window.cmuxPhoneHost?.scrollBy(\(Double(to - from)))")
+            return to - from
         }
         let top = -scroll.adjustedContentInset.top
         let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
