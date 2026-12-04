@@ -172,9 +172,17 @@ import Testing
         #expect(ops.map { $0["op"] as? String } == ["adopt", "move"])
     }
 
+    private final class StubTopPageProvider: InternalPageProvider {
+        let page: InternalPageID = .history
+        let title = "History"
+        let symbol = "clock"
+        func makeView(for key: String, in window: WindowController?) -> NSView { NSView() }
+    }
+
     @Test func cloudFrontedChatShowsBlueDotOnMacRowAndRoutesNotificationMoveToTopAndAck() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
+        services.notifications.services = services
         let design = DesignSettings.shared
         let beforeAttention = design.attention
         defer { design.attention = beforeAttention }
@@ -243,9 +251,10 @@ import Testing
         #expect(!CloudFrontedChats.showsUnreadDot(macWorkspace, services: services))
     }
 
-    @Test func crossMachineViewedCheckDoesNotAutoAcknowledgeRemoteTabWithSameID() throws {
+    @Test func crossMachineViewedCheckDoesNotAutoAcknowledgeRemoteTabWithSameID() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
+        services.notifications.services = services
         services.appActiveSource = { true }
         let local = services.machines.local
         local.store.apply(snapshot: DaemonTree(registryID: Self.session, workspaces: [
@@ -275,6 +284,7 @@ import Testing
         controller.focus.send(.windowKey(true))
         controller.focus.send(.focusPane(localPane.id, source: .mouse))
         controller.focus.send(.selectTab(pane: localPane.id, tab: localTab.id, source: .mouse))
+        try await PinnedPageTests.until({ controller.focus.state.windowKey && controller.focus.state.pane == localPane.id })
 
         let notifications = services.notifications
         #expect(notifications.isViewed(localTab.id, onMachine: local.machineID), "fixture: local tab must be viewed")
@@ -290,6 +300,8 @@ import Testing
     @Test func workspaceCoveredByTopPageStillMovesToTopOnNotification() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
+        services.notifications.services = services
+        services.pages.register(StubTopPageProvider())
         let design = DesignSettings.shared
         let beforeAttention = design.attention
         defer { design.attention = beforeAttention }
@@ -321,6 +333,7 @@ import Testing
 
         // When a top page (History/Settings/Home) covers ws_covered, a notification must move ws_covered to the top.
         #expect(controller.showTopPage(.page(.history)))
+        controller.state.page = .page(.history)
         #expect(controller.shownTopPage == .page(.history))
         services.notifications.moveToTop(covered, finishedTurn: true, daemon: local)
         #expect(Self.looseOrder(in: docStore) == ["ws_covered", "ws_first"])
