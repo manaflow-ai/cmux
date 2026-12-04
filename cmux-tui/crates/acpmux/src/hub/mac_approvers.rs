@@ -346,7 +346,7 @@ pub fn may_allow(request: &Value, option: &str, answers: Option<&Value>) -> bool
     if widens {
         return false;
     }
-    if super::questions::trust_cwd(request).is_some() {
+    if super::questions::person_card(request) {
         return true;
     }
     let answers = answers.filter(|a| !a.is_null());
