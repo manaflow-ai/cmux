@@ -567,7 +567,7 @@ function spendCompositionGuard(view: EditorView) {
 /// ProseMirror's own end of a composition (exported for this, untyped): it reads the DOM's text and
 /// selection back and drops the composition's nodes, with no `compositionend` sent to anyone.
 const endProseComposition = (
-  proseView as unknown as { __endComposition?: (view: EditorView, restarting?: boolean) => boolean }
+  proseView as unknown as { __endComposition?: (view: EditorView) => boolean }
 ).__endComposition;
 const isReturnKey = (event: KeyboardEvent) =>
   event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
@@ -1206,13 +1206,17 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       // editor has replaced; macOS inline predictions) left the field composing: ProseMirror 1.42
       // dropped every key into its keymaps (Shift-Return, Backspace) and `beforeinput` refused each
       // line break, until the next composition (Lawrence, 2026-12-03: "shift enter in chat gui seems
-      // to be broken"). prosemirror-view 1.43 ends its own on a key or input the browser marks not
-      // composing; the field's flag, the composer's and the menus' must end with it. No
+      // to be broken"). A trusted key no input method took ends it here: ProseMirror's composition,
+      // the field's flag, the composer's and the menus'. (prosemirror-view 1.43+ ends its own on any
+      // key or input not marked composing, an input method's paragraph input too, and doubles a CJK
+      // commit in the IME probes; the pin stays 1.42.4.) No
       // `compositionend` goes out, so input rules and Dictation's queue never see an end the browser
       // did not send, and neither after-composition guard takes the next key.
       const endComposition = (editorView: EditorView) => {
         if (editorView.composing) {
-          if (endProseComposition) endProseComposition(editorView, true);
+          // As ProseMirror's own composition timeout ends one: no restart, so a selected block is
+          // never deleted.
+          if (endProseComposition) endProseComposition(editorView);
           else (editorView as unknown as { input: { composing: boolean } }).input.composing = false;
         }
         spendCompositionGuard(editorView);
