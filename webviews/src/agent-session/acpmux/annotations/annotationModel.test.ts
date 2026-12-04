@@ -262,3 +262,15 @@ test("a browser pick names its page and element, and its parse keeps where it wa
   const noTab = { ...browserPick.where, tab: "" };
   expect(viewerAnnotationChange({ op: "put", annotation: { ...browserPick, where: noTab } })).toBeUndefined();
 });
+
+test("a pick's crop stays in the chat: kept by the parse, left out of the block and of the viewers' list", () => {
+  const withShot: ResponseAnnotation = { ...browserPick, image: { mimeType: "image/png", data: "iVBORw0KGgo=" } };
+  expect(viewerAnnotationChange({ op: "put", annotation: withShot })).toEqual({ op: "put", annotation: withShot });
+  expect(annotationsBlock([withShot])).not.toContain("iVBORw0KGgo=");
+  applyViewerAnnotation("chat-shot", { op: "put", annotation: withShot });
+  expect(viewerAnnotations(annotationDraft("chat-shot"))[0]).not.toHaveProperty("image");
+  clearAnnotations("chat-shot");
+  // Another type, or a crop past the limit, is dropped; the annotation stays.
+  const gif = { ...browserPick, image: { mimeType: "image/gif", data: "R0lG" } };
+  expect(viewerAnnotationChange({ op: "put", annotation: gif })).toEqual({ op: "put", annotation: browserPick });
+});

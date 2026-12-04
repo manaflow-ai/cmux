@@ -10,6 +10,8 @@ public import Foundation
 public final class BrowserPickAnnotations {
     /// The longest element description (`where.details`: selectors, styles, HTML) one pick sends.
     public static let maximumDetails = 12 * 1024
+    /// The largest element crop one pick sends (PNG bytes); a larger one goes without its crop.
+    public static let maximumCrop = 512 * 1024
 
     private weak var relay: ViewerAnnotationRelay?
     /// Per followed tab key: its stop, and the ids a chat has echoed, so only a pick that was in a
@@ -23,8 +25,9 @@ public final class BrowserPickAnnotations {
     ///   - id: The pick's card id (stable for its element on its page).
     ///   - quote: The element's text; the card `name` stands in when it is empty (a drawn region).
     ///   - details: What the agent reads of the element, cut to ``maximumDetails``.
+    ///   - png: The element's crop: the chat's chip shows it and sends it after the prompt's text.
     public func put(id: String, quote: String, name: String, comment: String, details: String, selector: String,
-                    url: URL?, tab: String, session: String?) -> Bool {
+                    url: URL?, png: Data?, tab: String, session: String?) -> Bool {
         guard let relay, let session, !session.isEmpty else { return false }
         let text = String((quote.isEmpty ? name : quote).prefix(ViewerAnnotationRelay.maximumText))
         var annotation: [String: JSONValue] = [
@@ -33,6 +36,9 @@ public final class BrowserPickAnnotations {
             "where": ["kind": "browser", "tab": .string(tab), "url": .string(url?.absoluteString ?? "about:blank"),
                       "selector": .string(selector), "details": .string(String(details.prefix(Self.maximumDetails)))],
         ]
+        if let png, !png.isEmpty, png.count <= Self.maximumCrop {
+            annotation["image"] = ["mimeType": "image/png", "data": .string(png.base64EncodedString())]
+        }
         if !comment.isEmpty { annotation["annotation"] = .string(String(comment.prefix(ViewerAnnotationRelay.maximumText))) }
         return relay.annotate(["op": "put", "annotation": .object(annotation)], scope: .browser(tab: tab), owner: .session(session))
     }

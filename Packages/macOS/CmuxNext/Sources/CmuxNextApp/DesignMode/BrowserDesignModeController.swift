@@ -102,11 +102,19 @@ final class BrowserDesignModeController {
         let rest = zip(made, deliveries).filter { if case .sendToHome = $0.1 { return false } else { return true } }.map(\.0)
         guard !rest.isEmpty else { return }
         guard let home else {
-            // One annotation per pick in the chat's chip; the same id replaces an edited pick's.
+            // One annotation per pick in the chat's chip, with its element's crop; the same id replaces
+            // an edited pick's. A pick sent as a thread meanwhile (Command-Return) gets none.
             let session = near?.tab.agentSession?.session
-            let taken = rest.map { picks.put(id: $0.id, quote: $0.quote, name: $0.name, comment: $0.comment, details: $0.text,
-                                             selector: $0.selector, url: page.state.url, tab: key, session: session) }
-            if taken.contains(false) { services.cache.existingBrowser(key)?.state.showNotice(strings.noAgentChat) }
+            Task { [weak self, weak page] in
+                guard let page else { return }
+                let shot = await page.designModeSnapshot()
+                for card in rest where self?.threads.threads[card.id] == nil {
+                    let png: Data? = if let shot { await Task.detached(priority: .userInitiated) { card.crop(from: shot) }.value } else { nil }
+                    let taken = self?.picks.put(id: card.id, quote: card.quote, name: card.name, comment: card.comment, details: card.text,
+                                                selector: card.selector, url: page.state.url, png: png, tab: key, session: session) ?? true
+                    if !taken { self?.notice(self?.strings.noAgentChat ?? "", key); return }
+                }
+            }
             return
         }
         Task { [weak self, weak home] in
