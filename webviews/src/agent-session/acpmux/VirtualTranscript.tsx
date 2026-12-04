@@ -27,6 +27,7 @@ import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
 import { holdUntilSettled } from "./conversation/unsettledHeights";
+import { fadeInOpenedChat } from "./transcript/openFade";
 import { endOffscreenMotion } from "./conversation/offscreenMotion";
 import { shelfLine } from "./conversation/shelvedRows";
 import {
@@ -321,6 +322,7 @@ import {
 } from "./transcript/scrollAnchors";
 import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpWiring";
 import { indexOfRow, mountedIndexOf } from "./transcript/rowIndex";
+import { toLatestKey } from "./transcript/rowKeys";
 import { type TranscriptReferences, LIST_PROPS, sameList } from "./transcript/references";
 import { type LastEstimate, estimateFrom, nearView } from "./transcript/liveEstimate";
 import { SNAPSHOT_HOST_TAG, TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./chatSnapshot/shared";
@@ -418,27 +420,6 @@ type ScrollDrawn = {
   key: string;
 };
 
-/// Longest a cold-opened chat takes to fade in (Leo 2026-10-21: "a fast fade in").
-const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in token (micro, 120 ms)
-
-/// Fades in a cold-opened chat's transcript over the host's fade-in token (motion scale's micro
-/// step), at most CHAT_OPEN_FADE_MS: opacity only, from the frame rows first draw. None when motion
-/// is off or the token is 0 (Reduce Motion, ui.animationSpeed off), or the page is away (entranceAllowed).
-function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
-  if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
-  const style = getComputedStyle(document.documentElement);
-  const token = style.getPropertyValue("--agent-motion-in").trim();
-  const value = Number.parseFloat(token);
-  const asked = !token || !Number.isFinite(value) ? MOTION_MS.micro : token.endsWith("ms") ? value : value * 1000;
-  const duration = Math.min(asked, CHAT_OPEN_FADE_MS);
-  if (!(duration > 0)) return undefined;
-  return node.animate([{ opacity: 0 }, { opacity: 1 }], {
-    duration,
-    easing: style.getPropertyValue("--agent-ease-out").trim() || "ease-out",
-  });
-}
-
 /// Whether `entry` is the height already kept for its row. Heights compare exactly: a fold's last
 /// frame draws a fraction short (145.72px, then 146px), and with slack the row kept that height, so
 /// rows below sat too high over the row above. Unchanged heights compare equal and render nothing.
@@ -479,11 +460,6 @@ const scrollPosition = (node: HTMLElement, totalHeight: number) => ({
   top: node.scrollTop,
   atLatest: layoutScrollTop(node) >= totalHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX,
 });
-
-/// End or Cmd-Down without Shift (Shift-End extends a row range): the go-to-end keys.
-function toLatestKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey">): boolean {
-  return !event.shiftKey && (event.key === "End" || (event.metaKey && event.key === "ArrowDown"));
-}
 
 /// Whether reader input moves toward the latest row (wheel down or a down-scrolling key). It never
 /// leaves the latest row, so follow-bottom need not wait for it.

@@ -16,38 +16,46 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { LoadFadeWindow } from "../../shared/loadFade";
 import { minimapReserve } from "../chatMinimap/paint";
 import { useChatDisplay } from "../chatDisplay";
 import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
 import { RowFrameCache } from "../conversation/rowFrameCache";
-import { type RunDisclosure } from "../conversation/transcriptDisclosureModel";
-import { LIVE_THINKING, foldCovers } from "../conversation/turns";
+import { LIVE_THINKING } from "../conversation/turns";
 import { useBesideStack } from "../conversation/useBesideStack";
 import { useRowRepositories } from "../conversation/useRowRepositories";
+import { noteTranscriptMount } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
 import { finalFooterId, restRoom, transcriptRowWidth } from "../model";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
-import { OlderRowFade } from "../transcript/OlderRowFade";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
 import { THREAD_TOP } from "../transcript/RowFrame";
-import { type RowFrameSources, drawRowFrames } from "../transcript/rowFrames";
+import { drawRowFrames } from "../transcript/rowFrames";
 import { mountedIndexOf } from "../transcript/rowIndex";
 import { type TranscriptReferences } from "../transcript/references";
-import { type RowsChange } from "../threadMinimap/model";
 import { type TranscriptShellDeps, drawTranscriptShell } from "../transcript/transcriptShell";
 import { useLiveRows } from "../transcript/useLiveRows";
 import type { VirtualTranscriptProps } from "../VirtualTranscript";
 import { ListEngine } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
-import { useListBox, useListDock, useRetryTarget } from "./useListView";
+import { useListArrivals } from "./useListArrivals";
+import { holdWebSwap } from "../../../pages/shared/webSwap";
+import { olderTurnsLeft, useListClient } from "./useListClient";
+import { useListFrameBudget } from "./useListFrameBudget";
+import { useListFolds } from "./useListFolds";
+import { useListLayoutWatch } from "./useListLayoutWatch";
+import { useListInput } from "./useListInput";
+import { jumpGlide } from "./listGlide";
+import { useListJumpUp, useListSince } from "./useListJumpUp";
+import { useListKeys } from "./useListKeys";
+import { useListFind, useListReveal } from "./useListReveal";
+import { useListBox, useListDock, useRetryTarget, useClearTop } from "./useListView";
+import { useSentPrompts } from "./useSentPrompts";
+import { useTurnPointer } from "./useTurnPointer";
 
-const NO_ROWS: ReadonlySet<string> = new Set();
-const NO_INDICES: ReadonlySet<number> = new Set();
 const NO_RANGES: readonly { first: number; last: number }[] = [];
 const nothing = () => {};
 
@@ -66,8 +74,18 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     registry: givenRegistry,
     readOnly = false,
     canLoadOlder = false,
+    noOlderTurns = false,
     canLoadNewer = false,
     onLoadOlder,
+    onLoadNewer,
+    onReturnToLatest,
+    historyFrom,
+    historyThrough,
+    loadTurnPreview,
+    onSeenRows,
+    onKeepFrom,
+    sends = 0,
+    focusComposer,
     onLoadFold,
     onOpenDiff,
     onToggleActivity,
@@ -82,6 +100,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     needsYou,
     dock,
     loading = false,
+    coldOpen,
+    onColdOpenShown,
+    clockOffset = 0,
+    heldWorkedClosing,
+    rowsAreCopy = false,
     afterLatest,
     showMinimap = true,
     endReserve: cardReserve = 0,
@@ -101,6 +124,12 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     inViewNow,
   } = props;
   useCountedRender("transcript");
+  // The page's transcript mounted: the flicker log's remount count and the perf watch's launch span
+  // (flickerLog.ts). The spare page's rehearsal is not the page's transcript.
+  const rehearsed = useRef(props.rehearsal);
+  useEffect(() => {
+    if (!rehearsed.current) noteTranscriptMount();
+  }, []);
   const { rows, livePulse } = useLiveRows(paneRows, streams);
   const registry = givenRegistry ?? (readOnly ? readOnlyRegistry : defaultRegistry);
   const t = useT();
@@ -118,6 +147,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   const { attachmentView } = useComposerSettings();
   const endReserve = Math.max(cardReserve, minimapBeside ? minimapReserve(box.width) : 0);
   const rowWidth = transcriptRowWidth(box.width, chatColumnOf(chatLook, chatScale), endReserve);
+  // What a row is drawn in besides its width, as one value: another one measures every row anew.
+  const look = useMemo(
+    () => ({ chatLook, chatScale, attachmentView, registry }),
+    [chatLook, chatScale, attachmentView, registry],
+  );
   const [restExtra] = useState(restRoom);
 
   // The rows' estimate, then the engine's frame for it: the placed rows and the mounted window.
@@ -127,6 +161,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView],
   );
   const revision = useSyncExternalStore(engine.subscribe, engine.getRevision, engine.getRevision);
+  // A chat shorter than the view rests at the view's foot only while turns are left to load above it.
+  const restsAtFoot = useMemo(
+    () => olderTurnsLeft({ rows, canLoadOlder, noOlderTurns, earlier, promptCount }),
+    [rows, canLoadOlder, noOlderTurns, earlier, promptCount],
+  );
   const frame = useMemo(
     () =>
       engine.plan({
@@ -140,8 +179,13 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         dockSpace: stack.space,
         restExtra,
         loadsOlder: canLoadOlder,
+        restsAtFoot,
+        loadsNewer: canLoadNewer,
+        heldFrom: historyFrom,
+        heldThrough: canLoadNewer ? historyThrough : undefined,
         revision,
         openAt,
+        look,
       }),
     [
       engine,
@@ -154,8 +198,13 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       stack.space,
       restExtra,
       canLoadOlder,
+      restsAtFoot,
+      canLoadNewer,
+      historyFrom,
+      historyThrough,
       revision,
       openAt,
+      look,
     ],
   );
 
@@ -167,18 +216,52 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   }, [engine]);
   useEffect(() => () => engine.destroy(), [engine]);
   const minimapPlaced = useRef<((top?: number) => void) | undefined>(undefined);
+  // The client's side of the view (useListClient.ts): what it hears of the view, and the way to the latest message.
+  const { viewed, nearEnd, toLatest } = useListClient(engine, {
+    sessionId,
+    following: frame.pinned,
+    canLoadNewer,
+    onSeenRows,
+    onKeepFrom,
+    onLoadNewer,
+    onReturnToLatest,
+    sends,
+    focusComposer,
+    scroller,
+  });
+  /// The folds' hook for a pass's placement (useListFolds.tsx), as the minimap's above.
+  const foldsPlaced = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
     engine.listen({
-      placed: (top) => minimapPlaced.current?.(top),
+      placed: (top) => {
+        minimapPlaced.current?.(top);
+        viewed();
+        foldsPlaced.current?.();
+      },
+      nearEnd,
       // `near`: rows not reaching the view's top leave the band above in sight, so the page is for rows in sight,
       // not read-ahead (VirtualTranscript `onLoadOlder`, https://github.com/manaflow-ai/cmux/issues/73317).
       nearTop: (rising, fill) => onLoadOlder?.(fill, rising, fill),
       rested: (place) => onAnchor?.(place),
     });
-  }, [engine, onLoadOlder, onAnchor]);
+  }, [engine, onLoadOlder, onAnchor, viewed, nearEnd]);
   useLayoutEffect(() => {
     engine.adopt(frame);
   }, [engine, frame]);
+  // WEB-SWAP: the chat reopens at the place it told (`onAnchor`), so a web update's reload waits
+  // only for a place still to be told (pages/shared/webSwap.ts).
+  useEffect(
+    () => (onAnchor ? holdWebSwap(() => (engine.placeDue ? "transcript.place-unsaved" : null)) : undefined),
+    [engine, onAnchor],
+  );
+  // The folds (useListFolds.tsx): what the reader opens or closes in a row, and a turn's end, which
+  // plays from the rows as the pass above placed them.
+  const declareMove = useListLayoutWatch(scroller, { rows, working });
+  const folds = useListFolds(
+    engine,
+    { scroller, thread, placed: foldsPlaced },
+    { rows, sessionId, expanded, onToggleActivity, heldWorkedClosing, rowsAreCopy, declareMove },
+  );
 
   // What the pane hears: whether the view follows the latest row, and whether Jump to latest shows.
   const following = frame.pinned;
@@ -208,35 +291,58 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   useLayoutEffect(() => {
     onJumpShownChange?.(jumpVisible);
   }, [onJumpShownChange, jumpVisible]);
+  // A list that goes shows no Jump to latest: the pane hears so (VirtualTranscript's last report).
+  const jumpShownReport = useRef(onJumpShownChange);
+  useLayoutEffect(() => {
+    jumpShownReport.current = onJumpShownChange;
+  });
+  useLayoutEffect(() => () => jumpShownReport.current?.(false), []);
 
-  // A row the reader opens or closes something in stays where it is (the engine's hold).
-  const toggleRow = useCallback(
-    (id: string) => {
-      engine.holdRow(id);
-      // The clicked line, and the other keys a joined run's line is open under.
-      onToggleActivity(id, foldCovers(engine.row(id)));
-    },
-    [engine, onToggleActivity],
-  );
-  const runDisclosure = useCallback<RunDisclosure>(
-    (anchorRow, apply) => {
-      engine.holdRow(anchorRow);
-      apply();
-    },
-    [engine],
-  );
   const onJumpLatest = useCallback(
-    (_focused: boolean) => {
+    (focused: boolean) => {
       // One press, one move: to the latest message if this chat's ask waits there (or none is open),
       // else to the next chat's ask.
       const asks = needsYou?.count ?? 0;
       const here = asks - (needsYou?.elsewhere ?? 0);
       const scroll = asks === 0 || (frame.behind && here > 0);
-      if (scroll) engine.pin();
+      if (scroll) toLatest(focused, jumpGlide(scroller.current));
       if (needsYou && asks > 0) needsYou.next(scroll);
     },
-    [engine, needsYou, frame.behind],
+    [toLatest, needsYou, frame.behind],
   );
+
+  // What the reader does besides scrolling. Each hook keeps the shipped list's rules and asks the
+  // engine for every move: Find in Chat and row reveals, the keys on a focused row, the pointed turn,
+  // "New since you looked" and Jump up. They come after `adopt` above, so they see this commit's rows.
+  const { reveal, sinceKey, promptAuthor, onJumpToSince } = props;
+  /// The go-to-end keys and Jump up's way back to the latest row: Jump to latest's ride.
+  const rideToLatest = useCallback(() => toLatest(false, jumpGlide(scroller.current)), [toLatest]);
+  const found = useListFind(engine, scroller, { rows, find, viewHeight: box.height, window: frame.window });
+  const countReveal = useListReveal(engine, { rows, reveal, viewHeight: box.height });
+  const keys = useListKeys(engine, { rows, sessionId, window: frame.window, toLatest: rideToLatest });
+  const pointAt = useTurnPointer(thread, rows, frame.window);
+  const since = useListSince({ rows, sessionId, sinceKey, working, following });
+  const up = useListJumpUp(engine, scroller, {
+    rows,
+    layout: frame.layout,
+    viewHeight: box.height,
+    sessionId,
+    jumpButton,
+    promptAuthor,
+    sinceKey,
+    sinceRow: since.sinceRow,
+    latestShown: jumpButton && (frame.behind || (needsYou?.elsewhere ?? 0) > 0),
+    sends,
+    toLatest: rideToLatest,
+    left: found.leave,
+  });
+  // The reader's page-level input (useListInput.ts): the wheel around the list, a margin drag's
+  // selection, a notch's glide, End on the page, and the scroll the right-hand card holds still for.
+  useListInput(engine, { scroller, thread }, { sessionId, dock, toLatest: rideToLatest });
+  // Motion goes minimal while the chat's frames miss their budget (useListFrameBudget.ts).
+  useListFrameBudget(engine, scroller, rows);
+  const floatsOverTop = corner !== undefined || (sinceKey !== undefined && onJumpToSince !== undefined);
+  const clearTop = useClearTop(scroller, floatsOverTop, topInset);
 
   // What each row frame reads besides its row.
   const rowRepositories = useRowRepositories(rows, githubRepository, fallbackRepository);
@@ -247,17 +353,23 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   const retryTarget = useRetryTarget(rows);
   const finalFooter = useMemo(() => finalFooterId(rows), [rows]);
   const [rowFrameCache] = useState(() => new RowFrameCache());
-  const [rowFrameSources] = useState<RowFrameSources>(() => ({
-    entering: { current: NO_ROWS },
-    loadFade: new LoadFadeWindow(),
-    older: new OlderRowFade(() => null),
-  }));
+  // The rows that arrive with a motion (useListArrivals.ts), and the prompts sent from here.
+  const arrivals = useListArrivals(engine, scroller, {
+    rows,
+    sessionId,
+    loading,
+    sends,
+    coldOpen,
+    onColdOpenShown,
+    clockOffset,
+    foldOpening: folds.foldOpening,
+  });
+  const sentPromptIds = useSentPrompts(rows, sends, arrivals.switched);
   /// `aria-setsize` on the mounted rows, written to the nodes: a row that arrives does not change a
   /// prop on every other one. A row writes it on its own mount; the engine sweeps a changed length.
   const setSize = String(canLoadOlder ? -1 : rows.length);
   useLayoutEffect(() => engine.countRows(setSize), [engine, setSize]);
-  const sessionKey = sessionId ?? "";
-  const rowFrames = drawRowFrames(rowFrameCache, rowFrameSources, {
+  const rowFrames = drawRowFrames(rowFrameCache, arrivals.sources, {
     rows,
     mountedRanges: frame.ranges,
     skipSettledRows: false,
@@ -266,27 +378,29 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     viewTop: frame.scrollTop - frame.room.above,
     // No row skips its contents off screen, and none is shelved: every mounted row is drawn whole.
     viewHeight: 0,
+    // An arrival under a scrolled-up view draws in place; a followed view brings the new tail in.
+    enterViewHeight: following ? 0 : box.height,
     shelfAbove: -Infinity,
-    frameKey: sessionKey,
+    frameKey: arrivals.frameKey,
     registry,
     setSizeRef: engine.setSize,
     rowWidth,
     expanded,
     observer: engine.observer,
     queueDrawn: engine.queueDrawn,
-    sentPromptIds: NO_ROWS,
-    enters: false,
-    onEntered: nothing,
-    loadFades: false,
-    onLoadFaded: nothing,
-    onOlderShown: nothing,
-    activeRowId: undefined,
-    selectedRows: NO_INDICES,
-    tabStopId: rows[frame.window.first]?.id,
+    sentPromptIds,
+    enters: arrivals.enters,
+    onEntered: arrivals.onEntered,
+    loadFades: arrivals.loadFades,
+    onLoadFaded: arrivals.onLoadFaded,
+    onOlderShown: arrivals.onOlderShown,
+    activeRowId: keys.activeRowId,
+    selectedRows: keys.selectedRows,
+    tabStopId: keys.tabStopId,
     finalFooter,
-    onFocus: nothing,
-    onRowKeyDown: nothing,
-    onToggleActivity: toggleRow,
+    onFocus: keys.onFocus,
+    onRowKeyDown: keys.onRowKeyDown,
+    onToggleActivity: folds.toggleRow,
     onLoadFold,
     onOpenDiff,
     streams,
@@ -295,79 +409,86 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     rowRepositories,
     scopeAt,
   });
-  const [rowsChange] = useState<{ current: RowsChange | undefined }>(() => ({ current: undefined }));
   const height = box.height;
   const dockSpace = stack.space;
   const room = frame.room.below;
   return (
-    <ListShell
-      readOnly={readOnly}
-      retryTarget={retryTarget}
-      livePulse={livePulse}
-      runDisclosure={runDisclosure}
-      ref={scroller}
-      // A sent prompt fades in where it lands (conversation.css SEND-SLIM): the list only appends.
-      slimFollow
-      liveLineMounted={mountedIndexOf(rows, frame.ranges, LIVE_THINKING) >= 0}
-      onAnchor={onAnchor}
-      t={t}
-      onScroll={engine.scrolled}
-      onWheel={nothing}
-      renderScroll={{ top: frame.scrollTop }}
-      origin={frame.origin}
-      renderFollowing={following}
-      jumpButton={jumpButton}
-      behind={frame.behind}
-      dockSpace={dockSpace}
-      corner={corner}
-      dockHoles={stack.holes}
-      topInset={topInset}
-      showMinimap={showMinimap}
-      rows={rows}
-      layout={frame.layout}
-      height={height}
-      rowsChange={rowsChange}
-      earlier={earlier}
-      canLoadNewer={canLoadNewer}
-      canLoadOlder={canLoadOlder}
-      footRoom={frame.origin}
-      openHeld={false}
-      loading={loading}
-      later={later}
-      promptCount={promptCount}
-      loadThrough={loadThrough}
-      loadPromptIndex={loadPromptIndex}
-      sessionId={sessionId}
-      room={room}
-      railBox={{ height: height - topInset, foot: height - topInset - dockSpace, live: height - topInset - dockSpace }}
-      paneWidth={box.paneWidth}
-      width={box.width}
-      minimapPlaced={minimapPlaced}
-      endReserve={endReserve}
-      find={find}
-      countReveal={undefined}
-      findReveal={undefined}
-      lane={box.lane}
-      lift={0}
-      standIns={NO_RANGES}
-      frameKey={sessionKey}
-      thread={thread}
-      pointAt={nothing}
-      rowFrames={rowFrames}
-      afterLatest={afterLatest}
-      dockHeight={stack.height}
-      sinceKey={undefined}
-      onJumpToSince={undefined}
-      sinceRow={undefined}
-      clearTop={topInset}
-      sinceIndex={-1}
-      jumpUp={false}
-      upShown={false}
-      jumpBackHeld={false}
-      pressUp={nothing}
-      working={working}
-      onJumpLatest={onJumpLatest}
-      needsYou={needsYou}
-    />
+    <>
+      {folds.watch}
+      <ListShell
+        readOnly={readOnly}
+        retryTarget={retryTarget}
+        livePulse={livePulse}
+        runDisclosure={folds.runDisclosure}
+        ref={scroller}
+        // A sent prompt fades in where it lands (conversation.css SEND-SLIM): the list only appends.
+        slimFollow
+        liveLineMounted={mountedIndexOf(rows, frame.ranges, LIVE_THINKING) >= 0}
+        onAnchor={onAnchor}
+        t={t}
+        onScroll={engine.scrolled}
+        onWheel={nothing}
+        renderScroll={{ top: frame.scrollTop }}
+        origin={frame.origin}
+        renderFollowing={following}
+        jumpButton={jumpButton}
+        behind={frame.behind}
+        dockSpace={dockSpace}
+        corner={corner}
+        dockHoles={stack.holes}
+        topInset={topInset}
+        showMinimap={showMinimap}
+        rows={rows}
+        layout={frame.layout}
+        height={height}
+        rowsChange={arrivals.rowsChange}
+        earlier={earlier}
+        canLoadNewer={canLoadNewer}
+        canLoadOlder={canLoadOlder}
+        footRoom={frame.origin}
+        openHeld={false}
+        loading={loading}
+        later={later}
+        promptCount={promptCount}
+        loadThrough={loadThrough}
+        loadPromptIndex={loadPromptIndex}
+        loadTurnPreview={loadTurnPreview}
+        sessionId={sessionId}
+        room={room}
+        railBox={{
+          height: height - topInset,
+          foot: height - topInset - dockSpace,
+          live: height - topInset - dockSpace,
+        }}
+        paneWidth={box.paneWidth}
+        width={box.width}
+        minimapPlaced={minimapPlaced}
+        endReserve={endReserve}
+        find={find}
+        countReveal={countReveal}
+        findReveal={found.findReveal}
+        lane={box.lane}
+        lift={0}
+        standIns={NO_RANGES}
+        frameKey={arrivals.frameKey}
+        thread={thread}
+        pointAt={pointAt}
+        rowFrames={rowFrames}
+        afterLatest={afterLatest}
+        dockHeight={stack.height}
+        sinceKey={sinceKey}
+        onJumpToSince={onJumpToSince}
+        sinceRow={since.sinceRow}
+        clearTop={clearTop}
+        sinceIndex={since.sinceIndex}
+        jumpUp={up.jumpUp}
+        upShown={up.upShown}
+        jumpBackHeld={up.jumpBackHeld}
+        pressUp={up.pressUp}
+        working={working}
+        onJumpLatest={onJumpLatest}
+        needsYou={needsYou}
+      />
+    </>
   );
 }
