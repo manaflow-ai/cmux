@@ -14684,6 +14684,11 @@ export class AcpmuxDirectClient {
   async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
+  /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
+  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+    return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
+  }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
   async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
