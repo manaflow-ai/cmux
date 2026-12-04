@@ -120,7 +120,7 @@ public nonisolated enum SubmenuMotion: String, Sendable, CaseIterable, Hashable,
 
     /// How long the pointer rests on a submenu row before it opens (and on another row before an open
     /// submenu closes).
-    public var hoverDelay: Duration { self == .immediate ? .zero : .milliseconds(Int(MenuDismissMotion.measuredSubmenuHoverDelay * 1000)) }
+    @MainActor public var hoverDelay: Duration { self == .immediate ? .zero : .milliseconds(Int(MenuDismissMotion.measuredSubmenuHoverDelay * 1000)) }
 
     /// The open's length; zero opens in one frame.
     public var duration: CFTimeInterval {
