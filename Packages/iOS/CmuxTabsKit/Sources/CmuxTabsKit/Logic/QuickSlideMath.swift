@@ -290,13 +290,16 @@ struct QuickSlideFrameStats: Equatable {
 /// while `count` stills of a `card`-sized preview fit in `bytes`, coarser past that (down to
 /// `floor`), so 50 or 200 tabs cost a bounded amount of memory. A still is 4 bytes a pixel.
 enum QuickSlidePreviewBudget {
-    static let bytes = 32 * 1024 * 1024
+    static let bytes = 24 * 1024 * 1024
     static let floor: CGFloat = 0.75
+    /// The sharpest a still is drawn: a 190-point card at 2x is already finer than the page it
+    /// shrinks (the page is scaled to under half), and 3x stills were 2.7 MB textures each.
+    static let ceiling: CGFloat = 2
 
     static func scale(count: Int, card: CGSize, display: CGFloat, bytes: Int = Self.bytes) -> CGFloat {
         let area = max(1, card.width * card.height) * 4
         let fit = (CGFloat(bytes) / (CGFloat(max(1, count)) * area)).squareRoot()
-        return min(max(display, 1), max(floor, fit))
+        return min(max(display, 1), ceiling, max(floor, fit))
     }
 
     /// The bytes `count` stills take at `scale` (what the budget bounds).

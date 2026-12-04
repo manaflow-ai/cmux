@@ -695,11 +695,13 @@ private struct DockStage: View {
         let g = geometry
         let fisheye = g.dockFisheye
         let previewEntry = state.landingTarget ?? state.hover ?? activeIndex
-        // The tab under the finger shows its frozen still at once (a picture: nothing to mount);
-        // a tab with none yet shows its live card once the finger rests on it, as before. The
-        // release shows its tab's live page at once (it grows into the page).
-        let still = state.landingTarget == nil ? stills?.stills[Self.id(entries, previewEntry)] : nil
-        let pageEntry = state.landingTarget ?? (still != nil ? previewEntry : settled ?? activeIndex)
+        // The card shows the frozen still of the tab the finger rests on (`settle`), or its live
+        // card where it has none yet; while the finger sweeps on, the last one stays. A
+        // still per tab crossed was a 2-3 MB texture upload and a pop in every frame of a fast
+        // sweep (12 tabs: 11 hitches, fleet run 4fa95662). The release shows its tab's live page
+        // at once (it grows into the page).
+        let pageEntry = state.landingTarget ?? settled ?? activeIndex
+        let still = state.landingTarget == nil ? stills?.stills[Self.id(entries, pageEntry)] : nil
         ZStack(alignment: .topLeading) {
             Color.black.opacity(0.22)
                 .frame(width: g.size.width, height: g.size.height)
