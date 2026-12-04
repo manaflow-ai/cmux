@@ -90,7 +90,9 @@ final class GalleryChatsBackend: AgentChatsBackend {
         let titles = ["Fix the paged list's anchor", "Ship iOS infinite scroll", "Review #45778", "Agent chats search",
                       "Workspace sidebar groups", "Dark mode pass", "Composer keyboard pin", "Feed pagination plan"]
         let statuses = ["idle", "running", "waiting", "idle", "idle"]
-        let count = scenario == "emptythenone" ? 1 : 20
+        let pageSize = scenario == "s500" ? 100 : 20
+        let total = scenario == "s500" ? 500 : 60
+        let count = scenario == "emptythenone" ? 1 : min(pageSize, max(0, total - start))
         var chats = (start..<(start + count)).map { n in
             AgentChatListing(id: "chat-\(n)", title: "\(titles[n % titles.count]) \(n)", harness: harnesses[n % harnesses.count],
                              cwd: "/Users/aziz/Development/cmux/worktrees/task-\(n % 7)", status: statuses[n % statuses.count],
@@ -102,7 +104,7 @@ final class GalleryChatsBackend: AgentChatsBackend {
             if start == 0 { chats = started + chats }
         }
         let end = start + count
-        return AgentChatPage(chats: chats, nextCursor: end < 60 && count == 20 ? String(end) : nil)
+        return AgentChatPage(chats: chats, nextCursor: end < total && count == pageSize ? String(end) : nil)
     }
 
     /// `live`: `chat-0` starts working, then needs you, then works again.
