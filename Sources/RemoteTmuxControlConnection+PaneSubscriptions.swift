@@ -422,8 +422,9 @@ extension RemoteTmuxControlConnection {
                 rawQueryCompletions.removeValue(forKey: token)?(.unanswered)
                 return
             }
+            let wait = rawQueryTimeoutWait
             rawQueryTimeoutTasks[token] = Task { @MainActor [weak self] in
-                await RemoteTmuxRetryDelay.wait(milliseconds: Int(max(0, timeout) * 1_000))
+                await wait(timeout)
                 guard !Task.isCancelled, let self,
                       let completion = self.rawQueryCompletions.removeValue(forKey: token) else { return }
                 self.rawQueryTimeoutTasks.removeValue(forKey: token)
