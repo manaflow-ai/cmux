@@ -4,6 +4,7 @@ import { authBlocksSend, authText, useSessionAuth } from "../sessionAuth";
 import { useWebSwapHold } from "../../../pages/shared/useWebSwapHold";
 import { WEB_SWAP_KEPT_TEXT } from "../../../pages/shared/webSwap";
 import React, {
+  Fragment,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -25,7 +26,7 @@ import { EMPTY_OMNIBAR, stepSelection, type OmnibarContext } from "../omnibar";
 import { ComposerContext } from "../ComposerContext";
 import { OnNewTab } from "../newTabComposer";
 import type { Project } from "../ProjectChooser";
-import { firstProject, isAgentHome, mostRecentProject, projectLabel, sessionMark } from "../sessionList";
+import { firstProject, homePath, isAgentHome, mostRecentProject, projectLabel, sessionMark } from "../sessionList";
 import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure, NewProjectUnsupported } from "./NewProjectName";
@@ -72,6 +73,8 @@ import { Spinner } from "../conversation/icons";
 import { newTabStart, useNewTabChipModel } from "./chipDefaults";
 import { useLastPick } from "../lastPick";
 import { useDeviceChats } from "./deviceChats";
+import { listingWanted, omnibarChats, omnibarFolders } from "./launchRows";
+import { type CompleteFolder, useChatSearch, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
 import { rememberedStartedProject } from "./startedProject";
@@ -86,6 +89,8 @@ import {
   recentChatCards,
   screenRows,
   searchWords,
+  sectionHeader,
+  leadLength,
   inStrip,
   shellEntry,
   shortHost,
@@ -100,7 +105,7 @@ import { useNoEntryMotion } from "./noEntryMotion";
 import { EnvironmentCard, SuggestionsCard } from "./StageCards";
 import { FirstRunStarters, showsFirstRunStarters, type FirstRunStarterLook } from "./FirstRunStarters";
 import { Icon } from "../icons/Icon";
-import { type NewTabTranslate, useNt } from "./strings";
+import { type NewTabStringKey, type NewTabTranslate, useNt } from "./strings";
 import { DEFAULT_NEW_TAB_TEMPLATE, screenSections, screenTemplate, type ScreenTemplate } from "./templates";
 import { type Translate, useT } from "../i18n";
 import { sendsHeldForHost } from "../sendWhenReady";
@@ -110,12 +115,8 @@ import { ChromeArea } from "../../../ui/HideableChrome";
 import { Popover } from "../../../ui/Popover";
 import { PromptFocusProvider } from "../promptFocus";
 import { tabsToComposer } from "../composerFocus";
-import { useEscapingPopup } from "../../../ui/popupHost";
-import { usePopupHost } from "../../../ui/UiProvider";
-import { UI_ANCHOR_GAP } from "../../../ui/anchor";
 import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
-import { useComposerLook } from "../composerLook";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
 import { ComposerFoot } from "../ComposerFoot";
@@ -204,6 +205,8 @@ export type NewTabScreenActions = NewTabCommandActions & {
   onViewChat?(key: string): void;
   /// One page of All chats from the host (`chats.page`); without it the page shows no All chats list.
   loadChatsPage?: LoadChatsPage;
+  /// The host's `folder.complete`: an absolute folder's subfolders, for a path typed in the field.
+  completeFolder?: CompleteFolder;
   onShowAll(): void;
   /// The + menu's Search chats and Search pages: runs that app action (PLUS_SEARCH_ACTIONS); it
   /// rejects when the app refused it, and the page says so. Without it the + menu leaves both rows out.
@@ -1013,6 +1016,33 @@ export function NewTabScreen(props: Props) {
     [props.onCreate, harness],
   );
   const profiles = props.onOpenInProfile && props.onOpenInNewProfile ? omnibar.profiles : undefined;
+  // The omnibar's agent sources (launchRows.ts): the chats it searches, the folders and agents it
+  // starts. The device index's search and a typed path's folder listing answer later
+  // (omnibarReads.ts), never in the keystroke's turn.
+  const barText = touched && !shell && !commandTyping && !profilePick ? typed : "";
+  const pushed = useDeviceChats();
+  const barSearched = useChatSearch(barText, props.loadChatsPage);
+  const barChats = useMemo(
+    () => omnibarChats(snapshot.sessions, barSearched, pushed),
+    [snapshot.sessions, barSearched, pushed],
+  );
+  const barFolders = useMemo(
+    () => omnibarFolders(props.projects, snapshot.sessions),
+    [props.projects, snapshot.sessions],
+  );
+  const barAgents = useMemo(
+    () =>
+      // A saved environment or New project picks where the chat starts (askChat), so a start in
+      // another folder would not start there: no start rows then.
+      offMachine || remoteTarget || environment || newProject
+        ? []
+        : agents.map((agent) => ({ id: agent.id, name: agentName(agent.id, agent.name) })),
+    [agents, offMachine, remoteTarget, environment, newProject],
+  );
+  const barListing = useFolderListing(
+    barText ? listingWanted(barText, barAgents, home, harness) : undefined,
+    props.completeFolder,
+  );
   const suggested = useMemo(
     () =>
       profilePick
@@ -1024,6 +1054,11 @@ export function NewTabScreen(props: Props) {
                 home,
                 create: creates,
                 ...(ask ? { ask } : {}),
+                chats: barChats,
+                folders: barFolders,
+                agents: barAgents,
+                ...(harness ? { defaultAgent: harness } : {}),
+                ...(barListing ? { listing: barListing } : {}),
                 createNames: {
                   terminal: nt("create.terminal"),
                   browser: nt("create.browser"),
@@ -1047,9 +1082,19 @@ export function NewTabScreen(props: Props) {
       commandTyping,
       props.suggestionOrder,
       nt,
+      barChats,
+      barFolders,
+      barAgents,
+      harness,
+      barListing,
     ],
   );
-  const rows = text !== dismissed ? suggested : [];
+  const rows = text !== dismissed ? suggested : NO_ROWS;
+  // Each row's section header, if it starts one (one pass per rows list, not per render of a row).
+  const headers = useMemo(() => {
+    const lead = leadLength(rows);
+    return rows.map((_, index) => sectionHeader(rows, index, lead));
+  }, [rows]);
   // The strip's labels are measured again when their words change (another language): a new ref.
   const stripTitles = rows
     .filter(inStrip)
@@ -1075,19 +1120,15 @@ export function NewTabScreen(props: Props) {
   const { plainFooter, spellChecking, attachmentView } = useComposerSettings();
   // The quiet row's labels step down with the composer's width, as the chat's (composerRowFit.ts).
   const foot = useRef<HTMLDivElement>(null);
-  // Every template with chips draws the chat composer's box, split as Claude's in both looks: the
-  // mode, model and effort in the quiet row under it (composerLook.ts; Leo 2026-11-01: "we already
-  // have a good version"). Codex's look keeps only its tray over the box.
-  const look = useComposerLook();
+  // Every template keeps Claude's composer and its quiet footer.
   const chatBox = props.chips !== undefined;
   const split = chatBox;
   const trailingGap = newTabComposerTrailingGapArm();
   const iconColumn = newTabIconColumnArm();
   // Footer look and template can change while this screen stays mounted.
-  useRowFit(foot, `${split}:${plainFooter}:${look}`);
+  useRowFit(foot, `${split}:${plainFooter}`);
   // A press outside an open chip menu only closes it (menuPressGuard.ts).
   useMenuPressGuard();
-  const pushed = useDeviceChats();
   // Before the daemon lists the chats, the device chats wait with them (at most RESERVE_MS): a cold
   // page fills its list once, not the device chats first and the chats above them after.
   const [chatsReserveOver, setChatsReserveOver] = useState(false);
@@ -1176,18 +1217,16 @@ export function NewTabScreen(props: Props) {
     });
   };
   const list = useRef<HTMLDivElement>(null);
-  // With no room under the box for every row, the rows go past the window's edge (cx-6k6cg); the
-  // field keeps the keyboard and the list its highlight.
-  const host = usePopupHost();
-  const [shown, setShown] = useState<HTMLDivElement | null>(null);
+  // The rows stay in the page (they never go to the native popup host): it draws text rows only, so a list with no
+  // room under the composer lost its glyphs, its Return hint and the create strip (2026-11-16). Short of room, the
+  // list scrolls in the room it has (screen.css --available-height).
   const listEdges = useScrollEdges();
   const attachList = useCallback(
     (node: HTMLDivElement | null) => {
       list.current = node;
       listEdges(node);
-      if (host) setShown(node);
     },
-    [host, listEdges],
+    [listEdges],
   );
   // The suggestions' popover (Leo 2026-10-12) hangs under the composer box, on the popup layer:
   // it floats over every section, never covered and never moving the page.
@@ -1200,15 +1239,6 @@ export function NewTabScreen(props: Props) {
   // cover it (toastAvoidance.ts). Elsewhere it sits at the top or the middle, clear of them.
   useEffect(() => (stage && composer ? reportToastAvoidance(composer, elementBox) : undefined), [stage, composer]);
   const anchor = split ? (composer ?? box) : box;
-  useEscapingPopup(host, shown, () => anchor, {
-    // At the foot of the page (the stage layout) the rows open over the composer.
-    side: stage ? "top" : "bottom",
-    align: "start",
-    gap: UI_ANCHOR_GAP,
-    kind: "list",
-    shell: "parent",
-    onDismiss: () => setDismissed(textRef.current),
-  });
   const suggesting = rows.length > 0;
   useEffect(() => {
     if (!suggesting || !box) return;
@@ -1236,8 +1266,10 @@ export function NewTabScreen(props: Props) {
     if (!box || !row) return;
     const inner = box.getBoundingClientRect();
     const at = row.getBoundingClientRect();
-    if (at.top < inner.top) box.scrollTop -= inner.top - at.top;
-    else if (at.bottom > inner.bottom) box.scrollTop += at.bottom - inner.bottom;
+    // The rects include the composer's density zoom; scrollTop is in the list's own CSS pixels.
+    const zoom = box.offsetHeight > 0 ? inner.height / box.offsetHeight : 1;
+    if (at.top < inner.top) box.scrollTop -= (inner.top - at.top) / zoom;
+    else if (at.bottom > inner.bottom) box.scrollTop += (at.bottom - inner.bottom) / zoom;
   }, []);
 
   // MarkdownField owns the contenteditable's sizing and scroll position. The wrapper follows the
@@ -1318,6 +1350,10 @@ export function NewTabScreen(props: Props) {
         return props.onOpenInProfile?.(row.url, row.id, how);
       case "newProfile":
         return props.onOpenInNewProfile?.(row.url, row.name);
+      case "chat":
+        return openChatRow(row.id, row.key);
+      case "launch":
+        return launch(row.harness, row.folder);
     }
   };
   /// Open in Profile…: the field empties to search the profiles; the rows list them all.
@@ -1488,6 +1524,38 @@ export function NewTabScreen(props: Props) {
     );
     // A Sandboxed New chat that started nothing (no prompt, a refusal) leaves the page's creates open.
     if (asked === false) created.current = false;
+  };
+  /// A chat row (launchRows.ts): a device chat opens through the host's Open Chat path, a live
+  /// session in this page, as its card does.
+  const openChatRow = (id: string, key?: string) => {
+    touch();
+    if (!key || !props.onOpenChat) return openCard(id);
+    const failed = (error: unknown) =>
+      setStartError({
+        error: errorMessage(error) || t("switch.unknownError"),
+        local: true,
+        retry: () => (setStartError(undefined), openChatRow(id, key)),
+      });
+    try {
+      void Promise.resolve(props.onOpenChat(key)).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+  };
+  /// A launch row ("Codex in ~/fun/cmux"): that agent's chat starts in that folder with no prompt,
+  /// as New chat does there; the host asks about a folder the person has not trusted yet.
+  const launch = (agent: string, folder: string) => {
+    touch();
+    if (created.current) return;
+    created.current = true;
+    // An empty chat in that folder, as New chat starts one: never through askChat, whose staged
+    // files and picked place (a local machine's folder) are the prompt's, not this start's. The
+    // files stay in the field.
+    if (authBlocksSend(targetAuth)) {
+      created.current = false;
+      return;
+    }
+    requestChat(agent, "", folder, agent === harness ? chipModel : undefined);
   };
   continueAfterSetup.current = (agent, model) => {
     // Setup may finish while an attachment is still loading. Resume the same draft only once
@@ -1681,6 +1749,23 @@ export function NewTabScreen(props: Props) {
     // row. The top row typing selects stays: ← to fix a typo in an address keeps Return opening it.
     if (plain && kept >= 0 && rows.length && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       pick(-1);
+      return;
+    }
+    // A launch row's folder completes as a shell completes one (Tab, as → and End do): the field
+    // takes the folder and a slash, and its subfolders list next (launchRows.ts `fill`).
+    // Only the row typing lit fills: on a row Tab or the arrows stepped to, Tab steps on.
+    const fillRow = kept < 0 ? rows[current >= 0 ? current : defaultSelection(rows)] : undefined;
+    const fill = fillRow?.type === "launch" ? fillRow.fill : undefined;
+    if (
+      event.key === "Tab" &&
+      plain &&
+      fill &&
+      fill !== typed &&
+      state.selectionStart === state.value.length &&
+      state.selectionEnd === state.value.length
+    ) {
+      event.preventDefault();
+      input.writeText(fill, fill.length, fill.length);
       return;
     }
     if (event.key === "Tab" && plain && rows.length && current < rows.length - 1) {
@@ -2202,7 +2287,6 @@ export function NewTabScreen(props: Props) {
         ref={setComposer}
         className="nt-composer"
         data-cloud-starting={props.cloudStarting === true ? "true" : undefined}
-        data-composer-look={look === "codex" ? "codex" : undefined}
         data-trailing-gap={trailingGap}
         data-icon-column={iconColumn}
         data-attachment-view={attachmentView}
@@ -2602,40 +2686,47 @@ export function NewTabScreen(props: Props) {
           >
             {rows.map((row, index) =>
               inStrip(row) ? null : (
-                <div
-                  key={rowKey(row)}
-                  id={`nt-row-${index}`}
-                  ref={index === current ? keepInView : undefined}
-                  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-                  role="option"
-                  tabIndex={-1}
-                  aria-selected={index === current}
-                  data-type={row.type}
-                  className={index === current ? "nt-row is-selected" : "nt-row"}
-                  // The pointer only lights the row it rests on (screen.css :hover); Return stays
-                  // the prompt's, or the row the keyboard picked. A hovered row that took Return
-                  // left "helo" unsent (Leo 2026-10-31: "i cant even press enter on that hello
-                  // anymore it doesnt send it to claude"). A press still runs the row it presses.
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    // Option- or Cmd-click: a page row opens as a new tab, as in Chrome's omnibox.
-                    activate(row, event.altKey || event.metaKey);
-                  }}
-                >
-                  {rowFavicon(row) ? (
-                    <img className="nt-row-glyph nt-row-favicon" src={rowFavicon(row)} alt="" draggable={false} />
-                  ) : (
-                    <RowGlyph kind={rowGlyph(row)} />
+                <Fragment key={rowKey(row)}>
+                  {headers[index] && (
+                    // The ranked sections' headers (screenModel sectionHeader): labels, never options.
+                    <div className="nt-section" role="presentation" aria-hidden="true">
+                      {nt(`section.${headers[index]}` as NewTabStringKey)}
+                    </div>
                   )}
-                  <span className="nt-row-title">{rowTitle(nt, row)}</span>{" "}
-                  {rowDetail(row) && <span className="nt-row-detail">{rowDetail(row)}</span>}
-                  <span className="nt-row-action" data-popup-skip>
-                    {/* An Ask row Return does not take shows Cmd-Return's keycap in its action's place
+                  <div
+                    id={`nt-row-${index}`}
+                    ref={index === current ? keepInView : undefined}
+                    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={index === current}
+                    data-type={row.type}
+                    className={index === current ? "nt-row is-selected" : "nt-row"}
+                    // The pointer only lights the row it rests on (screen.css :hover); Return stays
+                    // the prompt's, or the row the keyboard picked. A hovered row that took Return
+                    // left "helo" unsent (Leo 2026-10-31: "i cant even press enter on that hello
+                    // anymore it doesnt send it to claude"). A press still runs the row it presses.
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      // Option- or Cmd-click: a page row opens as a new tab, as in Chrome's omnibox.
+                      activate(row, event.altKey || event.metaKey);
+                    }}
+                  >
+                    {rowFavicon(row) ? (
+                      <img className="nt-row-glyph nt-row-favicon" src={rowFavicon(row)} alt="" draggable={false} />
+                    ) : (
+                      <RowGlyph kind={rowGlyph(row)} />
+                    )}
+                    <span className="nt-row-title">{rowTitle(nt, row)}</span>{" "}
+                    {rowDetail(row) && <span className="nt-row-detail">{rowDetail(row)}</span>}
+                    <span className="nt-row-action" data-popup-skip>
+                      {/* An Ask row Return does not take shows Cmd-Return's keycap in its action's place
                       (always asks), no wider than the word it replaces, so a narrow pane never overflows. */}
-                    {index === current || row.type !== "ask" ? rowAction(t, nt, row) : <kbd>⌘↵</kbd>}
-                    {index === current && <kbd>↵</kbd>}
-                  </span>
-                </div>
+                      {index === current || row.type !== "ask" ? rowAction(t, nt, row) : <kbd>⌘↵</kbd>}
+                      {index === current && <kbd>↵</kbd>}
+                    </span>
+                  </div>
+                </Fragment>
               ),
             )}
             {rows.some(inStrip) && (
@@ -2729,6 +2820,9 @@ function ownsKeys(element: Element): boolean {
   return element.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="combobox"]') !== null;
 }
 
+/// The rows of closed suggestions: one list, so what reads `rows` sees no change.
+const NO_ROWS: ScreenRow[] = [];
+
 /// A selection that matches no row's key.
 const NO_ROW = "";
 
@@ -2748,6 +2842,10 @@ function rowKey(row: ScreenRow): string {
       return `action:${row.id}`;
     case "profile":
       return `profile:${row.id}`;
+    case "chat":
+      return `chat:${row.key ?? row.id}`;
+    case "launch":
+      return `launch:${row.harness}:${row.folder}`;
     default:
       return row.type;
   }
@@ -2786,6 +2884,10 @@ function rowTitle(nt: NewTabTranslate, row: ScreenRow): string {
       return row.name ? nt("row.openInNamedProfile", { name: row.name }) : nt("row.openInNewProfile");
     case "profile":
       return nt("row.openInThisProfile", { name: row.name });
+    case "chat":
+      return row.title;
+    case "launch":
+      return nt("row.launch", { agent: row.agent, folder: homePath(row.folder) });
   }
 }
 
@@ -2805,6 +2907,8 @@ function rowDetail(row: ScreenRow): string | undefined {
     case "newProfile":
     case "profile":
       return shortHost(row.url);
+    case "chat":
+      return [row.harness ? agentName(row.harness) : undefined, row.detail].filter(Boolean).join(" · ") || undefined;
     default:
       return undefined;
   }
@@ -2832,5 +2936,9 @@ function rowAction(t: Translate, nt: NewTabTranslate, row: ScreenRow): string {
     case "newProfile":
     case "profile":
       return t("newTabPage.row.open");
+    case "chat":
+      return nt("row.chat");
+    case "launch":
+      return nt("row.start");
   }
 }

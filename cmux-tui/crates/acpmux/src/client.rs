@@ -142,7 +142,7 @@ impl Client {
             )
         {
             meta.insert(
-                crate::hub::person::CALLER_FIELD.to_owned(),
+                crate::meta_fields::CALLER_FIELD.to_owned(),
                 json!({"sessionId": id, "token": token}),
             );
         }
@@ -151,7 +151,7 @@ impl Client {
         crate::cli_caller::declare(&mut meta, caller);
         hello.set("_meta", json!({"acpmux": meta}));
         // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`).
-        let init = crate::cli::slow_notice::noted(
+        let init = crate::slow_notice::noted(
             "the connection's hello",
             client.request(method::INITIALIZE, hello),
         )
@@ -198,7 +198,8 @@ impl Client {
         let challenge =
             self.person_challenge.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let Some((nonce, connection)) = challenge else { return false };
-        let Some(proof) = crate::hub::person::person_proof(key, "unix", &nonce, &connection) else {
+        let Some(proof) = crate::person_proof::person_proof(key, "unix", &nonce, &connection)
+        else {
             return false;
         };
         self.request(method::MUX_PERSON_PROVE, json!({ "proof": proof })).await.is_ok()
@@ -252,7 +253,7 @@ impl Client {
         if m != method::SESSION_NEW {
             return self.send_request(m, params).await;
         }
-        let tool_call = std::env::var(crate::hub::lineage::TOOL_CALL_ENV).ok();
+        let tool_call = std::env::var(crate::meta_fields::TOOL_CALL_ENV).ok();
         let reply = self.send_request(m, with_spawn_tool_call(params, tool_call)).await?;
         self.tag_spawned_by(&reply).await;
         Ok(reply)
@@ -304,7 +305,7 @@ impl Client {
         if !seen.is_empty()
             && let Some(rows) = reply.get_mut("sessions").and_then(Value::as_array_mut)
         {
-            crate::hub::session_pages::sort_session_summaries(rows);
+            crate::session_order::sort_session_summaries(rows);
         }
         Ok(reply)
     }
@@ -336,7 +337,7 @@ impl Client {
         // A peer may return the same raw id as a local session. Keep the owner
         // namespace on the tag request just like prompts and lifecycle calls.
         let Some(id) = crate::cli::resolve::routed_id(reply).ok() else { return };
-        let set = json!({ crate::hub::views::SPAWNED_BY_TAG: parent });
+        let set = json!({ crate::meta_fields::SPAWNED_BY_TAG: parent });
         let _ = self.send_request(method::MUX_TAG, json!({"sessionId": id, "set": set})).await;
     }
 
@@ -385,7 +386,7 @@ impl Client {
 fn with_spawn_tool_call(mut params: Value, tool_call: Option<String>) -> Value {
     let Some(id) = tool_call.filter(|id| !id.is_empty()) else { return params };
     if let Some(mux) = mux_meta(&mut params) {
-        mux.entry(crate::hub::lineage::TOOL_CALL_FIELD).or_insert(Value::String(id));
+        mux.entry(crate::meta_fields::TOOL_CALL_FIELD).or_insert(Value::String(id));
     }
     params
 }
@@ -393,7 +394,7 @@ fn with_spawn_tool_call(mut params: Value, tool_call: Option<String>) -> Value {
 /// `session/new` params that ask for no parent (`_meta.acpmux.parent: null`).
 fn parentless(mut params: Value) -> Value {
     if let Some(mux) = mux_meta(&mut params) {
-        mux.insert(crate::hub::lineage::PARENT_FIELD.into(), Value::Null);
+        mux.insert(crate::meta_fields::PARENT_FIELD.into(), Value::Null);
     }
     params
 }
@@ -412,7 +413,7 @@ fn reply_lacks_lineage(reply: &Value) -> bool {
         || !reply
             .pointer("/_meta/acpmux")
             .and_then(Value::as_object)
-            .is_some_and(|m| m.contains_key(crate::hub::lineage::PARENT_FIELD))
+            .is_some_and(|m| m.contains_key(crate::meta_fields::PARENT_FIELD))
 }
 
 /// An error reply from the daemon. It prints as the message alone and
@@ -523,6 +524,20 @@ pub(crate) fn closed_cause(
     (cause, why + &panicked.unwrap_or_default())
 }
 
+/// Whether `pid` is the live holder of `home`'s `daemon.lock`: the flock says the lock is held,
+/// the pid written into it says by whom. Another process that now has the pid holds no lock.
+#[cfg(unix)]
+fn holds_daemon_lock(home: &std::path::Path, pid: Option<i32>) -> bool {
+    pid.and_then(|p| u32::try_from(p).ok())
+        .is_some_and(|p| crate::daemon::live_holder_pid(&home.join("daemon.lock")) == Some(p))
+}
+
+/// Windows: the lock's holder cannot be read (`daemon::lock`); a recorded pid reads as running.
+#[cfg(not(unix))]
+fn holds_daemon_lock(_home: &std::path::Path, pid: Option<i32>) -> bool {
+    pid.is_some()
+}
+
 /// "daemon connection closed" with a cause: the pid file and socket say
 /// whether the daemon is still running (it dropped us: a restart or an
 /// internal error), died without cleanup (a crash), or was shut down; the
@@ -531,31 +546,37 @@ pub fn closed_error(context: &str, daemon_build: Option<&str>) -> anyhow::Error 
     use std::io::Read as _;
 
     let home = crate::config::home();
-    let pid_path = home.join("daemon.pid");
-    let pid = crate::config::private_state_file(&pid_path)
-        .and_then(|mut file| {
-            let mut text = String::new();
-            file.read_to_string(&mut text)?;
-            Ok(text)
-        })
-        .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok());
-    // Alive only while that pid still holds this home's daemon lock. A bare `kill(pid, 0)` read
-    // a pid the system gave to another process (after a crash, and always after a reboot, which
-    // starts pids over) as the daemon "still running but dropped this connection", and that is
-    // what the person was told about a daemon that was gone.
-    #[cfg(unix)]
-    let alive = pid.is_some_and(|p| {
-        u32::try_from(p)
-            .is_ok_and(|p| crate::daemon::live_holder_pid(&home.join("daemon.lock")) == Some(p))
-    });
-    #[cfg(not(unix))]
-    let alive = pid.is_some();
+    // The daemon's owner record names it by pid, start time and boot (`daemon/supervision.rs`):
+    // a pid that a crash or a reboot left behind and another process now holds reads dead, so
+    // the next command starts a daemon instead of waiting on a stranger (F7). Where the record
+    // proves nothing (none: a daemon from before it, or one that could not write it; or a start
+    // or boot that cannot be read), the pid reads alive only while it holds this home's
+    // `daemon.lock`. A bare `kill(pid, 0)` read a pid the system gave to another process (after
+    // a crash, and always after a reboot, which starts pids over) as the daemon "still running
+    // but dropped this connection", and that is what the person was told about a daemon that was
+    // gone.
+    let owner = crate::daemon::supervision::owner(&home);
+    let pid = match &owner {
+        Some(owner) => i32::try_from(owner.pid).ok(),
+        None => crate::config::private_state_file(&home.join("daemon.pid"))
+            .and_then(|mut file| {
+                let mut text = String::new();
+                file.read_to_string(&mut text)?;
+                Ok(text)
+            })
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok()),
+    };
+    let alive = match owner.map(|o| o.liveness()) {
+        Some(cmux_supervise_core::Liveness::Alive) => true,
+        Some(cmux_supervise_core::Liveness::Dead) => false,
+        Some(cmux_supervise_core::Liveness::Unknown) | None => holds_daemon_lock(&home, pid),
+    };
     let socket = crate::config::socket_path().exists();
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    let panic = recent_panic(&crate::daemon::panic_log_path(), now_ms, pid);
+    let panic = recent_panic(&crate::config::panic_log_path(), now_ms, pid);
     let (cause, why) = closed_cause(pid, alive, socket, panic.as_ref());
     let build = match daemon_build {
         Some(b) if b != crate::hub::build() => {
