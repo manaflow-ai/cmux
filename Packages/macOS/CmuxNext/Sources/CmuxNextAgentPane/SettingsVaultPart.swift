@@ -27,9 +27,15 @@ public final class SettingsVaultPart: PageProvider {
             return try CmuxNextSettings.JSONValue.parse(await vault.state())
         case Self.runOp:
             try requirePerson(context) // SECURITY: a secret's value and the hosts it may reach: the person's own click or key only.
-            return try CmuxNextSettings.JSONValue.parse(await vault.run(JSONEncoder().encode(params)))
+            return try CmuxNextSettings.JSONValue.parse(await vault.run(SettingsVaultPartCodec.encode(params)))
         default:
             throw PageError.unknownOp(op)
         }
+    }
+}
+
+private nonisolated enum SettingsVaultPartCodec {
+    static func encode(_ params: CmuxNextSettings.JSONValue) throws -> Data {
+        try JSONEncoder().encode(params)
     }
 }

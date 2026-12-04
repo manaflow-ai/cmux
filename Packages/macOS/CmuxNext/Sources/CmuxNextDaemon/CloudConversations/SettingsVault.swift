@@ -47,7 +47,7 @@ public final class SettingsVault {
 
     /// `cmux.settings.vault.run` `{action, params}`: `{result}` or `{error, code}` (`vault.key_shaped_variable`, ...).
     public func run(_ request: Data) async -> Data {
-        guard let body = try? JSONDecoder().decode(JSONValue.self, from: request),
+        guard let body = SettingsVaultCodec.decode(request),
               let action = body["action"]?.stringValue, Self.writes.contains(action) else {
             return Self.encode(["error": .string("unknown vault action"), "code": .string("vault.invalid")])
         }
@@ -72,6 +72,16 @@ public final class SettingsVault {
     }
 
     private static func encode(_ object: [String: JSONValue]) -> Data {
+        SettingsVaultCodec.encode(object)
+    }
+}
+
+private enum SettingsVaultCodec {
+    static func decode(_ request: Data) -> JSONValue? {
+        try? JSONDecoder().decode(JSONValue.self, from: request)
+    }
+
+    static func encode(_ object: [String: JSONValue]) -> Data {
         (try? JSONEncoder().encode(JSONValue.object(object))) ?? Data("{}".utf8)
     }
 }
