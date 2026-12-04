@@ -25,7 +25,8 @@ import Testing
 ///   reported its tabs and each hidden page its hide, and each report replanned), the same pages in both sessions, and
 ///   a full rebuild after the switches changes no exemption, neighbor or freeze;
 /// - the window records built whole: none for a switch (it changes the record's shown workspace only), and the record
-///   saved after it is the record a full build gives (equal values, equal encoded bytes);
+///   saved after it is the record a full build gives (equal values, equal encoded bytes), also after a change of each
+///   input a switch does not change (the sidebar width, the window frame, a dock, a remembered tab);
 /// - the observation trackings one change wakes after 1 switch away and back and after 20: equal for the attention rings
 ///   and the window title (a parked workspace keeps its attention tracking; before, each switch back armed one more).
 ///
@@ -53,10 +54,13 @@ struct WorkspaceSwitchSessionTests {
         /// Wakes of one change after 1 switch away and back, then after 20.
         var attentionWakes: [Int] = []
         var titleWakes: [Int] = []
+        /// For a change of the sidebar width, the window frame, one dock, a remembered tab: the record saved changed and is
+        /// the record a full build gives.
+        var inputsKept: [Bool] = []
 
         var description: String {
             "replans \(replans), pages read \(visits), records built \(recordBuilds), plan kept \(planKept), record kept \(recordKept), "
-                + "attention wakes \(attentionWakes), title wakes \(titleWakes)"
+                + "attention wakes \(attentionWakes), title wakes \(titleWakes), inputs kept \(inputsKept)"
         }
     }
 
@@ -170,6 +174,29 @@ struct WorkspaceSwitchSessionTests {
             await session.settle()
         }
         try await wakes(2)
+
+        // The record's inputs no step above changes, one at a time: the saved record changes and is the whole build's.
+        func kept(_ change: () -> Void) async throws -> Bool {
+            let before = saver.currentRecords()
+            change()
+            await session.settle()
+            services.windows.captureGeometry() // as a save does: the window's frame into the registry
+            let saved = saver.currentRecords(), whole = WindowRecordSaver(manager: services.windows).currentRecords()
+            return saved != before && saved == whole && (try encoder.encode(saved)) == (try encoder.encode(whole))
+        }
+        let frame = try #require(controller.window?.frame, "fixture: the session has no window")
+        round.inputsKept.append(try await kept { controller.state.sidebarWidth = (controller.state.sidebarWidth ?? 240) + 24 })
+        round.inputsKept.append(try await kept { controller.window?.setFrame(frame.insetBy(dx: 16, dy: 16), display: false) })
+        round.inputsKept.append(try await kept {
+            var docks = controller.state.docks
+            docks.dock(otherKey, at: .bottom) // hidden at once: kept in the record, not placed
+            _ = docks.toggle(.bottom)
+            controller.state.docks = docks
+        })
+        round.inputsKept.append(try await kept {
+            p2.applySelection(StripTabID(tabs[1]))
+            p2.showSelected()
+        })
         return round
     }
 
@@ -188,6 +215,8 @@ struct WorkspaceSwitchSessionTests {
         #expect(round.planKept, "a full rebuild after the switches changed the hibernation plan")
         #expect(round.recordBuilds == [0, 0], "a switch away and back built \(round.recordBuilds) window records whole")
         #expect(round.recordKept, "the record saved after a switch is not the record a full build gives")
+        #expect(round.inputsKept == [true, true, true, true],
+                "after a change of the sidebar width, the frame, a dock, a remembered tab, the saved record kept up: \(round.inputsKept)")
         #expect(round.attentionWakes.count == 2 && round.attentionWakes[0] > 0 && round.attentionWakes[0] == round.attentionWakes[1],
                 "one tab selection woke \(round.attentionWakes) attention trackings after 1 and after 20 switches away and back")
         #expect(round.titleWakes.count == 2 && round.titleWakes[0] > 0 && round.titleWakes[0] == round.titleWakes[1],
