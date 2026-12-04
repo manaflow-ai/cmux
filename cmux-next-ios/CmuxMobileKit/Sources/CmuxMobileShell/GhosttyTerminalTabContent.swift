@@ -835,11 +835,43 @@ private final class SizeReleaseBackgroundTask {
 @MainActor
 @Observable
 final class TerminalTabSlot {
-    var host: TerminalTabHost
+    var host: TerminalTabHost {
+        didSet {
+            guard host !== oldValue else { return }
+            outgoing = Self.holdsOver(replacedShowedLive: oldValue.model.showsLiveScreen,
+                                      incomingShowsLive: host.model.showsLiveScreen) ? oldValue : nil
+        }
+    }
+    /// The page `host` replaced, kept drawn over it until `host` shows the Mac's screen.
+    private(set) var outgoing: TerminalTabHost?
 
     init(host: TerminalTabHost) {
         self.host = host
     }
+
+    /// The hosts drawn, bottom to top: the page's own, then the one it replaced while held over it.
+    var drawn: [TerminalTabHost] { outgoing.map { [host, $0] } ?? [host] }
+
+    /// A takeover (a placeholder's page replaced by the live terminal's) keeps the placeholder's
+    /// page over the new one until the new one has the Mac's screen on it. The new page's first
+    /// frames are an empty surface and a new composer: swapped at once, the page went blank and the
+    /// keyboard dropped and rose (I24, 17 Pro on a quiet host: keyboard down 1249-1459 ms, three
+    /// blank frames). Nothing is held when the new page already shows its screen or the old one was
+    /// live (another Mac, another account: that page goes at once).
+    static func holdsOver(replacedShowedLive: Bool, incomingShowsLive: Bool) -> Bool {
+        !replacedShowedLive && !incomingShowsLive
+    }
+
+    /// Whether the held page goes: the new page shows the Mac's screen, or it has its own state to
+    /// show (the Mac offline, the attach failed: the page says so, nothing is held over it).
+    static func releasesHeld(showsLiveScreen: Bool, keepsWarmFrame: Bool) -> Bool {
+        showsLiveScreen || keepsWarmFrame
+    }
+
+    /// The longest a page is held over its replacement: past it the new page shows as it is.
+    static let holdCap: Duration = .seconds(3)
+
+    func releaseOutgoing() { outgoing = nil }
 }
 
 struct TerminalTabSlotPage: View {
@@ -848,9 +880,35 @@ struct TerminalTabSlotPage: View {
     let isInteractive: Bool
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive)
-            .id(ObjectIdentifier(slot.host))
+        // One identity per host: the page a takeover replaced keeps its views (its composer keeps
+        // the keyboard until the new composer takes it) and is drawn over the new page, taking no
+        // input, until the new page shows the Mac's screen; then it fades on the app's 120 ms step.
+        // Its touches go off only once its composer has handed the keyboard over: taking touches off
+        // a view resigns the keyboard inside it at once (the keyboard dropped and rose at the takeover).
+        ZStack {
+            ForEach(slot.drawn, id: \.identity) { host in
+                let held = host !== slot.host
+                TerminalTabPage(host: host, insets: insets, isInteractive: isInteractive && !held, heldOver: held)
+                    .allowsHitTesting(!held || host.model.composerFocused)
+                    // Only the held page fades as it goes; any other page change is the cut it was.
+                    .transition(held ? .opacity.animation(.easeOut(duration: 0.12)) : .identity)
+            }
+        }
+        .onChange(of: TerminalTabSlot.releasesHeld(showsLiveScreen: slot.host.model.showsLiveScreen,
+                                                    keepsWarmFrame: slot.host.model.connectionState.keepsWarmFrame),
+                  initial: true) { _, release in
+            if release, slot.outgoing != nil { slot.releaseOutgoing() }
+        }
+        .task(id: slot.outgoing?.identity) {
+            guard slot.outgoing != nil else { return }
+            try? await Task.sleep(for: TerminalTabSlot.holdCap)
+            if !Task.isCancelled { slot.releaseOutgoing() }
+        }
     }
+}
+
+private extension TerminalTabHost {
+    var identity: ObjectIdentifier { ObjectIdentifier(self) }
 }
 
 struct TerminalTabSlotCard: View {
