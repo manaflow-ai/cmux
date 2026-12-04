@@ -96,6 +96,7 @@ impl Target {
 
     /// Where a `codex` profile the build already had waits while the mock takes its place (not
     /// a `.toml`, so acpmux does not load it).
+    #[cfg(test)]
     pub fn set_aside_file(&self) -> PathBuf {
         self.set_aside_file_for(PROFILE)
     }
@@ -169,13 +170,8 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// The profile: the mock as the build's `codex`, as acpmux finds Codex (`codex app-server`, the
-/// found Codex's description), with its knobs in its environment.
-///
-/// `CODEX_PATH` names the mock too. acpmux picks the Codex it runs for its own work (chat titles,
-/// the prompt coach and other `codex exec` completions, the live model list, login and usage
-/// reads) from `CODEX_PATH`, else from a program named exactly `codex`, else the `codex` on PATH:
-/// without it a title for every seeded chat ran the person's real Codex (incident 2026-12-04 02:11Z).
+/// [`profile_toml_as`] for `codex`.
+#[cfg(test)]
 pub(super) fn profile_toml(
     mock: &Path,
     speed: f64,
@@ -185,7 +181,14 @@ pub(super) fn profile_toml(
     profile_toml_as(PROFILE, mock, speed, approval_timeout, scratch)
 }
 
-/// [`profile_toml`] for the harness `id`, one of [`CODEX_NAMES`].
+/// The profile of the harness `id` (one of [`CODEX_NAMES`]): the mock as the build's Codex, as
+/// acpmux finds Codex (`codex app-server`, the found Codex's description), with its knobs in its
+/// environment.
+///
+/// `CODEX_PATH` names the mock too. acpmux picks the Codex it runs for its own work (chat titles,
+/// the prompt coach and other `codex exec` completions, the live model list, login and usage
+/// reads) from `CODEX_PATH`, else from a program named exactly `codex`, else the `codex` on PATH:
+/// without it a title for every seeded chat ran the person's real Codex (incident 2026-12-04 02:11Z).
 pub(super) fn profile_toml_as(
     id: &str,
     mock: &Path,

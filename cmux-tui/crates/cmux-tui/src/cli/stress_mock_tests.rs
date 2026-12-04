@@ -333,24 +333,23 @@ async fn run_connects_again_after_the_app_is_relaunched() {
     let done = || true;
     assert!(link.live(&done).await.is_none());
     // The new build comes up on the same socket while the link waits for it.
-    let relaunched = {
-        let socket = target.acpmux_socket.clone();
-        tokio::spawn(async move {
-            tokio::task::yield_now().await;
-            fake_acpmux(&socket)
-        })
-    };
+    let (relaunched, app_up) = tokio::sync::oneshot::channel();
+    let socket = target.acpmux_socket.clone();
+    tokio::spawn(async move {
+        tokio::task::yield_now().await;
+        let _ = relaunched.send(fake_acpmux(&socket));
+    });
     let after = link.live(&never).await.expect("connected again");
     assert!(!after.is_closed());
     assert!(!Arc::ptr_eq(&before, &after));
     assert!(after.request("ping", json!({})).await.is_ok());
     assert_eq!(link.reconnects.load(Ordering::SeqCst), 1);
-    relaunched.await.expect("the relaunched app").abort();
+    app_up.await.expect("the relaunched app").abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A home for a [`Target`] under `/tmp`: under macOS's long temp folder the build's
 /// `acpmux.sock` path is past the socket limit and `Target::of_tag` refuses the tag.
-fn short_home(name: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("/tmp/sm-{name}-{}", std::process::id()))
+fn short_home(name: &str) -> PathBuf {
+    PathBuf::from(format!("/tmp/sm-{name}-{}", std::process::id()))
 }
