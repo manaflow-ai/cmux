@@ -19,7 +19,9 @@ import test_ci_label_has_provider as providers  # noqa: E402
 # One baseline entry, removed by its follow-up PR: language-boundaries.yml needs Leo's leo-approved-port label to edit,
 # so its blacksmith literal moves in its own PR. Nothing else may be added here.
 BASELINE = {("blacksmith-4vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on"),
-            ("blacksmith-2vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on")}
+            ("blacksmith-2vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on"),
+            # classic-frozen (all): its label moves only with Leo's leo-approved change.
+            ("cmux-gcp-pr-control-jit-x64", "classic-frozen-guard.yml classic-frozen runs-on")}
 
 LIVE = Path(__file__).resolve().parents[1] / ".github" / "live-runner-labels.txt"
 
@@ -55,6 +57,16 @@ COMMENT = re.compile(r"(^\s*#|\s#(\s|$))")
 # Files no PR may touch without Leo's word (.github/classic-frozen.txt, scope `all`). Each still names a GCP label;
 # delete its line when the file moves to an owned label.
 FROZEN_GCP = {".github/workflows/classic-frozen-guard.yml": "classic-frozen (all): moves with Leo's leo-approved label"}
+# Heavy one-job labels that keep their old names: the jobs on them need a fresh workspace (frozen-label: no stale-submodule
+# reset) or a whole VM (owned-pool-unfit), and since GCP went to zero (2026-12-04) owned elastic one-job runners
+# (<box>-el-*) serve them under these names. A persistent owned label would break the one-job rule, so they move
+# only to an owned one-job label of their own. Any other cmux-gcp-* name in code fails.
+OWNED_ONE_JOB_GCP_NAMES = {
+    "cmux-gcp-nightly-jit-x64": "nightly one-job VM",
+    "cmux-gcp-highmem-jit-x64": "high-memory one-job VM",
+    "cmux-gcp-build-jit-x64": "build one-job VM (fresh workspace)",
+    "cmux-gcp-perf-jit-x64": "benchmark one-job VM",
+}
 
 
 def code_of(line: str) -> str:
@@ -75,8 +87,9 @@ def gcp_or_hosted_defaults(root: Path = ROOT) -> list[str]:
         rel = path.relative_to(root).as_posix()
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = code_of(line) if path.suffix in (".yml", ".yaml") else line
-            if GCP_LABEL.search(code) and rel not in FROZEN_GCP:
-                out.append(f"{rel}:{n}: names {GCP_LABEL.search(code).group(0)}")
+            for label in GCP_LABEL.findall(code):
+                if rel not in FROZEN_GCP and label not in OWNED_ONE_JOB_GCP_NAMES:
+                    out.append(f"{rel}:{n}: names {label}")
             if path.suffix == ".yml" and "ubuntu-latest" in code and "github-hosted-required:" not in line:
                 out.append(f"{rel}:{n}: names ubuntu-latest with no `# github-hosted-required: why`")
     return out
@@ -93,7 +106,7 @@ class NoGcpOrHostedDefault(unittest.TestCase):
         self.assertEqual(gcp_or_hosted_defaults(), [])
 
     def test_the_live_set_has_no_gcp_label(self):
-        self.assertEqual(sorted(l for l in live_set() if l.startswith("cmux-gcp-")), [])
+        self.assertEqual(sorted(l for l in live_set() if l.startswith("cmux-gcp-") and l not in OWNED_ONE_JOB_GCP_NAMES), [])
 
     def test_the_frozen_exemptions_are_still_needed(self):
         for rel in FROZEN_GCP:
@@ -105,12 +118,12 @@ class NoGcpOrHostedDefault(unittest.TestCase):
             wf = Path(tmp, ".github", "workflows")
             wf.mkdir(parents=True)
             (wf / "a.yml").write_text(
-                "jobs:\n  a:\n    runs-on: ${{ vars.X || 'cmux-gcp-build-jit-x64' }}\n"
+                "jobs:\n  a:\n    runs-on: ${{ vars.X || 'cmux-gcp-lane-build-x64' }}\n"
                 "  b:\n    runs-on: ubuntu-latest\n"
                 "  c:\n    runs-on: ubuntu-latest # github-hosted-required: npm provenance\n"
                 "  d:\n    runs-on: cmux-linux # was cmux-gcp-lane-x64 until 2026-12-03\n", encoding="utf-8")
             self.assertEqual(gcp_or_hosted_defaults(Path(tmp)),
-                             [".github/workflows/a.yml:3: names cmux-gcp-build-jit-x64",
+                             [".github/workflows/a.yml:3: names cmux-gcp-lane-build-x64",
                               ".github/workflows/a.yml:5: names ubuntu-latest with no `# github-hosted-required: why`"])
 
 

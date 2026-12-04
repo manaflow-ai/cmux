@@ -71,8 +71,8 @@ class VerdictTests(unittest.TestCase):
         self.assertTrue(testing([job("queued", minutes_ago=5, labels=("anything",))], pool=""))
 
     def test_a_pool_list_counts_each_label(self):
-        pools = "cmux-gcp-lane-build-x64,blacksmith-8vcpu-ubuntu-2404"
-        for label in ("cmux-gcp-lane-build-x64", "blacksmith-8vcpu-ubuntu-2404"):
+        pools = "cmux-owned-build-x64,blacksmith-8vcpu-ubuntu-2404"
+        for label in ("cmux-owned-build-x64", "blacksmith-8vcpu-ubuntu-2404"):
             with self.subTest(label=label):
                 self.assertTrue(testing([job("queued", minutes_ago=5, labels=(label,))], pool=pools))
                 # The 20-minute cutoff still holds on either label.

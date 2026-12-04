@@ -53,15 +53,21 @@ def read_registered(clock=time.time) -> set[str] | None:
     except (OSError, ValueError, KeyError, TypeError):
         pass
     labels: set[str] = set()
+    read = 0
     for src in SOURCES:
+        # The org list (2,000+ runners) takes about a minute; a source this token cannot read (the repository list
+        # without admin) is skipped, and only no readable source at all means "not checked".
         try:
             done = subprocess.run(["gh", "api", "--paginate", f"{src}?per_page=100", "--jq", ".runners[].labels[].name"],
-                                  capture_output=True, text=True, timeout=120)
+                                  capture_output=True, text=True, timeout=600)
         except (OSError, subprocess.TimeoutExpired):
-            return None
+            continue
         if done.returncode != 0:
-            return None
+            continue
+        read += 1
         labels |= {l.strip() for l in done.stdout.splitlines() if l.strip()}
+    if not read:
+        return None
     try:
         CACHE.parent.mkdir(parents=True, exist_ok=True)
         CACHE.write_text(json.dumps({"at": clock(), "labels": sorted(labels)}))

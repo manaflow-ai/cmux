@@ -47,9 +47,9 @@ self-hosted-runner:
     # actionlint does not check.
     - cmux-owned-ci-x64
     # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
-    - cmux-owned-build-x64
+    - cmux-gcp-nightly-jit-x64
     # The perf GCP JIT pool, named bare by cmux-next-degenerate-lab-seed.yml's seed job (#70366): the lab builds on it.
-    - cmux-owned-build-x64
+    - cmux-gcp-perf-jit-x64
     # The fleet gateway runners (RFD 0185's unified mac-* labels, #61222): thin cmux-ci client jobs only;
     # cmux-next-split-table.yml's measure-fleet names it bare (frozen-label: CI_EVAL_STEP_GATEWAY).
     - mac-gateway

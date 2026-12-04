@@ -23,7 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 REPAIR = "Repair a reused self-hosted checkout"
-OWNED = "cmux-gcp-lane-build-x64"
+OWNED = "cmux-owned-build-x64"  # persistent slots, like the GCP build lane it replaced (GCP at 0, 2026-12-04)
 FILES = ("cmux-tui-artifacts.yml", "cmux-tui-build-package.yml", "cmux-tui-tree-request.yml", "cloud-vm-image-roll.yml")
 
 
@@ -38,6 +38,9 @@ def owned_jobs(workflow: dict) -> dict[str, dict]:
 
 def repaired(steps: list[dict], index: int) -> bool:
     """The step after the checkout is the repair, or (the build legs) a step that runs it inline."""
+    # A stalled-checkout retry pair (steps that run only when this checkout failed) may sit between: skip it.
+    while index + 1 < len(steps) and "outcome == 'failure'" in str(steps[index + 1].get("if", "")):
+        index += 1
     if index + 1 >= len(steps):
         return False
     after = steps[index + 1]
