@@ -4075,6 +4075,7 @@ dependencies = [
  "cmux-link",
  "cmux-live-sync",
  "cmux-migrate",
+ "cmux-mock-codex",
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",

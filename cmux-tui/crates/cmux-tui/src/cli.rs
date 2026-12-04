@@ -388,6 +388,8 @@ mod skill;
 #[cfg(unix)]
 mod status;
 mod stream_output;
+#[cfg(unix)]
+mod stress_mock;
 mod surface;
 mod tab_capabilities;
 // `cmux theme` (16-color schemes); dispatched with the other Unix scopes in `run`.
@@ -1017,6 +1019,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     }
     #[cfg(unix)]
     if let Some(code) = dev::run_if_requested(args, surface) {
+        return code;
+    }
+    // `cmux dev stress-mock`: hundreds of mock Codex chats in a tagged DEV app (stress_mock.rs).
+    #[cfg(unix)]
+    if let Some(code) = stress_mock::run_if_requested(args, surface) {
         return code;
     }
     let lifecycle_args;
