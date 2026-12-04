@@ -21,6 +21,7 @@ extension DevSwitches {
         FeedGate.devSwitch,
         .chatGallery,
         .workspacesLiveStructure,
+        .stressMockAgents,
         .featuresScreenSharing,
         .featuresClaudeTeams,
         .featuresCodexTeams,
