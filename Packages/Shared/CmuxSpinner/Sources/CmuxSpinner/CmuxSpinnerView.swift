@@ -24,7 +24,10 @@ public final class CmuxSpinnerView: UIView {
 
     /// The spinner's side, for its intrinsic size.
     public var side: CGFloat {
-        didSet { invalidateIntrinsicContentSize() }
+        // Only a real change: a SwiftUI host sets it on every update, and in a self-sizing cell
+        // (UIHostingConfiguration with selfSizingInvalidation) each invalidation sizes the cell
+        // again, which updates the host again, which set it again: the main thread never idled.
+        didSet { if side != oldValue { invalidateIntrinsicContentSize() } }
     }
 
     /// The style it draws; nil follows its ``role``'s DEV switches, read each time it starts (a SwiftUI
@@ -151,7 +154,10 @@ public final class CmuxSpinnerView: NSView {
 
     /// The spinner's side, for its intrinsic size.
     public var side: CGFloat {
-        didSet { invalidateIntrinsicContentSize() }
+        // Only a real change: a SwiftUI host sets it on every update, and in a self-sizing cell
+        // (UIHostingConfiguration with selfSizingInvalidation) each invalidation sizes the cell
+        // again, which updates the host again, which set it again: the main thread never idled.
+        didSet { if side != oldValue { invalidateIntrinsicContentSize() } }
     }
 
     /// The style it draws; nil follows its ``role`` (on the Mac, the classic arc).
