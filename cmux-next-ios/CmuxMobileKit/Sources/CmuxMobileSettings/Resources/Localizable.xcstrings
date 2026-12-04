@@ -309,20 +309,6 @@
         "ja": {"stringUnit": {"state": "translated", "value": "測定中…"}}
       }
     },
-    "mobile.link.notConnected": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Not connected to a Mac."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Mit keinem Mac verbunden."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Connecté à aucun Mac."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "غير متصل بأي جهاز Mac."}},
-        "es": {"stringUnit": {"state": "translated", "value": "No hay conexión con ningún Mac."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未連線到任何 Mac。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未连接到任何 Mac。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "연결된 Mac이 없습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続していません。"}}
-      }
-    },
     "mobile.link.footer": {
       "extractionState": "manual",
       "localizations": {

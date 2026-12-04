@@ -6,18 +6,18 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Settings → Transport → Connection: for each connected Mac, the path its link rides (Direct LAN,
-/// Tailnet, TURN relay, …), the round trip and the keystroke-to-echo latency, read once a second
-/// while the section is on screen (``AppStore/followLinkReports(every:)``).
+/// Tailnet, TURN relay, …), the round trip and the keystroke-to-echo latency. The page that holds it
+/// reads the reports once a second while it shows (``AppStore/followLinkReports(every:)``).
+///
+/// With no Mac linked the section is absent, never a "not connected" line: a link state the person
+/// can do nothing about stays quiet (cmuxterm-hq docs/handbook/connection-state-with-no-action-or-bound.md).
+/// It appears as soon as a Mac's first report arrives.
 struct LinkReportSection: View {
     let store: AppStore
 
     var body: some View {
-        Section {
-            if store.macLinkReport.isEmpty {
-                Text(String(localized: "mobile.link.notConnected", defaultValue: "Not connected to a Mac.", bundle: .module))
-                    .foregroundStyle(theme.colors.label2)
-                    .accessibilityIdentifier("settings.transport.connection.none")
-            } else {
+        if !store.macLinkReport.isEmpty {
+            Section {
                 // visible-only: at most MacLinkReport.shownMacsCap rows (connected Macs, a handful).
                 ForEach(macIDs, id: \.self) { macID in
                     if let report = store.macLinkReport[macID] {
@@ -25,13 +25,12 @@ struct LinkReportSection: View {
                             .accessibilityIdentifier("settings.transport.connection.\(report.path.rawValue)")
                     }
                 }
+            } header: {
+                Text(String(localized: "mobile.link.section", defaultValue: "Connection", bundle: .module))
+            } footer: {
+                Text(String(localized: "mobile.link.footer", defaultValue: "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay.", bundle: .module))
             }
-        } header: {
-            Text(String(localized: "mobile.link.section", defaultValue: "Connection", bundle: .module))
-        } footer: {
-            Text(String(localized: "mobile.link.footer", defaultValue: "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay.", bundle: .module))
         }
-        .task { await store.followLinkReports() }
     }
 
     /// The connected Macs, by name, at most ``MacLinkReport/shownMacsCap``.
