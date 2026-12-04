@@ -169,6 +169,8 @@ struct TabsToolbar: View {
     @State private var progressOpacity: Double = 0
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    /// The host draws Back and Tabs for now (a navigation push or pop, `TabsKitBarSides`).
+    @Environment(\.tabsKitHidesBarSides) private var hidesSides
 
     static let defaultPlaceholder = "Search or enter website"
 
@@ -251,7 +253,7 @@ struct TabsToolbar: View {
             }
             backSlot(layout.back)
                 .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(features.contains(.history) ? sideOpacity : 0)
+                .opacity(features.contains(.history) && !hidesSides ? sideOpacity : 0)
                 .position(x: layout.back.midX, y: layout.back.midY)
                 .allowsHitTesting(historyState.visible)
                 .accessibilityHidden(!historyState.visible)
@@ -261,7 +263,7 @@ struct TabsToolbar: View {
             }
             rightButton(layout.right)
                 .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(chrome.editing ? 1 : sideOpacity)
+                .opacity(hidesSides ? 0 : chrome.editing ? 1 : sideOpacity)
                 .position(x: layout.right.midX, y: layout.right.midY)
                 .allowsHitTesting(chrome.editing || sideOpacity > 0)
                 .accessibilityHidden(!chrome.editing && sideOpacity == 0)
@@ -272,6 +274,7 @@ struct TabsToolbar: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .environment(\.colorScheme, bandScheme ?? colorScheme)
+        .preference(key: TabsKitBarSidesPreferenceKey.self, value: barSides(layout))
         .background(alignment: .topLeading) {
             // Width of the label (and its glyph) at 17 pt; the pill hugs it.
             labelContent(m).fixedSize().hidden()
@@ -283,6 +286,20 @@ struct TabsToolbar: View {
         .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: tab?.navigation.canGoBack == true)
         .onChange(of: loading, initial: true) { _, loading in updateProgress(loading: loading) }
         .onChange(of: tab?.navigation.progress ?? 1) { _, _ in updateProgress(loading: loading) }
+    }
+
+    /// Back and Tabs where they rest now, for a host that draws them across a navigation
+    /// transition (`TabsKitBarSides`): only the plain circles, fully shown. Back is the exit
+    /// circle of the Thumb Dock and Address Pill styles; the others draw it as another shape.
+    private func barSides(_ layout: ToolbarLayout) -> TabsKitBarSides {
+        let resting = chrome.sidesVisible && !chrome.editing && !collapsed && !chrome.menuOpen
+        let exitCircle = (historyStyle == .dock || historyStyle == .address) && features.contains(.history)
+            && !pageControls.splitCapsule
+        let control = theme.metrics.control
+        return TabsKitBarSides(
+            back: resting && exitCircle ? CGRect(x: layout.back.minX, y: layout.back.minY, width: control, height: layout.back.height) : nil,
+            tabs: resting ? layout.right : nil,
+            dark: (bandScheme ?? colorScheme) == .dark)
     }
 
     // MARK: Strip band
@@ -339,7 +356,7 @@ struct TabsToolbar: View {
     /// Back that only leaves the tab: one 48 pt glass circle.
     @ViewBuilder private func exitCircle(_ r: CGRect) -> some View {
         Button(action: onLeave) {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
+            Image(systemName: TabsKitBarSides.backSymbol).font(TabsKitBarSides.backGlyph)
                 .foregroundStyle(theme.colors.label)
                 .frame(width: r.width, height: r.height)
                 .contentShape(.circle)
@@ -543,7 +560,7 @@ struct TabsToolbar: View {
                     Image(systemName: "xmark").font(.system(size: 19, weight: .regular))
                         .transition(.opacity)
                 } else {
-                    Image(systemName: "square.on.square").font(.system(size: 22.2, weight: .regular))
+                    Image(systemName: TabsKitBarSides.tabsSymbol).font(TabsKitBarSides.tabsGlyph)
                         .transition(.opacity)
                 }
             }
