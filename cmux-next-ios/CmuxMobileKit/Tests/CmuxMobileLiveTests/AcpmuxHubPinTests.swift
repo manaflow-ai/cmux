@@ -195,6 +195,7 @@ import Testing
         await AcpmuxHubMemCapTests.load(hub, mac)
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // the newest turn's card is part of this test; FeedGate hides cards by default (#73886)
         store.actions = feed
         let watches = mac.calls("_acpmux/watch").count
         await store.refresh()
