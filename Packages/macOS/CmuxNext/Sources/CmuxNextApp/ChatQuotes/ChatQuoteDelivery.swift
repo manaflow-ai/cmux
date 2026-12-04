@@ -38,6 +38,9 @@ struct ChatQuoteDelivery {
             let target = services.chatQuoteOpeners.target(for: path) { tabs.existingView(tabs.resolve($0))?.model.hasHandshake == true }
             guard case .agentTab(let key) = target, let view = tabs.existingView(tabs.resolve(key)) else { return nil }
             return (view, tabs.session(of: key))
+        case .session(let session):
+            guard let key = tabs.tab(showing: session), let view = tabs.existingView(tabs.resolve(key)), view.model.hasHandshake else { return nil }
+            return (view, session)
         }
     }
 

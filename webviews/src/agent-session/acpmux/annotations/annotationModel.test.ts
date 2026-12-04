@@ -215,3 +215,22 @@ test("the block names a file annotation's file and lines, and its parse keeps wh
   expect(parsed?.annotations).toEqual([fileAnnotation]);
   expect(parsed?.request).toBe("fix it");
 });
+
+const diffAnnotation: ResponseAnnotation = {
+  id: "diff-1",
+  text: "let retries = 3",
+  annotation: "from config",
+  source: { messageId: "diff:/repo/src/a.ts", startOffset: 0, endOffset: 15 },
+  where: { kind: "diff", root: "/repo", path: "/repo/src/a.ts", side: "deletions", startLine: 7, endLine: 8 },
+};
+
+test("a diff annotation names its file, lines and side, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([diffAnnotation]);
+  expect(block).toContain('"file":"/repo/src/a.ts","lines":"7-8","side":"old"');
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([diffAnnotation]);
+  // A diff place with no side or no root is no viewer's annotation.
+  const { side: _, ...noSide } = diffAnnotation.where as Record<string, unknown>;
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noSide } })).toBeUndefined();
+  const noRoot = { ...diffAnnotation.where, root: "" };
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noRoot } })).toBeUndefined();
+});

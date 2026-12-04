@@ -172,6 +172,11 @@ export function codeViewUnsafeCSS(): string {
     ::selection {
       background-color: var(--cmux-selection-fill, var(--cmux-text-selection, Highlight));
     }
+    /* An annotation's words while its editor is open (annotations/AnnotationOverlay.tsx): the
+       page's ::highlight rule does not reach into this shadow root. */
+    ::highlight(cmux-response-annotation) {
+      background-color: var(--cv-annotation-highlight);
+    }
     /* A line listener (Cmd-click opens the file, openFile.ts) makes Pierre show a pointer on
        every line; the text cursor stays, since a plain click selects text. */
     [data-interactive-lines] [data-line] {
