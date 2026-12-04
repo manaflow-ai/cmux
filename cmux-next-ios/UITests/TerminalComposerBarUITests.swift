@@ -8,8 +8,7 @@ import XCTest
 /// have a border and not look as glassy anymore, undo that."
 ///
 /// Every key of the key row is on screen somewhere along the scroll, Paste
-/// (a system `UIPasteControl`, which draws nothing when it judges itself
-/// covered) draws its glyph, and a screenshot of each state is attached: dark
+/// draws its glyph, and a screenshot of each state is attached: dark
 /// and light, keyboard down and up, the row at its start, middle and end, the
 /// field empty and filled.
 final class TerminalComposerBarUITests: XCTestCase {
@@ -47,8 +46,7 @@ final class TerminalComposerBarUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
-        // Text on the clipboard before launch: Paste comes up enabled, its
-        // glyph at full strength (an empty clipboard dims it).
+        // Text on the clipboard before launch, as after a copy in another app.
         UIPasteboard.general.string = "echo composer-bar"
         app.launch()
         defer { app.terminate() }
@@ -148,7 +146,7 @@ final class TerminalComposerBarUITests: XCTestCase {
     }
 
     /// Paste draws its glyph: its cap is not one flat color (a blank
-    /// `UIPasteControl` is its background alone).
+    /// cap is its background alone).
     @MainActor
     private func checkPasteDraws(_ app: XCUIApplication, name: String) throws {
         let paste = app.descendants(matching: .any)["terminal.key.paste"]

@@ -72,9 +72,7 @@ struct TerminalKeyBar: View {
             // the band is drawn over the keys in the terminal's background,
             // which over the dock's solid backing is the same picture
             // (key x a + background x (1 - a)). A mask over the scroller
-            // would also cover the system Paste control, which draws nothing
-            // when it judges itself covered; this band covers only the
-            // leading 24 pt.
+            // would cover every key; this band covers only the leading 24 pt.
             .scrollEdgeEffectHidden(true, for: .leading)
             .overlay(alignment: .leading) {
                 KeyRowLeadingFade(alpha: KeyRowFade().leadingEdgeAlpha(scrolled: scrolled),
@@ -160,10 +158,6 @@ struct KeyBarScrollerKeys: View {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
                 ForEach(KeyBarKey.row, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
-                        // Paste's system control overhangs its cap into the
-                        // gaps; it draws above its neighbours so their glass
-                        // never covers it (a covered paste control draws nothing).
-                        .zIndex(key == .paste ? 1 : 0)
                 }
             }
             .padding(.trailing, TerminalDockMetrics.horizontalInset)
@@ -179,23 +173,12 @@ struct KeyBarScrollerKey: View {
 
     var body: some View {
         let isClipped = clipped.keys.contains(key)
-        Group {
-            if key == .paste {
-                // The system paste control: no "Allow Paste" prompt (Codex QA F14).
-                // The key is a glyph key's glass cap; the control sits on it,
-                // centred, at its own size. That size is its minimum: forced
-                // to the key's 32 x 28 pt, iOS drew nothing in it and a tap
-                // pasted nothing. Its background is clear, so only its glyph
-                // shows on the cap. The cap is a sibling under it, never a
-                // glass effect around it: inside the glass's own layers the
-                // control came out as a black slab on a phone.
-                KeyGlassCap()
-                    .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
-                    .overlay { PasteKeyCap(model: model) }
-            } else {
-                KeyCap(key: key, model: model)
-            }
-        }
+        // Paste is a glyph key like Tab or Esc: the same glass cap, size and press. A system
+        // `UIPasteControl` (no "Allow Paste" prompt, Codex QA F14) cannot be one: iOS draws it
+        // itself, with an opaque background (a clear one came out as a black slab on a phone,
+        // Aziz 2026-12-03 and 2026-12-04) at no less than 41 x 34 pt, and draws nothing, nor
+        // pastes, when anything covers it or it is made smaller.
+        KeyCap(key: key, model: model)
         .onGeometryChange(for: Bool.self) { proxy in
             // The scroll view starts after the pinned keys, so its visible
             // bounds are exactly where a key can be seen.
@@ -328,50 +311,6 @@ extension View {
     func keyGlass(armed: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
         return glassEffect(armed ? .regular.tint(Color.cmuxMobileAccent).interactive() : .regular.interactive(), in: shape)
-    }
-}
-
-/// A key's glass with nothing in it: the cap behind Paste's system control.
-struct KeyGlassCap: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
-            .fill(.clear)
-            .keyGlass(armed: false)
-            .allowsHitTesting(false)
-    }
-}
-
-/// The key row's Paste: a `UIPasteControl` that pastes into the terminal
-/// surface. A tap on it is the explicit paste gesture iOS trusts, so it never
-/// raises the "Allow Paste" prompt (Codex QA F14).
-struct PasteKeyCap: UIViewRepresentable {
-    let model: TerminalModel
-
-    func makeUIView(context: Context) -> UIPasteControl {
-        let configuration = UIPasteControl.Configuration()
-        configuration.displayMode = .iconOnly
-        configuration.cornerStyle = .medium
-        // The glass behind it is the key's (`KeyGlassCap`), like every other key's.
-        configuration.baseBackgroundColor = .clear
-        // The glyph keys' tint (`KeyCap`: `.primary`).
-        configuration.baseForegroundColor = .label
-        let control = UIPasteControl(configuration: configuration)
-        control.target = model.controller?.surface
-        control.accessibilityIdentifier = "terminal.key.paste"
-        return control
-    }
-
-    /// The control's own size, whatever the key's: smaller than that, iOS
-    /// draws nothing in it and ignores its taps. It overhangs the 32 x 28 pt
-    /// cap by a few points into the gaps and the row's lift room, unseen.
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPasteControl, context: Context) -> CGSize? {
-        let size = uiView.intrinsicContentSize
-        guard size.width > 0, size.height > 0 else { return nil }
-        return size
-    }
-
-    func updateUIView(_ control: UIPasteControl, context: Context) {
-        if control.target == nil { control.target = model.controller?.surface }
     }
 }
 #endif

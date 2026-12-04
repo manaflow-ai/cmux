@@ -2,14 +2,16 @@ import UIKit
 import Vision
 import XCTest
 
-/// Aziz, 2026-12-03, on the TestFlight build: the key row's Paste key drew as a
+/// Aziz, 2026-12-03 and again 2026-12-04 on his phone: the key row's Paste key drew as a
 /// solid black slab, taller than the other keys, over the row's glass.
 ///
-/// Paste is a system `UIPasteControl` (a tap on it pastes with no "Allow Paste"
-/// prompt). Checks, in dark and in light: it sits in the row at exactly a glyph
-/// key's size and line, its glyph draws, and a tap pastes the clipboard into
-/// the terminal with no prompt (the demo's shell echoes the pasted text, read
-/// back from the screen). Each look attaches the row and the pasted screen.
+/// Paste was a system `UIPasteControl`, which iOS draws itself: on a phone its clear background
+/// came out opaque black, at no less than 41 x 34 pt. Paste is now a glyph key like Tab. Checks,
+/// in dark and in light: it is exactly a glyph key's size, on the row's line, one gap from its
+/// neighbours; its glyph draws on the same glass tone as Shift's; and a tap pastes the clipboard
+/// into the terminal (the demo's shell echoes it, read back from the screen). iOS may ask "Allow
+/// Paste" for a clipboard from another app (the test runner here); the test allows it and notes
+/// that it asked. Each look attaches the row, the key, and the pasted screen.
 final class TerminalPasteKeyUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -43,52 +45,65 @@ final class TerminalPasteKeyUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let paste = app.descendants(matching: .any)["terminal.key.paste"]
+        let paste = app.buttons["terminal.key.paste"]
         let shift = app.buttons["terminal.key.shift"]
+        let tab = app.buttons["terminal.key.tab"]
         XCTAssertTrue(paste.waitForExistence(timeout: 30), "\(look): Paste in the key row\n\(app.debugDescription)")
         XCTAssertTrue(shift.waitForExistence(timeout: 5), "\(look): Shift beside it")
         Thread.sleep(forTimeInterval: 2)
 
-        // A glyph key's slot and line. The control itself is centred on a
-        // 32 x 28 pt glass cap at its own (minimum) size, so the cap is
-        // read from the control's centre: Shift's width plus one 4 pt gap
-        // after Shift's centre, and Tab's left edge one gap after the cap.
-        let control = paste.frame, neighbour = shift.frame
-        let tab = app.buttons["terminal.key.tab"].frame
-        let key = CGRect(x: control.midX - neighbour.width / 2, y: control.midY - neighbour.height / 2,
-                         width: neighbour.width, height: neighbour.height)
-        let numbers = XCTAttachment(string: "\(look) paste control=\(control) cap=\(key) shift=\(neighbour) tab=\(tab)")
+        // A glyph key's size, line and slot: Shift's size, one 4 pt gap after Shift, one before Tab.
+        let key = paste.frame, neighbour = shift.frame, next = tab.frame
+        let numbers = XCTAttachment(string: "\(look) paste=\(key) shift=\(neighbour) tab=\(next)")
         numbers.name = "\(look)-paste-frames"
         numbers.lifetime = .keepAlways
         add(numbers)
-        XCTAssertEqual(control.midY, neighbour.midY, accuracy: 0.5, "\(look): Paste sits on the row's line")
-        XCTAssertEqual(key.minX - neighbour.maxX, 4, accuracy: 0.5, "\(look): Paste's cap is one gap after Shift")
-        XCTAssertEqual(tab.minX - key.maxX, 4, accuracy: 0.5, "\(look): Paste's slot is a glyph key wide")
-        // The control overhangs its cap only into the gaps and the row's lift room.
-        XCTAssertLessThanOrEqual(control.width, neighbour.width + 2 * 4 + 1, "\(look): Paste's control stays within its gaps")
-        XCTAssertLessThanOrEqual(control.height, neighbour.height + 2 * 8, "\(look): Paste's control stays within the row's lift room")
+        XCTAssertEqual(key.width, neighbour.width, accuracy: 0.5, "\(look): Paste is a glyph key wide (\(key))")
+        XCTAssertEqual(key.height, neighbour.height, accuracy: 0.5, "\(look): Paste is the row's height, not taller (\(key))")
+        XCTAssertEqual(key.midY, neighbour.midY, accuracy: 0.5, "\(look): Paste sits on the row's line")
+        XCTAssertEqual(key.minX - neighbour.maxX, 4, accuracy: 0.5, "\(look): Paste is one gap after Shift")
+        XCTAssertEqual(next.minX - key.maxX, 4, accuracy: 0.5, "\(look): Tab is one gap after Paste")
 
         let before = app.screenshot()
         shoot(before, "\(look)-screen")
         shoot(try Self.crop(before.image, to: rowRect(app, around: key)), "\(look)-key-row")
+        shoot(try Self.crop(before.image, to: key.insetBy(dx: -8, dy: -8)), "\(look)-paste-key")
 
         // Its glyph draws: the cap is not one flat colour.
         let spread = try Self.lumaSpread(before.image, in: key.insetBy(dx: key.width * 0.2, dy: key.height * 0.2))
-        XCTAssertGreaterThan(spread, 40, "\(look): Paste draws its glyph (luma spread \(spread))")
-        // Not a dark slab: its middle is no darker than Shift's glass beside it.
+        let shiftSpread = try Self.lumaSpread(before.image, in: neighbour.insetBy(dx: neighbour.width * 0.2, dy: neighbour.height * 0.2))
+        // Not a slab: the same glass tone as Shift's and Tab's beside it.
         let pasteLuma = try Self.meanLuma(before.image, in: key.insetBy(dx: 2, dy: 2))
         let shiftLuma = try Self.meanLuma(before.image, in: neighbour.insetBy(dx: 2, dy: 2))
-        let lumas = XCTAttachment(string: "\(look) mean luma paste=\(pasteLuma) shift=\(shiftLuma) spread=\(spread)")
+        let tabLuma = try Self.meanLuma(before.image, in: next.insetBy(dx: 2, dy: 2))
+        let lumas = XCTAttachment(string: "\(look) mean luma paste=\(pasteLuma) shift=\(shiftLuma) tab=\(tabLuma); spread paste=\(spread) shift=\(shiftSpread)")
         lumas.name = "\(look)-paste-luma"
         lumas.lifetime = .keepAlways
         add(lumas)
-        XCTAssertLessThan(abs(pasteLuma - shiftLuma), 30, "\(look): Paste's cap is the same glass tone as Shift's")
+        XCTAssertGreaterThan(spread, 40, "\(look): Paste draws its glyph at full strength (luma spread \(spread), Shift \(shiftSpread))")
+        XCTAssertLessThan(abs(pasteLuma - shiftLuma), 20, "\(look): Paste's cap is the same glass tone as Shift's")
+        XCTAssertLessThan(abs(pasteLuma - tabLuma), 20, "\(look): Paste's cap is the same glass tone as Tab's")
 
-        // A tap pastes into the terminal, with no "Allow Paste" prompt.
-        paste.tap()
-        Thread.sleep(forTimeInterval: 2)
+        // A tap pastes into the terminal. By coordinate: the key row's controls are drawn and take
+        // real touches, while XCTest's isHittable reads them as covered on this page.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: key.midX, dy: key.midY)).tap()
+        // iOS asks before an app reads a clipboard another app wrote: allow it, and say it asked.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        XCTAssertEqual(app.alerts.count + springboard.alerts.count, 0, "\(look): no paste prompt\n\(app.debugDescription)")
+        var asked = "no prompt"
+        for host in [springboard, app] {
+            let allow = host.buttons["Allow Paste"]
+            if allow.waitForExistence(timeout: host == springboard ? 5 : 2) {
+                shoot(XCUIScreen.main.screenshot(), "\(look)-paste-prompt")
+                allow.tap()
+                asked = "iOS asked Allow Paste (\(host == springboard ? "springboard" : "app")); allowed"
+                break
+            }
+        }
+        let prompt = XCTAttachment(string: "\(look): \(asked)")
+        prompt.name = "\(look)-paste-prompt-note"
+        prompt.lifetime = .keepAlways
+        add(prompt)
+        Thread.sleep(forTimeInterval: 2)
         let after = app.screenshot()
         shoot(after, "\(look)-pasted")
         let lines = try Self.text(in: after.image)
