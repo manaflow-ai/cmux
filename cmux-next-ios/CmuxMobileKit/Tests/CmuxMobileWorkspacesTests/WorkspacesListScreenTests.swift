@@ -29,6 +29,15 @@ import UIKit
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// Settles with the main actor free: a nested run loop inside this test's own main-actor job
+    /// never runs other main-actor jobs, so the list's read-ahead (`Task { await model.loadMore() }`)
+    /// and the reveal's window move would wait until the test ends. Sleeping lets them run, as they
+    /// do in the app.
+    private func idle(_ seconds: TimeInterval) async throws {
+        try await Task.sleep(for: .seconds(seconds))
+        settle(0.01)
+    }
+
     private static func find(in view: UIView, _ match: (UIView) -> Bool) -> UIView? {
         if match(view) { return view }
         for sub in view.subviews { if let hit = find(in: sub, match) { return hit } }
@@ -70,7 +79,7 @@ import UIKit
     /// The list rig's down pass (ListStressRig) stopped about 240 rows into a 2,000-row list on the
     /// fleet: a reader who keeps scrolling down a long list reaches its last row, page after page,
     /// with no more than the window in memory.
-    @Test func scrollingDownReadsEveryPageToTheEnd() throws {
+    @Test func scrollingDownReadsEveryPageToTheEnd() async throws {
         let (window, list, _) = try hostWithStore(count: 2000)
         defer { window.isHidden = true }
         func lastHeld() -> Int {
@@ -84,7 +93,7 @@ import UIKit
         while lastHeld() < 1999, steps < 1500 {
             let bottom = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
             list.setContentOffset(CGPoint(x: 0, y: min(list.contentOffset.y + 300, max(bottom, 0))), animated: false)
-            settle(0.03)
+            try await idle(0.03)
             steps += 1
         }
         let held = ListRowsLookup.byIdentifier["workspaces.list"]?.ids().count ?? 0
@@ -97,18 +106,61 @@ import UIKit
     /// Review of #73366: Reveal Workspace in List of a row on a page not read yet, with the reader in
     /// the middle of a long list (the list's own reader report pulled the window back off the row).
     /// The row ends on screen.
-    @Test func revealOfAFarRowWithTheReaderMidListShowsIt() throws {
+    @Test func revealOfAFarRowWithTheReaderMidListShowsIt() async throws {
         let (window, list, store) = try hostWithStore(count: 3000)
         defer { window.isHidden = true }
         // Read down a few screens: pages load as the reader nears the end.
         for _ in 0..<12 {
             list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + list.bounds.height), animated: false)
-            settle(0.15)
+            try await idle(0.15)
         }
         #expect(list.contentOffset.y > list.bounds.height * 4)
         store.requestReveal("screen-w2500")
-        settle(2.0)
+        try await idle(2.0)
         #expect(Self.showsRow("screen-w2500", in: list, window: window), "the revealed row is not on screen")
+    }
+
+    /// Parity with the old list (fleet shots 72a17d97 vs 4ddb998a, extra-small text): a list whose
+    /// rows all fit opens at its top, with the Needs You title and the search drawer showing. On
+    /// PagedList it opened scrolled past the title, the first row under the bar.
+    @Test(arguments: [UIContentSizeCategory.extraSmall, .large, .accessibilityExtraExtraExtraLarge])
+    func theListOpensAtItsTop(category: UIContentSizeCategory) async throws {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.traitOverrides.preferredContentSizeCategory = category
+        window.rootViewController = UIHostingController(rootView: Page(store: store, creator: creator))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await idle(1.0)
+        let list = try #require(Self.find(in: window) { ($0 as? UICollectionView)?.accessibilityIdentifier == "workspaces.list" } as? UICollectionView)
+        list.layoutIfNeeded()
+        let top = -list.adjustedContentInset.top
+        #expect(abs(list.contentOffset.y - top) <= 1,
+                "opened at \(list.contentOffset.y), top is \(top) (content \(list.contentSize.height), bounds \(list.bounds.height))")
+    }
+
+    /// Parity with the old list (fleet states ef10a4bf vs 491de6d1: rename-alert, refused-toast,
+    /// new-workspace-menu): at its top, the list stays at its top when the bar above it grows and
+    /// shrinks back (the search drawer showing for a menu or an alert, then tucking). On PagedList
+    /// it ended a drawer's height (52 pt) down, the Needs You title under the bar.
+    @Test func theListStaysAtItsTopThroughTheBarGrowingAndShrinking() async throws {
+        let (window, list) = try host(count: 30)
+        defer { window.isHidden = true }
+        try await idle(0.6)
+        let root = try #require(window.rootViewController)
+        func atTop() -> String? {
+            list.layoutIfNeeded()
+            let top = -list.adjustedContentInset.top
+            return abs(list.contentOffset.y - top) <= 1 ? nil : "offset \(list.contentOffset.y), top \(top)"
+        }
+        #expect(atTop() == nil, "not at the top after launch: \(atTop() ?? "")")
+        root.additionalSafeAreaInsets.top = 52
+        try await idle(0.3)
+        #expect(atTop() == nil, "not at the top with the bar grown: \(atTop() ?? "")")
+        root.additionalSafeAreaInsets.top = 0
+        try await idle(0.3)
+        #expect(atTop() == nil, "not at the top with the bar back: \(atTop() ?? "")")
     }
 
     /// The list is its screen's content scroll view (top and bottom), so the search drawer, the
