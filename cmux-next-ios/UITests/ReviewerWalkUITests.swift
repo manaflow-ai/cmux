@@ -1,0 +1,350 @@
+import XCTest
+
+/// App Review's whole walk with the demo account, screen by screen, in light and dark, on whatever
+/// simulator runs it (iPhone, or an iPad with the iPhone app in compatibility mode, where App Review
+/// rejected 1.0.0 on 2026-12-03). It is the evidence a person reads before a submission: every step
+/// is a whole-screen capture named `walk-<device>-<look>-NN-<screen>`, and every screen's text is
+/// checked for copy a v1 build must not show (Cloud, Feed, Screen Sharing, Teams launches, plans and
+/// prices, unfinished words). The demo account is the server-flagged one; this DEBUG test turns it
+/// on with `CMUX_MOBILE_REVIEW_DEMO=1` over the mock account, as ReviewDemoUITests does.
+///
+/// Developer rows (DEBUG only, never in a Release build) are not judged.
+final class ReviewerWalkUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+
+    /// Copy no screen of the v1 build may show (word matches, case-insensitive).
+    static let forbidden: [(rule: String, pattern: String)] = [
+        ("cloud", #"\bcloud\b"#),
+        ("feed", #"\bfeed\b"#),
+        ("screen-sharing", #"\bscreen sharing\b"#),
+        ("teams-launch", #"\b(claude|codex) teams\b"#),
+        ("billing", #"\b(subscribe|subscription|restore purchases|manage subscription|upgrade|pricing|per month|/month)\b"#),
+        ("plans", #"\bplans?\b"#),
+        ("unfinished", #"\b(coming soon|not yet available|not available yet|unfinished|under construction|todo|lorem)\b"#),
+    ]
+
+    private var findings: [String] = []
+
+    @MainActor func testReviewerWalksEveryScreenWithTheDemoAccount() {
+        for look in ["light", "dark"] {
+            walk(look: look)
+        }
+        let report = XCTAttachment(string: findings.isEmpty ? "no findings" : findings.joined(separator: "\n"))
+        report.name = "walk-findings"
+        report.lifetime = .keepAlways
+        add(report)
+        XCTAssertTrue(findings.isEmpty, "walk findings:\n\(findings.joined(separator: "\n"))")
+    }
+
+    @MainActor private func walk(look: String) {
+        var step = 0
+        func shot(_ app: XCUIApplication, _ screen: String, judge: Bool = true) {
+            step += 1
+            capture(String(format: "%@-%02d-%@", look, step, screen))
+            if judge { scanCopy(app, screen: "\(look) \(screen)") }
+        }
+
+        // Signed out: the sign-in screen the reviewer meets first.
+        var app = launch(look: look, signedIn: false)
+        _ = app.buttons.firstMatch.waitForExistence(timeout: 30)
+        pause(2)
+        shot(app, "sign-in")
+        app.terminate()
+
+        // Home with the demo account.
+        app = launch(look: look, tab: "home")
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): the shell shows\n\(app.debugDescription)")
+        pause(3)
+        shot(app, "home")
+        let tabs = app.tabBars.firstMatch.buttons.allElementsBoundByIndex.map(\.label)
+        note("\(look): tab bar = \(tabs)")
+        for hidden in ["Feed"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
+
+        // Chief from Home: opens, a sent message gets an answer (or says why not).
+        let chief = first(app, ["home.chief", "home.chief.mac"])
+        if chief.waitForExistence(timeout: 15) {
+            tap(chief, in: app)
+            let field = app.textViews["conversation.composer.text"]
+            if field.waitForExistence(timeout: 20) {
+                pause(2)
+                shot(app, "chief-open")
+                field.tap()
+                field.typeText("What can you do?")
+                let send = app.buttons["conversation.composer.send"]
+                if send.waitForExistence(timeout: 5), send.isEnabled {
+                    send.tap()
+                    pause(1.5)
+                    // An AI consent ask is the reviewer's first send: capture it, then agree.
+                    let agree = app.buttons["Agree and Send"].firstMatch
+                    if agree.waitForExistence(timeout: 3) {
+                        shot(app, "chief-ai-consent")
+                        agree.tap()
+                    }
+                    pause(8)
+                    shot(app, "chief-after-send")
+                    let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.message.'"))
+                    let labels = messages.allElementsBoundByIndex.filter(\.exists).map(\.label)
+                    note("\(look): chief transcript = \(labels.suffix(4))")
+                    if app.alerts.firstMatch.exists { finding("\(look): Chief send shows an alert: \(app.alerts.firstMatch.label)") }
+                    let replied = labels.last.map { !$0.contains("What can you do?") } ?? false
+                    if !replied { finding("\(look): Chief did not answer a sent message (last: \(labels.last ?? "none"))") }
+                } else {
+                    finding("\(look): Chief's Send is missing or disabled with a draft")
+                    shot(app, "chief-send-disabled")
+                }
+                // Chief's info page.
+                let info = first(app, ["conversation.header", "conversation.info", "chief.settings"])
+                if info.exists {
+                    tap(info, in: app)
+                    pause(1.5)
+                    shot(app, "chief-info")
+                    back(app)
+                }
+            } else {
+                finding("\(look): Chief opened no conversation")
+                shot(app, "chief-no-conversation")
+            }
+            back(app)
+            back(app)
+        } else {
+            finding("\(look): Home lists no Chief")
+        }
+
+        // New Message.
+        app.tabBars.buttons["Home"].firstMatch.tap()
+        let compose = app.buttons["home.compose"].firstMatch
+        if compose.waitForExistence(timeout: 10) {
+            compose.tap()
+            pause(1.5)
+            shot(app, "home-new-message")
+            let cancel = app.buttons["Cancel"].firstMatch
+            if cancel.exists { cancel.tap() } else { surface(app).swipeDown(velocity: .fast) }
+            pause(1)
+        } else {
+            finding("\(look): Home has no New Message button")
+        }
+
+        // Workspaces, the demo Mac's workspaces, a terminal, its tabs, + menu and the browser tab.
+        app.tabBars.buttons["Workspaces"].firstMatch.tap()
+        let website = app.buttons["workspace.row.review-ws-web"]
+        if website.waitForExistence(timeout: 20) {
+            pause(1)
+            shot(app, "workspaces")
+            website.tap()
+            let field = app.textViews["terminal.composer.field"]
+            if field.waitForExistence(timeout: 20) {
+                pause(2)
+                shot(app, "terminal-website")
+                field.tap()
+                field.typeText("ls")
+                let send = app.buttons["terminal.composer.send"]
+                if send.waitForExistence(timeout: 5) { send.tap() }
+                pause(3)
+                shot(app, "terminal-ls")
+                let keyboardKey = app.buttons["terminal.key.keyboard"]
+                if app.keyboards.firstMatch.exists, keyboardKey.exists { keyboardKey.tap() }
+                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+            } else {
+                finding("\(look): the website workspace opened no terminal")
+                shot(app, "workspace-no-terminal")
+            }
+            let tabsButton = app.buttons["Tabs"].firstMatch
+            if tabsButton.waitForExistence(timeout: 10) {
+                tabsButton.tap()
+                pause(1.5)
+                shot(app, "workspace-tabs")
+                let plus = app.buttons["New"].firstMatch
+                if plus.waitForExistence(timeout: 5) {
+                    plus.tap()
+                    pause(1)
+                    shot(app, "workspace-new-tab-menu")
+                    let menuItems = app.buttons.allElementsBoundByIndex.filter(\.exists).map(\.label)
+                    note("\(look): + menu = \(menuItems.prefix(20))")
+                    surface(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+                    pause(1)
+                }
+                let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'cmux' AND label ENDSWITH ', tab'")).firstMatch
+                if card.waitForExistence(timeout: 5) {
+                    card.tap()
+                    if app.webViews.firstMatch.waitForExistence(timeout: 20) {
+                        pause(6)
+                        shot(app, "browser-tab", judge: false)
+                    } else {
+                        finding("\(look): the browser tab shows no page")
+                        shot(app, "browser-tab-missing")
+                    }
+                } else {
+                    finding("\(look): no browser tab card")
+                }
+            } else {
+                finding("\(look): the workspace has no Tabs button")
+            }
+        } else {
+            finding("\(look): Workspaces lists no demo workspace")
+            shot(app, "workspaces-empty")
+        }
+        app.terminate()
+
+        // The other demo workspaces open on their terminals too.
+        for (row, name) in [("review-ws-api", "api-server"), ("review-ws-notes", "notes")] {
+            app = launch(look: look, tab: "workspaces")
+            let button = app.buttons["workspace.row.\(row)"]
+            if button.waitForExistence(timeout: 20) {
+                button.tap()
+                if app.textViews["terminal.composer.field"].waitForExistence(timeout: 20) {
+                    pause(2)
+                    shot(app, "terminal-\(name)")
+                } else {
+                    finding("\(look): \(name) opened no terminal")
+                }
+            } else {
+                finding("\(look): Workspaces has no \(name)")
+            }
+            app.terminate()
+        }
+
+        // Settings, top to bottom.
+        app = launch(look: look, tab: "settings")
+        if app.tabBars.buttons["Settings"].waitForExistence(timeout: 30) {
+            pause(2)
+            var last = ""
+            for page in 0..<10 {
+                let now = app.debugDescription.replacingOccurrences(of: #"0x[0-9a-fA-F]+"#, with: "", options: .regularExpression)
+                if now == last { break }
+                last = now
+                shot(app, "settings-\(page)")
+                surface(app).swipeUp(velocity: .slow)
+                pause(0.8)
+            }
+        }
+        app.terminate()
+
+        // Each Settings page a reviewer can open.
+        for page in ["account", "devices", "notifications", "terminal", "terminalSizing", "composer", "browser",
+                     "accentColor", "longPressMenus", "chiefCalls", "team", "acknowledgements"] {
+            app = launch(look: look, tab: "settings", extra: ["-cmux-mobile-settings-page", page])
+            _ = app.navigationBars.firstMatch.waitForExistence(timeout: 20)
+            pause(1.5)
+            shot(app, "settings-page-\(page)")
+            app.terminate()
+        }
+
+        // Delete Account: reachable and asks first. Never confirmed.
+        app = launch(look: look, tab: "settings", extra: ["-cmux-mobile-settings-page", "account"])
+        let delete = app.buttons["settings.deleteAccount"]
+        scrollTo(delete, in: app)
+        if delete.waitForExistence(timeout: 20) {
+            shot(app, "account-delete-row")
+            delete.tap()
+            if app.staticTexts["Delete your cmux account?"].waitForExistence(timeout: 5) {
+                pause(1)
+                shot(app, "account-delete-asks")
+                let cancel = app.buttons["Cancel"].firstMatch
+                if cancel.exists { cancel.tap() } else { surface(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+            } else {
+                finding("\(look): Delete Account did not ask")
+                shot(app, "account-delete-no-ask")
+            }
+        } else {
+            finding("\(look): Settings › Account has no Delete Account")
+        }
+        app.terminate()
+    }
+
+    // MARK: Helpers
+
+    @MainActor private func launch(look: String, signedIn: Bool = true, tab: String = "home", extra: [String] = []) -> XCUIApplication {
+        XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        if safari.state != .notRunning { safari.terminate() }
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", look]
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        if signedIn {
+            app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab]
+        } else {
+            app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
+        }
+        app.launchArguments += extra
+        app.launch()
+        return app
+    }
+
+    /// Every label and value on screen, judged against ``forbidden``. Developer rows are DEBUG only.
+    @MainActor private func scanCopy(_ app: XCUIApplication, screen: String) {
+        let text = app.debugDescription
+        let regex = try! NSRegularExpression(pattern: #"(?:label|value): '([^']*)'"#)
+        let range = NSRange(text.startIndex..., in: text)
+        var seen = Set<String>()
+        for match in regex.matches(in: text, range: range) {
+            guard let r = Range(match.range(at: 1), in: text) else { continue }
+            let label = String(text[r])
+            guard !label.isEmpty, seen.insert(label).inserted else { continue }
+            let lower = label.lowercased()
+            if lower.contains("developer") || lower.contains("dev switch") || lower.contains("mock") { continue }
+            for (rule, pattern) in Self.forbidden where lower.range(of: pattern, options: .regularExpression) != nil {
+                finding("\(screen): [\(rule)] \"\(label.prefix(120))\"")
+            }
+        }
+    }
+
+    private func finding(_ text: String) {
+        findings.append(text)
+        print("WALK-FINDING \(text)")
+    }
+
+    private func note(_ text: String) { print("WALK-NOTE \(text)") }
+
+    @MainActor private func first(_ app: XCUIApplication, _ ids: [String]) -> XCUIElement {
+        for id in ids {
+            let element = app.descendants(matching: .any)[id].firstMatch
+            if element.exists { return element }
+        }
+        return app.descendants(matching: .any)[ids[0]].firstMatch
+    }
+
+    @MainActor private func tap(_ element: XCUIElement, in app: XCUIApplication) {
+        if element.isHittable { element.tap() } else { element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    }
+
+    @MainActor private func back(_ app: XCUIApplication) {
+        let button = app.navigationBars.buttons.element(boundBy: 0)
+        if button.exists, button.isHittable { button.tap(); pause(1) }
+    }
+
+    @MainActor private func surface(_ app: XCUIApplication) -> XCUIElement {
+        let window = app.windows.firstMatch
+        return window.exists ? window : app
+    }
+
+    @MainActor private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
+        var last = ""
+        for _ in 0..<20 where !(element.exists && element.isHittable) {
+            surface(app).swipeUp(velocity: .slow)
+            let now = app.debugDescription.replacingOccurrences(of: #"0x[0-9a-fA-F]+"#, with: "", options: .regularExpression)
+            if now == last { break }
+            last = now
+        }
+    }
+
+    private var isIPad: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return (environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "").hasPrefix("iPad")
+            || (environment["SIMULATOR_DEVICE_NAME"] ?? "").hasPrefix("iPad")
+    }
+
+    @MainActor private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "walk-\(isIPad ? "ipad" : "iphone")-\(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor private func pause(_ seconds: Double) {
+        let done = expectation(description: "pause")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { done.fulfill() }
+        _ = XCTWaiter().wait(for: [done], timeout: seconds + 5)
+    }
+}
