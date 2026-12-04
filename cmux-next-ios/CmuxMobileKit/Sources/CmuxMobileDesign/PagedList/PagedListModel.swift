@@ -1,3 +1,4 @@
+import CmuxMobileListKit
 import Foundation
 import Observation
 
@@ -53,8 +54,8 @@ public struct PagedListMemory: Sendable, Equatable {
 
     /// About `rows` rows around the reader stay in memory and in the list; the rest wait in a file
     /// on disk (``PagedListSpillBudget``, 1 GB for every list together) and come back, in a few
-    /// milliseconds, as the reader nears them. At least 120.
-    public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: max(120, rows)) }
+    /// milliseconds, as the reader nears them. At least ``ListWindow/minimumRows`` (``ListWindow/bounded(_:)``).
+    public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: ListWindow.bounded(rows).rows) }
 }
 
 /// A paged source's state for a ``PagedList``: rows in the order they show, the first page's phase
@@ -327,14 +328,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     private func moveWindow(older: Bool, end: Item.ID) {
         guard let size = windowSize, reads.isEmpty else { return }
         let target = reader.flatMap { windowIDs.contains($0) ? $0 : nil } ?? end
-        guard let at = windowIDs.firstIndex(of: target) else { return }
-        if older {
-            // Already a quarter window or less from the newer side: the window can't go further.
-            guard at > size / 4 else { return }
-        } else {
-            guard at < size * 3 / 4 else { return }
-        }
-        let start = order.walkBack(from: target, steps: older ? size / 4 : size * 3 / 4)
+        // Already a quarter window or less from the side it leaves: the window can't go further.
+        guard let at = windowIDs.firstIndex(of: target),
+              let steps = ListWindow(rows: size).shift(older ? .older : .newer, reader: at) else { return }
+        let start = order.walkBack(from: target, steps: steps)
         windowStart = start == order.head ? nil : start
         reader = target
         rebuild()
@@ -362,9 +359,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         guard windowSize != nil, id != reader else { return }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
-        let nearNewer = at < size / 4 && windowIDs.first != order.head
-        let nearOlder = at > size * 3 / 4 && windowIDs.last != order.tail
-        if nearNewer || nearOlder { rebuild() }
+        if ListWindow(rows: size).needsRecenter(reader: at, atNewest: windowIDs.first == order.head,
+                                                atOldest: windowIDs.last == order.tail) {
+            rebuild()
+        }
     }
 
     /// The row the list last reported being read (a windowed model), nil before it reports one: a
@@ -560,13 +558,11 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         }
         if let start = windowStart, !order.contains(start) { windowStart = nil }
         var ids = order.ids(from: windowStart ?? order.head, count: size)
+        let window = ListWindow(rows: size)
         if let reader, order.contains(reader) {
-            let at = ids.firstIndex(of: reader)
-            let atHead = ids.first == order.head
-            let atTail = ids.last == order.tail
-            let misplaced = at.map { ($0 < size / 4 && !atHead) || ($0 > size * 3 / 4 && !atTail) } ?? true
-            if misplaced {
-                let start = order.walkBack(from: reader, steps: size / 2)
+            if window.needsRecenter(reader: ids.firstIndex(of: reader), atNewest: ids.first == order.head,
+                                    atOldest: ids.last == order.tail) {
+                let start = order.walkBack(from: reader, steps: window.recenterLead)
                 windowStart = start == order.head ? nil : start
                 ids = order.ids(from: windowStart ?? order.head, count: size)
             }
@@ -597,21 +593,9 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         // The rows shown: the run of rows in memory around the reader (a row still on its way from
         // disk ends it, and that side's edge spins).
         let center = reader.flatMap { ids.firstIndex(of: $0) } ?? 0
-        var low = min(center, max(0, ids.count - 1))
-        var high = low
-        if ids.isEmpty || values[ids[low]] == nil {
-            low = 0
-            high = -1
-            if let first = ids.firstIndex(where: { values[$0] != nil }) {
-                low = first
-                high = first
-            }
-        }
-        if high >= low {
-            while low > 0, values[ids[low - 1]] != nil { low -= 1 }
-            while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
-            newestFirst = ids[low...high].compactMap { values[$0] }
-        } else if focused != nil, !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
+        let run = ListWindow.shownRun(count: ids.count, center: center) { values[ids[$0]] != nil }
+        if run == nil, focused != nil, !reads.isEmpty, !newestFirst.isEmpty,
+           newestFirst.allSatisfy({ order.contains($0.id) }) {
             // The window jumped to rows still on their way from disk (``focus(on:)``, while its hold
             // lasts): the rows shown stay until they land, rather than an empty list for a moment.
             // Their edges spin. Only a focus: the newest-rows jump and every other rebuild show the
@@ -620,11 +604,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             newerEdge = .loading
             edge = .loading
             return
-        } else {
-            newestFirst = []
         }
-        let headShown = high >= low && low == 0 && ids.first == order.head
-        let tailShown = high >= low && high == ids.count - 1 && ids.last == order.tail
+        newestFirst = run.map { range in ids[range].compactMap { id in values[id] } } ?? []
+        let headShown = run.map { $0.lowerBound == 0 && ids.first == order.head } ?? false
+        let tailShown = run.map { $0.upperBound == ids.count - 1 && ids.last == order.tail } ?? false
         newerEdge = headShown || order.isEmpty ? .end : (reads.isEmpty ? .more : .loading)
         edge = tailShown || order.isEmpty ? sourceEdge : (reads.isEmpty ? .more : .loading)
         if headShown { unseenNewest = 0 }

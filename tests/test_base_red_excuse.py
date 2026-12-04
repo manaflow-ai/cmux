@@ -4345,6 +4345,81 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
             self.assertIsNone(excuse.batch_check(REPO, branch, pr_file, check, None) if suites else None)
 
 
+IOS_FFI_PR = "iOS link FFI on Linux / Swift to Rust FFI on Linux"
+IOS_FFI_BASE = "Swift to Rust FFI on Linux"
+# pr-router.yml callees that never run on a feat-cmux-next push. A red of one has no base workflow to compare with and
+# goes to the other routes (BASE_CHECK_FOR, peers, BASE_DISPATCH). A new callee lands here only on purpose: prefer a
+# path-filtered `push: [feat-cmux-next]` (cmuxterm-hq docs/handbook/pr-only-workflow-has-no-base-verdict.md).
+ROUTED_WITHOUT_BASE_PUSH = frozenset({
+    "bench-relevance-pr.yml", "classic-api-guard.yml", "cmux-next-fast-gates.yml", "cmux-next-motion-frames.yml",
+    "cmux-next-size-budget.yml", "head-fail-fast.yml", "pr-pipeline.yml", "swift-acpmux-protocol.yml",
+    "transcript-replay-perf-report.yml",
+})
+
+
+class RoutedCalleeBaseGitHub(PipelineLinuxBaseGitHub):
+    """cmux#73693 at 239968de (2026-12-03): pr-router.yml run 10 failed 'iOS link FFI on Linux / Swift to Rust FFI on
+    Linux'; ios-link-ffi-linux.yml's own feat-cmux-next push run 40 failed 'Swift to Rust FFI on Linux' the same way."""
+
+    def __init__(self, **kw):
+        super().__init__(names=(IOS_FFI_PR, IOS_FFI_BASE), **kw)
+
+    def json(self, route, *, paginate=False):
+        self.asked = [*getattr(self, "asked", []), route]
+        route = route.replace("/actions/workflows/ios-link-ffi-linux.yml/runs?",
+                              "/actions/workflows/cmux-next-base-linux.yml/runs?")
+        return super().json(route, paginate=paginate)
+
+
+class RoutedCalleeIsItsOwnBase(unittest.TestCase):
+    """A routed workflow that runs on base pushes is the base verdict of its routed check (called_push_check), with no
+    hand-kept map entry."""
+
+    def judge(self, gh):
+        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh))
+
+    def test_the_routed_check_maps_to_the_callee_and_its_own_job_name(self):
+        router = {"path": ".github/workflows/pr-router.yml"}
+        self.assertEqual(excuse.base_caller(REPO, "feat-cmux-next", router, IOS_FFI_PR),
+                         ("ios-link-ffi-linux.yml", IOS_FFI_BASE))
+        self.assertIsNone(excuse.base_caller(REPO, "main", router, IOS_FFI_PR))
+        # A callee with no base push keeps the other routes.
+        self.assertIsNone(excuse.base_caller(REPO, "feat-cmux-next", router, "pr pipeline / mac"))
+        # Hand-kept entries still win.
+        self.assertEqual(excuse.base_caller(REPO, "feat-cmux-next", router, PIPELINE_LINUX),
+                         ("cmux-next-base-linux.yml", BASE_LINUX))
+
+    def test_a_red_the_callees_base_push_run_shares_is_a_base_red(self):
+        gh = RoutedCalleeBaseGitHub()
+        text = self.judge(gh)
+        self.assertIn(f"excused '{IOS_FFI_PR}'", text)
+        self.assertIn("run 40", text)
+        self.assertTrue([route for route in gh.asked if "ios-link-ffi-linux.yml" in route], gh.asked)
+
+    def test_a_green_callee_base_push_run_blocks(self):
+        with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\)"):
+            self.judge(RoutedCalleeBaseGitHub(base=()))
+
+    def test_every_routed_callee_without_a_base_push_is_listed(self):
+        # The detector for the class: a new routed workflow with no base push fails here, naming itself.
+        yaml = excuse.yaml_module()
+        router = yaml.safe_load((excuse.WORKFLOWS / "pr-router.yml").read_text())
+        without = set()
+        for job_id, job in router["jobs"].items():
+            uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
+            if not uses.startswith("./.github/workflows/"):
+                continue
+            callee = uses.removeprefix("./.github/workflows/")
+            doc = yaml.safe_load((excuse.WORKFLOWS / callee).read_text())
+            push = (doc.get(True, doc.get("on")) or {}).get("push")
+            branches = push.get("branches") if isinstance(push, dict) else None
+            if "feat-cmux-next" not in (branches or []):
+                without.add(callee)
+        self.assertEqual(without - ROUTED_WITHOUT_BASE_PUSH, set(),
+                         "routed with no feat-cmux-next push: its reds have no base verdict "
+                         "(docs/handbook/pr-only-workflow-has-no-base-verdict.md in cmuxterm-hq)")
+
+
 REPLAY = "web / react-apps-base-check (4)"
 HEAD_SHARD = "web / react-apps-check (4)"
 CAPSULES = "test/agent-pane-no-capsules.test.ts"
@@ -8808,6 +8883,59 @@ class UnplacedGitHubQuotaRedIsInfra(unittest.TestCase):
         self.assertIn("API rate limit exceeded for installation", excuse.unplaced_quota_only(sig))
         self.assertIsNone(excuse.unplaced_quota_only(sig._replace(tests=excuse.Counter({"t": 1}))))
         self.assertIsNone(excuse.unplaced_quota_only(None))
+
+
+class SetupActionMissingToolIsInfra(unittest.TestCase):
+    """hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job 144042801745, elastic runner w12) failed only its
+    `uses: oven-sh/setup-bun` step, which restored its cache and printed `Unable to locate executable file:
+    /home/runner/.bun/bin/bun`; main was green, so it was refused as the PR's own red, and a re-run passed. A red whose
+    failed steps are external setup actions that printed only that line is Infra; the same line from a `run:` step or a
+    local action (the repo's own code), or beside another error, keeps the comparison."""
+
+    NAME, STEP = "Tooling tests", "Set up Bun (agent hub deploy targets)"
+    MISSING = ("##[error]Error: Unable to locate executable file: /home/runner/.bun/bin/bun. Please verify either the "
+               "file path exists or the file can be found within a directory specified by the PATH environment "
+               "variable. Also check the file mode to verify the file is executable.")
+
+    def judge(self, header, *lines):
+        github = FakeGitHub()
+        github.jobs[1] = failed_job(1, 10, HEAD, name=self.NAME, step=self.STEP)
+        github.logs[1] = log(self.NAME, self.STEP, f"##[group]Run {header}", "with:", "  bun-version: 1.3.3",
+                             "##[endgroup]", "Cache hit for: bun-linux-x64-1.3.3", *lines)
+        base = failed_job(2, 20, BASE_SHA, name=self.NAME, step=self.STEP)
+        base["conclusion"] = "success"
+        base["steps"] = [dict(step, conclusion="success") for step in base["steps"]]
+        github.base_runs[1]["conclusion"] = "success"
+        github.jobs[2], github.logs[2] = base, log(self.NAME, self.STEP, "ok")
+        return excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
+
+    def test_a_setup_action_that_found_no_tool_is_infra(self):
+        with self.assertRaisesRegex(excuse.Infra, "'Tooling tests' is infra, not a verdict .*found no tool.*Unable "
+                                    "to locate executable file.*needs a re-run"):
+            self.judge("oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76", self.MISSING)
+
+    def test_the_same_line_from_the_repos_own_run_step_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("bun scripts/agent-hub/deploy-targets.ts", self.MISSING,
+                       "##[error]Process completed with exit code 1.")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_same_line_from_a_local_action_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("./.github/actions/setup-bun", self.MISSING)
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_another_error_beside_it_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("oven-sh/setup-bun@v2", self.MISSING, "##[error]bun.lock does not match package.json")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_pattern_is_infra_failures_one(self):
+        self.assertEqual(excuse.SETUP_TOOL_MISSING.pattern, excuse.infra_failure.SETUP_TOOL_MISSING)
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("oven-sh/setup-bun@v2"))
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("github/codeql-action/init@v3"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("./.github/actions/setup-bun"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("bun scripts/x.ts"))
 
 
 class RiskEvidenceQuotaJobRed(unittest.TestCase):
@@ -15016,7 +15144,7 @@ COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "r
 # a red is excused: each reads failed_views alone (a FailedView parameter, never a raw log), and none places a line
 # itself. A function with a FailedView parameter that is not here fails the scan too.
 VIEW_COMPARATORS = frozenset({
-    "asks_only_rerun", "github_quota_only", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
+    "asks_only_rerun", "github_quota_only", "setup_tool_missing", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
     "signature", "step_errors", "section_lines", "compare_window", "crash_signals", "ratchet_red",
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
@@ -18968,6 +19096,8 @@ SCANNERS = {
     "base_red_excuse.asks_only_rerun": lambda f: (excuse.asks_only_rerun(f.view), excuse.asks_only_rerun(f.base_view)),
     "base_red_excuse.github_quota_only": lambda f: (excuse.github_quota_only(f.view),
                                                    excuse.github_quota_only(f.base_view)),
+    "base_red_excuse.setup_tool_missing": lambda f: (excuse.setup_tool_missing(f.view),
+                                                    excuse.setup_tool_missing(f.base_view)),
     "base_red_excuse.risk_evidence_quota": lambda f: (excuse.risk_evidence_quota(f.view),
                                                      excuse.risk_evidence_quota(f.base_view)),
     "base_red_excuse.tree_handoff_quota_only": lambda f: excuse.tree_handoff_quota_only(f.job, f.log),

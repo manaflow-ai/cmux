@@ -159,3 +159,4 @@ pub mod warm_home;
 pub mod watch;
 pub mod who_else;
 pub mod worktree;
+pub mod worktree_add;
