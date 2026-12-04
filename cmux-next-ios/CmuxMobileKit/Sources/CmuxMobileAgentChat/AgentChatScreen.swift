@@ -238,9 +238,20 @@ public final class AgentChatSurface {
             restingStackLoaded = true
             guard newValue != storedRestingStack else { return }
             storedRestingStack = newValue
-            restingStackDefaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: restingStackKey)
+            // Set inside the transcript's SwiftUI update (`externalMetricsChanged`), where a defaults
+            // write posts `didChangeNotification` to every observer at once, and with two chat pages
+            // side by side it alternated every update. Kept in memory now; written once, after it.
+            guard !restingStackSaveScheduled else { return }
+            restingStackSaveScheduled = true
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    restingStackSaveScheduled = false
+                    restingStackDefaults.set(storedRestingStack.flatMap { try? JSONEncoder().encode($0) }, forKey: restingStackKey)
+                }
+            }
         }
     }
+    private static var restingStackSaveScheduled = false
     /// Where `lastRestingStack` is kept (tests: a suite of their own).
     static var restingStackDefaults: UserDefaults = .standard
     private static var storedRestingStack: ChatRestingStack?
