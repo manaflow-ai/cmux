@@ -349,23 +349,6 @@ final class DiffPageService: InternalPageProvider {
         if let pane = services.paneController(showingTab: key) { pane.apply(pane.snapshot()) }
     }
 
-    /// The page a file of the diff opens on in a tab (D4): its source in the code editor, at the
-    /// line, so a web page (HTML, SVG) never renders and runs a repository's script there; a
-    /// Markdown file its page, unless a line was asked for (the page has no lines); images, PDFs
-    /// and media the browser tab's preview, which runs nothing.
-    enum FilePage: Equatable {
-        case editor
-        case viewer
-    }
-
-    nonisolated static func filePage(for file: URL, line: Int?) -> FilePage {
-        switch FilePageOpener.kind(for: file) {
-        case .editor?: .editor
-        case .markdown?: line == nil ? .viewer : .editor
-        case nil: .viewer
-        }
-    }
-
     /// `cmux.diff.openFile` (D4): a file of tab `key`'s repository, checked by its provider.
     /// A tab opens where a page's file link opens (``LinkOpener``, from the diff tab's pane), on
     /// ``filePage(for:line:)``; the editor app goes through `file.open`, Finder through the reveal.
