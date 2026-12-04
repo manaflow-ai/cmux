@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47427157462",
+  "recorded_at": "2026-12-04T21:30:17Z",
+  "reason": "cmux-tui 1755554b386a changes the image's cmux-tui (pinned edbca4efd0c1)",
+  "dry_run": false,
+  "cmux_tui": "1755554b386a09274568f96856e7b0fad6b7e5aa",
+  "fixes": [
+    {
+      "sha": "02e3ee40073f62ebc41df0c9f4872b1ec62c0a36",
+      "mergedAt": "2026-12-04T11:49:23-08:00",
+      "subject": "stress-mock run: stop on SIGTERM as on Ctrl-C, and drive only the chats the state still lists (#74621)"
+    },
+    {
+      "sha": "e8d9590e9a2b8bfa8fe834d91bf140a50ba3cb72",
+      "mergedAt": "2026-12-04T11:42:46-08:00",
+      "subject": "iOS Workspaces list store: review fixes (reopened row, sign-out frame, disk write failure) (#74527)"
+    },
+    {
+      "sha": "8579f10adc79521a00b61a38786f996d58c97c33",
+      "mergedAt": "2026-12-04T10:51:34-08:00",
+      "subject": "cmux next: a past claude chat shows its history before its harness starts (#73930)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T21:30:17Z",
+    "snapshot_id": "sh-2cb68f24bd5e408fa57c7cba914d26e3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47427157462): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5045e4d587eab46ed7643a32ad739cdcd46d6210",
+    "image": "cloud-native-auto-1755554b-47427157462-1",
+    "revision": "ci-47427157462-1",
+    "at": "2026-12-04T21:30:17Z"
+  },
+  "rolled_back": false
+}
