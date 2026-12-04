@@ -87,6 +87,27 @@ pub(super) fn run(
     run_with(flags, action, stdin, &|call, credential| call.post(credential))
 }
 
+/// [`run`], and a reserve that answered machine M marks M claimed in the spare warm's record beside
+/// `state` ([`super::spare_warm::mark_reserved`]), so a warm within the gap, from this app run or the
+/// next, no longer answers a spare this reserve holds. 2026-12-01 14:19Z: an app relaunched 15 s after
+/// its reserve took a spare, and each new run's warm replayed that spare from the record; the App
+/// keyed, linked and dialed a machine its next reserve could never get (`reservation.unavailable`).
+pub(super) fn run_marking(
+    flags: &Flags,
+    action: Action,
+    stdin: &mut dyn std::io::BufRead,
+    state: &std::path::Path,
+) -> Option<Value> {
+    let answer = run(flags, action, stdin)?;
+    if action == Action::Reserve
+        && answer.get("ok") == Some(&json!(true))
+        && let Some(machine) = machine(&answer)
+    {
+        super::spare_warm::mark_reserved(state, machine);
+    }
+    Some(answer)
+}
+
 pub(super) fn run_with(
     flags: &Flags,
     action: Action,
