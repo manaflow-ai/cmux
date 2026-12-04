@@ -86,6 +86,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var newTabPickedFrom: TabsKitTab.ID?
     /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
     @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
+    /// How many of the pages beside the active one are mounted while the strip rests
+    /// (`StripNeighbourWake`): none in the open's first frames, both once it has settled.
+    @State private var neighbourSides = 0
     @AppStorage(TabsKitDevSwitch.newTabMenuKey) private var newTabMenuSwitch = TabsKitDevSwitch.on
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
@@ -434,6 +437,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if phase != .overview { activeChangedOnGrid = false }
         }
         .onAppear { cardSwipes.isListed = { id in source.tabs.contains { $0.id == id } } }
+        // The pages beside the active one mount once the opened page has settled, one per frame
+        // (`StripNeighbourWake`), and again each time the page comes back from the grid.
+        .task(id: livePagesOn) {
+            guard livePagesOn else { neighbourSides = 0; return }
+            await StripNeighbourWake.run { neighbourSides = $0 }
+        }
         .onChange(of: zoomState.headingToOverview) { _, heading in
             if let binding = isShowingOverview, binding.wrappedValue != heading { binding.wrappedValue = heading }
         }
@@ -1022,12 +1031,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Paged strip
 
-    /// The top bar shows the paged strip of the active tab's pane (`TabsKitToolbarStyle.pagedTabs`).
+    /// The top bar shows the paged strip of the workspace's tabs (`TabsKitToolbarStyle.pagedTabs`).
     private var showsStrip: Bool {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
     }
 
-    /// The strip's pages: the active tab's pane's tabs, then New Tab when the source can make one.
+    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab when the
+    /// source can make one. A chip of another pane is a page like any other: a swipe crosses from
+    /// one pane into the next, and landing on it opens that tab.
     private var stripEntries: [StripEntry] {
         guard let id = activeID else { return [] }
         var entries = source.stripTabs(for: id).map(StripEntry.tab)
@@ -1185,7 +1196,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let entries = stripEntries
         let index = stripActiveIndex
         let position = chrome.swiping ? CGFloat(index) - chrome.swipeOffset / max(1, size.width) : nil
-        let pages = StripLivePages.indices(count: entries.count, active: index, position: position, target: stripTapTarget)
+        let pages = StripLivePages.indices(count: entries.count, active: index, position: position, target: stripTapTarget,
+                                           sides: neighbourSides)
         let live = pages.compactMap { i -> TabsKitTab? in
             if case .tab(let tab) = entries[i] { tab } else { nil }
         }

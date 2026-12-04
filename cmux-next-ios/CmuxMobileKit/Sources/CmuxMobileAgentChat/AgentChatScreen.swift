@@ -289,10 +289,13 @@ public final class AgentChatSurface {
         let stack = placementStack
         return max(0, stack.height + stack.bottomGap) + ChatTranscriptController.contentGap
     }
-    /// Window y the bottom stack may not rise above: under the transcript's header and,
-    /// for the pushed chat, inside the dock's host. The transcript sets it as it lays
-    /// out; the composer's slash-command list scrolls inside the room below it.
-    var stackCeiling: CGFloat?
+    /// The height the bottom stack may take: from where the dock puts its bottom (over the
+    /// keyboard, or at its resting place) up to the transcript's header and, for the pushed
+    /// chat, the dock host's top. The transcript sets it as it lays out, from the keyboard,
+    /// the header and the resting place alone, so nothing the stack draws moves it. The stack
+    /// offers the composer this less what shows over it, as a proposed height
+    /// (`BottomStackColumn`); its slash-command list scrolls inside what that leaves over the card.
+    var stackRoom: CGFloat?
     /// The live transcript's scroll view (jump to bottom, demos).
     @ObservationIgnored weak var scroller: (any ChatTranscriptScrolling)?
     /// The bottom stack's height as drawn, once per frame while it animates
@@ -407,7 +410,8 @@ public final class AgentChatSurface {
         case .artifactsLayout(let grid):
             artifacts.grid = grid
         case .artifactsOpen(let reference):
-            let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
+            let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
+                                                   limit: TerminalArtifact.heldLimit)
             if let artifact = collected.artifacts.first(where: { $0.reference == reference }) { artifacts.path = [artifact] }
         case .artifactsSource(let on):
             artifacts.showSource = on
@@ -708,7 +712,7 @@ struct AgentChatLoadingState: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            CmuxSpinner()
+            CmuxSpinner(role: .page)
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -727,14 +731,17 @@ struct AgentChatConnectionLine: View {
 
     var body: some View {
         if let line = store.connectionLine {
-            Text(verbatim: line)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("agentChat.connectionLine")
-                .allowsHitTesting(false)
-                .transition(.opacity)
+            HStack(spacing: 6) {
+                CmuxSpinner(.inline, role: store.summary.status == .disconnected ? .connecting : .inline)
+                Text(verbatim: line)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier("agentChat.connectionLine")
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 }
@@ -762,7 +769,7 @@ struct AgentChatJumpButton: View {
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
                         .overlay(alignment: .topTrailing) {
                             if store.isRunning {
-                                CmuxSpinner(tint: .primary)
+                                CmuxSpinner(tint: .primary, role: .thinking)
                                     .controlSize(.mini)
                                     .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
                                     .background(Color.cmuxMobileBackground, in: .circle)
@@ -792,10 +799,6 @@ public struct AgentChatBottomStack: View {
     @Bindable var surface: AgentChatSurface
     var bottomPadding: CGFloat = 8
     @State private var reportedHeight: CGFloat = 0
-    /// The composer's top in the stack: what the stack shows over it (an error,
-    /// queued prompts) and their spacing.
-    @State private var composerOffset: CGFloat = 0
-    nonisolated private static let stackSpace = "AgentChatBottomStack"
     /// The composer field's focus (a UITextView that follows it both ways).
     @State private var composerFocused = false
 
@@ -812,7 +815,9 @@ public struct AgentChatBottomStack: View {
 
     public var body: some View {
         VStack(spacing: 12) {
-            VStack(spacing: 12) {
+            // The composer is offered the stack's room less what shows over it, as a height
+            // (`BottomStackColumn`); nothing the stack draws comes back into its own layout.
+            BottomStackColumn(room: surface.stackRoom, spacing: 12) {
                 if let error = store.clientError {
                     // One symbol, no Retry: the draft is back in the composer, so Send retries it.
                     Button {
@@ -862,18 +867,14 @@ public struct AgentChatBottomStack: View {
                                  expandOnAppear: surface.replyInsteadOfPermission,
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,
-                                 suggestionsCeiling: surface.stackCeiling.map { $0 + composerOffset },
                                  cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
                                  })
-                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.stackSpace)).minY }) { offset in
-                            if composerOffset != offset { composerOffset = offset }
-                        }
+                        .layoutValue(key: TakesStackRoom.self, value: true)
                         .transition(.opacity)
                 }
             }
-            .coordinateSpace(.named(Self.stackSpace))
             // The transcript's bottom margin follows this top. The jump
             // button is not in this stack: counting it moved the margin,
             // which moved the distance, which toggled the button (a layout
@@ -1011,11 +1012,8 @@ struct StreamingMarkdown: View {
         // blocks keep their ids: only the last block's inline markers change).
         MarkdownView(MarkdownDocument(blocks: parse.blocks(markdown, isStreaming: isStreaming)), isStreaming: isStreaming,
                      animatesBlocks: animatesBlocks, marks: findMarks)
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = markdown }
-                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(markdown) }
-                ShareLink(item: markdown) { Label("Share", systemImage: "square.and.arrow.up") }
-            }
+            // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
     }
 }
 
@@ -1029,17 +1027,11 @@ final class StreamParseBox {
     }
 }
 
-/// SPEC 4.4 user bubble with a timestamp-headed context menu and select-text sheet.
+/// SPEC 4.4 user bubble. A hold selects its text; its Edit and Resend, Bookmark and Read Aloud
+/// are in its answer's More menu (no transcript row has a long-press menu, Aziz 2026-12-03).
 struct UserBubble: View {
     let prompt: String
     let attachments: [AgentAttachment]
-    let promptAt: Date
-    let isLast: Bool
-    let editAndResend: () -> Void
-    /// Edit and Resend of an earlier prompt (a fork before it), when the chat offers it.
-    var editEarlier: (() -> Void)?
-    /// Bookmark and Read Aloud.
-    var polish: ChatPolishMenuButtons?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -1051,20 +1043,7 @@ struct UserBubble: View {
                 .padding(.vertical, 11)
                 .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
                 .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu {
-                    Section(AgentTurn.menuTimestamp(promptAt)) {
-                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = prompt }
-                        Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(prompt) }
-                        if isLast {
-                            Button("Edit and Resend", systemImage: "pencil") { editAndResend() }
-                        } else if let editEarlier {
-                            Button("Edit and Resend", systemImage: "pencil") { editEarlier() }
-                        }
-                        ShareLink(item: prompt) { Label("Share", systemImage: "square.and.arrow.up") }
-                        polish
-                    }
-                }
+                .textSelection(.enabled)
         }
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1334,6 +1313,8 @@ struct AnswerActionRow: View {
     var retryWith: RetryModelChoice?
     /// Pin and Read Aloud.
     var polish: ChatPolishMenuButtons?
+    /// The prompt's Edit and Resend, Bookmark and Read Aloud (its bubble has no long-press menu).
+    var prompt: PromptMenuButtons?
     let retry: () -> Void
     @State private var copied = false
 
@@ -1341,10 +1322,11 @@ struct AnswerActionRow: View {
         HStack(spacing: 0) {
             IconAction(copied ? "checkmark" : "doc.on.doc", label: "Copy") {
                 UIPasteboard.general.string = turn.answerMarkdown
-                withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = true }
+                // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+                withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
                 Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = false }
+                    try? await Task.sleep(for: CopyMorph.hold)
+                    withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
                 }
             }
             .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
@@ -1363,6 +1345,9 @@ struct AnswerActionRow: View {
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)
                     retryWith?.menu
                     polish
+                }
+                if let prompt, prompt.hasRows {
+                    Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt }
                 }
             } label: {
                 IconActionLabel("ellipsis")
