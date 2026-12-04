@@ -33,16 +33,50 @@ jobs:
           sparse-checkout: scripts/ci/validate-cla-policy.rb
           sparse-checkout-cone-mode: false
 
-      # Gate JIT VMs and the owned one-job runners report self-hosted. The
-      # owned ones (<box>-oc-<n> containers, <box>-el-<n> elastic runners)
-      # take one job and are gone after it. Refuse any other runner, and any
-      # persistent owned host (glaeda).
-      - name: Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
+      # Refuse any runner this guard does not admit. Admitted: GitHub-hosted,
+      # Blacksmith, gate JIT VMs, the owned one-job runners (<box>-oc-<n>
+      # containers, <box>-el-<n> elastic runners) and the runners of the
+      # owned hosts. The owned hosts' names are the repository variable
+      # CLA_OWNED_RUNNER_PREFIXES (comma-separated `<host>-` prefixes built from
+      # the fleet registry's owned providers), so they stay out of this file.
+      # Any persistent owned host named glaeda is always refused. This step
+      # runs no ruby, so it passes before the validator's ruby is set up.
+      - name: Require GitHub-hosted, Blacksmith, gate JIT, one-job or owned-host runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNER_NAME: ${{ runner.name }}
+          OWNED_RUNNER_PREFIXES: ${{ vars.CLA_OWNED_RUNNER_PREFIXES }}
         run: |
           set -euo pipefail
-          echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
-          exit 1
+          admitted=false
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            admitted=true
+          fi
+          case "$RUNNER_NAME" in
+            blacksmith-2vcpu-ubuntu-2404-*|blacksmith-4vcpu-ubuntu-2404-*|cmux-gha-runner-gt-*) admitted=true ;;
+            *-oc-*|*-el-*) admitted=true ;;
+          esac
+          IFS=',' read -ra prefixes <<< "$OWNED_RUNNER_PREFIXES"
+          for prefix in "${prefixes[@]}"; do
+            prefix="${prefix// /}"
+            if [[ -n "$prefix" && "$RUNNER_NAME" == "$prefix"* ]]; then
+              admitted=true
+            fi
+          done
+          if [[ "$RUNNER_NAME" == *glaeda* ]]; then
+            admitted=false
+          fi
+          if [[ "$admitted" != true ]]; then
+            echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT, one-job or owned-host runner"
+            exit 1
+          fi
+
+      # The validator is Ruby and the runner images carry none, so the job's
+      # toolcache gets a pinned Ruby (the host is left alone).
+      - name: Set up Ruby for the policy validator
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1
+        with:
+          ruby-version: '3.3'
 
       - name: Verify trusted checkout
         env:
