@@ -39,6 +39,15 @@ if [[ "${1:-}" == "build" && "${2:-}" == "--fetch=all" ]]; then
 fi
 if [[ "${1:-}" == "build" ]]; then
   [[ ! -f "${FETCH_LOG:-/nonexistent}" ]] || [[ -s "$FETCH_LOG" ]] || { echo "built before the prefetch" >&2; exit 1; }
+  # Zig's own PATH lookup (the compile's `pkg-config --list-all`): a directory it may not search ends the
+  # lookup in AccessDenied, not "not found", and the build fails.
+  IFS=: read -r -a path_entries <<< "${PATH:-}"
+  for entry in ${path_entries[@]+"${path_entries[@]}"}; do
+    if [[ -e "$entry" && ! -x "$entry" ]]; then
+      echo "error: AccessDenied (PATH entry $entry is not searchable)" >&2
+      exit 1
+    fi
+  done
   prefix=""
   previous=""
   for arg in "$@"; do
@@ -150,6 +159,30 @@ env -u CI FAKE_ZIG_FETCH_FAIL=1 CMUX_ZIG="$FAKE_ZIG" CMUX_DISABLE_GHOSTTY_HELPER
   --target aarch64-macos --output "$TMP_DIR/dev-fetch-failed" >"$TMP_DIR/dev-fetch-failed.log" 2>&1
 grep -q 'prefetch failed; the build fetches what it lacks' "$TMP_DIR/dev-fetch-failed.log"
 cmp -s "$FIRST" "$TMP_DIR/dev-fetch-failed"
+
+# A PATH entry this user may not search (another account's ~/.local/bin, seen from a CI step user) never reaches
+# zig: zig's lookup would end in AccessDenied (pair-e2e, 2026-12-03/04).
+UNSEARCHABLE="$TMP_DIR/other-account-bin"
+mkdir -p "$UNSEARCHABLE"
+chmod 000 "$UNSEARCHABLE"
+PATH="$UNSEARCHABLE:$PATH" CMUX_ZIG="$FAKE_ZIG" CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 \
+  "$FIXTURE_ROOT/scripts/build-ghostty-cli-helper.sh" \
+  --target aarch64-macos --output "$TMP_DIR/unsearchable-path" >"$TMP_DIR/unsearchable-path.log" 2>&1 ||
+  { cat "$TMP_DIR/unsearchable-path.log"; echo "FAIL: an unsearchable PATH entry reached zig" >&2; exit 1; }
+cmp -s "$FIRST" "$TMP_DIR/unsearchable-path"
+chmod 755 "$UNSEARCHABLE"
+
+# Without CMUX_ZIG and with no Homebrew or PATH zig of the required version, the fleet's side-by-side
+# tools/zig-<version>/zig is used (a pair-e2e stopped with "zig 0.16.0 is required" with it on disk).
+FLEET_TOOLS="$TMP_DIR/fleet-tools"
+mkdir -p "$FLEET_TOOLS/zig-$FAKE_ZIG_VERSION"
+cp "$FAKE_ZIG" "$FLEET_TOOLS/zig-$FAKE_ZIG_VERSION/zig"
+env -u CMUX_ZIG CMUX_FLEET_TOOLS="$FLEET_TOOLS" CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 \
+  "$FIXTURE_ROOT/scripts/build-ghostty-cli-helper.sh" \
+  --target aarch64-macos --output "$TMP_DIR/fleet-zig" >"$TMP_DIR/fleet-zig.log" 2>&1 ||
+  { cat "$TMP_DIR/fleet-zig.log"; echo "FAIL: the fleet's side-by-side zig was not found" >&2; exit 1; }
+grep -q "Building Ghostty CLI helper with $FLEET_TOOLS/zig-$FAKE_ZIG_VERSION/zig" "$TMP_DIR/fleet-zig.log"
+cmp -s "$FIRST" "$TMP_DIR/fleet-zig"
 
 echo "PASS: Ghostty CLI helper cache reuses matching builds, rejects tampering, and disables safely"
 

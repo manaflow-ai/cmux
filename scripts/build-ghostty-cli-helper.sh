@@ -189,6 +189,11 @@ select_zig_for_target() {
   path_zig="$(command -v zig 2>/dev/null || true)"
   [[ -n "$path_zig" ]] && candidates+=("$path_zig")
   candidates+=("/usr/local/bin/zig")
+  # The build fleet keeps each pinned Zig side by side in its tools directory
+  # (tools/bin/zig is the newest). A fleet Mac without Homebrew's Zig of this
+  # version still has it there; without this a pair-e2e stopped with
+  # "zig 0.16.0 is required" while tools/zig-0.16.0/zig was on disk (2026-12-04).
+  candidates+=("${CMUX_FLEET_TOOLS:-/Users/Shared/cmux-build-fleet/tools}/zig-${ZIG_REQUIRED}/zig")
 
   local fallback=""
   local host_match=""
@@ -363,6 +368,28 @@ prefetch_ghostty_packages() {
   echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
 }
 
+# PATH with only the directories this user can search. Zig looks up every
+# program a build step runs through PATH, and an entry it may not search makes
+# the lookup end in AccessDenied instead of "not found". zig-objc links the
+# system library "objc", so the ghostty exe's compile runs `pkg-config
+# --list-all`; no fleet Mac has pkg-config, and Zig 0.16 falls back to -lobjc
+# only when that lookup says FileNotFound. With an unsearchable entry the
+# compile fails with a bare "error: AccessDenied". A CI step that runs as
+# another account than the one whose home directories are on its PATH hits
+# exactly that: every such pair-e2e that built the helper failed this way
+# (2026-12-03/04). An entry this user may not search holds no program it can
+# run, so dropping it changes nothing else.
+searchable_path() {
+  local entry kept=""
+  local -a entries=()
+  IFS=: read -r -a entries <<< "${PATH:-}"
+  for entry in ${entries[@]+"${entries[@]}"}; do
+    [[ -n "$entry" && -d "$entry" && -x "$entry" ]] || continue
+    kept="${kept:+$kept:}$entry"
+  done
+  printf '%s\n' "$kept"
+}
+
 build_helper() {
   local prefix="$1"
   local target="${2:-}"
@@ -428,7 +455,8 @@ build_helper() {
     # Zig 0.15.x treats SDKROOT as a sysroot override. Xcode exports SDKROOT to
     # the macOS SDK, which makes Zig look for SDK paths under that SDK again and
     # leaves build-runner binaries unlinked against libSystem on a cold cache.
-    env -u SDKROOT "${args[@]}"
+    # searchable_path: see there.
+    env -u SDKROOT PATH="$(searchable_path)" "${args[@]}"
   )
 
   [[ -x "$prefix/bin/ghostty" ]] || {
