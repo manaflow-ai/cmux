@@ -66,13 +66,14 @@ final class ShellEndedOverlayUITests: XCTestCase {
             // The tab closes 3 s in; the chat waits out a reconnect's 10 s grace, then goes.
             let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: chat)
             wait(for: [gone], timeout: 25)
+            Thread.sleep(forTimeInterval: 1)
+            attach(app, "agent-closed-\(dark ? "dark" : "light")-2-after-close")
             let deadline = Date().addingTimeInterval(2)
             while Date() < deadline {
                 XCTAssertFalse(app.staticTexts["Tab closed"].firstMatch.exists, "no \"Tab closed\" card")
                 XCTAssertFalse(app.descendants(matching: .any)["agentChat.destination.closed"].firstMatch.exists,
                                "the closed chat's page left the stack")
             }
-            attach(app, "agent-closed-\(dark ? "dark" : "light")-2-back")
             app.terminate()
         }
     }
