@@ -92,9 +92,9 @@ public final class MemoryPressureToast {
         let parts = named.map { group in
             let counted = MemoryPressureToastStrings.group(group.name, count: group.count)
             let placed = group.tabID.flatMap { host.memoryWorkspaceName(ofTab: $0) }.map { MemoryPressureToastStrings.group(counted, in: $0) }
-            return MemoryPressureToastStrings.group(placed ?? counted, memory: ResourceFormat.memory(group.bytes))
+            return MemoryPressureToastStrings.group(placed ?? counted, memory: Self.memory(group.bytes))
         }
-        let app = ResourceFormat.memory(breakdown.appBytes), programs = ResourceFormat.memory(breakdown.programBytes)
+        let app = Self.memory(breakdown.appBytes), programs = Self.memory(breakdown.programBytes)
         let stoppable = !top.stoppable.isEmpty
         let label = MemoryPressureToastStrings.group(top.name, count: top.stoppable.count)
         let name = top.name, tab = top.tabID
@@ -127,6 +127,11 @@ public final class MemoryPressureToast {
         } else {
             handle.onAction = reveal
         }
+    }
+
+    /// `2.4 GB` with a no-break space, so a wrapped line never leaves the unit apart from its number.
+    private static func memory(_ bytes: UInt64) -> String {
+        ResourceFormat.memory(bytes).replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
     /// Samples again and asks the processes named `name` that run in cmux now to quit. Each must pass Kill
