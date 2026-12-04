@@ -13,6 +13,11 @@ pub const HEADER: &str = "# cmux git cache (managed, do not edit): written while
 /// `git config` text: fetches of github.com (https and both ssh spellings) go to the proxy;
 /// pushes stay on their own URL (`pushInsteadOf` wins over `insteadOf` for a push); the
 /// proxy's credential prompt maps back to github.com's helpers through `helper`.
+///
+/// The empty `helper =` first clears every helper configured earlier (system, global), so
+/// only ours answers for the proxy URL: Homebrew git's system `credential.helper osxkeychain`
+/// otherwise runs first and, with a keychain item for 127.0.0.1, blocks every git call on a
+/// macOS keychain access dialog.
 pub fn include_text(port: u16, helper: &str) -> String {
     let proxy = format!("http://127.0.0.1:{port}");
     let mut text = format!("{HEADER}\n[url \"{proxy}/github.com/\"]\n");
@@ -23,7 +28,7 @@ pub fn include_text(port: u16, helper: &str) -> String {
         text.push_str(&format!("[url \"{from}\"]\n\tpushInsteadOf = {from}\n"));
     }
     text.push_str(&format!(
-        "[credential \"{proxy}\"]\n\thelper = {helper}\n\tuseHttpPath = true\n"
+        "[credential \"{proxy}\"]\n\thelper =\n\thelper = {helper}\n\tuseHttpPath = true\n"
     ));
     text
 }

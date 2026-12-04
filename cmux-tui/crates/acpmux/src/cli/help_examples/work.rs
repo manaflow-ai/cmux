@@ -754,6 +754,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "vm-usage",
+        &[(
+            "Your AutoCloud RAM, machines and disk against your plan's caps, as JSON",
+            "acpmux vm-usage",
+        )],
+    ),
+    (
         "exec-router",
         &[
             ("Show where the last heavy commands ran, and why", "acpmux exec-router trace"),
