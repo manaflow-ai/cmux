@@ -17661,6 +17661,7 @@
       },
       "errors": [
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -17765,6 +17766,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -17844,6 +17846,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -17960,6 +17963,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -18032,6 +18036,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -22007,6 +22012,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -30885,6 +30891,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31326,6 +31333,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31435,6 +31443,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31580,6 +31589,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31690,6 +31700,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31767,6 +31778,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31832,6 +31844,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",

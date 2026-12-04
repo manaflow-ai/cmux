@@ -157,6 +157,21 @@ def judge(env: dict, now: dt.datetime) -> tuple[bool, list[str]]:
     return ok, lines
 
 
+def label_state(env: dict, now: dt.datetime, label: str) -> str:
+    """`offline` only on proof (a fresh, complete census in which no runner carrying `label` is online), `online`
+    when one is, `unknown` without a usable census. nightly.yml skips the macOS matrix job when its VM host label is
+    offline, so that job never sits queued for up to 24 h; the build is then not published (the matrix fails closed),
+    and the run itself goes on: this never fails the preflight."""
+    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    if doc is None:
+        return "unknown"
+    age = (now - parse_ts(doc["generated_at"])).total_seconds()
+    if age > MAX_AGE_S or age < -120:
+        return "unknown"
+    carrying = [r for r in runners(doc) if label.lower() in {name.lower() for name in r["labels"]}]
+    return "online" if any(r["status"] == "online" for r in carrying) else "offline"
+
+
 # --- the notice: a failed preflight opens or updates the nightly's failure incident ---------------------------------
 # report-nightly-failure (nightly.yml) never runs for this failure: it is keyed on decide's should_publish, and it runs
 # on the very label the preflight found dead. So the preflight files the incident itself, under the same label
@@ -216,9 +231,101 @@ def notify(lines: list[str], env: dict, *, call=github) -> str:
     return f"{what} ({label})"
 
 
+VM_LABEL = re.compile(r"^cmux-macos-vm-(\d+)$")
+TART_VM_LIMIT = 2  # macOS lets one Mac run two macOS guests at a time
+# The legs nightly.yml can place: its runs-on reads vm_host_0 .. vm_host_<VM_LEGS_MAX - 1> by the leg's index (a
+# placement job's output, so the single-host-fallbacks check settles it). A major past it gets no leg, and the
+# aggregator holds the build (no leg reported it). tests/test_nightly_runner_preflight.py keeps images.json within.
+VM_LEGS_MAX = 6
+
+
+def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[str, list[dict], list[str]]:
+    """(vm_host, routes, lines) for the macOS VM matrix's pool (.github/macos-vm-pool.json).
+
+    The pool names runner labels only (which Mac carries one is the fleet's). The ring is the pool's `ring`, then any
+    other cmux-macos-vm-N label the census shows, in number order. Each images.json major gets {i, major, host, slots,
+    leg: primary, fallback, fallback_slots} (nightly.yml macos-matrix-vm's matrix): host is its affinity label when
+    the census says a runner carrying it is online, else the next online label in the ring; fallback is the next
+    online label after the host (never the host; "" when there is none). A label's slots are its online runners
+    (1 to 2: two macOS guests per Mac), so legs on one host share its VM slots. vm_host is `offline` only on proof
+    that no pool label is online (no routes then: nightly.yml skips the matrix and the build is not published),
+    `online` when one is, `unknown` without a usable census: then every major routes by affinity, with the next ring
+    label as its fallback and one slot.
+    Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"""
+    ring = [label for label in pool.get("ring") or [] if isinstance(label, str) and label]
+    affinity = pool.get("affinity") or {}
+    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    census = runners(doc) if doc is not None else []
+    seen = {name for r in census for name in r["labels"] if VM_LABEL.match(name)}
+    ring += sorted((name for name in seen if name.lower() not in {l.lower() for l in ring}),
+                   key=lambda name: int(VM_LABEL.match(name).group(1)))
+    states = {label: label_state(env, now, label) for label in ring}
+    known = any(state != "unknown" for state in states.values())
+    usable = [label for label in ring if states[label] == "online"] if known else list(ring)
+    lines = [f"the macOS VM pool: {', '.join(f'{label} {states[label]}' for label in ring)}"]
+    if not usable:
+        lines.append("no host of the macOS VM pool is online: the matrix is skipped and this run publishes nothing")
+        return "offline", [], lines
+
+    def slots(label: str) -> int:
+        online = sum(1 for r in census if r["status"] == "online"
+                     and label.lower() in {name.lower() for name in r["labels"]})
+        return max(1, min(TART_VM_LIMIT, online)) if known else 1
+
+    def after(label: str, skip: set[str]) -> str:
+        start = ring.index(label) + 1 if label in ring else 0
+        for candidate in ring[start:] + ring[:start]:
+            if candidate in usable and candidate not in skip:
+                return candidate
+        return ""
+
+    routes = []
+    wanted = images.get("images") or []
+    if len(wanted) > VM_LEGS_MAX:
+        lines.append(f"::error title=Nightly runner preflight::images.json has {len(wanted)} majors; nightly.yml places "
+                     f"{VM_LEGS_MAX} legs (VM_LEGS_MAX): the rest get no leg and the matrix holds the build")
+    for image in wanted[:VM_LEGS_MAX]:
+        major = str(image["major"])
+        home = affinity.get(major) or ring[0]
+        primary = home if home in usable else after(home, set())
+        fallback = after(primary, {primary})
+        routes.append({"i": len(routes), "major": major, "host": primary, "slots": slots(primary), "leg": "primary",
+                       "fallback": fallback, "fallback_slots": slots(fallback) if fallback else 0})
+        lines.append(f"macOS {major}: {primary}" + (f" (its home {home} is {states.get(home, 'not in the pool')})"
+                                                   if primary != home else "")
+                     + f", fallback {fallback or 'none'}")
+    return ("online" if known else "unknown"), routes, lines
+
+
 def main() -> int:
     env = dict(os.environ)
-    ok, lines = judge(env, dt.datetime.now(dt.timezone.utc))
+    now = dt.datetime.now(dt.timezone.utc)
+    ok, lines = judge(env, now)
+    outputs = []
+    pool_path = (env.get("NIGHTLY_VM_POOL") or "").strip()
+    vm_label = (env.get("NIGHTLY_VM_HOST_LABEL") or "").strip()
+    if pool_path:
+        try:
+            pool = json.loads(open(pool_path, encoding="utf-8").read())
+            images = json.loads(open(env.get("NIGHTLY_VM_IMAGES") or "scripts/fuzz/macos-matrix/images.json",
+                                     encoding="utf-8").read())
+            state, routes, vm_lines = vm_routes(env, now, pool, images)
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            # No route: the matrix is skipped, and the publish waits fail closed (nothing is published).
+            state, routes = "offline", []
+            vm_lines = [f"::warning title=Nightly runner preflight::the macOS VM pool could not be read ({type(err).__name__}: "
+                        f"{str(err)[:160]}); the matrix is skipped and this run publishes nothing"]
+        lines += vm_lines
+        outputs += [f"vm_host={state}", f"vm_route={json.dumps(routes, separators=(',', ':'))}"]
+        outputs += [f"vm_host_{r['i']}={r['host']}" for r in routes]
+    elif vm_label:
+        state = label_state(env, now, vm_label)
+        lines.append(f"the VM host label {vm_label} (the macOS matrix job): {state}"
+                     + ("; the matrix job is skipped and this run publishes nothing" if state == "offline" else ""))
+        outputs.append(f"vm_host={state}")
+    if outputs and os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write("".join(f"{line}\n" for line in outputs))
     print("\n".join(lines))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

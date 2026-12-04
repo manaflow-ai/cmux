@@ -1112,17 +1112,6 @@
             {
               "keys": [
                 {
-                  "key": "[",
-                  "modifiers": [
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": "surfaceKind != page && !codeEditorFocused"
-            },
-            {
-              "keys": [
-                {
                   "key": "-",
                   "modifiers": [
                     "ctrl"
@@ -1167,17 +1156,6 @@
           },
           "chord": null,
           "aliases": [
-            {
-              "keys": [
-                {
-                  "key": "]",
-                  "modifiers": [
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": "surfaceKind != page && !codeEditorFocused"
-            },
             {
               "keys": [
                 {
@@ -8076,27 +8054,27 @@
         {
           "id": "agent.triage.answer",
           "title": {
-            "en": "Allow and Go to Next Waiting Agent",
-            "ar": "السماح والانتقال إلى الوكيل المنتظر التالي",
-            "bs": "Dozvoli i idi na sljedećeg agenta koji čeka",
-            "da": "Tillad og gå til næste ventende agent",
-            "de": "Erlauben und zum nächsten wartenden Agenten",
-            "es": "Permitir e ir al siguiente agente en espera",
-            "fr": "Autoriser et aller à l’agent en attente suivant",
-            "it": "Consenti e vai al prossimo agente in attesa",
-            "ja": "許可して次の待機中エージェントへ移動",
-            "km": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងាររង់ចាំបន្ទាប់",
-            "ko": "허용하고 다음 대기 중인 에이전트로 이동",
-            "no": "Tillat og gå til neste ventende agent",
-            "pl": "Zezwól i przejdź do następnego czekającego agenta",
-            "pt-BR": "Permitir e ir para o próximo agente em espera",
-            "ru": "Разрешить и перейти к следующему ждущему агенту",
-            "th": "อนุญาตแล้วไปยังเอเจนต์ที่รออยู่ถัดไป",
-            "tr": "İzin ver ve bekleyen sonraki ajana git",
-            "uk": "Дозволити й перейти до наступного агента, що чекає",
-            "vi": "Cho phép và đi tới tác tử đang chờ tiếp theo",
-            "zh-CN": "允许并前往下一个等待中的代理",
-            "zh-TW": "允許並前往下一個等待中的代理"
+            "en": "Allow and Go to Next Agent",
+            "ar": "السماح والانتقال إلى الوكيل التالي",
+            "bs": "Dozvoli i idi na sljedećeg agenta",
+            "da": "Tillad og gå til næste agent",
+            "de": "Erlauben und zum nächsten Agenten",
+            "es": "Permitir e ir al siguiente agente",
+            "fr": "Autoriser et aller à l’agent suivant",
+            "it": "Consenti e vai al prossimo agente",
+            "ja": "許可して次のエージェントへ移動",
+            "km": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងារបន្ទាប់",
+            "ko": "허용하고 다음 에이전트로 이동",
+            "no": "Tillat og gå til neste agent",
+            "pl": "Zezwól i przejdź do następnego agenta",
+            "pt-BR": "Permitir e ir para o próximo agente",
+            "ru": "Разрешить и перейти к следующему агенту",
+            "th": "อนุญาตแล้วไปยังเอเจนต์ถัดไป",
+            "tr": "İzin ver ve sonraki ajana git",
+            "uk": "Дозволити й перейти до наступного агента",
+            "vi": "Cho phép và đi tới tác tử tiếp theo",
+            "zh-CN": "允许并前往下一个代理",
+            "zh-TW": "允許並前往下一個代理"
           },
           "shortcut": {
             "key": "y",

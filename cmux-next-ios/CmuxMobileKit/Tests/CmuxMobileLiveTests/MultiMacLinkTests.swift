@@ -19,13 +19,17 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     let silentNotifications: Bool
     /// Macs whose dials the cmux service refuses as unauthorized (a revoked session).
     let refused: Set<String>
+    /// Macs whose dials fail the way an unreachable host's do (presence online, nothing answers),
+    /// after a wait as a real dial's timeout. `setUnreachable` fails a Mac's dials at once instead.
+    let timesOut: Set<String>
 
     init(screens: [String: String] = [:], acpmux: (@Sendable (String, Data) -> [Data])? = nil, silentNotifications: Bool = false,
-         refused: Set<String> = []) {
+         refused: Set<String> = [], unreachable: Set<String> = []) {
         self.screens = screens
         self.acpmux = acpmux
         self.silentNotifications = silentNotifications
         self.refused = refused
+        self.timesOut = unreachable
     }
 
     func dialCount(_ macID: String) -> Int { lock.withLock { dials[macID] ?? 0 } }
@@ -35,6 +39,12 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         lock.withLock { dials[mac, default: 0] += 1 }
         if refused.contains(mac) {
             throw LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
+        }
+        if timesOut.contains(mac) {
+            // A real unreachable dial waits out its timeout before it fails; an instant throw left
+            // `.connecting` for microseconds, too short for a test to see a redial.
+            try await Task.sleep(for: .milliseconds(200)) // test: stands in for the dial timeout
+            throw LinkError(code: "timeout", message: "the Mac didn't answer")
         }
         let screen = screens[mac] ?? mac
         let acpmux = acpmux
@@ -325,6 +335,124 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(dialer.dialCount("m2") == 2)
         #expect(live.sessions.values.allSatisfy { $0.link.transport == .webRTC })
     }
+    /// Setup's Continue on Connect your Mac (review of cmux#45856): one Mac allowing the phone is
+    /// enough to go on, so Home must open on that Mac, not on a focused Mac the phone can't use.
+    /// The focused Mac here never answers its dials; the other allows the phone.
+    @Test func continueFocusesTheMacThatAllowedThePhone() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(unreachable: ["m1"])
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        live.showing(macIDs: nil)
+        await settle { live.macAccess["m2"] == .allowed && live.linkTrouble(macID: "m1") == .unreachable }
+        #expect(live.focusedMacID == "m1")
+        #expect(live.macAccess["m1"] == nil)
+        // The page says the focused Mac can't be reached instead of "Connecting…" forever.
+        #expect(live.linkTrouble(macID: "m1") == .unreachable)
+        #expect(live.linkTrouble(macID: "m2") == nil)
+        #expect(Set(live.ownOnlineMacs.map(\.id)) == ["m1", "m2"])
+
+        live.focusAllowedMac()
+        await settle { live.focusedMacID == "m2" }
+        #expect(live.focusedMacID == "m2")
+        // The choice is remembered for the team, as a tap on the Mac would be.
+        #expect(UserDefaults.standard.string(forKey: key) == "m2")
+    }
+
+    /// The focused Mac allowed the phone: Continue keeps it.
+    @Test func continueKeepsAFocusedMacThatAllowedThePhone() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer()
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        live.showing(macIDs: nil)
+        await settle { live.macAccess["m1"] == .allowed && live.macAccess["m2"] == .allowed }
+        live.focusAllowedMac()
+        await drain()
+        #expect(live.focusedMacID == "m1")
+        #expect(UserDefaults.standard.string(forKey: key) == nil)
+    }
+
+    /// Only Macs with a link get a row on Connect your Mac: a Mac past `maxLinks` never dials, so
+    /// nothing could ever answer for it (review of cmux#45856: it spun on "Connecting…").
+    @Test func setupListsOnlyTheMacsItDials() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer()
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        live.linkPolicy = MacLinkPolicy(maxLinks: 1)
+        await settle { store.macConnection["m1"] == .connected }
+        live.showing(macIDs: nil)
+        await drain()
+        #expect(live.ownOnlineMacs.map(\.id) == ["m1"])
+        #expect(dialer.dialCount("m2") == 0)
+    }
+
+    /// A Mac that never answers stays "Can't reach" through its redials (second review of
+    /// cmux#45856): the phase is `.connecting` again during each redial, and keying the row on
+    /// `.waiting` alone flipped it back to "Connecting…" and took its Try Again away.
+    @Test func anUnreachableMacStaysUnreachableWhileItRedials() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(unreachable: ["m1"])
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        await settle { live.linkTrouble(macID: "m1") == .unreachable }
+        let dials = dialer.dialCount("m1")
+        // The next redial (after a 1 s backoff): mid-dial, the Mac is still unreachable.
+        await settle {
+            if case .connecting? = live.sessions["m1"]?.link.phase, dialer.dialCount("m1") > dials { true } else { false }
+        }
+        #expect(live.linkTrouble(macID: "m1") == .unreachable)
+        // Try Again mid-dial starts the dial over at once (`.foreground` did nothing while connecting).
+        let before = dialer.dialCount("m1")
+        live.retry(macID: "m1")
+        await settle { dialer.dialCount("m1") > before }
+        #expect(dialer.dialCount("m1") > before)
+    }
+
+    /// The Mac goes offline after failing: when it comes back, its first dial is "Connecting…",
+    /// not "Can't reach" from before (third review of cmux#45856).
+    @Test func aFailureBeforeTheMacWentOfflineIsForgotten() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(unreachable: ["m1"])
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        await settle { live.linkTrouble(macID: "m1") == .unreachable }
+        live.sessions["m1"]?.link.send(.target(LinkMachine.Target(macID: "m1", name: "Aziz's MacBook Pro", isOnline: false)))
+        await settle { live.sessions["m1"]?.link.phase == .macOffline }
+        #expect(live.sessions["m1"]?.link.lastFailure == nil)
+        #expect(live.linkTrouble(macID: "m1") == nil)
+    }
+
+    /// The account's session ended (the service refuses even a fresh token): the row says to sign in
+    /// again, not "Can't reach" with a Try Again that can never work.
+    @Test func aSignedOutLinkSaysSignInAgain() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(refused: ["m1"])
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        await settle { live.sessions["m1"]?.link.phase == .signedOut }
+        #expect(live.linkTrouble(macID: "m1") == .signedOut)
+    }
+
     /// Lazy from launch: before the screens say what they show, only the
     /// focused Mac dials.
     @Test func onlyTheFocusedMacDialsAtLaunch() async {

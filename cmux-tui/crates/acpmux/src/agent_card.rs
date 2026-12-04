@@ -70,6 +70,10 @@ pub struct MachineFacts {
     pub gpus: Option<Vec<String>>,
     /// The tools of [`TOOLS`] found on `PATH`, in that order.
     pub tools: Vec<String>,
+    /// Whether a heavy build or test run started here goes to a run VM (a fork of this machine,
+    /// `placement/run_vm.rs`): a Cloud machine with an id and the run-VM switch on, the same
+    /// test the Bash hook routes by (`bg_hook.rs`). False on the person's own computer.
+    pub run_vms: bool,
 }
 
 /// Tools worth naming when found on `PATH`.
@@ -90,6 +94,9 @@ impl MachineFacts {
             disk_total_bytes: total,
             gpus: gpus(),
             tools: tools_on_path(std::env::var_os("PATH").as_deref()),
+            run_vms: place != Place::Local
+                && crate::placement::run_vm::run_vms_on()
+                && crate::placement::sub_fork::this_machine().is_some(),
         }
     }
 
@@ -311,8 +318,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "background",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Run long jobs in the background (bg_start, bg_output) and keep working.",
-        detail: "bg_start runs a command detached; it survives a restart, and bg_output reads it.",
+        line: "Run long jobs in the background (bg_start, bg_output, bg_stop) and keep working.",
+        detail: "bg_start runs a command detached; it survives a restart, bg_output reads it and bg_stop (or `acpmux bg stop ID`) stops it.",
     },
     Capability {
         id: "helpers",
@@ -342,18 +349,23 @@ const CAPABILITIES: &[Capability] = &[
         line: "Reach the person's other machines (machines, machine_exec, machine_read) and start a Cloud machine (machine_start).",
         detail: "machines lists the person's linked machines; machine_exec, machine_read and machine_edit work on them; machine_start makes a cmux Cloud machine of a size you pick.",
     },
+    // AutoCloud is behind the `labs.autoCloud` flag (not ready for launch): agents are not told
+    // about `--on auto`. When it ships, the line was: "This chat can move itself between Local,
+    // Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes
+    // along." and the detail added "auto is here while the Mac is up and in the Cloud while it
+    // sleeps".
     Capability {
         id: "move",
         server: None,
         places: &[],
-        line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
-        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, auto is here while the Mac is up and in the Cloud while it sleeps; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
+        line: "This chat can move itself between Local and Cloud (`cmux chat move --on local|cloud`, or move_chat); its work comes along.",
+        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",
         server: None,
         places: CLOUD,
-        line: "This machine grows from inside, no sign-in: `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) resizes it now within the person's plan, or names the plan's largest size; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
+        line: "This machine resizes from inside, no sign-in: `cmux machine resize L --for \"why\"` (or machine_resize) sets its size (S, M, L, L+, XL, 2XL) within the person's plan and spending cap; a grow is live, a shrink restarts its processes and asks you to confirm first (--apply now, or --apply pause for the next pause). `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) asks for at least N vCPU; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
         detail: "The machine speaks for itself (its own Cloud install, never a person's token) and only for itself. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64; past 32 vCPU the answer is a fan-out of machines. `cmux machine keep-warm --hours N --for \"why\"` keeps it awake past an idle pause.",
     },
     Capability {
@@ -406,9 +418,9 @@ pub struct Enabled {
 ///
 /// On a Cloud machine the `cmux` commands it names come from one table, cmux-host's agent scope
 /// (`cloud/agent_scope.rs`), which also scopes the `cmux` CLI and MCP server there: the lines
-/// that name a command (no tool server) and the browser pane's (the `cmux` server's own tools,
-/// which a Cloud machine does not offer) give way to the table's verbs, so the card never names
-/// a command the machine refuses.
+/// that name a command (no tool server) and the browser pane's (a pane in the person's window,
+/// which a Cloud machine has none of) give way to the table's verbs, among them the browser host's
+/// headless REPL there, so the card never names a command the machine refuses.
 pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
     let cloud = CLOUD.contains(&place);
     let mut out: Vec<Enabled> = CAPABILITIES
@@ -450,11 +462,20 @@ fn intro(place: Place) -> &'static str {
     }
 }
 
+/// What a Cloud agent is told about where its heavy work runs (Leo, 2026-12-01: "agent home vm /
+/// their work vm / them knowing wtf is going on"). Constant per machine, so it sits before the
+/// numbers without costing the prompt cache.
+pub const RUN_VMS_LINE: &str = "This machine is your home: it runs you and your tools. Builds and test runs you start (cargo build or test, swift, go, xcodebuild, bun, npm or pnpm test, pytest and the like) run on a run VM, a fork of this machine cmux makes for that one call; their output streams back and the files they change land here before the call returns, so run them as usual. If no run VM can be had, the command runs here and says why.";
+
 /// The card's text: what never changes first, then what the agent can get
 /// ([`can_get::CanGet::lines`]), then this machine's numbers.
 pub fn render(facts: &MachineFacts, enabled: &[Enabled], can_get: &can_get::CanGet) -> String {
     let mut text = String::from("<where-you-are>\n");
     text.push_str(intro(facts.place));
+    if facts.run_vms {
+        text.push(' ');
+        text.push_str(RUN_VMS_LINE);
+    }
     text.push_str("\nWhat cmux lets you do in this chat (details: `cmux capabilities`):\n");
     for c in enabled {
         text.push_str("- ");

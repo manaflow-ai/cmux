@@ -164,7 +164,7 @@ The first table (FIELDS.md) has a reader for each. The list summary (e) also car
 - **walkthrough**: `lastWalkthrough(worked)` parsed from tool output (turns.ts:1710). The group needs `walkthrough`, one tool rowId.
 - **retryable**: the chat's last turn, with no prompt after it (turns.ts:208, 1601). The group needs nothing if d names the newest group rowId. Gap in d (2d? or 2c on the window).
 - **retryTarget**: the last turn a prompt opened, when only notices and reminders follow (turns.ts:219). Same as retryable: d names the retry-target group rowId.
-- **failedAgain**: the turn failed and its prompt's promptId ends in `~resume-n` (turns.ts:1998). The turn-end notice needs `failedAgain: true` (or the attempt number).
+- **failedAgain**: the turn failed and its prompt's promptId ends in `~resume-n` (turns.ts:1998). Built: acpmux-book writes `failedAgain: true` on the turn-end notice from the group row's `promptId` (translate/mod.rs `end_turn`), and the adapter passes it. The corpus has no retry that failed too, so it stays on notYet's second list.
 - **resumable**: last turn, stopped, and its summary belongs to the turn (turns.ts:1990). Needs the group `status` (built) plus d's newest group rowId.
 - **continuable**: last turn, failed, and it did work or a notice started it (turns.ts:1999-2000). Needs group `status` and `calls` (built), the prompt's `notice` (a), and d's newest group rowId.
 - **answersPerson**: walks the turn's rows from the person's prompt to the first steer or summary (turns.ts:1025-1036). The text row needs `answersPerson: true`, written by the translator, which knows the turn's prompt and its steers.
@@ -195,7 +195,7 @@ This section is the input for rows/notYet.ts.
 - **a, row heads:** `at` in ms; `seq` on forkable rows; `assistantPhase` (not named in decision 231).
 - **a, user rows:** `from`, `author`, `sentFrom`, `inlineParts`, `pasted`, `agentText`, `continues` (decision 236). (Built, and so off this list: viaCli, promptId and steerPromptId; the parity corpus shows them drawn the same.)
 - **a, ask rows** (permission, question, secret), patched with `decision` and `answeredBy`. These also give the snapshot's `permission`, `permissionsWaiting`, `permissionsQueued`, `permissionGroups` and `secret` (c).
-- **a, the turn-end notice in every book, Claude's too:** `checkpoint`, `stopForced`, `continued`, `retry`. (`continues` is the user row's. Built, and so off this list: tokens, error, errorCode and seq; the parity corpus shows them drawn the same.)
+- **a, the turn-end notice in every book, Claude's too:** `checkpoint`, `stopForced`, `continued`, `retry`, `failedAgain`. (`continues` is the user row's. Built, and so off this list: tokens, error, errorCode and seq; the parity corpus shows them drawn the same.)
 - **a, records as rows**, patched by a later event: `compaction` (reason, error, preTokens, postTokens), `failover` (from, to), `recap` (key, awayMs, since), `policyUnenforced` (policy), `planBuild`, `memory`, `coach`, `presetApproval`, `offers`, `received`, `agentPair`, `backgroundTask`, `incoming` (sender, message, kind), `inboxThread` (threadId, sender, preview, newest, count, promptIds).
 - **b, the closing group row** (decision 241): `tasks` (TaskLineRow.tsx:8), as `tasks: [{sessionId, name?, harness?}]`, at most 16, with `tasksTotal` when there are more. 2c.
 - **a, maybe:** `background` and `inBackground` (`background_turn`) are not in decision 231's table: 2c?
@@ -204,7 +204,6 @@ This section is the input for rows/notYet.ts.
 - **a:** `workflow` and `promptSuggestion`, as a row or a patch (2c decides).
 - **a:** `answersPerson` on a text row.
 - **b, the group row:** `turnStartedAtMs` (ms), `answer` (for answerId and turnCopy), `ask` (nextStep), `walkthrough` (rowId), `changedFiles`, `workedMessages` (sent, received), `previous` (count), `workedRuns` (per-kind counts, at most 8), `merged` (count and at most 8 ids), `backgroundRun` (count and at most 8 ids), and `foldRun`/`messageRun`/`joined` (first rowId and count, at most 8).
-- **a, the turn-end notice:** `failedAgain`.
 - **c, the open group row's live state** (working, retrying, stopping), when the agent was last heard, the retry's attempt and time, and turn tokens, patched at most once a second. This gives `isWorking`'s state, `stopping`, `turnTokens`, `turnTokenSplit`, `retry`, `retriedMs`, and every live-line field.
 
 ### 2d (the queue, decision 232)

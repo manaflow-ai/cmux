@@ -93,6 +93,13 @@ BASELINE: set[str] = {
     # Not its own run: archive_never_ran (#63638) reads the INTERNAL builder's earlier runs' jobs; GITHUB_RUN_ID only
     # labels admit's log record. The text match takes the two together.
     "scripts/ci/ios_internal_builder.py",
+    # Added 2026-12-03: the macOS VM matrix job and nightly-next-one each wait for the other while both run (the DMG
+    # artifact, the matrix job's verdict), so neither needs nor a download can carry it. One read a minute; a spent
+    # bucket is waited out to the wait's deadline (read_failure), and the publish wait fails closed.
+    "scripts/ci/macos_matrix_gate.py",
+    # Added 2026-12-04: place-nightly-next-hedge waits for nightly-next-one's runner while that job runs, so no needs
+    # output carries it. About 2 reads a run (one per 15 s, 10 min at most); a failed read is no hedge, never red.
+    "scripts/ci/nightly_next_hedge_place.py",
 }
 
 

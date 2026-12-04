@@ -22,7 +22,7 @@ extension DemoDriver {
             item.macID = Self.feedDemoMac
             return item
         })
-        shell.tab = .feed
+        shell.showFeedForDemo()
         let echo = { (complete: Bool) in
             let mac = self.shell.store.workspaces.filter { $0.macID == Self.feedDemoMac }
             feed.setOpenTabs(FeedOpenTabs(workspaces: mac, complete: complete), macID: Self.feedDemoMac)

@@ -289,9 +289,7 @@ export function switchTargets<T extends HarnessTarget>(
   if (!currentHarness) return [];
   return catalog.filter(
     (target) =>
-      target.id !== currentHarness &&
-      target.pickable !== false &&
-      (!target.unavailable || target.probeFailed === true),
+      target.id !== currentHarness && target.pickable !== false && (!target.unavailable || target.probeFailed === true),
   );
 }
 
