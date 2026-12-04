@@ -21,6 +21,10 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     }
     /// The first layout with rows placed the transcript (its top, or its end while running).
     private(set) var positioned = false
+    /// A finished transcript that opened on its end (its start on disk, `SubagentWindow`) keeps
+    /// its end until the reader first scrolls: its rows measured after the first layout grow the
+    /// content below the opening place, which `follows` (running only) does not hold.
+    private var holdsOpeningEnd = false
     private var contentHeight: CGFloat = 0
     let probe: FollowProbe?
     /// Within this of the end counts as on it (a fling that stops just short while a row lands).
@@ -37,9 +41,14 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// Whether Reduce Motion is on (tests set it).
     var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 
+    private let store: AgentChatStore
+    let subagentID: String
+
     init(store: AgentChatStore, subagentID: String, probe: FollowProbe? = nil, newRows: SubagentNewRows = SubagentNewRows()) {
         let source = ChatTranscriptSource.subagent(subagentID, store: store)
         let running = { source.runningTurn() != nil }
+        self.store = store
+        self.subagentID = subagentID
         self.running = running
         self.probe = probe
         self.newRows = newRows
@@ -52,8 +61,11 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         let surface = AgentChatSurface()
         // Laid out at once by this host: nothing is built before the width comes.
         list = ChatTranscriptList(store: store, surface: surface, source: source, waitsForWidth: true)
-        // Opens on the end of a running subagent (following it), on the top of a finished one.
-        follow = SubagentFollow(follows: running())
+        // Opens on the end of a running subagent (following it), on the top of a finished one. A
+        // finished one whose start is on disk (`SubagentWindow`) opens on its end, as a chat opens
+        // on its newest turn: its top in memory is not its start, and older pages come back as the
+        // reader scrolls up.
+        follow = SubagentFollow(follows: running() || store.subagentItemsOnDisk(subagentID) > 0)
         super.init(nibName: nil, bundle: nil)
         list.scrollDelegate = self
         // A finished transcript opens at its top: its newest rows are not primed on the main thread.
@@ -84,7 +96,23 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     private func syncFollowing() {
         let follows = follows
         if list.surface.following != follows { list.surface.following = follows }
+        // A reader away from the end reads older rows: none go to disk under them.
+        store.holdSubagentWindow(subagentID, by: self, !follow.follows)
         countUnseen()
+    }
+
+    /// Back on the end at rest, the pages the reader brought back go to disk again.
+    private func trimIfResting() {
+        guard follow.follows, !jumping, store.subagentOverWindow(subagentID) else { return }
+        let scrollView = list.collectionView
+        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
+        store.trimSubagentWindow(subagentID)
+    }
+
+    /// The transcript left the screen: it holds nothing, and what it brought back goes to disk.
+    func closed() {
+        store.holdSubagentWindow(subagentID, by: self, false)
+        if store.subagentOverWindow(subagentID) { store.trimSubagentWindow(subagentID) }
     }
 
     /// The pill's count: rows after the newest one the reader saw before leaving the end, cleared
@@ -170,6 +198,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         guard !scrollView.isTracking, !scrollView.isDragging else { return }
         if !positioned {
             positioned = true
+            holdsOpeningEnd = follow.follows && !running()
             scrollView.contentOffset.y = follow.follows ? bottomOffset : topOffset
             return
         }
@@ -177,8 +206,12 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         // At rest the reader's place decides whether the end is followed; while it is, the end is
         // kept exactly (rows measured after the first layout grow the content below it).
         _ = follow.changed(atEnd: onEnd, grew: grew, scrolling: false, running: running())
-        if follows, !jumping, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
+        if follows || holdsOpeningEnd, !jumping, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
             scrollView.contentOffset.y = bottomOffset
+        }
+        // Not inside the layout pass: the trim changes the rows this pass lays out.
+        if follow.follows, store.subagentOverWindow(subagentID) {
+            Task { @MainActor [weak self] in self?.trimIfResting() }
         }
         if let probe, follows {
             probe.sample(gap: max(0, scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
@@ -191,6 +224,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// The reader's finger takes the transcript: following stops this frame, so the end is never
     /// pulled back under a drag. Coming to rest within the end's band follows it again.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        holdsOpeningEnd = false
         follow.follows = false
     }
 
@@ -222,6 +256,10 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ host: SubagentTranscriptHost, context: Context) {
         host.list.context.openFile = openFile
         host.list.context.openSubagent = open
+    }
+
+    static func dismantleUIViewController(_ host: SubagentTranscriptHost, coordinator: ()) {
+        host.closed()
     }
 }
 #endif
