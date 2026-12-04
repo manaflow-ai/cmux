@@ -604,8 +604,9 @@ import { ChangesPill, EnvironmentCard } from "./session-info/EnvironmentCard";
 import { environmentCardFits, useCardBranch, usePaneWidth } from "./session-info/environmentCardModel";
 import { useChangeCounts } from "./session-info/changeCounts";
 import { usePullRequestAction } from "../../diff-viewer/PullRequestAction";
-import { useChatDetail } from "./conversation/chatDetailChoice";
-import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
+import { useChatDetail, useVerboseToggleCommand } from "./conversation/chatDetailChoice";
+import { presentationOfDetail, showsHooks, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
+import { withHookRuns } from "./conversation/hookRun";
 import { PresentationContext } from "./conversation/presentationContextModel";
 import { thinkingVerbsFor, ThinkingVerbsContext } from "./conversation/thinkingVerbs";
 import { useStatusVerbConfig } from "./statusVerbs";
@@ -642,7 +643,11 @@ import {
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
 import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
-import { LiveReconnectingContext, useLiveReconnectingLabel } from "./conversation/reconnectingLine";
+import {
+  LiveLinkProgressContext,
+  LiveReconnectingContext,
+  useLiveReconnectingLabel,
+} from "./conversation/reconnectingLine";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
@@ -2539,9 +2544,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's detail level (chatDetail.ts): Messages draws bubbles only; Normal, Thinking and
   // Verbose draw the transcript, opening more.
   const chatDetail = useChatDetail(shownSessionId);
+  // Show Verbose Transcript (palette): this chat to Verbose and back.
+  useVerboseToggleCommand(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
   // Normal (default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
   const chatThoughts = showsThoughts(chatDetail);
+  // Verbose draws each hook's run (conversation/hookRun.ts); the other levels leave them out.
+  const chatHooks = showsHooks(chatDetail);
   // Leo's alternate -ing verbs need the explicit Rotate setting; otherwise this context stays
   // empty and the live line is the bare translated Thinking label.
   const statusVerbConfig = useStatusVerbConfig();
@@ -2751,11 +2760,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
     return shapeThoughts(
-      oneRecap(rows, () => recapsDismissed),
+      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
       rowsWorking,
       chatThoughts,
     );
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts, recapsDismissed]);
+  }, [
+    snapshot.rows,
+    snapshot.permissionGroups,
+    individualPermission,
+    rowsWorking,
+    chatThoughts,
+    recapsDismissed,
+    chatHooks,
+  ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
@@ -2948,6 +2965,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnRowsShownFrom({
         chatPresentation,
         chatThoughts,
+        chatHooks,
         childRows,
         sourceRows,
         panelAsks,
@@ -2983,6 +3001,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [
       chatPresentation,
       chatThoughts,
+      chatHooks,
       childRows,
       sourceRows,
       started,
@@ -10407,9 +10426,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // awaiting attach or a dropped Cloud link), show "Reconnecting to <machine>… <why>" past
   // LINK_DOWN_SAID_MS (10 s) instead of a stale "Waiting on the model" timer; a chat on this Mac only
   // when its acpmux is really down.
-  const liveReconnecting = useLiveReconnectingLabel(
+  const { label: liveReconnecting, progress: liveLinkProgress } = useLiveReconnectingLabel(
     {
       cloudAsleep,
+      // A send or a keystroke woke the paused machine, or the recovery resumes it: "<machine> is asleep. Waking it…".
+      waking: cloudWaking || cloudTypeWaking || cloudRecovery.resuming,
       linkDown,
       connection: clientSnapshot.connection,
       sessionId: clientSnapshot.sessionId,
@@ -10753,7 +10774,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           <CapacityWaitContext.Provider value={snapshot.capacityWait}>
             <CloudAgentStartContext.Provider value={cloudAgentStart}>
               <LiveReconnectingContext.Provider value={liveReconnecting}>
-                {transcriptContent}
+                <LiveLinkProgressContext.Provider value={liveLinkProgress}>
+                  {transcriptContent}
+                </LiveLinkProgressContext.Provider>
               </LiveReconnectingContext.Provider>
             </CloudAgentStartContext.Provider>
           </CapacityWaitContext.Provider>
