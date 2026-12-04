@@ -73,7 +73,7 @@ pub struct CandidatePair {
 pub type RouteWatch = tokio::sync::watch::Receiver<CandidatePair>;
 
 /// The path as a person names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PathLabel {
     /// Peer to peer on this network: a private, link-local or loopback peer address.
@@ -89,6 +89,7 @@ pub enum PathLabel {
     /// Through cmux's own WebSocket relay over HTTPS.
     HttpsRelay,
     /// No working route at the moment.
+    #[default]
     None,
 }
 
@@ -154,8 +155,8 @@ pub fn kind_of_peer_addr(ip: IpAddr) -> CandidateKind {
     }
 }
 
-/// One snapshot of a link.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One snapshot of a link. The default is a link with no path and nothing measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct LinkReport {
     pub transport: &'static str,
     pub path: PathLabel,
