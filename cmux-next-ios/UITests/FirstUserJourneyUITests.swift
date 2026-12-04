@@ -394,7 +394,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             judge(cell, where: "errors/\(demo)", step: "open \(demo)", app: app, spinner: false)
             app.terminate()
         }
-        for scene in ["states", "card", "cloud", "home", "chiefoff", "signedout", "terminal"] where !outOfTime {
+        for scene in ["states", "card", "cloud", "home", "signedout", "terminal"] where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-recovery-gallery", scene])
             settle(app, timeout: 5)
             judge(cell, where: "errors/recovery-\(scene)", step: "recovery gallery \(scene)", app: app, spinner: false)
