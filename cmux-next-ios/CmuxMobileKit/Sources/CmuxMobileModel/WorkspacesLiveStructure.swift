@@ -10,8 +10,17 @@ public enum WorkspacesLiveStructure {
     public static let switchName = "workspaces.liveStructure"
 
     /// Whether the switch is on. Builds without the Developer page remove every stored switch at
-    /// launch, so this is off there.
+    /// launch, so this is off there. DEBUG builds also take `CMUX_MOBILE_LIST_LIVE_STRUCTURE=1` from
+    /// the environment: the list rig's `-ls` cases (`cmux-next-ios-sim.sh listperf`) launch with it.
     public static var isOn: Bool {
-        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + switchName) == "on"
+        #if DEBUG
+        if rigOn { return true }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + switchName) == "on"
     }
+
+    #if DEBUG
+    /// Read once: every apply asks `isOn`.
+    private static let rigOn = ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_LIVE_STRUCTURE"] == "1"
+    #endif
 }
