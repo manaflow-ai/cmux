@@ -101,6 +101,30 @@ pub(crate) fn settings_files(home: &Path) -> Vec<PathBuf> {
     vec![PathBuf::from(managed), home.join("settings.json")]
 }
 
+/// The `ANTHROPIC_BASE_URL` a Claude Code started with `env` takes from its settings files' `env`
+/// ([`settings_files`]: managed settings first, which win, then the Claude home's
+/// `settings.json`); None when neither sets one. Claude Code applies those over its process env,
+/// so a plain `claude` whose `~/.claude/settings.json` points at a gateway reaches that gateway
+/// with no base URL in its own env.
+pub(crate) fn settings_base_url(env: &BTreeMap<String, String>) -> Option<String> {
+    let user_home = env
+        .get("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let home = env
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".claude"));
+    settings_files(&home).into_iter().find_map(|file| {
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        let url = json.get("env")?.get(BASE_URL)?.as_str()?.trim();
+        (!url.is_empty()).then(|| url.to_owned())
+    })
+}
+
 /// The sign-in sources `env` gives Claude Code, from the environment and
 /// files only (never the keychain).
 pub fn find(env: &BTreeMap<String, String>) -> Found {
