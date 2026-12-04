@@ -268,20 +268,30 @@ extension PaneCommitMotion {
     /// A coming pane's ring and moving clip take the in-flight moves that its layer took (``start(of:in:among:)``), as
     /// they take its own move: the ring its origin and size, the ring's layers and the clip their size. Each of those
     /// layers that the moves together make narrower than nothing hides until it has room. After the clip's own move.
+    /// The parts of the clip's rounded mask (``roundMovingClip(of:_:)``) take them as they take the clip's own move: else
+    /// the content ends short of the drawn edge, or its rounded corners are past the clip's edge and show square.
     func followOnRingAndClip(of change: Change) {
         guard change.comes, let layer = change.host.layer else { return }
         let acts = Self.inFlight(on: layer, current: serial)
         guard !acts.isEmpty else { return }
         let ring = change.host.chrome.layer
         let clip = change.host.clipView.layer.flatMap { clip in moved.contains { $0.layer === clip } ? clip : nil }
+        let parts = clip?.mask.flatMap { $0.name == Self.clipMaskName ? $0.sublayers : nil }.flatMap { $0.count == 4 ? $0 : nil }
         for act in acts.keys.sorted() {
             guard let moves = acts[act] else { continue }
             let edges = InFlightEdges(act: act, source: moves.source, layer: layer)
             let origin = CGPoint(x: moves.position.x - layer.anchorPoint.x * moves.size.width, y: moves.position.y - layer.anchorPoint.y * moves.size.height)
             if let ring { follow(edges, on: ring, origin: origin, size: moves.size) }
             for each in (ring?.sublayers ?? []) + (clip.map { [$0] } ?? []) { follow(edges, on: each, origin: .zero, size: moves.size) }
+            guard let parts else { continue }
+            let size = moves.size
+            follow(edges, on: parts[0], origin: .zero, size: size)
+            follow(edges, on: parts[1], origin: .zero, size: CGSize(width: size.width, height: 0))
+            follow(edges, on: parts[2], origin: CGPoint(x: 0, y: size.height), size: CGSize(width: size.width, height: 0))
+            follow(edges, on: parts[3], origin: .zero, size: CGSize(width: 0, height: size.height))
         }
-        for each in [layer] + (ring.map { [$0] + ($0.sublayers ?? []) } ?? []) + (clip.map { [$0] } ?? []) { hideWhileNarrowerThanNothing(each) }
+        let shapes = (ring.map { [$0] + ($0.sublayers ?? []) } ?? []) + (clip.map { [$0] } ?? []) + (parts.map { [$0[0]] } ?? [])
+        for each in [layer] + shapes { hideWhileNarrowerThanNothing(each) }
     }
 
     /// A new divider line on an edge of `change`'s coming pane takes that edge's in-flight moves, as it takes the pane's
