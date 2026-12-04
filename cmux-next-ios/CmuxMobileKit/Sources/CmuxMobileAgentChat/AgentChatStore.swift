@@ -122,7 +122,6 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
     case message(id: String, markdown: String)
     case thought(id: String, text: String)
     case tool(ACPToolCall)
-    case plan(id: String, entries: [ACPPlanEntry])
     case permission(PermissionRecord)
     case question(AgentQuestion)
     /// Subagents started together (ids into `AgentChatStore.subagents`).
@@ -137,7 +136,6 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
         case .message(let id, _): "m-\(id)"
         case .thought(let id, _): "t-\(id)"
         case .tool(let call): "c-\(call.id)"
-        case .plan(let id, _): "p-\(id)"
         case .permission(let record): "r-\(record.request.id)"
         case .question(let question): "q-\(question.id)"
         }
@@ -209,11 +207,24 @@ public final class AgentChatStore {
     @ObservationIgnored private var sourceHasEarlier = false
     /// An older page is being read (``loadEarlier()``).
     public private(set) var isLoadingEarlier = false
+    /// The main actor's time spent putting older pages in, in all (the scroll-up bench reads it
+    /// per frame: a page that lands costs the frame it lands in).
+    @ObservationIgnored public private(set) var earlierApplyTime: Duration = .zero
     /// The source is still reading the chat's history from the Mac
     /// (``AgentSessionSource/loadsHistory``, then ``AgentSessionEvent/historyLoading(_:)``). With no
     /// turns yet the chat shows a loading state, never the empty new-chat screen; with turns it
     /// shows them (kept from before) and says it is updating.
     public private(set) var isLoadingHistory = false
+    /// The first message this phone is sending has not shown in the transcript yet (New Task):
+    /// the chat still says it is starting. Read live: the source's note goes once the send ends.
+    public var awaitsFirstPrompt: Bool { !hasTurns && source.awaitsFirstPrompt }
+    /// The source can't reach its Mac now (``AgentSessionSource/isOffline``). Read live.
+    public var isOffline: Bool { source.isOffline }
+
+    /// The Mac is starting this chat (``AgentSessionSource/isStarting`` when the store was made):
+    /// read once, so its loading state says so until the history comes, whatever the source
+    /// notes meanwhile (the hub forgets a started session when its history attaches).
+    public let isStarting: Bool
     /// The chat is new: it holds no turns and none are on their way (the empty state shows).
     public var isNewChat: Bool { !hasTurns && !isLoadingHistory }
     /// The title the agent gave the session (`session_info_update`).
@@ -246,6 +257,18 @@ public final class AgentChatStore {
 
     public nonisolated static let untitledName = "New session"
 
+    /// The composer's placeholder for a started chat: "Reply to <the chat's title>", else
+    /// "Reply…". Only a title the agent or acpmux gave the chat (`sessionTitle`, from the
+    /// harness's `session_info_update` or acpmux's `AcpmuxSession.chatName`), never the tab's
+    /// title or the session's name, which are the first prompt until the chat is named: the
+    /// field read "Reply to Take over https://github.com/manaflow-…" (issue 51331).
+    public var replyPlaceholder: String { Self.replyPlaceholder(sessionTitle: sessionTitle) }
+
+    public nonisolated static func replyPlaceholder(sessionTitle: String?) -> String {
+        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return "Reply…" }
+        return "Reply to \(title)"
+    }
+
     public nonisolated static func chatTitle(sessionTitle: String?, name: String, firstPrompt: String?) -> String {
         if let sessionTitle, !sessionTitle.isEmpty { return sessionTitle }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,10 +294,20 @@ public final class AgentChatStore {
     /// ``fullAccessOffNotice`` for a message to a chat whose mode does not ask (the Mac's
     /// fleet lanes run in Bypass permissions): what to change to send it.
     public static let fullAccessOffPromptNotice = "Not sent: this chat runs in a mode that doesn't ask before changes, and Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac, or switch the chat to a mode that asks."
+    /// What a message says when it comes back to the composer because the link to `macName` was
+    /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
+    /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
+    public static func unreachableNotSentReason(macName: String, seconds: Int) -> String {
+        "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+    }
     /// The allow option on its way (nil otherwise).
     public private(set) var approvingOptionID: String?
     /// A prompt that was not sent, for the composer to put back (then cleared).
     public var returnedDraft: ReturnedDraft?
+    /// What the working row of a turn the phone is starting the chat's session for says instead
+    /// of "Working" ("Starting Claude…", ``AgentSessionEvent/startState(turnId:label:)``), by turn
+    /// id. Kept beside the turns, not in them: a turn's value is what the Mac's record says.
+    public private(set) var startLabels: [String: String] = [:]
 
     public struct ReturnedDraft: Hashable, Sendable {
         public var id = UUID()
@@ -282,6 +315,12 @@ public final class AgentChatStore {
         public var attachments: [AgentAttachment]
         /// The prompt's acpmux id: sending the same text again reuses it, so the Mac runs it once.
         public var promptID: String?
+
+        public init(text: String, attachments: [AgentAttachment], promptID: String?) {
+            self.text = text
+            self.attachments = attachments
+            self.promptID = promptID
+        }
     }
     /// A returned draft the Mac turned out to have run (its prompt id showed up in the
     /// transcript after the link came back): the composer takes it out again (then clears this).
@@ -350,6 +389,7 @@ public final class AgentChatStore {
         self.source = source
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
+        self.isStarting = source.isStarting
         self.quietStatus = quietStatus
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         let stream = source.events()
@@ -389,8 +429,6 @@ public final class AgentChatStore {
     public private(set) var pendingElevation: AgentElevationAsk?
     /// The sudo card's Approve is being signed and sent.
     public private(set) var sendingElevation = false
-    /// The running turn's latest plan.
-    public private(set) var runningPlanEntries: [ACPPlanEntry]?
     /// Turns before the newest that hold an edit (counted once per new turn).
     @ObservationIgnored private var editsBeforeLast: (count: Int, any: Bool) = (0, false)
 
@@ -402,7 +440,6 @@ public final class AgentChatStore {
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
         assign(\.pendingPermission, last.flatMap(Self.openPermission))
         assign(\.pendingQuestion, last.flatMap(Self.openQuestion))
-        assign(\.runningPlanEntries, last?.status == .running ? last.flatMap(Self.latestPlan) : nil)
         let earlier = max(turns.count - 1, 0)
         if editsBeforeLast.count != earlier || (!lastTurnOnly && !editsBeforeLast.any) {
             editsBeforeLast = (earlier, turns.dropLast().contains(where: \.hasEdits))
@@ -424,13 +461,6 @@ public final class AgentChatStore {
     nonisolated static func openQuestion(_ turn: AgentTurn) -> AgentQuestion? {
         for case .question(let question) in turn.items.reversed() where question.isPending {
             return question
-        }
-        return nil
-    }
-
-    nonisolated static func latestPlan(_ turn: AgentTurn) -> [ACPPlanEntry]? {
-        for item in turn.items.reversed() {
-            if case .plan(_, let entries) = item { return entries }
         }
         return nil
     }
@@ -477,6 +507,8 @@ public final class AgentChatStore {
     nonisolated static func isTextChunk(_ event: AgentSessionEvent) -> Bool {
         switch event {
         case .update(.agentMessageChunk), .update(.agentThoughtChunk): true
+        // A subagent's tokens too: its open transcript redraws once per frame, not per token.
+        case .subagentUpdate(_, .agentMessageChunk), .subagentUpdate(_, .agentThoughtChunk): true
         default: false
         }
     }
@@ -490,6 +522,12 @@ public final class AgentChatStore {
                 out[out.count - 1] = .update(.agentMessageChunk(text: text + more, messageId: id))
             case (.update(.agentThoughtChunk(let text))?, .update(.agentThoughtChunk(let more))):
                 out[out.count - 1] = .update(.agentThoughtChunk(text: text + more))
+            case (.subagentUpdate(let agent, .agentMessageChunk(let text, let id))?,
+                  .subagentUpdate(let nextAgent, .agentMessageChunk(let more, let nextID))) where agent == nextAgent && id == nextID:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentMessageChunk(text: text + more, messageId: id))
+            case (.subagentUpdate(let agent, .agentThoughtChunk(let text))?, .subagentUpdate(let nextAgent, .agentThoughtChunk(let more)))
+                where agent == nextAgent:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentThoughtChunk(text: text + more))
             default:
                 out.append(chunk)
             }
@@ -631,7 +669,7 @@ public final class AgentChatStore {
             } catch {
                 guard let self else { return }
                 if on { self.bookmarkedSeqs.remove(seq) } else { self.bookmarkedSeqs.insert(seq) }
-                self.clientError = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                self.clientError = UserFacingError.message(error)
             }
         }
     }
@@ -655,6 +693,43 @@ public final class AgentChatStore {
 
     @ObservationIgnored private var loadedBookmarks = false
     @ObservationIgnored private var loadingBookmarks = false
+
+    /// The person opened a tool output the Mac sent cut (``ACPToolCall/outputCut``): its whole
+    /// record is read and put in place of the cut one, unless a newer update replaced the output
+    /// meanwhile. One read per record at a time (a second ask waits for it). False when the read
+    /// failed: the cut output stays shown, and the person can ask again.
+    @discardableResult
+    public func loadFullOutput(of call: ACPToolCall) async -> Bool {
+        guard let cut = call.outputCut else { return true }
+        let read: Task<ACPToolCallUpdate?, Never>
+        if let reading = fullOutputReads[cut.seq] {
+            read = reading
+        } else {
+            let source = source
+            read = Task { @MainActor in await source.fullToolOutput(cut) }
+            fullOutputReads[cut.seq] = read
+        }
+        let full = await read.value
+        fullOutputReads[cut.seq] = nil
+        guard let full, full.toolCallId == call.id else { return false }
+        placeFullOutput(full, cut: cut)
+        return true
+    }
+
+    @ObservationIgnored private var fullOutputReads: [Int: Task<ACPToolCallUpdate?, Never>] = [:]
+
+    private func placeFullOutput(_ full: ACPToolCallUpdate, cut: ACPToolOutputCut) {
+        var placed = false
+        for index in turns.indices.reversed() where !placed {
+            placed = turns[index].items.placeFullOutput(full, cut: cut)
+        }
+        for index in subagents.indices where !placed {
+            placed = subagents[index].items.placeFullOutput(full, cut: cut)
+        }
+        guard placed else { return }
+        revision &+= 1
+        refreshDerived()
+    }
     /// The transcript asked for the marks (it is on screen): a reconnect reads them if needed.
     @ObservationIgnored private var wantsBookmarks = false
 
@@ -841,6 +916,7 @@ public final class AgentChatStore {
 
     func apply(_ event: AgentSessionEvent) {
         applyEvent(event)
+        spillIfOffScreen()
         refreshDerived()
         // A record after a reattach can end `.disconnected` without a `.status` event.
         updateQuietStatus()
@@ -1057,6 +1133,8 @@ public final class AgentChatStore {
         case .historyLoading(let loading):
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
+            let start = ContinuousClock.now
+            defer { earlierApplyTime += start.duration(to: .now) }
             isLoadingEarlier = false
             sourceHasEarlier = hasEarlier
             refreshEarlierHistory()
@@ -1076,6 +1154,14 @@ public final class AgentChatStore {
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
             if status == .disconnected { retryRequested = false }
+        case .startState(let turnId, let label):
+            startLabels[turnId] = label
+        case .startWithdrawn(let turnId, let promptIDs):
+            // Shown at once but never run: not a turn of the chat, and not a prompt the Mac saw.
+            turns.removeAll { $0.id == turnId }
+            startLabels[turnId] = nil
+            queue.removeAll { promptIDs.contains($0.id) }
+            seenPromptIDs.subtract(promptIDs)
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false
@@ -1091,8 +1177,16 @@ public final class AgentChatStore {
             // The transcript already showed it run: only its reply was lost.
             guard !seenPromptIDs.contains(promptID) else { break }
             clientError = reason
-            returnedDraft = ReturnedDraft(text: text, attachments: attachments, promptID: promptID)
-            resendable = (text, attachments, promptID)
+            if let earlier = returnedDraft {
+                // Several messages came back before the composer took the first: none is lost.
+                // Joined, they are a new message (no single id runs them all once).
+                returnedDraft = ReturnedDraft(text: [earlier.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+                                              attachments: earlier.attachments + attachments, promptID: promptID)
+                resendable = nil
+            } else {
+                returnedDraft = ReturnedDraft(text: text, attachments: attachments, promptID: promptID)
+                resendable = (text, attachments, promptID)
+            }
         case .subagent(let change):
             applySubagent(change)
         case .batch(let events):
@@ -1110,6 +1204,19 @@ public final class AgentChatStore {
     }
 
     public func subagent(_ id: String) -> AgentSubagent? { subagents.first { $0.id == id } }
+
+    /// How far ahead of the reader older history is read: within this many screens of the
+    /// oldest turn shown, the page before it is asked for (the desktop's transcript reads six
+    /// viewports ahead; a phone's screen holds less, and its source holds one more page ahead).
+    public static let readAheadScreens: Double = 4
+
+    /// The reader is `screensAbove` screens below the oldest turn shown (the list's scroll, each
+    /// step): within ``readAheadScreens``, the page before it is asked for, long before the top
+    /// shows. The source reads one more ahead, so the next ask is answered at once.
+    public func readAhead(screensAbove: Double) {
+        guard screensAbove < Self.readAheadScreens, hasEarlierHistory, !isLoadingEarlier else { return }
+        loadEarlier()
+    }
 
     /// The reader reached the oldest turn shown: the source reads the page before it.
     public func loadEarlier() {
@@ -1188,6 +1295,73 @@ public final class AgentChatStore {
         assign(\.hasEarlierHistory, sourceHasEarlier || turnsOnDisk > 0)
     }
 
+    // MARK: Off screen
+
+    /// The lists showing this chat now (`ChatTranscriptList`), held weakly: a list that goes
+    /// stops counting. Such a list keeps the window itself, knowing where the reader is.
+    @ObservationIgnored private var viewers: [WeakViewer] = []
+    private struct WeakViewer { weak var owner: AnyObject? }
+    /// Set by the store's owner (`boundsMemoryOffScreen`): a chat kept for a tab keeps the
+    /// on-screen window while no list shows it. Off for the stores built for one page of
+    /// history (`prependEarlier`), which must hold every turn they read.
+    @ObservationIgnored private(set) var boundsOffScreen = false
+
+    /// Whether a list shows this chat.
+    public var isShown: Bool { viewers.contains { $0.owner != nil } }
+
+    /// `owner` (a transcript list) shows this chat from now on.
+    public func shown(by owner: AnyObject) {
+        viewers.removeAll { $0.owner == nil || $0.owner === owner }
+        viewers.append(WeakViewer(owner: owner))
+    }
+
+    /// `owner` no longer shows this chat: its window is kept from now on by the store.
+    public func hidden(by owner: AnyObject) {
+        viewers.removeAll { $0.owner == nil || $0.owner === owner }
+        spillIfOffScreen()
+    }
+
+    /// A chat that stays in memory while the person is elsewhere (its tab's store, made for the
+    /// chat, Home and Feed cards) spills like the one on screen: past `windowTrigger` turns the
+    /// oldest go to disk, keeping `windowKeep`, and a memory warning brings it down to
+    /// `pressureKeep`. Opening it shows the same newest turns and scrolling up reads the rest
+    /// back (`loadEarlier`), as after the on-screen spill.
+    public func boundsMemoryOffScreen() { boundsMemoryOffScreen(memoryPressure: .shared) }
+
+    func boundsMemoryOffScreen(memoryPressure: MemoryPressure) {
+        guard !boundsOffScreen else { return }
+        boundsOffScreen = true
+        memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressureOffScreen() }
+    }
+
+    /// The on-screen window (`ChatTranscriptList.spillIfResting`), for a chat no list shows.
+    private func spillIfOffScreen() {
+        guard boundsOffScreen, turns.count > Self.windowTrigger, !isShown else { return }
+        spillOlder(keeping: Self.windowKeep)
+    }
+
+    /// A memory warning, for a chat no list shows (the list's own handler covers the one on
+    /// screen, keeping the turn the reader is on).
+    func relieveMemoryPressureOffScreen() {
+        guard !isShown else { return }
+        spillOlder(keeping: Self.pressureKeep)
+    }
+
+    /// What this chat holds in memory, in bytes of its turns as JSON: the turns shown, the
+    /// spill's turns short of a page, and what it keeps of the turns on disk (their ids, the
+    /// first prompt). One store's own bytes, whatever else the process holds (tests and
+    /// measurements). A new place the chat keeps turns in memory must be counted here, or the
+    /// memory checks stop seeing it.
+    func residentBytes() -> Int {
+        let encoder = JSONEncoder()
+        let shown = (try? encoder.encode(turns))?.count ?? 0
+        let waiting = spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
+        let onDisk = spilledTurnIDs.reduce(0) { $0 + $1.utf8.count }
+            + spilledTurns.reduce(0) { $0 + $1.id.utf8.count + 1 }
+            + (spilledFirstPrompt?.utf8.count ?? 0)
+        return shown + waiting + onDisk
+    }
+
     /// Moves the oldest turns to disk, keeping the newest `keeping` and every turn from
     /// `protecting` (the reader's first visible turn) on. A running turn and one with an open
     /// ask, and every turn after it, stay. Scrolling up brings them back (`loadEarlier`).
@@ -1223,6 +1397,8 @@ public final class AgentChatStore {
 
     /// A page of spilled turns (newest first) goes back in front of the shown ones.
     private func restoreSpilled(_ page: [AgentTurn]) {
+        let start = ContinuousClock.now
+        defer { earlierApplyTime += start.duration(to: .now) }
         isLoadingEarlier = false
         turnsOnDisk = page.isEmpty ? 0 : max(0, turnsOnDisk - page.count)
         spilledTurnIDs.subtract(page.map(\.id))
@@ -1584,18 +1760,6 @@ public final class AgentChatStore {
                 if !call.isRunning, call.endedAt == nil { call.endedAt = Date() }
                 return call
             }
-        case .plan(let entries):
-            guard var turn = turns.last else { return }
-            if let index = turn.items.firstIndex(where: { if case .plan = $0 { return true }; return false }) {
-                if entries.isEmpty {
-                    turn.items.remove(at: index)
-                } else if case .plan(let id, _) = turn.items[index] {
-                    turn.items[index] = .plan(id: id, entries: entries)
-                }
-            } else if !entries.isEmpty {
-                turn.items.append(.plan(id: UUID().uuidString, entries: entries))
-            }
-            turns[turns.count - 1] = turn
         case .availableCommands(let commands):
             availableCommands = commands
         case .currentMode(let mode):
@@ -1606,7 +1770,7 @@ public final class AgentChatStore {
         case .usage(let used, let size):
             usage = (used, size)
         case .sessionInfo(let title):
-            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { sessionTitle = title }
+            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty, title != sessionTitle { sessionTitle = title }
         }
     }
 
@@ -1673,4 +1837,20 @@ private final class EarlierHistorySource: AgentSessionSource {
     init(summary: AgentSessionSummary) { self.summary = summary }
     func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { $0.finish() } }
     func send(_ intent: AgentClientIntent) {}
+}
+
+extension AgentChatStore {
+    /// What the chat's loading state says. Connecting first: a chat whose start is over but
+    /// whose Mac dropped (a task that never left the phone) waits on the link, not its agent.
+    public var loadingText: String {
+        if summary.status == .disconnected || isOffline && !awaitsFirstPrompt {
+            return "Connecting to \(summary.macName)…"
+        }
+        return isStarting || awaitsFirstPrompt ? Self.startingText(summary) : "Loading chat…"
+    }
+
+    /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
+    public static func startingText(_ summary: AgentSessionSummary) -> String {
+        summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
+    }
 }

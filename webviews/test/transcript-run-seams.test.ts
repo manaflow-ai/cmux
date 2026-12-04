@@ -32,7 +32,6 @@ const tool = (title: string, kind: string, fields: Record<string, unknown> = {})
 const read = (path: string) => tool(`Read ${path}`, "read", { locations: [{ path }] });
 const run = (command: string) => tool(command, "execute", { command, output: "ok\n" });
 const activity = (items: AcpmuxActivity[], id: string) => row("activity", { id, items, toolCount: items.length });
-const plan = (id: string) => row("plan", { id, plan: [{ content: "Look around", status: "completed" }] });
 
 /// A finished turn: two runs of calls with `seam` between them, then the answer.
 function turn(seam: AcpmuxRow[]): AcpmuxRow[] {
@@ -52,7 +51,6 @@ function turn(seam: AcpmuxRow[]): AcpmuxRow[] {
 }
 
 const SEAMS: Record<string, () => AcpmuxRow[]> = {
-  "a todo-list update": () => [plan("todo")],
   "an agent message with no visible text": () => [row("assistant", { id: "blank", text: "\n\n" })],
   "a compaction with no message beside it": () => [
     row("compaction", {
@@ -89,7 +87,7 @@ for (const [name, seam] of Object.entries(SEAMS)) {
 }
 
 test("a short note still joins two runs as a quiet line, and a takeaway still splits them", () => {
-  const note = row("assistant", { id: "note", text: "Now the status." });
+  const note = row("assistant", { id: "note", text: "Checking the status." });
   const joined = mergeShortNotes([activity([run("ls")], "a"), note, activity([run("pwd")], "b")]);
   expect(joined).toHaveLength(1);
   expect(joined[0]!.items?.some((item) => item.kind === "note")).toBe(true);
@@ -132,3 +130,23 @@ test("a compaction at a run's edge, or between two turns' runs, folds nothing", 
   ];
   expect(turnView(edge, new Set(), { agentFamily: "claude" }).some((r) => r.kind === "messageRun")).toBe(false);
 });
+
+for (const [name, fields] of [
+  ["image", { images: [{ id: "chart", name: "chart.png", mimeType: "image/png" }] }],
+  [
+    "inline file",
+    { inlineParts: [{ kind: "file", name: "report.pdf", uri: "file:///tmp/report.pdf", mimeType: "application/pdf" }] },
+  ],
+] satisfies [string, Partial<AcpmuxRow>][]) {
+  test(`an assistant ${name} with no text remains visible between opened command runs`, () => {
+    const attachment = row("assistant", { id: "attachment", text: "", ...fields });
+    for (const agentFamily of ["codex", "claude"]) {
+      const view = turnView(turn([attachment]), new Set(["worked-prompt"]), { agentFamily });
+      expect(view.find((entry) => entry.id === attachment.id)).toMatchObject(fields);
+      expect(runLines(view)).toHaveLength(2);
+      const ids = view.map((entry) => entry.id);
+      expect(ids.indexOf("attachment")).toBeGreaterThan(ids.indexOf("run-1"));
+      expect(ids.indexOf("attachment")).toBeLessThan(ids.indexOf("run-2"));
+    }
+  });
+}

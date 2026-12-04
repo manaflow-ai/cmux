@@ -17,10 +17,10 @@ final class PageInfoIconButton: NSButton {
         image = PageInfoStyle.symbol(symbol, size: PageInfoStyle.iconSize - 2)
         setAccessibilityLabel(label)
         wantsLayer = true
-        layer?.cornerRadius = PageInfoStyle.itemCornerRadius
+        layer?.cornerRadius = PageInfoStyle.buttonCornerRadius
         target = self
         action = #selector(press)
-        let side = PageInfoStyle.rowHeight - 4
+        let side = PageInfoStyle.iconButtonSide
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
     }
 

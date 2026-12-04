@@ -1,0 +1,126 @@
+// l10n-allow-file: test fixture prompts and replies, not shipped UI.
+// https://github.com/manaflow-ai/cmux/issues/38964: a question the agent asked waits on the person
+// above the composer in one place. In Transcript view the composer hat never holds it (hatModel.ts);
+// once a prompt of any kind follows it, it pins under "Needs your input" (PendingAsks.tsx), with its
+// Dismiss. Whether a prompt followed is read from the turns (turns.ts `markLater`), not the drawn
+// rows, which can hide it: another agent's message steered into the asking turn draws no prompt row
+// after the card. Before, that left the question in neither place: not in the hat, not pinned. The
+// other cases (a folded Codex turn, a batch of messages, a failed send) guard the same rule.
+import { describe, expect, test } from "bun:test";
+import type { AcpmuxRow } from "../model";
+import { hatQuestions } from "../question/hatModel";
+import { turnViewFrom, waitingAsks } from "./turns";
+import { askKey, shownAsks } from "./waitingAskStore";
+
+let at = 0;
+const line = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
+  ({ id, version: 1, at: (at += 1000), kind, ...extra }) as AcpmuxRow;
+const ASK = "Read the lock path.\n\n[taste] Do you mean computer use, still working while the Mac is locked?";
+const QUESTION = "Do you mean computer use, still working while the Mac is locked?";
+const asked = () => [
+  line("p1", "user", { text: "Why does capture stop on lock?" }),
+  line("a1", "assistant", { text: ASK }),
+  line("s1", "turnSummary", { status: "completed" }),
+];
+const peer = (id: string, text: string) =>
+  line(id, "user", {
+    text,
+    untyped: true,
+    incoming: { kind: "message", message: { name: "ci-lane", text, raw: text } },
+  } as Partial<AcpmuxRow>);
+const questionOf = (card: AcpmuxRow) => card.nextStep?.ask.question;
+
+/// Where the question shows above the composer: pinned (PendingAsks.tsx) and in the Transcript hat.
+const surfaces = (
+  rows: readonly AcpmuxRow[],
+  working = false,
+  { agentFamily, open }: { agentFamily?: string; open?: string } = {},
+) => {
+  const view = turnViewFrom(rows, new Set(open ? [open] : []), { working, ...(agentFamily && { agentFamily }) });
+  const hat = hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: view.rows, sessions: [], asks: [] });
+  return { hat: hat.map((question) => question.prompt), pinned: waitingAsks(view).map(questionOf) };
+};
+
+describe("a waiting question pins above the composer once any prompt follows it", () => {
+  test("the chat's last row: not pinned (the card under the reply is the last thing drawn)", () => {
+    expect(surfaces(asked())).toEqual({ hat: [], pinned: [] });
+  });
+
+  test("another agent's message opened a turn after it: pinned, while that turn runs and after", () => {
+    const opened = [...asked(), peer("m1", "Pushed abc123; the focused checks are running.")];
+    expect(surfaces([...opened, line("a2", "assistant", { text: "Reading" })], true)).toEqual({
+      hat: [],
+      pinned: [QUESTION],
+    });
+    const ended = [
+      ...opened,
+      line("a2", "assistant", { text: "Noted." }),
+      line("s2", "turnSummary", { status: "completed" }),
+    ];
+    expect(surfaces(ended)).toEqual({ hat: [], pinned: [QUESTION] });
+  });
+
+  test("two other agents' messages after it, which draw as one line: pinned", () => {
+    const rows = [
+      ...asked(),
+      peer("m1", "Pushed abc123."),
+      peer("m2", "The focused checks are green."),
+      line("a2", "assistant", { text: "Noted." }),
+      line("s2", "turnSummary", { status: "completed" }),
+    ];
+    expect(surfaces(rows)).toEqual({ hat: [], pinned: [QUESTION] });
+  });
+
+  test("a Codex turn another agent started: pinned while it runs and after, its Worked for open or closed", () => {
+    const opened = [...asked(), peer("m1", "Pushed abc123."), line("t1", "activity", { items: [] } as Partial<AcpmuxRow>)];
+    const codex = { agentFamily: "codex" };
+    expect(surfaces([...opened, line("a2", "assistant", { text: "Reading" })], true, codex)).toEqual({
+      hat: [],
+      pinned: [QUESTION],
+    });
+    const ended = [
+      ...opened,
+      line("a2", "assistant", { text: "Noted." }),
+      line("s2", "turnSummary", { status: "completed" }),
+    ];
+    // Closed, the Worked for folds the other agent's prompt in: no prompt row is drawn after the card.
+    expect(surfaces(ended, false, codex)).toEqual({ hat: [], pinned: [QUESTION] });
+    expect(surfaces(ended, false, { ...codex, open: "worked-m1" })).toEqual({ hat: [], pinned: [QUESTION] });
+  });
+
+  // Review of https://github.com/manaflow-ai/cmux/pull/38994 (F1): acpmux steered another agent's
+  // message into the turn that asked; it neither opens a turn nor is unsent.
+  test("another agent's message steered into the asking turn: pinned", () => {
+    const rows = [
+      line("p1", "user", { text: "Why does capture stop on lock?" }),
+      line("a1", "assistant", { text: ASK }),
+      { ...peer("m1", "Pushed abc123; CI is running."), steer: "landed" } as AcpmuxRow,
+      line("a2", "assistant", { text: "Noted, CI is running." }),
+      line("s1", "turnSummary", { status: "completed" }),
+    ];
+    expect(surfaces(rows)).toEqual({ hat: [], pinned: [QUESTION] });
+  });
+
+  test("a send that failed after it: pinned, still answerable", () => {
+    expect(surfaces([...asked(), line("p2", "user", { text: "Yes", failed: true })])).toEqual({
+      hat: [],
+      pinned: [QUESTION],
+    });
+  });
+
+  test("a bookkeeping turn that draws nothing after it: still the last row, not pinned", () => {
+    const blank = [...asked(), line("b1", "user", { text: "" }), line("s2", "turnSummary", { status: "completed" })];
+    expect(surfaces(blank)).toEqual({ hat: [], pinned: [] });
+  });
+
+  test("the person's reply after it: not pinned", () => {
+    expect(surfaces([...asked(), line("p2", "user", { text: "Not yet" })])).toEqual({ hat: [], pinned: [] });
+  });
+
+  test("Dismiss hides the pinned question, and nothing else above the composer holds it", () => {
+    const view = turnViewFrom([...asked(), peer("m1", "Pushed abc123."), line("a2", "assistant", { text: "Ok." })], new Set());
+    const [pinned] = waitingAsks(view);
+    expect(pinned && questionOf(pinned)).toBe(QUESTION);
+    expect(shownAsks(waitingAsks(view), new Set([askKey(pinned!)]))).toEqual([]);
+  });
+});

@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import CmuxMobileDesign
 import SwiftUI
 import UIKit
 
@@ -39,7 +40,7 @@ public struct StreamedBrowserPage: View {
                     status(reason)
                 }
             } else if model.phase == .connecting {
-                status("Opening on your Mac…")
+                status(String(localized: "Loading browser session…"))
             } else if let notice = model.notice {
                 refusal(notice)
             }
@@ -53,7 +54,7 @@ public struct StreamedBrowserPage: View {
                         .font(.system(size: 17, weight: .medium))
                         .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cmuxPressGlass)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .accessibilityLabel(Text("Keyboard"))
@@ -163,7 +164,7 @@ public struct StreamedBrowserPage: View {
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 14).padding(.vertical, 10)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -227,11 +228,17 @@ public struct StreamedBrowserCard: View {
     let placeholder: String
     /// A simulator's frame is shown whole and centred; a page's fills the width from the top.
     let fit: Bool
+    /// A page's insets (`StreamedBrowserPage`'s): its picture sits where the
+    /// page draws it, so the card can stand in for an opening page and the
+    /// live picture replaces it in place. Nil: the picture starts at the top.
+    let insets: EdgeInsets?
 
-    public init(model: StreamedBrowserModel, placeholder: String = "globe", fit: Bool = false) {
+    public init(model: StreamedBrowserModel, placeholder: String = "globe", fit: Bool = false,
+                insets: EdgeInsets? = nil) {
         self.model = model
         self.placeholder = placeholder
         self.fit = fit
+        self.insets = insets
     }
 
     public var body: some View {
@@ -240,6 +247,13 @@ public struct StreamedBrowserCard: View {
             if fit, let image = model.snapshot?.image {
                 Color.black
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
+            } else if let image = model.snapshot?.image, let insets {
+                // The page's layer: the picture fitted in the area between the insets, on black.
+                Color.black
+                Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, insets.top)
+                    .padding(.bottom, insets.bottom)
             } else if let image = model.snapshot?.image {
                 GeometryReader { geo in
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
@@ -845,7 +859,7 @@ struct StreamedSelectSheet: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .disabled(!item.enabled)
             .accessibilityAddTraits(picked.contains(index) ? .isSelected : [])
             .accessibilityIdentifier("browser.select.option.\(index)")

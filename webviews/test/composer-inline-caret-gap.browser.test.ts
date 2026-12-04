@@ -14,7 +14,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
-import { requireBrowserLane } from "./support/requireBrowserLane";
+import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () => {
   setDefaultTimeout(600_000);
@@ -185,6 +185,9 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
           deviceScaleFactor: 4,
         });
         const page = await context.newPage();
+        // Claude's look, the layout these sizes keep both chips on one line in: Codex's (the default
+        // since #42247) widens the prompt's insets and WebKit wraps the second chip.
+        await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "claude"));
         try {
           // Two screenshots at the end of the text, side by side: the caret after the last one, then
           // between the two.
@@ -278,5 +281,7 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
 
   test("chromium: the caret keeps clear of a chip's edge", () =>
     run("chromium", () => chromium.launch({ headless: true })));
-  test("webkit: the caret keeps clear of a chip's edge", () => run("webkit", () => webkit.launch({ headless: true })));
+  if (await probeEngineOrSkip("composer-inline-caret-gap.browser.test.ts (webkit)", "webkit", webkit))
+    test("webkit: the caret keeps clear of a chip's edge", () =>
+      run("webkit", () => webkit.launch({ headless: true })));
 });

@@ -1,0 +1,220 @@
+{
+  "about": "Every placeholder the iOS app draws, its bound, and the item that fixes its root (Leo 2026-11-24, brief leo-1124-placeholders.md: 1a tab grid, 1b chat, 3 connection chips, 1c the rest). Checked by scripts/ci/ios_placeholder_bounds.py (headless) and cmux-next-ios/UITests/PlaceholderBoundUITests.swift (simulator). Handbook: ios-placeholder-bounds.",
+  "max_bound_ms": 2000,
+  "known_over_bound": [],
+  "patterns": [
+    {
+      "name": "skeleton rows",
+      "regex": "\\bSkeletonList\\("
+    },
+    {
+      "name": "connection chip",
+      "regex": "\\bConnectionChip(\\.SymbolOnly)?\\("
+    },
+    {
+      "name": "terminal connecting cover",
+      "regex": "\\bTerminalConnectingView\\("
+    },
+    {
+      "name": "stand-in terminal page",
+      "regex": "\\bPlaceholderTerminalPage\\("
+    },
+    {
+      "name": "stand-in icon",
+      "regex": "(?<!UI)Image\\(systemName: (placeholder|\\\"globe\\\")\\)"
+    },
+    {
+      "name": "prohibited-sign or redacted stand-in",
+      "regex": "systemName: \\\"nosign\\\"|\\.redacted\\(reason: \\.placeholder\\)"
+    },
+    {
+      "name": "waiting text",
+      "regex": "(\\b(Text|status|label|loadingNote)\\(|title: )(String\\(localized: )?\\\"(Loading|Connecting|Opening|Preparing|Waiting for a connection)[^\\\"]*…"
+    }
+  ],
+  "placeholders": [],
+  "exempt": [
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
+      "text": "TerminalConnectingView(topInset: 60)",
+      "reason": "design gallery: draws the state for review, not in a flow"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
+      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\")).frame(height: 120)",
+      "reason": "design gallery"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactsBrowser.swift",
+      "text": "Image(systemName: \"globe\")",
+      "reason": "a link artifact's real content: the domain under a link glyph, no page fetch"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
+      "text": "Text(\"Preparing the summary…\").font(.footnote).foregroundStyle(.secondary)",
+      "reason": "work the person asked for (an agent writing a continuation summary), not content on its way: progress, not a placeholder"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionDirectory.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading chat…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishScreens.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading this chat's history…\")).frame(maxWidth: .infinity, maxHeight: .infinity)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
+      "text": "Text(\"Loading the full output…\")",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+      "text": "status(String(localized: \"Loading browser session…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+      "text": "Image(systemName: placeholder)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedSimulatorPage.swift",
+      "text": "status(String(localized: \"Opening the simulator on your Mac…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudAutomationsScreen.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading automations…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachinesScreen.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading Cloud machines…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
+      "text": "loadingNote(String(localized: \"Loading conversations…\"), identifier: \"home.note.loading\")",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
+      "text": "Text(\"Connecting to your Mac…\")",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+      "text": "SkeletonList(rows: 2, leadingSquare: theme.metrics.teamAvatar, delay: .zero)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/ScreenSharingPage.swift",
+      "text": "EmptyState(symbol: \"desktopcomputer\", title: \"Connecting to \\(viewer.hostName)…\",",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TerminalSizingPages.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading Macs…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading Cloud chats…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift",
+      "text": "CmuxSpinner(label: Text(\"Connecting to \\(machine) through \\(mac)…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TeamSidebar.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading teams…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalScreen.swift",
+      "text": "TerminalConnectingView(lastFrame: model.coldFrame, showsPlaceholder: !model.connectionState.keepsWarmFrame)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame, showsPlaceholder: false)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading agents…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+      "text": "Image(systemName: \"globe\")",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/PanesScreen.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading panes from \\(source.macName)…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/ScreensPage.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading screens from \\(source.macName)…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerSheets.swift",
+      "text": "CmuxSpinner(label: Text(\"Loading drafts…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TerminalTabContent.swift",
+      "text": "return AnyView(PlaceholderTerminalPage(tab: tab, insets: context.safeAreaInsets, retry: retryAction))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TerminalTabContent.swift",
+      "text": "AnyView(PlaceholderTerminalPage(tab: tab, insets: EdgeInsets(top: 62, leading: 0, bottom: 90, trailing: 0)))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+TerminalChat.swift",
+      "text": "CmuxSpinner(label: Text(\"Opening chat…\"))",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+      "text": "ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption).padding(.top, 8) }",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+      "text": "AnyView(SkeletonList(rows: 4, leadingSquare: nil,",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    },
+    {
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+      "text": "Text(\"Connecting to \\(displayName(mac))…\")",
+      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+    }
+  ],
+  "known_layout_shifts": [
+    {
+      "flow": "offline-send",
+      "max_shift_frames": 4,
+      "issue": "https://github.com/manaflow-ai/cmux/issues/59189"
+    }
+  ]
+}

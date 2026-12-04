@@ -72,6 +72,57 @@ extension AgentChatListing {
     }
 }
 
+/// A chat's state as the Mac's acpmux last told this phone (no request): what a row shown takes
+/// in place while the Chats list is open (``AgentChatsBackend/liveAgentChat(_:on:)``).
+public struct AgentChatLive: Hashable, Sendable {
+    public var id: String
+    public var title: String?
+    public var status: String
+    public var updatedAt: Date?
+    public var lastPrompt: String?
+    public var archived: Bool
+    /// One of this Mac's own chats, not a peer's (another machine's): only those are listed.
+    public var local: Bool
+
+    public init(id: String, title: String?, status: String, updatedAt: Date?, lastPrompt: String?, archived: Bool, local: Bool) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.updatedAt = updatedAt
+        self.lastPrompt = lastPrompt
+        self.archived = archived
+        self.local = local
+    }
+}
+
+/// Which chats the Mac told this phone about since a revision
+/// (``AgentChatsBackend/agentChatChanges(on:since:)``).
+public struct AgentChatChanges: Hashable, Sendable {
+    /// The revision these changes run to: the next call passes it.
+    public var revision: Int
+    /// The chats told changed, by id. Nil: the backend can't say which (a page of the list landed,
+    /// or more changed than it keeps), so every row shown takes its state again.
+    public var ids: Set<String>?
+
+    public init(revision: Int, ids: Set<String>?) {
+        self.revision = revision
+        self.ids = ids
+    }
+}
+
+extension AgentChatListing {
+    /// This chat with the state the Mac told live; its place in the list stays.
+    public func applying(_ live: AgentChatLive) -> AgentChatListing {
+        var chat = self
+        chat.title = live.title
+        chat.status = live.status
+        chat.updatedAt = live.updatedAt ?? updatedAt
+        chat.lastPrompt = live.lastPrompt
+        chat.archived = live.archived
+        return chat
+    }
+}
+
 /// The Mac's agent chats on a phone: the Chats list (Search Agent Chats), opening one in a
 /// tab or a new workspace (Open Agent Session in Tab / in New Workspace), Archive and
 /// Unarchive, and Open Chat Folder in Terminal.
@@ -99,6 +150,96 @@ public protocol AgentChatsBackend: AnyObject {
     /// Mac lists it.
     func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                           in workspace: Workspace) async throws -> WorkspaceTab
+    /// Moves each time the Mac tells this phone a chat changed (no request). A view or a loop that
+    /// reads it under observation hears every change; 0 from a backend told nothing live.
+    func agentChatsRevision(on macID: String) -> Int
+    /// The chats told changed after `revision` (a previous ``agentChatsRevision(on:)`` or
+    /// ``AgentChatChanges/revision``).
+    func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges
+    /// A chat's state as the Mac last told it; nil when this phone holds none.
+    func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive?
+}
+
+extension AgentChatsBackend {
+    public func agentChatsRevision(on macID: String) -> Int { 0 }
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        AgentChatChanges(revision: revision, ids: [])
+    }
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { nil }
+}
+
+/// One of the Mac's acpmux chats as Toggle Terminal and Chat pairs it with a terminal: the harness
+/// session it shows (`agentSessionId`) and whether it only watches it (`watching`, View Only).
+public struct TerminalChatListing: Hashable, Sendable {
+    public var sessionID: String
+    public var harness: String
+    public var agentSessionID: String?
+    public var watching: Bool
+    public var status: String
+
+    public init(sessionID: String, harness: String, agentSessionID: String?, watching: Bool, status: String) {
+        self.sessionID = sessionID
+        self.harness = harness
+        self.agentSessionID = agentSessionID
+        self.watching = watching
+        self.status = status
+    }
+}
+
+/// What asking the Mac for a View Only chat of a terminal's session gave.
+public enum TerminalChatOpen: Hashable, Sendable {
+    /// The acpmux session that shows it now.
+    case chat(String)
+    /// The Mac's acpmux makes no such chat for a phone (`remote.adopt_refused`).
+    case refused
+}
+
+/// Toggle Terminal and Chat: the chats of the Mac a terminal's session pairs with, and the
+/// View Only chat the Mac's Toggle opens (acpmux adopt with `watch: true`).
+@MainActor
+public protocol TerminalChatBackend: TerminalChatKeeping {
+    /// The Mac's own acpmux chats now (no request; empty when its acpmux is not connected).
+    func terminalChatListings(on macID: String) -> [TerminalChatListing]
+    /// `session/new` with `_meta.acpmux.adopt {harness, agentSessionId, watch: true}`, as the
+    /// Mac's Toggle Terminal and Chat sends it, in the folder of terminal tab `terminalTabID`.
+    func openTerminalChat(harness: String, session: String, terminalTabID: String, on macID: String) async throws -> TerminalChatOpen
+    /// Every chat of the Mac is in `terminalChatListings` (its whole list was read on this
+    /// connection): a kept chat missing from it is gone.
+    func terminalChatListedWhole(on macID: String) -> Bool
+}
+
+extension TerminalChatBackend {
+    public func terminalChatListedWhole(on macID: String) -> Bool { false }
+}
+
+/// What this phone keeps of Toggle Terminal and Chat on disk, per account and Mac, so a relaunch
+/// with the Mac out of reach opens a terminal on its chat's kept turns and each tab on the face
+/// the person left it on (sign-out deletes it). The live backend keeps it in `KeptTerminalChats`;
+/// mock mode is given the same file.
+@MainActor
+public protocol TerminalChatKeeping: AnyObject {
+    /// The chat this phone kept as terminal `harness` `session`'s on `macID`.
+    func keptTerminalChat(harness: String, session: String, on macID: String) -> String?
+    /// Keeps `chat` as the session's chat; nil forgets it.
+    func keepTerminalChat(_ chat: String?, harness: String, session: String, on macID: String)
+    /// The face the person last chose for tab `tabID` on `macID`: true chat, false terminal.
+    func keptTerminalChatFace(tabID: String, on macID: String) -> Bool?
+    /// Keeps the face the person chose for tab `tabID`.
+    func keepTerminalChatFace(_ showsChat: Bool, tabID: String, on macID: String)
+    /// The kept pairings were read from disk: until then `keptTerminalChat` answers nil for a
+    /// pairing that is kept.
+    var keptTerminalChatsLoaded: Bool { get }
+    /// Returns once the kept pairings are read (the read runs off the main thread).
+    func loadKeptTerminalChats() async
+}
+
+extension TerminalChatKeeping {
+    public func keptTerminalChat(harness: String, session: String, on macID: String) -> String? { nil }
+    public func keepTerminalChat(_ chat: String?, harness: String, session: String, on macID: String) {}
+    public func keptTerminalChatFace(tabID: String, on macID: String) -> Bool? { nil }
+    public func keepTerminalChatFace(_ showsChat: Bool, tabID: String, on macID: String) {}
+    public var keptTerminalChatsLoaded: Bool { true }
+    public func loadKeptTerminalChats() async {}
 }
 
 extension AgentChatsBackend {
@@ -189,7 +330,7 @@ extension AgentChatsBackend {
                 result.reason = result.reason ?? owned.message
             } catch {
                 result.failed.append(chat)
-                result.failure = result.failure ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                result.failure = result.failure ?? UserFacingError.message(error)
             }
         }
         return result

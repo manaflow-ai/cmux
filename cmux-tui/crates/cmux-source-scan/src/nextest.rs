@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::source::ReadError;
+
 /// A test as nextest names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TestId {
@@ -204,14 +206,50 @@ impl FilterParser<'_> {
                     matcher = Matcher::Regex;
                     arg = inner;
                 }
-                let value = arg.replace("\\)", ")").replace("\\,", ",");
+                // A string's `\)` and `\,` are the characters; a regex keeps its escapes (`\)` is
+                // a literal `)`), all but `\/`, as nextest reads it (review of cmux#41693, F2).
+                let value = if matcher == Matcher::Regex {
+                    regex_body(arg)
+                } else {
+                    arg.replace("\\)", ")").replace("\\,", ",")
+                };
+                // A regex that does not compile is a configuration error, as nextest says:
+                // read as a filter that matches nothing, it would let the scan come back clean.
                 let regex =
-                    (matcher == Matcher::Regex).then(|| regex::Regex::new(&value).ok()).flatten();
+                    if matcher == Matcher::Regex {
+                        Some(regex::Regex::new(&value).map_err(|e| {
+                            format!("{func}(/{value}/) is no regex in {text:?}: {e}")
+                        })?)
+                    } else {
+                        None
+                    };
                 Ok(Filter::Match { func, matcher, value, regex })
             }
             Tok::Op(op) => Err(format!("unexpected {op:?} in {text:?}")),
         }
     }
+}
+
+/// The regex between a filter's slashes: `\/` is a `/`, and every other escape stays for the
+/// regex to read.
+fn regex_body(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('/') => out.push('/'),
+            Some(next) => {
+                out.push('\\');
+                out.push(next);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// `*`, `?` and `[...]` (`[!...]` negated), all of `value`.
@@ -451,36 +489,85 @@ impl FileTests {
 pub struct Layout {
     crates: HashMap<PathBuf, Option<(String, String)>>,
     configs: HashMap<PathBuf, Option<Rc<Profiles>>>,
+    /// Per directory: a file a sibling declares with `#[path = "file.rs"] mod name;`, mapped to
+    /// that sibling and `name`.
+    path_mods: HashMap<PathBuf, Rc<PathMods>>,
 }
+
+/// A directory's `#[path]` files: each file name mapped to the declaring sibling and module name.
+type PathMods = HashMap<String, (PathBuf, String)>;
 
 impl Layout {
     /// The package and lib name of the crate whose Cargo.toml is in `dir`, if it has a [package].
-    fn package_in(&mut self, dir: &Path) -> Option<(String, String)> {
+    /// No Cargo.toml there is None; one it cannot read is Err, naming it.
+    fn package_in(&mut self, dir: &Path) -> Result<Option<(String, String)>, ReadError> {
         if let Some(known) = self.crates.get(dir) {
+            return Ok(known.clone());
+        }
+        let manifest = dir.join("Cargo.toml");
+        let text = match std::fs::read_to_string(&manifest) {
+            Ok(text) => Some(text),
+            Err(e) if absent(&e) => None,
+            Err(e) => return Err(ReadError::new(&manifest, e)),
+        };
+        let found = text.and_then(|text| text.parse::<toml::Table>().ok()).and_then(|data| {
+            let package = data.get("package")?.get("name")?.as_str()?.to_string();
+            let lib = data
+                .get("lib")
+                .and_then(|l| l.get("name"))
+                .and_then(toml::Value::as_str)
+                .map_or_else(|| package.replace('-', "_"), str::to_string);
+            Some((package, lib))
+        });
+        self.crates.insert(dir.to_path_buf(), found.clone());
+        Ok(found)
+    }
+
+    /// The files of `dir` its `.rs` files declare by `#[path = "<file>"] mod <name>;` (a path
+    /// beside the declaring file, the `*_tests.rs` layout): file name to (declaring file, name).
+    /// A file it cannot read declares nothing.
+    fn path_mods_in(&mut self, dir: &Path) -> Rc<PathMods> {
+        if let Some(known) = self.path_mods.get(dir) {
             return known.clone();
         }
-        let found = std::fs::read_to_string(dir.join("Cargo.toml"))
-            .ok()
-            .and_then(|text| text.parse::<toml::Table>().ok())
-            .and_then(|data| {
-                let package = data.get("package")?.get("name")?.as_str()?.to_string();
-                let lib = data
-                    .get("lib")
-                    .and_then(|l| l.get("name"))
-                    .and_then(toml::Value::as_str)
-                    .map_or_else(|| package.replace('-', "_"), str::to_string);
-                Some((package, lib))
-            });
-        self.crates.insert(dir.to_path_buf(), found.clone());
+        let mut found = HashMap::new();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+            .collect();
+        files.sort();
+        for file in files {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            for (target, name) in path_mod_decls(&text) {
+                found.entry(target).or_insert_with(|| (file.clone(), name));
+            }
+        }
+        let found = Rc::new(found);
+        self.path_mods.insert(dir.to_path_buf(), found.clone());
         found
     }
 
     /// How nextest names the tests of `path`, from the nearest Cargo.toml with a [package] at or
-    /// below `checkout`.
-    pub fn file_tests(&mut self, path: &Path, checkout: &Path) -> FileTests {
+    /// below `checkout`. Err names a Cargo.toml on the way it could not read. A lib file another
+    /// file beside it declares with `#[path]` is named by that declaration
+    /// (`#[path = "overlay_names_tests.rs"] mod names_tests;` in `overlay.rs`:
+    /// `overlay::names_tests`), not by its file name.
+    pub fn file_tests(&mut self, path: &Path, checkout: &Path) -> Result<FileTests, ReadError> {
+        self.file_tests_at(path, checkout, 0)
+    }
+
+    fn file_tests_at(
+        &mut self,
+        path: &Path,
+        checkout: &Path,
+        depth: usize,
+    ) -> Result<FileTests, ReadError> {
         let mut crate_dir = None;
         for dir in path.ancestors().skip(1) {
-            if let Some(found) = self.package_in(dir) {
+            if let Some(found) = self.package_in(dir)? {
                 crate_dir = Some((dir.to_path_buf(), found));
                 break;
             }
@@ -489,7 +576,7 @@ impl Layout {
             }
         }
         let Some((root, (package, lib))) = crate_dir else {
-            return FileTests::Loose;
+            return Ok(FileTests::Loose);
         };
         let parts: Vec<String> = path
             .strip_prefix(&root)
@@ -504,7 +591,7 @@ impl Layout {
         };
         let first = parts.first().map(String::as_str);
         if matches!(first, Some("benches" | "examples")) {
-            return FileTests::NotRun;
+            return Ok(FileTests::NotRun);
         }
         let (binary, file_mods, binary_id, kind) = if first == Some("tests")
             && let [_, binary, mods @ ..] = stem.as_slice()
@@ -526,17 +613,38 @@ impl Layout {
         } else if parts == ["src", "main.rs"] {
             (package.clone(), Vec::new(), format!("{package}::bin/{package}"), "bin")
         } else {
-            let mods = if first == Some("src") {
+            let declared = match (first, path.parent(), path.file_name()) {
+                (Some("src"), Some(dir), Some(file)) if depth < 8 => {
+                    self.path_mods_in(dir).get(file.to_string_lossy().as_ref()).cloned()
+                }
+                _ => None,
+            };
+            let declared = match declared {
+                Some((parent, name)) if parent != path => {
+                    match self.file_tests_at(&parent, checkout, depth + 1)? {
+                        FileTests::Crate { mut file_mods, .. } => {
+                            file_mods.push(name);
+                            Some(file_mods)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let mods = if let Some(mods) = declared {
+                mods
+            } else if first == Some("src") {
                 without(stem.get(1..).unwrap_or_default(), ["lib", "mod"])
             } else {
                 stem
             };
             (lib, mods, package.clone(), "lib")
         };
-        FileTests::Crate { file_mods, binary_id, binary, package, kind: kind.to_string() }
+        Ok(FileTests::Crate { file_mods, binary_id, binary, package, kind: kind.to_string() })
     }
 
     /// The nextest profiles of the nearest `.config/nextest.toml` above `path`, up to `checkout`.
+    /// Err names a config it could not stat, read or parse.
     pub fn profiles(
         &mut self,
         path: &Path,
@@ -549,9 +657,14 @@ impl Layout {
                 }
             } else {
                 let cfg = dir.join(".config/nextest.toml");
-                let found = if cfg.is_file() {
+                let is_file = match std::fs::metadata(&cfg) {
+                    Ok(meta) => meta.is_file(),
+                    Err(e) if absent(&e) => false,
+                    Err(e) => return Err(ReadError::new(&cfg, e).to_string()),
+                };
+                let found = if is_file {
                     let text = std::fs::read_to_string(&cfg)
-                        .map_err(|e| format!("{}: {e}", cfg.display()))?;
+                        .map_err(|e| ReadError::new(&cfg, e).to_string())?;
                     Some(Rc::new(
                         Profiles::parse(&text).map_err(|e| format!("{}: {e}", cfg.display()))?,
                     ))
@@ -569,4 +682,54 @@ impl Layout {
         }
         Ok(None)
     }
+}
+
+/// Whether a read failed only because the path is not there (no such file, or a part of it is
+/// a file): a manifest or config that does not exist, not one the scan could not read.
+fn absent(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
+/// The `#[path = "<file>"] mod <name>;` declarations in `text` whose file is a plain name (beside
+/// the declaring file), with any attributes between the two (`#[cfg(test)]`): (file, name).
+/// Read by lines: a declaration inside an inline `mod { .. }` (its path is relative to that
+/// module's folder) is read as one beside the file too.
+fn path_mod_decls(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut pending: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("#[path") {
+            let target = rest
+                .trim_start()
+                .strip_prefix('=')
+                .map(str::trim_start)
+                .and_then(|r| r.strip_prefix('"'))
+                .and_then(|r| r.split_once('"'))
+                .map(|(t, _)| t.to_string());
+            pending = target.filter(|t| !t.contains('/') && !t.contains('\\'));
+            continue;
+        }
+        let Some(target) = pending.take() else { continue };
+        if line.starts_with("#[") || line.starts_with("//") {
+            pending = Some(target);
+            continue;
+        }
+        let decl = line.strip_prefix("pub").map_or(line, |r| {
+            let r = r.trim_start();
+            match r.strip_prefix('(') {
+                Some(r) => r.split_once(')').map_or(r, |(_, rest)| rest),
+                None => r,
+            }
+        });
+        if let Some(name) = decl.trim_start().strip_prefix("mod ")
+            && let Some(name) = name.trim().strip_suffix(';')
+        {
+            let name = name.trim();
+            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                out.push((target, name.to_string()));
+            }
+        }
+    }
+    out
 }

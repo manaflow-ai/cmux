@@ -335,11 +335,9 @@ class ReuseProducts(TestProductHandoff):
             "agent-chat/server.ts",
             "agent-chat/src/components/Chat.tsx",
             "scripts/git-hooks/pre-commit",
-            "scripts/benchmark-dev-fleet-warm-slots.py",
             "scripts/check-pbxproj-group-membership.py",
             "scripts/check-pbxproj.sh",
             "scripts/check-test-determinism.py",
-            "scripts/dev-fleet-warm-slot.py",
             "scripts/install-git-hooks.sh",
             "scripts/merge-xcstrings.py",
             "scripts/normalize-pbxproj.py",
@@ -351,9 +349,8 @@ class ReuseProducts(TestProductHandoff):
         # Neighbours that the build does read stay product inputs.
         for path in (
             "scripts/build-diff-sidecar.sh",
-            "scripts/build-cmux-cua.sh",
             "scripts/setup.sh",
-            "skills/cmux-cua/SKILL.md",
+            "skills/cmux-computer-use/SKILL.md",
             ".gitattributes",
         ):
             self.assertTrue(identity.reaches_product(path), path)
@@ -842,6 +839,15 @@ class ReuseProducts(TestProductHandoff):
                 provenance = json.loads((self.consumer / 'Build/Products/cmux-original-producer.json').read_text())
                 self.assertEqual(provenance['artifact_id'], 42)
                 shutil.rmtree(self.consumer)
+
+    def test_multiple_valid_candidates_refuse_ambiguous_reuse(self):
+        self.api.artifacts = [self.api.artifact, {**self.api.artifact, "id": 43}]
+        report = {}
+        with mock.patch.object(self.api, "download") as download:
+            self.assertFalse(self.restore_reuse(report=report))
+        self.assertIn("ambiguous_matching_artifacts", report["miss_reasons"])
+        download.assert_not_called()
+        self.assertFalse(self.consumer.exists())
 
     def test_failure_after_relocation_aborts_without_trying_another_candidate(self):
         original_restore = reuse.products.restore

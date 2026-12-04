@@ -16,12 +16,14 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     public let liveFeed = ChiefLiveFeed()
 
     /// `sleep` paces Chief (pass a no-op in tests); `now` stamps messages.
+    /// `quiet`: a new conversation with people (New Message's demo) — no seeded transcript,
+    /// no question and no replies; a sent message is delivered and read.
     public init(identity: ChiefIdentity = .standard, now: Date = Date(),
-                sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }) {
+                sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }, quiet: Bool = false) {
         let showsLiveDemo = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-live")
-        engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo)
+        engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet)
         self.sleep = sleep
-        if !showsLiveDemo {
+        if !showsLiveDemo, !quiet {
             questionFeed.update([ChiefMockScript.question], seq: ChiefMockScript.questionSeq)
         }
         // Opt-in synthetic live state for before/after simulator captures.
@@ -115,9 +117,13 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             return info
         }
 
-        init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false) {
+        /// No transcript and no replies (``ChiefMockBackend/init(identity:now:sleep:quiet:)``).
+        let quiet: Bool
+
+        init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false, quiet: Bool = false) {
             self.identity = identity
             self.sleep = sleep
+            self.quiet = quiet
             // A completed Chief reply would suppress the live bubble when the
             // first history page lands. This scene starts with an unanswered
             // synthetic prompt so both revisions show the long live reply.
@@ -125,7 +131,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
                 id: "demo-prompt", seq: 1, clientMessageID: "demo-prompt",
                 senderID: identity.meID, sentAt: now, text: "Please check the sample project.",
                 delivery: .read(nil)
-            )] : ChiefMockScript.history(identity: identity, now: now)
+            )] : quiet ? [] : ChiefMockScript.history(identity: identity, now: now)
         }
 
         private var headSeq: Int { messages.compactMap(\.seq).max() ?? 0 }
@@ -191,6 +197,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             read.delivery = .read(Date())
             store(read)
             emit(read)
+            guard !quiet else { return }
             if let reaction = ChiefMockScript.tapback(for: message.text) {
                 await sleep(.milliseconds(450))
                 if var reacted = messages.first(where: { $0.id == message.id }) {
@@ -340,7 +347,113 @@ struct ChiefMockScript {
             }
             messages.append(message)
         }
+        // `-cmux-mobile-chief-markdown-quote`: Chief's before/after table with its shots, a later line, and my reply to
+        // the table, through the real wire (ChiefWire.message), so a capture shows the reply's quote of a Markdown
+        // message (Lawrence, 2026-11-20: "this preview thing is not very good").
+        if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-markdown-quote") {
+            messages += markdownQuote(identity: identity, now: now, after: messages.count)
+        }
+        // `-cmux-mobile-chief-shapes`: Aziz's I27 transcript shapes through the real wire: a photo I sent
+        // (its bytes as the Cloud backend now downloads them; with `-cmux-mobile-chief-shapes-nobytes`, none,
+        // as the old Cloud backend left every photo), my x.com link with a question, Chief's long answer,
+        // its "Still can't answer" notes and a table, and my reply to one of them.
+        if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-shapes") {
+            let bytes = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-shapes-nobytes") ? nil : shapesPhoto()
+            messages += shapes(identity: identity, now: now, after: messages.count, photo: bytes)
+        }
         return messages
+    }
+
+    static let shapesPhotoHash = String(repeating: "5a", count: 32)
+
+    /// The `-cmux-mobile-chief-shapes` scene (I27): every message kind of Aziz's empty-bubble screenshot
+    /// and swipe-to-reply recording, after the seeded `count`. Ids `msg_local_<count+1>`...
+    static func shapes(identity: ChiefIdentity, now: Date, after count: Int, photo: Data?) -> [ConversationMessage] {
+        let wire = ChiefWire(identity: identity)
+        let photoPart: [String: Any] = [
+            "type": "attachment", "hash": shapesPhotoHash, "name": "IMG_4210.png", "mime_type": "image/png",
+            "byte_count": photo?.count ?? 812_000, "width": 1179, "height": 2556,
+        ]
+        // `replyTo`: -1 names a parent this phone never loaded (Chief threads a failed turn's
+        // note under the message it answers); an offset names an earlier row of this scene.
+        let parts: [(me: Bool, secondsAgo: Double, parts: [[String: Any]], replyTo: Int?, unsent: Bool)] = [
+            (false, 600, [["type": "text", "text": "Status of the 3 fixes:\n- Group collapse: #73211 is open, unmerged.\n- Tab switch lag: its terminal is gone too, and there's no PR.\n- Archived row dim: #73230 is open and the agent is still running checks.\n\nReply `restart lag` to relaunch the tab-lag agent."]], nil, false),
+            (true, 540, [photoPart], nil, false),
+            (true, 530, [["type": "text", "text": "https://x.com/eastdakota/status/2128329678633287903 is this something we personally need to act on?"]], nil, false),
+            (false, 520, [["type": "text", "text": "Still can't answer \u{201C}is this something we personally need to act on?\u{201D} (2 in a row). Install Claude Code from the Set Up card above, then send again."]], -1, false),
+            (true, 400, [["type": "text", "text": "can i reserve mac minis for a day?"]], nil, false),
+            (false, 390, [["type": "text", "text": "Still can't answer (7 in a row). Install Claude Code from the Set Up card above, then send again."]], 4, false),
+            (false, 300, [["type": "text", "text": "Here are the minis:\n\n| Mini | Holder | Until |\n| --- | --- | --- |\n| cmux-7 | free | |\n| cmux-8 | Aziz | 18:00 |"]], nil, false),
+            (true, 200, [["type": "text", "text": "never mind"]], nil, true),
+        ]
+        let formatter = ISO8601DateFormatter()
+        let bytes = photo.map { [shapesPhotoHash: $0] } ?? [:]
+        return parts.enumerated().compactMap { offset, line in
+            let seq = count + offset + 1
+            var object: [String: Any] = [
+                "id": "msg_local_\(seq)", "seq": seq, "client_msg_id": "seed-\(seq)",
+                "author": line.me ? identity.meID : identity.chiefID,
+                "created_at": formatter.string(from: now.addingTimeInterval(-line.secondsAgo)),
+                "parts": line.parts, "reactions": [],
+            ]
+            if let replyTo = line.replyTo {
+                object["reply_to"] = ["message_id": replyTo < 0 ? "msg_not_loaded" : "msg_local_\(count + replyTo + 1)", "part_index": 0]
+            }
+            if line.unsent { object["retracted_at"] = formatter.string(from: now.addingTimeInterval(-line.secondsAgo + 30)) }
+            return wire.message(object, peerReadSeq: line.me ? seq : 0, bytes: bytes)
+        }
+    }
+
+    /// A phone-screenshot-shaped PNG (393 x 852 px, a gradient with bars), made here so the mock needs no asset.
+    static func shapesPhoto() -> Data? {
+        let width = 393, height = 852
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        for row in 0..<height {
+            let t = CGFloat(row) / CGFloat(height)
+            context.setFillColor(red: 0.12 + 0.2 * t, green: 0.18 + 0.1 * t, blue: 0.35 + 0.4 * t, alpha: 1)
+            context.fill(CGRect(x: 0, y: row, width: width, height: 1))
+        }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.85)
+        for bar in 0..<6 {
+            context.fill(CGRect(x: 32, y: 120 + bar * 90, width: bar % 2 == 0 ? 300 : 220, height: 28))
+        }
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    /// The `-cmux-mobile-chief-markdown-quote` scene: three messages after the seeded `count`, the last my reply.
+    static func markdownQuote(identity: ChiefIdentity, now: Date, after count: Int) -> [ConversationMessage] {
+        let wire = ChiefWire(identity: identity)
+        let table = """
+            Both themes are fixed.
+
+            | | Before | After |
+            |---|---|---|
+            | Light | ![before, light](/Users/me/shots/before-light.png) | ![after, light](/Users/me/shots/after-light.png) |
+            | Dark | ![before, dark](/Users/me/shots/before-dark.png) | ![after, dark](/Users/me/shots/after-dark.png) |
+            """
+        let lines: [(me: Bool, secondsAgo: Double, text: String)] = [
+            (false, 120, table),
+            (false, 90, "See [PR 12](https://github.com/manaflow-ai/cmux/pull/12) ![the shot](/Users/me/shots/after-light.png) for the diff."),
+            (true, 60, "this preview thing is not very good"),
+        ]
+        let formatter = ISO8601DateFormatter()
+        return lines.enumerated().compactMap { offset, line in
+            let seq = count + offset + 1
+            var object: [String: Any] = [
+                "id": "msg_local_\(seq)", "seq": seq, "client_msg_id": "seed-\(seq)",
+                "author": line.me ? identity.meID : identity.chiefID,
+                "created_at": formatter.string(from: now.addingTimeInterval(-line.secondsAgo)),
+                "parts": [["type": "text", "text": line.text]], "reactions": [],
+            ]
+            if line.me { object["reply_to"] = ["message_id": "msg_local_\(count + 1)"] }
+            return wire.message(object, peerReadSeq: line.me ? seq : 0)
+        }
     }
 
     static func tapback(for text: String) -> ConversationReaction? {

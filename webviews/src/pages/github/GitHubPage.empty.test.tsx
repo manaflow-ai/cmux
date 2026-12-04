@@ -8,6 +8,7 @@ import type { Strings } from "../shared/i18n";
 import generated from "./generated/strings.json";
 import { GitHubPage } from "./GitHubPage";
 import type { GitHubSnapshot, GitHubStore } from "./store";
+import { settleReact } from "../../../test/support/domTeardown";
 
 const en = (generated as Record<string, Record<string, string>>).en!;
 const strings: Strings = { language: "en", t: (key) => en[key] ?? key, format: (key) => en[key] ?? key };
@@ -20,6 +21,7 @@ const saved = new Map<string, unknown>();
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -48,6 +50,7 @@ test("no pull request: the Moon, the line, and a button to the person's pull req
     patches: {},
     merge: { phase: "idle" },
     rerun: { phase: "idle" },
+    write: { phase: "idle" },
   };
   const opened: (string | undefined)[] = [];
   const store = {

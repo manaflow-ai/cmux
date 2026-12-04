@@ -10,11 +10,14 @@
 //!
 //! - A root whose adapter names its session folders (`cmux_chat_index::session_folders`, Codex)
 //!   is watched as those folders, whole, plus the root's own entries and the root-level files
-//!   the index reads (`classify_path`), each by a kqueue vnode watch (`record_watch::DirWatch`,
-//!   macOS): a write to another file of the root never reaches the daemon. A change of the
+//!   the index reads (`classify_path`): on macOS each by a kqueue vnode watch
+//!   (`record_watch::DirWatch`), so a write to another file of the root never reaches the
+//!   daemon; elsewhere by one watch of the root itself, not of its folders. A change of the
 //!   root's entries (a store file or a session folder created, renamed or removed) arms the
-//!   watch again for what the root holds now.
-//! - Every other root, and every root on Linux, is watched whole: it may hold thousands of
+//!   watch again for what the root holds now. Its other folders are never watched: on a lane VM
+//!   `~/.codex/.tmp` held 28,353 folders beside 31 in `sessions`, and the whole-root inotify
+//!   watch (28,910 watches) cost the daemon's notify thread about 10% of a core.
+//! - Every other root is watched whole: it may hold thousands of
 //!   transcripts, too many for a watch per file. The callback drops each path the index does
 //!   not read before anything is handed on: those paths cost the callback, never the chat watch
 //!   thread or the index.
@@ -23,6 +26,13 @@
 //!   hundreds of times a second, and notify's stream (latency 0) woke the daemon for each change.
 //!   The first change after a quiet spell still comes at once. Elsewhere notify's watcher
 //!   (inotify on Linux), as before.
+//! - A folder made in, or moved into, a tree notify watches whole (`Message::Folder`): inotify
+//!   gives each folder a watch of its own, which notify adds only after it handed on the event
+//!   that made the folder, so a file written into a new folder before then has no event (Codex
+//!   makes `sessions/YYYY/MM/DD` and writes the day's first rollout into it at once). The chat
+//!   watch thread first waits until notify's thread has added those watches (`Trees::settle`),
+//!   then lists the folder and hands on each file in it the index reads: a file written before
+//!   the watch is listed, one written after it has its event.
 //! - The chat watch thread coalesces what arrives into one index pass per burst (`coalesce`,
 //!   behind the `Source` seam its tests drive with a script and no clock).
 
@@ -83,6 +93,10 @@ enum Message {
     /// Sent only by the macOS directory watch, so the variant exists only there.
     #[cfg(target_os = "macos")]
     RootEntries(usize),
+    /// A folder made in, or moved into, a tree notify watches whole: what it holds may have no
+    /// event (the module's text).
+    #[cfg(not(target_os = "macos"))]
+    Folder(PathBuf),
     Stop,
 }
 
@@ -140,9 +154,10 @@ fn platform_latency() -> Duration {
     Duration::ZERO
 }
 
-/// The session folders `root` is watched by, on a platform with a watch per file (macOS).
+/// The session folders `root` is watched by, when its adapter names them: the root's other
+/// folders are never watched, on any platform.
 fn folders_of(root: &WatchedRoot) -> Option<&'static [&'static str]> {
-    if cfg!(target_os = "macos") { cmux_chat_index::session_folders(root.kind) } else { None }
+    cmux_chat_index::session_folders(root.kind)
 }
 
 /// Which paths the index reads: run in the watch's callback, before any hand-off.
@@ -171,9 +186,40 @@ impl Filter {
         if matches!(event.kind, notify::EventKind::Access(_)) {
             return None;
         }
+        #[cfg(not(target_os = "macos"))]
+        if let Some(folder) = self.folder_came(&event) {
+            return Some(Message::Folder(folder));
+        }
         let rescan = event.need_rescan();
         let paths = self.keep(event.paths);
         (rescan || !paths.is_empty()).then_some(Message::Paths { paths, rescan })
+    }
+
+    /// The folder `event` made in a root, or moved into one: notify names a folder made, and a
+    /// path moved in with no kind, so that one is looked at. In a root whose adapter names its
+    /// session folders (Codex), only a folder that is or is under one of them: the root's other
+    /// folders (its logs, a checkout) hold nothing the index reads and end here.
+    #[cfg(not(target_os = "macos"))]
+    fn folder_came(&self, event: &notify::Event) -> Option<PathBuf> {
+        use notify::event::{CreateKind, ModifyKind, RenameMode};
+        let path = event.paths.last()?;
+        let made = match event.kind {
+            notify::EventKind::Create(CreateKind::Folder) => true,
+            // A link to a folder is not one: `is_dir` follows it, and the folder it points at
+            // may be anywhere (`files_in`).
+            notify::EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
+                std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+            }
+            _ => false,
+        };
+        let inside = self.roots.iter().any(|root| {
+            path.starts_with(&root.path)
+                && path != &root.path
+                && cmux_chat_index::session_folders(root.kind).is_none_or(|folders| {
+                    folders.iter().any(|folder| path.starts_with(root.path.join(folder)))
+                })
+        });
+        (made && inside).then(|| path.clone())
     }
 
     /// What one delivery of the own FSEvents stream hands on, if anything.
@@ -196,7 +242,6 @@ impl Filter {
 /// Starts the watches of folders, whole; each hands what the index reads to the chat watch
 /// thread.
 struct Trees {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     filter: Arc<Filter>,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     tx: Sender<Message>,
@@ -262,13 +307,69 @@ impl Trees {
         Ok(Tree { _stream: stream })
     }
 
+    /// Returns once notify's thread has handled every event it read before now, and added the
+    /// watches of the folders those events made: notify answers a configure call on that thread,
+    /// after the pass over its queue that handed on a folder's event and then watched it.
+    #[cfg(not(target_os = "macos"))]
+    fn settle(&self) {
+        use notify::Watcher as _;
+        let _ = self
+            .watcher
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .configure(notify::Config::default());
+    }
+
+    /// `folder` itself when the index reads it (as it was handed on before), and the files under
+    /// it the index reads. Never through a symbolic link, `folder` itself included (a link made
+    /// in its place after its event: then nothing at all): what a link points at may lie outside
+    /// every root, and a scan of the root does not follow links either (the adapters list
+    /// entries by their own type), so a link to a folder or to a session file is skipped.
+    #[cfg(not(target_os = "macos"))]
+    fn files_in(&self, folder: &Path, out: &mut Vec<PathBuf>) {
+        let meta = std::fs::symlink_metadata(folder);
+        if meta.as_ref().is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return;
+        }
+        // Gone already: the index still hears of it, as before the listing.
+        if self.filter.reads(folder) && !out.iter().any(|p| p == folder) {
+            out.push(folder.to_path_buf());
+        }
+        if !meta.is_ok_and(|meta| meta.is_dir()) {
+            return;
+        }
+        let mut pending = vec![folder.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                let path = entry.path();
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() && self.filter.reads(&path) && !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn watch(&self, folder: &Path) -> Result<Tree, String> {
+        self.watch_as(folder, notify::RecursiveMode::Recursive)
+    }
+
+    /// `folder`'s own entries, none of its folders' (a root watched by its session folders).
+    #[cfg(not(target_os = "macos"))]
+    fn watch_entries(&self, folder: &Path) -> Result<Tree, String> {
+        self.watch_as(folder, notify::RecursiveMode::NonRecursive)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn watch_as(&self, folder: &Path, mode: notify::RecursiveMode) -> Result<Tree, String> {
         use notify::Watcher as _;
         self.watcher
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .watch(folder, notify::RecursiveMode::Recursive)
+            .watch(folder, mode)
             .map_err(|e| e.to_string())?;
         Ok(Tree { watcher: self.watcher.clone(), path: folder.to_path_buf() })
     }
@@ -285,19 +386,14 @@ struct FolderWatch {
     files: Vec<PathBuf>,
     #[cfg(target_os = "macos")]
     entries: Option<crate::agent_host::record_watch::DirWatch>,
+    /// The root's own entries (not its folders'): a store file written, a session folder made.
+    #[cfg(not(target_os = "macos"))]
+    entries: Option<Tree>,
 }
 
 impl FolderWatch {
     fn new(at: usize, root: WatchedRoot, folders: &'static [&'static str]) -> Self {
-        Self {
-            at,
-            root,
-            folders,
-            watched: HashMap::new(),
-            files: Vec::new(),
-            #[cfg(target_os = "macos")]
-            entries: None,
-        }
+        Self { at, root, folders, watched: HashMap::new(), files: Vec::new(), entries: None }
     }
 
     /// The root-level files the index reads, as the root holds them now.
@@ -317,6 +413,17 @@ impl FolderWatch {
     /// root's entries and own files. Returns whether that changed (a folder or a file came or
     /// went), so the index scans the root again.
     fn arm(&mut self, trees: &Trees, errors: &mut Vec<String>) -> bool {
+        // The root's entries first, so a session folder made from here on has its event.
+        #[cfg(not(target_os = "macos"))]
+        let entries_came = self.entries.is_none() && {
+            match trees.watch_entries(&self.root.path) {
+                Ok(tree) => self.entries = Some(tree),
+                Err(e) => errors.push(format!("{}: {e}", self.root.path.display())),
+            }
+            self.entries.is_some()
+        };
+        #[cfg(target_os = "macos")]
+        let entries_came = false;
         let folders: Vec<PathBuf> = self
             .folders
             .iter()
@@ -326,7 +433,7 @@ impl FolderWatch {
         let files = self.own_files();
         let same_folders = folders.len() == self.watched.len()
             && folders.iter().all(|folder| self.watched.contains_key(folder));
-        if same_folders && files == self.files && self.armed() {
+        if same_folders && files == self.files && self.armed() && !entries_came {
             return false;
         }
         self.watched.retain(|folder, _| folders.contains(folder));
@@ -364,10 +471,13 @@ impl FolderWatch {
     }
 
     fn armed(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        return self.entries.is_some();
-        #[cfg(not(target_os = "macos"))]
-        return true;
+        self.entries.is_some()
+    }
+
+    /// Whether `folder` is one of this root's session folders itself (made, or moved in, again).
+    #[cfg(not(target_os = "macos"))]
+    fn is_session_folder(&self, folder: &Path) -> bool {
+        self.folders.iter().any(|name| folder == self.root.path.join(name))
     }
 }
 
@@ -378,6 +488,9 @@ struct Burst {
     rescan: bool,
     /// The roots watched by their folders whose entries changed.
     entries: Vec<usize>,
+    /// Folders made in a tree notify watches whole, to be listed (`Message::Folder`).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    folders: Vec<PathBuf>,
 }
 
 impl Burst {
@@ -445,6 +558,16 @@ fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> bool) {
                 }
                 #[cfg(target_os = "macos")]
                 Some(Message::RootEntries(_)) => {}
+                // Each folder once, and none below another: its listing lists them too.
+                #[cfg(not(target_os = "macos"))]
+                Some(Message::Folder(folder))
+                    if !burst.folders.iter().any(|seen| folder.starts_with(seen)) =>
+                {
+                    burst.folders.retain(|seen| !seen.starts_with(&folder));
+                    burst.folders.push(folder);
+                }
+                #[cfg(not(target_os = "macos"))]
+                Some(Message::Folder(_)) => {}
                 None => {}
                 Some(Message::Stop) => return,
             }
@@ -488,16 +611,50 @@ fn run(
                 burst.add_path(file.clone());
             }
         }
+        // A session folder itself made (or moved in) in a root watched by its folders: the root's
+        // own watch saw it, so it is watched whole now. Its old watch, if any, goes first: that
+        // folder is gone, and dropping its watch after the new one would end the new one.
+        #[cfg(not(target_os = "macos"))]
+        for watch in by_folders.iter_mut() {
+            let came: Vec<PathBuf> =
+                burst.folders.iter().filter(|f| watch.is_session_folder(f)).cloned().collect();
+            if came.is_empty() {
+                continue;
+            }
+            for folder in &came {
+                watch.watched.remove(folder);
+            }
+            let mut errors = Vec::new();
+            if watch.arm(trees, &mut errors) {
+                burst.rescan = true;
+                burst.add_path(watch.root.path.clone());
+            }
+            for error in errors {
+                tracing::warn!("chat watch: {error}");
+            }
+        }
+        // Folders made in a tree watched whole: listed once notify watches them.
+        #[cfg(not(target_os = "macos"))]
+        if !burst.folders.is_empty() {
+            trees.settle();
+            for folder in std::mem::take(&mut burst.folders) {
+                trees.files_in(&folder, &mut burst.paths);
+            }
+        }
+        // Folders that held nothing the index reads: no pass.
+        if burst.paths.is_empty() && !burst.rescan {
+            return true;
+        }
         let Some(service) = service.upgrade() else { return false };
         service.paths_changed(&burst.paths, burst.rescan);
         true
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "watch_tests.rs"]
 mod tests;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
 #[path = "watch_bench_tests.rs"]
 mod bench;

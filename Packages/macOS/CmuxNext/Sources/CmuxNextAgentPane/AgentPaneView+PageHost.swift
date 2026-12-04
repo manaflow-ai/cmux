@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextPages
 
 /// The agent pane on the shared page host (react-pages.md, agent pane move P2): the bundled page at
@@ -54,7 +55,11 @@ extension AgentPaneView {
         // IME composition, unsent chips): a crash shows the notice, and Reload is the person's.
         page.reloadsAfterCrash = false
         page.onCrash = { [weak self] _, reloading in self?.pageCrashed(reloading: reloading) }
+        // No clear of the New Tab context's mark here (``AgentPaneModel/newTabSharedGeneration``): on this host each
+        // new document asks `newTab.context` early, and that answer always carries the shared text.
         page.onDocumentLoaded = { [weak self] in self?.pageLoadedAgain() }
+        // Every later document: the chat's last frame stays until it paints (``AgentPaneDocumentCover``).
+        page.onDocumentWillChange = { [weak self] change in self?.documentWillChange(change) }
         pageEvents?.replay = { [weak self] in
             // A new subscriber is a page that loaded again: its registry renderers are gone.
             guard let self else { return [] }
@@ -98,5 +103,15 @@ extension AgentPaneView {
         model.transport.beforePageWork?()
         if let page { return try await page.callPageScript(body, arguments: arguments, timeout: timeout) }
         return try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
+    }
+}
+
+/// Exposes the hosted Chromium page's commit surface so structural splits and closes
+/// (`ScreenContentView+SnapFrame`) notify the composer/agent page ahead of the commit,
+/// matching `BrowserChromeView`.
+extension AgentPaneView: PaneCommitSurfaceHosting {
+    public var commitSurfaces: [any PaneCommitSurface] {
+        guard let page, page.superview != nil, !page.isHidden else { return [] }
+        return page.commitSurfaces
     }
 }

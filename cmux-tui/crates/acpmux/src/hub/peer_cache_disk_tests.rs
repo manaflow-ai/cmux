@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! The peer cache's disk cost (`peer_cache_disk.rs`): bytes written per change for a peer that
 //! lists ten sessions and for one that lists five thousand (about 5 KB each, some 84 KB, as a
 //! real busy peer did), side by side, plus what a restart reads back.
@@ -88,7 +89,7 @@ fn measure(rows: usize) -> Cost {
     // The rows as they are now, so the flap below lists exactly what is on disk.
     let current: Vec<Value> = {
         let rows = hub.remote_sessions.read();
-        rows.of_peer(name).map(|(_, r)| r.summary.clone()).collect()
+        rows.of_peer(name).map(|(_, r)| r.summary.value()).collect()
     };
     let start = wrote(&hub);
     peer.seed_last_seen(Some(now_ms() - 40_000));

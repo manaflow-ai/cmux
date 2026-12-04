@@ -25,12 +25,28 @@
 //                                  below half the previous frame's (target 0; asserted);
 //   screensAboveAtFirstPaint/At2s  (scrollTop - scroll origin) / clientHeight: how much a reader can
 //                                  scroll up at the breakpoint and 2 s later (target >= 3 eventually);
+//   screensMountedAboveAtFirstPaint/At2s
+//                                  the height of rows actually mounted in the DOM above the viewport's
+//                                  top / clientHeight: history drawn and ready to scroll into, not
+//                                  the virtual list's estimated spacer (Leo, 2026-11-12: "if you try
+//                                  to scroll up, you can't really scroll much of anything up at all");
+//   loadedRowsAboveAtFirstPaint/At2s
+//                                  rows in the transcript's model above the first visible row
+//                                  (aria-posinset), mounted or not: what the open page held above;
+//   msToThreeScreensMounted        ms from the first painted frame to the first frame with three screens
+//                                  of rows mounted above the view (target: within the first older page's
+//                                  round trip; the open page of the fixtures holds its last two turns,
+//                                  half a screen, so the first frame cannot hold three);
+//   leastScreensMountedAboveAfter  from then on, the fewest screens mounted above in any frame (target
+//                                  >= 3; asserted, with screensMountedAboveAt2s >= 3);
 //   reconnectRowsSubSecond         after settle the stand-in drops the socket and accepts the pane's
 //                                  reconnect at once: frames showing [data-host-recovering] (target 0;
 //                                  asserted).
 //
-// Only `clears` and `reconnectRowsSubSecond` are held hard; the rest are the deliverable, printed and
-// checked to be finite.
+// Held hard: `clears`, `reconnectRowsSubSecond`, `rowsMovedAfterFirstPaint`, every row the open page
+// held above the view mounted at the first painted frame (up to three screens), and three screens
+// mounted above by 2 s and in every frame after they first were. The rest are the deliverable, printed
+// and checked to be finite.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
@@ -238,6 +254,8 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
     rowsMovedAfterFirstPaint: number;
     worstMovePx: number;
     movedRows: string[];
+    /// The first frame a first-painted row moved: what changed under it (diagnostic, printed).
+    firstMove: string | null;
     preBreakpointAnimations: number;
     animated: string[];
     containerAnimations: number;
@@ -245,6 +263,12 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
     firstClear: unknown;
     screensAboveAtFirstPaint: number | null;
     screensAboveAt2s: number | null;
+    screensMountedAboveAtFirstPaint: number | null;
+    screensMountedAboveAt2s: number | null;
+    loadedRowsAboveAtFirstPaint: number | null;
+    loadedRowsAboveAt2s: number | null;
+    msToThreeScreensMounted: number | null;
+    leastScreensMountedAboveAfter: number | null;
   };
 
   /// Runs in the page from its first script (closes over nothing): reads every painted frame until the
@@ -264,6 +288,7 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
       rowsMovedAfterFirstPaint: 0,
       worstMovePx: 0,
       movedRows: [],
+      firstMove: null,
       preBreakpointAnimations: 0,
       animated: [],
       containerAnimations: 0,
@@ -271,11 +296,43 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
       firstClear: null,
       screensAboveAtFirstPaint: null,
       screensAboveAt2s: null,
+      screensMountedAboveAtFirstPaint: null,
+      screensMountedAboveAt2s: null,
+      loadedRowsAboveAtFirstPaint: null,
+      loadedRowsAboveAt2s: null,
+      msToThreeScreensMounted: null,
+      leastScreensMountedAboveAfter: null,
     };
     /// Rows mounted at or before the first painted frame (the breakpoint's rows).
     const early = new Set<string>();
     /// Each visible row's top at the first painted frame.
     const firstTops = new Map<string, number>();
+    /// Each first-painted row's height and the scroller's box at the first painted frame: a move
+    /// after it names what grew or shrank (a row's height, the scroller's height or its scroll).
+    const firstHeights = new Map<string, number>();
+    let firstScroller = "";
+    /// What sits around the rows: the thread's placed top and margin (the older-history room), the
+    /// spacer's height, the gap from the last placed row's foot to the content's end (the room under
+    /// the rows), and the stack's notices and composer card. A move with no row height changed is one
+    /// of these.
+    const around = (scroller: HTMLElement, placed: { row: HTMLElement; rect: DOMRect }[]) => {
+      const thread = scroller.querySelector<HTMLElement>(".acpmux-thread");
+      const spacer = scroller.querySelector<HTMLElement>(".acpmux-spacer");
+      const view = scroller.getBoundingClientRect();
+      const foot = placed.reduce((most, { rect }) => (rect.width > 0 ? Math.max(most, rect.bottom) : most), -Infinity);
+      const contentEnd = view.top - scroller.scrollTop + scroller.scrollHeight;
+      const px = (value: number) => Math.round(value * 100) / 100;
+      const notices = [
+        ...document.querySelectorAll<HTMLElement>(
+          ".acpmux-host-line, .acpmux-host-line-group, .acpmux-host-error, .acpmux-switch-notice, .ui-notice, .acpmux-managed-banner, .acpmux-composer-remote-note",
+        ),
+      ]
+        .map((node) => `${node.className.split(" ")[0]}:${px(node.getBoundingClientRect().height)}`)
+        .join(",");
+      const card = document.querySelector<HTMLElement>(".acpmux-composer-box");
+      return `thread top ${thread?.style.top || "-"} margin ${thread?.style.marginTop || "-"}; spacer ${px(spacer?.getBoundingClientRect().height ?? -1)}; under last row ${Number.isFinite(foot) ? px(contentEnd - foot) : "-"}; notices [${notices}]; card ${px(card?.getBoundingClientRect().height ?? -1)}`;
+    };
+    let firstAround = "";
     const moved = new Set<string>();
     const seen = new WeakSet<Animation>();
     const seenContainer = new WeakSet<Animation>();
@@ -331,8 +388,30 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
     let previousSignature = "";
     let lastChange = { frame: 0, at: 0, clock: 0 };
     const screensAbove = (scroller: HTMLElement) => {
-      const origin = Number.parseFloat(scroller.style.getPropertyValue("--acpmux-scroll-origin")) || 0;
+      const origin =
+        Number.parseFloat(
+          scroller.querySelector<HTMLElement>(".acpmux-thread")?.style.getPropertyValue("margin-top") ?? "",
+        ) || 0;
       return scroller.clientHeight > 0 ? (scroller.scrollTop - origin) / scroller.clientHeight : null;
+    };
+    type Placed = { row: HTMLElement; rect: DOMRect };
+    /// Mounted rows' height above the view's top, in viewports: what a reader can scroll up into with
+    /// every pixel already drawn (a row straddling the top counts its part above).
+    const mountedAbove = (scroller: HTMLElement, view: DOMRect, placed: Placed[]) => {
+      if (scroller.clientHeight === 0) return null;
+      let above = 0;
+      for (const { rect } of placed)
+        if (rect.width > 0) above += Math.max(0, Math.min(rect.bottom, view.top) - rect.top);
+      return above / scroller.clientHeight;
+    };
+    /// Rows in the transcript above the first visible row (its aria-posinset), mounted or not.
+    const loadedAbove = (visible: Placed[]) => {
+      const first = visible.reduce<Placed | null>(
+        (top, each) => (!top || each.rect.top < top.rect.top ? each : top),
+        null,
+      );
+      const at = Number(first?.row.getAttribute("aria-posinset"));
+      return Number.isFinite(at) && at > 0 ? at - 1 : null;
     };
     const done = new Promise<Opened>((resolve) => {
       window.cmuxAfterPaint(() => {
@@ -368,7 +447,14 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
               state.mountedAtFirstPaint = mounted.length;
               state.atLatestAtFirstPaint = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
               state.screensAboveAtFirstPaint = screensAbove(scroller);
-              for (const { row, rect } of visible) firstTops.set(row.dataset.rowId ?? "", rect.top);
+              state.screensMountedAboveAtFirstPaint = mountedAbove(scroller, view, placed);
+              state.loadedRowsAboveAtFirstPaint = loadedAbove(visible);
+              for (const { row, rect } of visible) {
+                firstTops.set(row.dataset.rowId ?? "", rect.top);
+                firstHeights.set(row.dataset.rowId ?? "", rect.height);
+              }
+              firstScroller = `top ${Math.round(scroller.getBoundingClientRect().top)} client ${scroller.clientHeight} scroll ${Math.round(scroller.scrollTop)}/${scroller.scrollHeight}`;
+              firstAround = around(scroller, placed);
             }
           } else {
             if (mounted.length === 0 || (previousMounted > 0 && mounted.length < previousMounted / 2)) {
@@ -383,10 +469,33 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
               if (moved.has(id)) continue;
               moved.add(id);
               if (state.movedRows.length < 8) state.movedRows.push(`${id}:${Math.round(rect.top - was)}`);
+              if (state.firstMove === null) {
+                const grew = [...placed]
+                  .map(({ row: other, rect: box }) => {
+                    const otherId = other.dataset.rowId ?? "";
+                    const h = firstHeights.get(otherId);
+                    return h === undefined || Math.abs(box.height - h) <= 1
+                      ? ""
+                      : `${otherId} h${Math.round(h)}->${Math.round(box.height)}`;
+                  })
+                  .filter(Boolean);
+                state.firstMove = `frame ${frame}; scroller at first paint ${firstScroller}, now top ${Math.round(scroller.getBoundingClientRect().top)} client ${scroller.clientHeight} scroll ${Math.round(scroller.scrollTop)}/${scroller.scrollHeight}; heights changed: ${grew.join(", ") || "none"}; at first paint: ${firstAround}; now: ${around(scroller, placed)}`;
+              }
             }
             state.rowsMovedAfterFirstPaint = moved.size;
-            if (state.screensAboveAt2s === null && at >= state.firstPaintMs! + laterMs)
+            const above = mountedAbove(scroller, view, placed);
+            if (above !== null) {
+              if (state.msToThreeScreensMounted === null && above >= 3)
+                state.msToThreeScreensMounted = at - state.firstPaintMs!;
+              // Once three screens were up, the least any later frame kept (scrolling up never hits a wall).
+              if (state.msToThreeScreensMounted !== null)
+                state.leastScreensMountedAboveAfter = Math.min(state.leastScreensMountedAboveAfter ?? above, above);
+            }
+            if (state.screensAboveAt2s === null && at >= state.firstPaintMs! + laterMs) {
               state.screensAboveAt2s = screensAbove(scroller);
+              state.screensMountedAboveAt2s = mountedAbove(scroller, view, placed);
+              state.loadedRowsAboveAt2s = loadedAbove(visible);
+            }
           }
           previousMounted = mounted.length;
           // Animations on the breakpoint's rows (every row before the first painted frame).
@@ -496,6 +605,7 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
         rowsMovedAfterFirstPaint: opened.rowsMovedAfterFirstPaint,
         worstMovePx: round(opened.worstMovePx),
         movedRows: opened.movedRows,
+        firstMove: opened.firstMove,
         preBreakpointAnimations: opened.preBreakpointAnimations,
         animated: opened.animated,
         containerAnimations: opened.containerAnimations,
@@ -503,6 +613,12 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
         firstClear: opened.firstClear,
         screensAboveAtFirstPaint: round(opened.screensAboveAtFirstPaint, 2),
         screensAboveAt2s: round(opened.screensAboveAt2s, 2),
+        screensMountedAboveAtFirstPaint: round(opened.screensMountedAboveAtFirstPaint, 2),
+        screensMountedAboveAt2s: round(opened.screensMountedAboveAt2s, 2),
+        loadedRowsAboveAtFirstPaint: opened.loadedRowsAboveAtFirstPaint,
+        loadedRowsAboveAt2s: opened.loadedRowsAboveAt2s,
+        msToThreeScreensMounted: round(opened.msToThreeScreensMounted),
+        leastScreensMountedAboveAfter: round(opened.leastScreensMountedAboveAfter, 2),
         visibleAtFirstPaint: opened.visibleAtFirstPaint,
         mountedAtFirstPaint: opened.mountedAtFirstPaint,
         atLatestAtFirstPaint: opened.atLatestAtFirstPaint,
@@ -537,5 +653,15 @@ await requireBrowserLane("chat-open-breakpoint-harness.test.ts", async () => {
       // transcript, and a drop the stand-in takes back at once never shows "Reconnecting…".
       expect(result.clears).toBe(0);
       expect(result.reconnectRowsSubSecond).toBe(0);
+      // Leo, 2026-11-12: "Like it doesn't load enough." History to scroll up into is drawn: what the
+      // open page holds above the view is mounted in the first painted frame (the fixtures' pages hold
+      // none: their last two turns fit the view), three screens are mounted above once the first older
+      // page is in, and no later frame drops below that. Nothing visible moved to get there.
+      expect(result.rowsMovedAfterFirstPaint).toBe(0);
+      if ((result.loadedRowsAboveAtFirstPaint ?? 0) > 0)
+        expect(result.screensMountedAboveAtFirstPaint!).toBeGreaterThan(0);
+      expect(result.screensMountedAboveAt2s!).toBeGreaterThanOrEqual(3);
+      expect(result.msToThreeScreensMounted).not.toBeNull();
+      expect(result.leastScreensMountedAboveAfter!).toBeGreaterThanOrEqual(3);
     });
 });

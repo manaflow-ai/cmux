@@ -14,6 +14,16 @@ extension AgentPaneModel {
         return roots
     }
 
+    /// The folders the host handed the page as a new chat's folder, never picked by the person
+    /// (``AgentPaneTransport/inheritedFolders``): the handshake's cwd, a restored tab's known cwd,
+    /// the new tab page's cwd, the workspace's folders and the store's start folder. After a
+    /// reboot any of them can be gone (a wiped temporary folder, a removed worktree).
+    func inheritedFolders() -> [String] {
+        var folders = [handshakeCwd, seed?.knownCwd, tabsNewTabFolder].compactMap { $0 } + (workspaceRoots?() ?? [])
+        if let folder = startFolders.current(of: self) { folders.append(folder) }
+        return folders
+    }
+
     /// The new tab page's project scan and open folders: roots only when the user picks one.
     func gestureRoots() -> [String] {
         guard let newTab else { return [] }
@@ -89,6 +99,9 @@ extension AgentPaneModel {
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
         let usable = isAgentHome(cwd) || allowed.contains(cwd) || canonical.map(allowed.contains) == true
         pickedFolder = usable ? cwd : nil
+        if usable, !isAgentHome(cwd), hasActiveCloudReservation {
+            onCloudFolderChanged?(cwd)
+        }
         return reply
     }
 
@@ -102,6 +115,9 @@ extension AgentPaneModel {
             chosenFolder = folder
             pickedFolder = nil
             _ = beginPick()
+            if hasActiveCloudReservation {
+                onCloudFolderChanged?(folder)
+            }
             let homeFolder = transport.homeFolder
             let (picked, home) = await Task.detached(priority: .userInitiated) {
                 (AcpmuxPathPolicy.canonical(folder), homeFolder.flatMap(AcpmuxPathPolicy.canonical))

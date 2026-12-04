@@ -178,6 +178,9 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
     public var locations: [Location]
     public var rawInput: JSONValue?
     public var rawOutput: JSONValue?
+    /// The Mac sent this call's output cut short (a page's oversized tool output); the whole
+    /// record loads when the person opens it (``AgentChatStore/loadFullOutput(of:)``). Nil: whole.
+    public var outputCut: ACPToolOutputCut?
     /// Client-side timing (first event, first terminal status).
     public var startedAt: Date?
     public var endedAt: Date?
@@ -185,7 +188,7 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id = "toolCallId", title, kind, status, content, locations, rawInput, rawOutput
         /// Client-side only (never on the wire): kept when a transcript spills to disk (`RowSpill`).
-        case startedAt, endedAt
+        case startedAt, endedAt, outputCut
     }
 
     public init(
@@ -214,6 +217,7 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
         rawOutput = try container.decodeIfPresent(JSONValue.self, forKey: .rawOutput)
         startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
         endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
+        outputCut = try container.decodeIfPresent(ACPToolOutputCut.self, forKey: .outputCut) ?? ACPToolOutputCut.marked(in: decoder)
     }
 
     /// Applies a `tool_call_update`: only present fields change; `content` replaces.
@@ -225,6 +229,13 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
         if let locations = update.locations { self.locations = locations }
         if let rawInput = update.rawInput { self.rawInput = rawInput }
         if let rawOutput = update.rawOutput { self.rawOutput = rawOutput }
+        // A cut update's marker is the call's; content that replaces the shown output whole
+        // ends it. A rawOutput-only update leaves a cut content marked.
+        if let cut = update.outputCut {
+            outputCut = cut
+        } else if update.content != nil {
+            outputCut = nil
+        }
     }
 
     /// The shell command for execute calls: `rawInput.command` as a string or argv (`sh -lc script` shows the script).
@@ -270,10 +281,13 @@ public struct ACPToolCallUpdate: Hashable, Sendable, Codable {
     public var locations: [ACPToolCall.Location]?
     public var rawInput: JSONValue?
     public var rawOutput: JSONValue?
+    /// The Mac cut this update's output (`_meta.acpmux.cut`); nil: it is whole.
+    public var outputCut: ACPToolOutputCut?
 
     public init(
         toolCallId: String, title: String? = nil, kind: ACPToolCall.Kind? = nil, status: ACPToolCall.Status? = nil,
-        content: [ACPToolCall.Content]? = nil, locations: [ACPToolCall.Location]? = nil, rawInput: JSONValue? = nil, rawOutput: JSONValue? = nil
+        content: [ACPToolCall.Content]? = nil, locations: [ACPToolCall.Location]? = nil, rawInput: JSONValue? = nil, rawOutput: JSONValue? = nil,
+        outputCut: ACPToolOutputCut? = nil
     ) {
         self.toolCallId = toolCallId
         self.title = title
@@ -283,24 +297,52 @@ public struct ACPToolCallUpdate: Hashable, Sendable, Codable {
         self.locations = locations
         self.rawInput = rawInput
         self.rawOutput = rawOutput
+        self.outputCut = outputCut
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case toolCallId, title, kind, status, content, locations, rawInput, rawOutput, outputCut
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        toolCallId = try container.decode(String.self, forKey: .toolCallId)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        kind = try container.decodeIfPresent(ACPToolCall.Kind.self, forKey: .kind)
+        status = try container.decodeIfPresent(ACPToolCall.Status.self, forKey: .status)
+        content = try container.decodeIfPresent([ACPToolCall.Content].self, forKey: .content)
+        locations = try container.decodeIfPresent([ACPToolCall.Location].self, forKey: .locations)
+        rawInput = try container.decodeIfPresent(JSONValue.self, forKey: .rawInput)
+        rawOutput = try container.decodeIfPresent(JSONValue.self, forKey: .rawOutput)
+        outputCut = try container.decodeIfPresent(ACPToolOutputCut.self, forKey: .outputCut) ?? ACPToolOutputCut.marked(in: decoder)
     }
 }
 
-public struct ACPPlanEntry: Hashable, Sendable, Codable {
-    public enum Status: String, Hashable, Sendable, Codable {
-        case pending
-        case inProgress = "in_progress"
-        case completed
+/// A tool call's output the Mac sent cut to its head (`_acpmux/events` `toolOutputMaxBytes`,
+/// cmux-tui acpmux `hub/tool_output_cut.rs`): the whole record's size, and its seq, which reads it
+/// whole.
+public struct ACPToolOutputCut: Hashable, Sendable, Codable {
+    /// The whole record's bytes on the Mac.
+    public var bytes: Int
+    /// The record's seq in the chat's log.
+    public var seq: Int
+
+    public init(bytes: Int, seq: Int) {
+        self.bytes = bytes
+        self.seq = seq
     }
 
-    public var content: String
-    public var priority: String
-    public var status: Status
+    private enum MetaKeys: String, CodingKey { case meta = "_meta" }
+    private struct Meta: Decodable {
+        struct Acpmux: Decodable { var cut: ACPToolOutputCut? }
+        var acpmux: Acpmux?
+    }
 
-    public init(content: String, priority: String = "medium", status: Status = .pending) {
-        self.content = content
-        self.priority = priority
-        self.status = status
+    /// The marker in an update's `_meta.acpmux.cut`, if any; a malformed `_meta` reads as none.
+    static func marked(in decoder: any Decoder) -> ACPToolOutputCut? {
+        guard let container = try? decoder.container(keyedBy: MetaKeys.self),
+              let meta = try? container.decodeIfPresent(Meta.self, forKey: .meta) else { return nil }
+        return meta.acpmux?.cut
     }
 }
 
@@ -346,13 +388,19 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
     /// The plan a plan approval asks about, as Markdown (Claude Code's ExitPlanMode, Grok's and
     /// Cursor's plan modes; `plan(toolCall:)`). Nil for any other ask.
     public var plan: String?
+    /// The phone's own question before a chat starts ("Start in your home folder?"): the card's
+    /// headline in place of "<agent> wants to …", with the tool call's title as its plain body.
+    /// Nil for every ask from an agent.
+    public var heading: String?
 
-    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil) {
+    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil,
+                heading: String? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
         self.cwd = cwd
         self.plan = plan
+        self.heading = heading
     }
 
     /// The plan of a `session/request_permission` tool call, as the Mac pane reads it (webviews
@@ -496,6 +544,18 @@ extension ACPMode {
         let folded = String(id.lowercased().filter { !"-_ ".contains($0) })
         return fullAccessMarkers.contains { folded.contains($0) }
     }
+
+    /// The SF Symbol the composer's model pill shows for a mode other than the agent's first, in
+    /// place of its name ("Opus 5.5 Bypass permissions Medium" read as three equal words, issue
+    /// 51331): full access a shield, plan a checklist, edits accepted a pencil, any other mode a
+    /// generic slider. The name stays in the pill's accessibility value and the Mode menu.
+    public static func pillSymbol(_ id: String) -> String {
+        if isFullAccess(id) { return "exclamationmark.shield" }
+        let folded = String(id.lowercased().filter { !"-_ ".contains($0) })
+        if folded.contains("plan") { return "list.bullet.clipboard" }
+        if folded.contains("acceptedits") || folded.contains("autoedit") { return "pencil" }
+        return "slider.horizontal.3"
+    }
 }
 
 /// Agent `session/update` notifications (discriminator `sessionUpdate`).
@@ -504,7 +564,6 @@ public enum ACPSessionUpdate: Hashable, Sendable {
     case agentThoughtChunk(text: String)
     case toolCall(ACPToolCall)
     case toolCallUpdate(ACPToolCallUpdate)
-    case plan([ACPPlanEntry])
     case availableCommands([ACPAvailableCommand])
     case currentMode(String)
     case configOptions([ACPConfigOption])
@@ -515,7 +574,7 @@ public enum ACPSessionUpdate: Hashable, Sendable {
 
 extension ACPSessionUpdate: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case sessionUpdate, content, messageId, entries, availableCommands, currentModeId, configOptions, used, size, toolCallId, title
+        case sessionUpdate, content, messageId, availableCommands, currentModeId, configOptions, used, size, toolCallId, title
     }
 
     public init(from decoder: any Decoder) throws {
@@ -531,8 +590,6 @@ extension ACPSessionUpdate: Decodable {
             self = .toolCall(try ACPToolCall(from: decoder))
         case "tool_call_update":
             self = .toolCallUpdate(try ACPToolCallUpdate(from: decoder))
-        case "plan":
-            self = .plan(try container.decode([ACPPlanEntry].self, forKey: .entries))
         case "available_commands_update":
             let commands = try container.decode([ACPAvailableCommand].self, forKey: .availableCommands)
             self = .availableCommands(commands.map { var c = $0; if c.name.hasPrefix("/") { c.name.removeFirst() }; return c })

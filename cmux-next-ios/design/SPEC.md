@@ -331,7 +331,7 @@ TabView(selection: $tab) {
 
 ### 3.3 Team sidebar (push-aside drawer)
 
-Scope: team switching only (Stack Auth teams) plus "Invite to team". No navigation destinations,
+Scope: team switching only (Stack Auth teams) plus Invite. No navigation destinations,
 no recents (that is the tab bar's job).
 
 Geometry (measured ChatGPT 330, Claude 320 on a 440 pt screen):
@@ -384,10 +384,12 @@ Swipe rules (app-wide, user decision 2026-10-13, `verify/swipes.md`):
 
 Content (top to bottom):
 
-1. Header row, 20 pt side margin, centered at the toolbar line: "cmux" wordmark text
-   (`sidebarTitle`) leading; trailing 44 pt glass circle `plus` → menu: "Create team",
-   "Join with invite link". (Header layout is `chatgpt-03-sidebar`.)
-2. Section label "Teams" (`meta`, `label2`), 20 pt margin, 24 pt above the first row.
+1. Header row, 20 pt side margin, centered at the toolbar line: the title "Teams"
+   (`sidebarTitle`, one line) leading, no brand wordmark (Aziz 2026-11-18: the app icon
+   already says cmux). Trailing: the 44 pt glass circle `plus` → menu: "Create team",
+   "Join with invite link".
+   (Header layout is `chatgpt-03-sidebar`.)
+2. No section label: the header names the list; 16 pt above the first row.
 3. Team rows (`List` style plain, no separators), each 60 pt:
    - Leading avatar 36 x 36, rounded square radius 10 continuous: team color fill with the
      emoji (22 pt) centered, or the team initial (`headline`, `onAccent`-style white) if no emoji.
@@ -403,14 +405,16 @@ Content (top to bottom):
    - Context menu (long press): "Change color and emoji" (`paintpalette`), "Invite to team"
      (`person.badge.plus`), "Copy team name", divider, "Leave team" (destructive, confirmation
      alert). Pattern: `grok-15-row-context-menu`.
-4. Row "Invite to team" (`person.badge.plus`, `body`), 48 pt, after the team list. Opens the
-   share sheet with the Stack invitation URL from `POST /v1/teams/:teamId/invites` (show a
-   `ProgressView` in the row while fetching).
-5. Bottom bar (pinned, 20 pt margins, 8 pt above the bottom safe area):
-   - Leading: primary capsule "Invite" with `person.badge.plus` (48 h, `accent` fill,
-     `onAccent` text, `cta` font). Measured `claude-01-sidebar` "New session".
-   - Trailing: 48 pt circle avatar of the signed-in user (initials on `surfaceRaised`, like
-     Claude's "AA"), opens Settings > Account and closes the drawer.
+4. No "Invite to team" row under the list (it read as another team and did not say which
+   team it invited to). Instead, a bottom toolbar item at the trailing edge (Aziz
+   2026-11-19): "Invite" (`person.badge.plus` + "Invite" in a 44 pt glass capsule, 20 pt
+   margin, 8 pt above the bottom safe area, for the selected team; VoiceOver "Invite to
+   <team>"; spinner while the link is made; glyph only, in a 44 pt circle, at accessibility
+   text sizes; absent for the personal space). It opens the share sheet with the Stack invitation
+   URL from `POST /v1/teams/:teamId/invites`; another team is invited from its row's
+   context menu.
+5. Bottom bar (pinned, 20 pt margins, 8 pt above the bottom safe area): only Invite, at the
+   trailing edge (item 4). The account lives in Settings, not here.
 
 Team switch: tap row → `.selection` haptic, row highlight moves (`snap`), drawer closes
 (`drawer`), then the shell crossfades (`gentle`) to the new team's data; lists show skeletons
@@ -633,14 +637,14 @@ custom popover. Alerts follow `claude-04-new-session-alert`: title, body, two bu
 
 No carousel and no feature copy. The structure follows Claude's welcome
 (`verify/login-claude-reference.md`): a small brand lockup at the top, one illustration and one
-serif line in the middle, the sign-in stack at the bottom. Layout on `bg`:
+SF Pro headline in the middle, the sign-in stack at the bottom. Layout on `bg`:
 
 - Lockup, centered under the status bar (6 pt): the cmux chevron (the launch mark's image,
   the app icon's chevron layer), 22 pt tall, 7 pt gap, "cmux" in `welcomeWordmark` (`title2` semibold) `label`.
 - Hero, centered in the space between the lockup and the buttons: the illustration (a Mac and an
   iPhone drawn as one 3.3 pt round-capped `label` line, 291 x 233 pt), a gradient `>_` prompt on
   the Mac's screen and the gradient chevron (30 pt, soft `#2AA0F9` glow) on the phone's screen.
-  26 pt below it, centered `welcomeTitle` (`title`, serif, regular) `label`: "Your Macs, in your
+  26 pt below it, centered `welcomeTitle` (`title`, SF Pro semibold; never a serif, Aziz 2026-11-18) `label`: "Your Macs, in your
   pocket."
 - Bottom stack, 20 pt margins, 10 pt spacing, all 52 h capsules (ChatGPT's order, Apple first and
   no smaller than the others, as the HIG requires):
@@ -706,17 +710,49 @@ and code boxes would vanish:
 Each step is a full-screen page in a `NavigationStack` with a back circle; progress is implicit
 (no dots). Skippable steps have a "Not now" `TextCTA` under the primary.
 
-1. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
+1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
+   and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
+   phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
+   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
+   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
+   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
+   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
+   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
+   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
+   hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
+   (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
+   accessibility sizes the page scrolls and the screenshots keep a readable height.
+2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
-2. Pair a Mac (only if the team has no Macs owned by the user): the Codex setup screen
-   (`chatgpt-10-codex-setup-onboarding`): 48 pt `desktopcomputer` glyph, title "Set up cmux on
-   your Mac", two explanatory rows (icon 22 + `body`): "Install cmux on your Mac and sign in with
-   this account." / "Your Mac appears here when it's online." Primary "I'm signed in on my Mac"
-   (goes to 5.6), secondary glass "Email me a download link".
-3. Notifications priming: glyph `bell.badge` 48, title "Know when an agent needs you", rows:
-   "Questions and permission requests", "Finished tasks", "Live Activities for running
-   agents". Primary "Turn on notifications" (system prompt), "Not now".
-4. Done → Shell, Home tab, with a one-time crossfade (`gentle`).
+3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
+   art waiting, three numbered steps (sign in to cmux on the Mac with this account; turn on
+   Settings → Mobile → Allow iPhone Connections; click Allow when the Mac asks), then one status
+   row per online Mac in the space that the phone dials (at most `MacLinkPolicy.maxLinks`), each
+   asked at once: "Connecting to <Mac>…", "Allow this iPhone on <Mac>" / "Look for cmux on your
+   Mac", "<Mac> didn't allow this iPhone" with "Ask Again", "Can't reach <Mac>" / "Make sure cmux
+   is open on your Mac" with "Try Again" (a dial failed since the link last connected; it stays
+   through the redials), "Sign in again to reach <Mac>" when the account's session ended (no
+   button: the page's Sign out), "Couldn't connect to <Mac>" with the refusal said as a sentence
+   and "Try Again" unless asking again can't help (a changed Mac key), or "<Mac> is ready". The one button is "Not now"
+   (text) until a Mac allows the phone, then "Continue" (primary), so the app is ready to use when
+   setup ends; Continue focuses a Mac that allowed the phone (the focused one when it did), and
+   VoiceOver hears "<Mac> is ready" when the first one does.
+4. Notifications priming (while the system has not asked; on a build with pushes, and on every
+   DEBUG build so dev builds walk the shipping setup, Aziz 2026-12-01): a real screenshot of
+   three cmux notifications in Notification Center (`OnboardingPushes`, from
+   `OnboardingPushShotUITests` on a simulator; never a drawing), radius 28 continuous, clipped,
+   hairline `separator` stroke. Title "See what needs you, as it happens",
+   one line under it. Primary "Turn on notifications" (system prompt), "Not now".
+5. Plans (only on a build that sells plans, for an account on Free that can buy in the app):
+   title "Keep agents running with your Mac closed" and one line, then a segmented Pro / Max
+   switcher (Pro picked; Go is retired and never offered), Yearly and Monthly cards side by side
+   (yearly first, with a "Save N%" badge from the StoreKit prices when N >= 5), the plan's
+   allowances on one line, then Restore, Terms and Privacy in one row over the renewal
+   disclosure. One primary "Subscribe to <plan>" with the charge under it; "Not now" in the
+   navigation bar. No trial toggle (App Review 3.1.2). At accessibility sizes the primary scrolls
+   with the page.
+After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle`). There is no
+"first agent" page (Aziz 2026-11-28: redundant).
 
 ### 5.6 Pairing a Mac (Codex flow, `chatgpt-05` to `chatgpt-11`)
 
@@ -760,8 +796,10 @@ pill (Chief model is configured on the Mac). Everything below applies to both un
 - `ScrollView` + `LazyVStack(spacing: 0)` with `.defaultScrollAnchor(.bottom)` and
   `.scrollPosition`; 20 pt margins; turn spacing 24 pt; user bubble to assistant 16 pt; 
   bottom content inset = composer height + 16.
-- Empty (new session): centered glyph (agent avatar 48) + `title3` "What should <agent> do?"
-  + `rowSubtitle` "<workspace> on <Mac>". Composer focused only if the user tapped "new".
+- Empty (new session): `title3` "What should <agent> do?" + `rowSubtitle` "<workspace> on <Mac>",
+  centered in the open area between the header and the composer; no glyph or avatar above it
+  (Aziz 2026-12-03, I51). Nothing else shows before the first message: no notice that the
+  agent hasn't started; the first Send starts it. Composer focused only if the user tapped "new".
   (`claude-05-composer-focused`, Grok "Ask Anything" home `grok-01`.)
 - History loads newest-first in pages of 50 turns; older pages prepend while keeping the scroll
   offset (anchor on the first visible turn id). Top-of-history: `meta` "Session started
@@ -817,8 +855,8 @@ When the agent requests permission (ACP `session/request_permission`):
 
 ### 6.6 Questions (AskUserQuestion / ACP elicitation)
 
-- `QuestionCard`: `surface` radius 20, padding 16; header `questionmark.bubble` + question text
-  (`headline`); optional `rowSubtitle` context.
+- `QuestionCard`: `surface` radius 20, padding 16; header row: the item's header (caption, uppercased) and "1 of N",
+  no icon; then the question text (`headline`); optional `rowSubtitle` context.
 - Single choice: options as 48 h rows inside the card, radius 14, `fill`; selected:
   `fillSelected` + trailing `checkmark` (`label`). Multi-select: trailing `circle` /
   `checkmark.circle.fill`. Last row "Other..." expands an inline text field.
@@ -833,13 +871,11 @@ When the agent requests permission (ACP `session/request_permission`):
 
 - `PlanCard`: `surface` radius 20; header `list.bullet.clipboard` + "Plan" (`headline`) +
   trailing `meta` step count; body markdown capped at 10 lines with fade + "Show full plan"
-  (opens a `.large` sheet with the full plan and the same actions); todo-style plans render each
-  step with a 16 pt status glyph (`circle`, `circle.dotted` animated while in progress,
-  `checkmark.circle.fill` in `success`).
+  (opens a `.large` sheet with the full plan and the same actions). An agent's to-do list (ACP
+  `plan` updates) is not shown.
 - Actions when the agent awaits approval (ExitPlanMode / plan mode): "Approve plan"
   (`PrimaryCapsule.inline`), "Keep planning" (`SecondaryCapsule.inline`); the composer stays
   available to send feedback.
-- Live todo updates animate checkmarks with `.symbolEffect(.bounce)` once.
 
 ### 6.8 Diffs in the transcript
 
@@ -885,8 +921,9 @@ pulsing (new content below).
 | Alert style (mode change notice) | `claude-04-new-session-alert` |
 
 No reference exists for tool rows, permission and question cards, or plans: compare against
-Claude's and Codex's own mobile session views when captured (TapKit only with explicit
-permission), and against Cursor iOS / T3 Code App Store screenshots.
+Claude's and Codex's own mobile session views when captured (from the user's real phone only
+when the user explicitly asks and the phone is connected), and against Cursor iOS / T3 Code
+App Store screenshots.
 
 ---
 
@@ -914,7 +951,7 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
 | Screen | Symbol | Title | Message | Primary | Secondary |
 | --- | --- | --- | --- | --- | --- |
 | Workspaces, no Macs | `desktopcomputer` | Connect your Mac | Open cmux on your Mac and choose Pair iPhone to get a code. | Scan QR code | Enter code manually |
-| Workspaces, Macs offline | `moon.zzz` | Your Macs are asleep | Wake a Mac or open cmux on it to see its workspaces. | (none) | Show offline Macs |
+| Workspaces, Macs offline | `moon.zzz` | Your Macs are offline | Open cmux on a Mac and make sure it's awake and online to see its workspaces. | (none) | Show offline Macs |
 | Mac with no workspaces | `square.stack.3d.up` | No workspaces | Create one on your Mac or start one here. | New workspace | |
 | Feed empty | `bubble.left.and.text.bubble.right` | Nothing yet | Agent updates, questions and finished tasks show up here. | (none) | |
 | Feed filter empty | `line.3.horizontal.decrease` | No matching events | Try another filter. | Show all | |
@@ -971,9 +1008,11 @@ permission requests, errors, PR events.
   Errors (4.1 `Chip`). Chips mirror the filter menu.
 - `List(.plain)` with 0.5 pt separators from the text column (4.2.1), `bg`. New events above the
   viewport: glass capsule "↑ 3 new" centered under the toolbar; tap scrolls to top with `smooth`.
-- Needs you pinned: open questions and permission requests (and terminal agents waiting for input)
-  lead the list, newest first among them, then every other event newest first, as the Mac's Feed
-  pins its open requests. An ask that closes drops to its place in time, and its push leaves
+- Time order, no pins: every filter lists its events newest first, open questions and permission
+  requests (and terminal agents waiting for input) included, each at its own time (Aziz,
+  2026-11-29: an open ask pinned above newer events read as out of order, with nothing saying
+  why). The Needs you chip lists only the open asks. An ask that closes keeps its place in time
+  (no longer keeping its own row, it can fold into its chat's stack), and its push leaves
   Notification Center (`NeedsYouNotices`). The open count is the Feed tab's badge; no app icon
   badge (HIG Notifications: a badge counts unread notifications, and a badge set to zero clears
   the app's notifications from Notification Center).
@@ -1209,8 +1248,11 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
   is opened until it has newer activity. Copy says "is waiting": the Mac does not say
   whether it is a permission or a question.
 - Tap: a needs-you workspace opens on its waiting tab, which shows the pending permission or
-  question card; otherwise the last tab used on this device, else the Mac's active tab
-  (`Workspace.activeTabID`), else the first. Offline: no push; an alert "<Mac> is offline"
+  question card; otherwise the tab left on screen there in this launch (back to the list and
+  in again lands where you were; Leo 2026-11-14), else the active tab of the layout's
+  top-left pane, else the Mac's active tab (`Workspace.activeTabID`), else the first
+  (`WorkspaceOpeningTab`). An open that names a tab (a notification, link, Feed card, row
+  menu or search result) opens that tab. Offline: no push; an alert "<Mac> is offline"
   with last seen.
 - Hold a row: a menu headed "<Mac> · <branch or directory>" ("· Offline"): one item per tab
   (opens that tab; an agent tab is titled with its task, as on the row, with the agent as
@@ -1232,7 +1274,7 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
   it, "Can't connect to <Mac>" + Retry. Team failed → "Couldn't load workspaces" + Retry. Filtered online Mac with none → "No workspaces on <Mac>" + New Workspace; filtered
   offline Mac → "<Mac> is offline"; live, filtered to an online Mac the phone is not linked to
   → "<Mac> isn't connected" + Connect; under All, such a Mac is a "<Mac> · Not connected"
-  line that links it on a tap. Every Mac asleep → "Your Macs are asleep" header above the
+  line that links it on a tap. Every Mac offline → "Your Macs are offline" header above the
   unfolded offline lines. No results → `ContentUnavailableView.search`.
 - Accessibility: one element per row ("cmux, Claude is waiting, Refactor transport layer,
   1 minute ago"), hint "<Mac> is offline" for offline rows, custom actions Rename and Close.
@@ -1285,10 +1327,11 @@ icon and snippet).
 
 ### 12.1 File list
 
-- Toolbar: back, principal "Changes" with `meta` second line "<branch> · 8 files", trailing
-  `ellipsis` (Unified / Split, Wrap lines, Hide whitespace, Show viewed files).
-- Summary header row: "8 files changed" `headline`, then `+120 −34` in diff colors and a
-  5-segment bar (GitHub style: green/red/gray squares, 8 x 8, radius 2).
+- Toolbar: back, principal "Changes" with `meta` second line naming the source ("This turn",
+  "Edits in this chat"; no file count, the summary row says it), trailing `ellipsis` (Unified /
+  Split, Wrap lines, Hide whitespace, Show viewed files).
+- Summary header row: "8 files changed" `headline`, then `+120 −34` in diff colors and "2 of 8
+  viewed" (no five-square bar: the Mac's toolbar shows only the counts).
 - File rows 56 h: status letter badge (M/A/D/R, 20 x 20, radius 5, `caption` semibold mono:
   M `warning`, A `success`, D `danger`, R `label2`), file name `body` + directory `footnote`
   `label2` (truncates head), trailing `+12 −4` `meta` mono in diff colors and a viewed toggle
@@ -1316,9 +1359,10 @@ icon and snippet).
   `CommentThreadRow` insertion between any two lines), Copy line, Copy with line number, Open
   file at line. Tapping the gutter selects a line range (drag to extend) for future comments
   (GitHub mobile comments on any line, changelog 2026-02-03).
-- Bottom glass toolbar (system bottom toolbar): `chevron.up` prev file, `chevron.down` next
-  file, `ToolbarSpacer`, "Mark viewed" glass capsule. Viewed files collapse to their header in
-  the all-files scroll mode.
+- Bottom glass toolbar (system bottom toolbar): `chevron.up` / `chevron.down` previous and next
+  file, `ToolbarSpacer`, `chevron.up.2` / `chevron.down.2` previous and next change. Viewed is the
+  sticky header's toggle only. A viewed file collapses to its header, with no text under it (the
+  Mac's diff viewer collapses a file marked viewed); the header's toggle opens it again.
 - Performance: `UICollectionView` with compositional list layout for diffs > 2,000 lines; text
   laid out with TextKit 2 per row; syntax highlight off the main actor.
 
@@ -1385,7 +1429,6 @@ Every transition in the app. "System" means do not customize.
 | Tool row expand/collapse | `smooth`; chevron rotation 0 → 90 degrees | |
 | Permission card / question card arrival | Rise 16 pt + fade, `snappy`; composer ↔ action bar crossfade `snap` + height `smooth` | |
 | Card resolved → summary row | `smooth` height collapse + crossfade | |
-| Plan step check | `.symbolEffect(.bounce)` once | |
 | Jump-to-bottom show/hide | Scale 0.85 ↔ 1 + opacity, `snap`; emerges from composer via glass morph | |
 | Scroll to bottom | `.smooth(duration: 0.35)` | |
 | Copy confirmation | Symbol replace doc.on.doc → checkmark, revert after 1.5 s | |

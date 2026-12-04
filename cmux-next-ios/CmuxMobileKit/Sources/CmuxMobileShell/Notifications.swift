@@ -54,6 +54,8 @@ public struct NotificationRoute: Equatable, Sendable {
     /// Reads `userInfo["cmuxMobile"]`; nil for anything else.
     init?(userInfo: [AnyHashable: Any]) {
         if let cloud = CloudChatAttention(userInfo: userInfo) {
+            // No Cloud on the iPhone for now (CloudGate): a Cloud push routes nowhere.
+            guard CloudGate.enabled else { return nil }
             self.init(kind: "cloud", cloud: cloud)
             return
         }
@@ -288,7 +290,7 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         if let cloud = CloudChatAttention(userInfo: userInfo) {
             let opens = response.actionIdentifier == UNNotificationDefaultActionIdentifier
             Task { @MainActor in
-                if opens { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
+                if opens, CloudGate.enabled { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
                 completionHandler()
             }
             return
@@ -383,11 +385,6 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
 
     func removeThisPhoneFromMacs() async {
         await live?.removeThisPhoneFromMacs()
-    }
-
-    func openPairingCode(_ text: String) -> Bool {
-        guard let live, let invite = PairInvite(text: text) else { return false }
-        return live.accept(invite)
     }
 }
 #endif

@@ -2,9 +2,9 @@
 """Every step of a release workflow that publishes, attests, uploads release assets or signs with a release secret
 runs only on the release ref, and a manual dispatch cannot reach it.
 
-The release workflows (coderouter-release.yml, app-ffi-release.yml) also run on `workflow_dispatch`, which anyone
-with write access can start from any ref. Nothing there may publish unless the run is on the release ref: a tag
-`coderouter-v*` pushed (not dispatched: a dispatch can be started on a tag ref too) for coderouter, the branch
+The release workflows (app-ffi-release.yml) also run on `workflow_dispatch`, which anyone with write access can
+start from any ref. Nothing there may publish unless the run is on the release ref: a tag pushed (not dispatched: a
+dispatch can be started on a tag ref too) for a tag-released workflow (the fixtures' `example-v*`), the branch
 `feat-cmux-next` for the app FFI (which a dispatch from that branch may publish by design). This is a static
 detector, so the gate is proven without running a release.
 
@@ -32,6 +32,7 @@ import sys
 import unittest
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -44,16 +45,20 @@ WORKFLOWS = ROOT / ".github/workflows"
 class Policy(NamedTuple):
     ref: re.Pattern  # an atom that requires the release ref
     push_only: bool  # the gate must also exclude a dispatch (a tag ref can be dispatched)
+    events: frozenset = frozenset()  # allowed github.event_name values, when the policy requires an event term
 
 
+# A tag-released workflow's policy, for the fixtures (CodeRouter's release, the one real user, left with
+# CodeRouter on 2026-11-25).
+TAG_POLICY = Policy(re.compile(
+    r"startsWith\(\s*github\.ref\s*,\s*'refs/tags/example-v[^']*'\s*\)"
+    r"|github\.ref\s*==\s*'refs/tags/example-v[^']*'"), push_only=True)
 POLICIES = {
-    "coderouter-release.yml": Policy(re.compile(
-        r"startsWith\(\s*github\.ref\s*,\s*'refs/tags/coderouter-v[^']*'\s*\)"
-        r"|github\.ref\s*==\s*'refs/tags/coderouter-v[^']*'"), push_only=True),
-    "app-ffi-release.yml": Policy(re.compile(r"github\.ref\s*==\s*'refs/heads/feat-cmux-next'"), push_only=False),
+    "app-ffi-release.yml": Policy(re.compile(r"github\.ref\s*==\s*'refs/heads/feat-cmux-next'"), push_only=False,
+                                  events=frozenset({"push", "workflow_dispatch"})),
 }
 PUSH_ONLY_ATOM = re.compile(r"github\.event_name\s*==\s*'push'|github\.event_name\s*!=\s*'workflow_dispatch'")
-STATUS_FUNCTION = re.compile(r"\b(always|failure|cancelled)\s*\(", re.IGNORECASE)
+STATUS_FUNCTION = re.compile(r"\b(always|failure|cancelled|success)\s*\(", re.IGNORECASE)
 RELEASE_ACTION = re.compile(
     r"attest|gh-action-pypi-publish|action-gh-release|release-action|upload-release-asset|create-release|"
     r"npm-publish|cargo-publish", re.IGNORECASE)
@@ -84,11 +89,116 @@ def requires(expression: Any, atom: Callable[[str], bool]) -> bool:
     return atom(text)
 
 
+def event_term(atom: str, allowed: frozenset) -> bool:
+    match = re.fullmatch(r"github\.event_name\s*==\s*'([A-Za-z_]+)'", atom)
+    return bool(match) and match.group(1) in allowed
+
+
+def event_atoms(expression: Any) -> list[str]:
+    """Collect every atomic event_name condition, including both sides of nested && and || expressions."""
+    text = _strip(expression)
+    while workflow_jobs._wrapped(text):
+        text = text[1:-1].strip()
+    parts = workflow_jobs._split_top(text, "||")
+    if len(parts) == 1:
+        parts = workflow_jobs._split_top(text, "&&")
+    if len(parts) > 1:
+        return [atom for part in parts for atom in event_atoms(part)]
+    return [text] if "github.event_name" in text else []
+
+
 def gated(expression: Any, policy: Policy) -> bool:
     if expression is None or not str(expression).strip():
         return False
     ref = requires(expression, lambda atom: bool(policy.ref.fullmatch(atom)))
-    return ref and (not policy.push_only or requires(expression, lambda atom: bool(PUSH_ONLY_ATOM.fullmatch(atom))))
+    if not ref:
+        return False
+    if policy.push_only and not requires(expression, lambda atom: bool(PUSH_ONLY_ATOM.fullmatch(atom))):
+        return False
+    atoms = event_atoms(expression)
+    return (not policy.events or (bool(atoms) and all(event_term(atom, policy.events) for atom in atoms)
+                                  and requires(expression, lambda atom: event_term(atom, policy.events))))
+
+
+RELEASE_PATH = re.compile(r"releases|/git/(tags|refs)|(^|/)tags(/|$)")
+GH_API_VALUE_FLAGS = {"-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "-q",
+                      "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
+GH_API_FIELD_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+GRAPHQL_MUTATION = re.compile(r"(?<![A-Za-z0-9_])mutation(?![A-Za-z0-9_])")
+GRAPHQL_DYNAMIC = re.compile(r"[$`\\\x00]|[<>]\(")
+
+
+def is_graphql_endpoint(path: str) -> bool:
+    """Whether a gh api path names GraphQL after URL and shell-path normalization."""
+    endpoint = path.split("?", 1)[0].split("#", 1)[0]
+    if "://" in endpoint:
+        endpoint = urlsplit(endpoint).path
+    else:
+        while endpoint.startswith("./"):
+            endpoint = endpoint[2:]
+    normalized = endpoint.lstrip("/").rstrip("/").casefold()
+    return normalized == "graphql" or normalized.endswith("/graphql")
+
+
+def gh_api_writes_release(args: list[str]) -> bool:
+    """Classify gh api writes, including GraphQL mutations, and fail closed on unreadable inputs."""
+    method: str | None = None
+    method_known = True
+    fields = False
+    paths: list[str] = []
+    graphql_query: str | None = None
+    graphql_query_known = False
+    graphql_input = False
+    index = 0
+
+    def readable_method(value: str) -> bool:
+        return not value.startswith("$") and not any(ch in value for ch in "{}()[]`\\")
+
+    while index < len(args):
+        word = args[index]
+        index += 1
+        name, attached = (word.split("=", 1) + [None])[:2] if word.startswith("--") else (word, None)
+        if word.startswith("-X") and len(word) > 2:
+            method = word[2:]
+            method_known = readable_method(method)
+        elif name in ("-X", "--method"):
+            if attached is not None:
+                method = attached
+                method_known = readable_method(method)
+            elif index >= len(args):
+                method, method_known = "", False
+            else:
+                method = args[index]
+                index += 1
+                method_known = readable_method(method)
+        elif name in GH_API_FIELD_FLAGS or (len(word) > 2 and word[:2] in ("-f", "-F") and not word.startswith("--")):
+            fields = True
+            if name == "--input":
+                graphql_input = True
+            value = attached
+            if value is None and name in GH_API_VALUE_FLAGS and index < len(args):
+                value = args[index]
+                index += 1
+            if value is not None:
+                key, separator, field = value.partition("=")
+                if key == "query" and separator:
+                    graphql_query = field
+                    graphql_query_known = not field.startswith("@") and not GRAPHQL_DYNAMIC.search(field)
+        elif name in GH_API_VALUE_FLAGS:
+            if attached is None:
+                index += 1
+        elif not word.startswith("-"):
+            paths.append(word)
+    if any(is_graphql_endpoint(path) for path in paths):
+        if graphql_input or not graphql_query_known or graphql_query is None:
+            return True
+        return bool(GRAPHQL_MUTATION.search(graphql_query))
+    if not any(RELEASE_PATH.search(path) for path in paths):
+        return False
+    if not method_known:
+        return True
+    effective = (method or ("POST" if fields else "GET")).upper()
+    return effective not in {"GET", "HEAD"}
 
 
 def publishing_command(words: list[str]) -> bool:
@@ -98,11 +208,7 @@ def publishing_command(words: list[str]) -> bool:
     if program == "gh":
         if rest[:1] == ["release"] and rest[1:2] and rest[1] in {"create", "upload", "edit", "delete", "delete-asset"}:
             return True
-        if rest[:1] == ["api"] and any("releases" in word for word in rest):
-            for flag, value in zip(rest, rest[1:]):
-                if flag in ("-X", "--method") and value.upper() != "GET":
-                    return True
-        return False
+        return rest[:1] == ["api"] and gh_api_writes_release(rest[1:])
     if program in {"npm", "pnpm", "yarn", "bun", "cargo"}:
         return "publish" in rest[:2]
     if program == "twine" or (program.startswith("python") and rest[:2] == ["-m", "twine"]):
@@ -150,11 +256,14 @@ def job_gates(jobs: Mapping[str, Mapping[str, Any]], policy: Policy) -> dict[str
     while changed:
         changed = False
         for name, job in jobs.items():
-            if state[name] or STATUS_FUNCTION.search(str(job.get("if", ""))):
+            if state[name]:
                 continue
             needs = job.get("needs") or []
             needs = [needs] if isinstance(needs, str) else list(needs)
-            if any(state.get(need) for need in needs):
+            condition = str(job.get("if", ""))
+            if any(state.get(need) and (not STATUS_FUNCTION.search(condition) or requires(
+                    condition, lambda atom, need=need: bool(re.fullmatch(
+                        rf"needs\.{re.escape(need)}\.result\s*==\s*'success'", atom)))) for need in needs):
                 state[name], changed = True, True
     return state
 
@@ -182,7 +291,8 @@ def problems(name: str, document: Mapping[str, Any], policy: Policy,
             if why and not gates[job_name] and not gated(step.get("if"), policy):
                 label = step.get("name") or step.get("uses") or f"step {index}"
                 found.append(f"{name} {job_name}: step {label!r} ({'; '.join(why)}) has no condition that requires "
-                             "the release ref" + (" and the push event" if policy.push_only else ""))
+                             "the release ref" + (" and the push event" if policy.push_only else "")
+                             + (f" and an event term naming only {sorted(policy.events)}" if policy.events else ""))
     return found
 
 
@@ -195,13 +305,13 @@ def check_real() -> list[str]:
     return [why for name, policy in POLICIES.items() for why in problems(name, documents[name], policy, documents)]
 
 
-POLICY = POLICIES["coderouter-release.yml"]
-TAG = "startsWith(github.ref, 'refs/tags/coderouter-v')"
+POLICY = TAG_POLICY
+TAG = "startsWith(github.ref, 'refs/tags/example-v')"
 PUSH_TAG = f"github.event_name == 'push' && {TAG}"
 
 
 def fixture(jobs: str, extra: str = "") -> dict:
-    return workflow_jobs.document(f"on:\n  push:\n    tags: ['coderouter-v*']\n  workflow_dispatch:\n{extra}\njobs:\n{jobs}")
+    return workflow_jobs.document(f"on:\n  push:\n    tags: ['example-v*']\n  workflow_dispatch:\n{extra}\njobs:\n{jobs}")
 
 
 def job(name: str, steps: str, header: str = "") -> str:
@@ -258,6 +368,63 @@ class TagGate(unittest.TestCase):
                 self.assertEqual(self.check(fixture(job("publish", step(UPLOAD, condition)))), [])
                 self.assertEqual(self.check(fixture(job("publish", step(UPLOAD), f"    if: {condition}\n"))), [])
 
+    def test_explicit_read_methods_with_input_stay_reads_and_unknown_methods_write(self) -> None:
+        for method in ("GET", "HEAD", "get", "head"):
+            run = f"gh api repos/o/r/releases --method {method} --input body.json"
+            with self.subTest(run=run):
+                self.assertFalse(publishing_command(run.split()))
+        for args in (
+                ["gh", "api", "repos/o/r/releases", "--method"],
+                ["gh", "api", "repos/o/r/releases", "--method", "$METHOD", "--input", "body.json"],
+                ["gh", "api", "repos/o/r/releases", "--method", "PATCH", "--input", "body.json"],
+        ):
+            with self.subTest(args=args):
+                self.assertTrue(publishing_command(args), args)
+
+    def test_graphql_mutations_and_unreadable_queries_are_writes(self) -> None:
+        self.assertTrue(publishing_command(["gh", "api", "graphql", "-f",
+                                            "query=mutation { createRelease { id } }"]))
+        self.assertTrue(publishing_command(["gh", "api", "graphql", "--input", "query.json"]))
+        self.assertTrue(publishing_command(["gh", "api", "graphql", "-f", "query=$QUERY"]))
+        self.assertFalse(publishing_command(["gh", "api", "graphql", "-f",
+                                             "query=query { repository { name } }"]))
+
+    def test_graphql_dynamic_query_anywhere_is_unreadable(self) -> None:
+        for query in ('query="$(cat x.graphql)"', 'query="  $Q"'):
+            with self.subTest(query=query):
+                self.assertTrue(publishing_command(["gh", "api", "graphql", "-f", query]))
+
+    def test_graphql_input_overrides_query_field(self) -> None:
+        self.assertTrue(publishing_command(["gh", "api", "graphql", "-f",
+                                            "query=query { repository { name } }",
+                                            "--input", "query.json"]))
+
+    def test_graphql_endpoint_path_with_leading_slash_is_classified(self) -> None:
+        self.assertTrue(publishing_command(["gh", "api", "/graphql", "-f",
+                                            "query=mutation { createRelease { id } }"]))
+
+    def test_graphql_dynamic_query_is_a_write_through_publishes(self) -> None:
+        self.assertTrue(publishes({"run": 'gh api graphql -f query="$(cat x.graphql)"'}))
+
+    def test_graphql_endpoint_urls_are_normalized_through_publishes(self) -> None:
+        for endpoint in ("https://api.github.com/graphql", "/graphql", "./graphql", "//graphql",
+                         "graphql/", "graphql?x=1", "GRAPHQL"):
+            with self.subTest(endpoint=endpoint):
+                self.assertTrue(publishes({"run": f"gh api {endpoint} -f 'query=mutation{{x}}'"}))
+
+    def test_ghes_graphql_endpoint_is_classified_through_publishes(self) -> None:
+        self.assertTrue(publishes({"run": "gh api https://host/api/graphql -f 'query=mutation{x}'"}))
+
+    def test_no_disallowed_event_term_can_hide_beside_an_allowed_one(self) -> None:
+        policy = POLICIES["app-ffi-release.yml"]
+        branch = "github.ref == 'refs/heads/feat-cmux-next'"
+        allowed = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+        for other in ("github.event_name == 'schedule'", "github.event_name == 'workflow_run'",
+                      "github.event_name == 'repository_dispatch'", "github.event_name != 'pull_request'"):
+            condition = f"{branch} && ({allowed} && {other})"
+            with self.subTest(condition=condition):
+                self.assertFalse(gated(condition, policy))
+
     def test_a_gate_upstream_covers_a_job_that_needs_it_unless_a_status_function_runs_it_anyway(self) -> None:
         gate = job("gate", "      - run: echo ok\n", f"    if: {PUSH_TAG}\n")
         chained = fixture(gate + job("publish", step(UPLOAD), "    needs: gate\n"))
@@ -279,8 +446,11 @@ class TagGate(unittest.TestCase):
             "cargo publish": "      - run: cargo publish --token x\n",
             "npm publish": "      - run: cd pkg && npm publish --provenance\n",
             "twine": "      - run: python3 -m twine upload dist/*\n",
+            "quoted env operand and publisher": '      - run: env "X=1" g"h" release create v1\n',
+            "quoted env operator and publisher": '      - run: env X"="1 g"h" release create v1\n',
             "gh release create": "      - run: gh release create v1 dist/*\n",
             "gh api write": "      - run: gh api -X POST repos/o/r/releases -f tag_name=v1\n",
+            "gh api graphql mutation": "      - run: gh api graphql -f 'query=mutation { createRelease { id } }'\n",
             "codesign": "      - run: codesign --force --sign - dist/x\n",
             "notarytool": "      - run: xcrun notarytool submit x.zip\n",
             "secret": "      - run: ./sign.sh\n        env:\n          KEY: ${{ secrets.SIGNING_KEY }}\n",
@@ -337,31 +507,15 @@ class TagGate(unittest.TestCase):
         self.assertEqual(len(problems("w.yml", fixture(job("p", step(UPLOAD), f"    if: {branch} || github.event_name == 'workflow_dispatch'\n")), policy)), 1)
 
     def test_the_real_workflows_lose_a_gate_to_this_detector(self) -> None:
-        # Mutate the real documents: remove the tag gate from one publishing job, then from one step.
+        # Mutate the real document: drop the branch gate from the publish job.
         documents = load_real()
-        document = documents["coderouter-release.yml"]
-        names = ("prepare_release", "release")
-        originals = {name: document["jobs"][name]["if"] for name in names}
-        for name in names:
-            self.addCleanup(document["jobs"][name].__setitem__, "if", originals[name])
-        # `release` needs the gated `prepare_release`, so opening only `release` stays safe; opening both is not.
-        loosen = lambda name: document["jobs"][name].__setitem__(
-            "if", f"{originals[name]} || github.event_name == 'workflow_dispatch'")
-        loosen("prepare_release")
-        self.assertTrue(problems("coderouter-release.yml", document, POLICY, documents))
-        loosen("release")
-        self.assertTrue(problems("coderouter-release.yml", document, POLICY, documents))
-        for name in names:
-            document["jobs"][name]["if"] = originals[name]
-        self.assertEqual(problems("coderouter-release.yml", document, POLICY, documents), [])
-        build = document["jobs"]["build"]
-        gated_steps = [item for item in build["steps"] if gated(item.get("if"), POLICY) and publishes(item)]
-        self.assertTrue(gated_steps, "build has no gated publishing step to mutate")
-        removed = gated_steps[0]["if"]
-        self.addCleanup(gated_steps[0].__setitem__, "if", removed)
-        del gated_steps[0]["if"]
-        self.assertTrue(problems("coderouter-release.yml", document, POLICY, documents))
-
+        name, policy = "app-ffi-release.yml", POLICIES["app-ffi-release.yml"]
+        document = documents[name]
+        original = document["jobs"]["publish"]["if"]
+        self.addCleanup(document["jobs"]["publish"].__setitem__, "if", original)
+        self.assertEqual(problems(name, document, policy, documents), [])
+        document["jobs"]["publish"]["if"] = "${{ !cancelled() && needs.build.result == 'success' }}"
+        self.assertTrue(problems(name, document, policy, documents))
 
 if __name__ == "__main__":
     unittest.main()

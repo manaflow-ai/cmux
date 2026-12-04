@@ -20,13 +20,18 @@ public struct ConnectionBannerState: Sendable, Hashable {
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
     public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", offersRetry: true, identity: identity ?? mac) }
-    public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
-    public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
+    /// The first dial since launch, once it has outlasted the quiet bound: it never connected, so not "Reconnecting".
+    public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac) }
     /// The account's session was revoked: nothing reconnects until the person
     /// signs in again, which the banner's one button starts.
     public static let signedOut = Self(symbol: "person.crop.circle.badge.exclamationmark", showsSpinner: false,
                                        text: String(localized: "This device was signed out. Sign in again"),
                                        offersRetry: true, actionTitle: String(localized: "Sign in"))
+    /// The Mac is connected but a list did not load (Home's last read failed): Retry reads again.
+    public static func refreshFailed(identity: String? = nil) -> Self {
+        Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: String(localized: "Couldn't refresh"),
+             offersRetry: true, identity: identity)
+    }
     public static let connectionFailed = Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: "Offline", offersRetry: true)
     /// An application failure distinct from connection state.
     public static func failed(_ text: String, identity: String? = nil) -> Self {
@@ -142,7 +147,7 @@ public struct ConnectionBanner: View {
 
     private func actionButton(_ action: @escaping () -> Void) -> some View {
         Button(state.actionTitle ?? String(localized: "Retry"), action: action)
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .accessibilityIdentifier(state.actionTitle == nil ? "connection.retry" : "connection.action")
     }
 }

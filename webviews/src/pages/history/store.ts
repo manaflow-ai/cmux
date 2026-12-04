@@ -3,10 +3,12 @@
 // the page keeps no optimistic copy: a remove or clear re-reads after the provider confirms.
 // React reads it through `useSyncExternalStore` (no effects); tests drive it directly.
 import { isPageError, type PageClient } from "../shared/pageClient";
+import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
 import {
   filterKinds,
   groupEntries,
+  keepUnchanged,
   PAGE_LIMIT,
   reconcileSelection,
   siteHost,
@@ -20,6 +22,7 @@ import {
   HistoryOps,
   type CookieBackup,
   type CookieBackupsDeleted,
+  type HistoryActor,
   type HistoryChanged,
   type HistoryEntry,
   type HistoryListParams,
@@ -32,6 +35,10 @@ export type Connection = "connecting" | "connected" | "disconnected";
 export interface HistorySnapshot {
   text: string;
   filter: HistoryFilter;
+  /** How far back the list reaches (the When menu); "all" reads every entry. */
+  range: HistoryRange;
+  /** Whose page visits the list shows (RFD 0125 D5): the person's unless asked. */
+  actor: HistoryActor;
   grouping: HistoryGrouping;
   entries: HistoryEntry[];
   groups: HistoryGroup[];
@@ -81,6 +88,8 @@ export class HistoryStore {
     this.snapshot = {
       text: "",
       filter: "all",
+      range: "all",
+      actor: "mine",
       grouping: "day",
       entries: [],
       groups: [],
@@ -328,6 +337,18 @@ export class HistoryStore {
     void this.reload();
   }
 
+  setRange(range: HistoryRange): void {
+    if (range === this.snapshot.range) return;
+    this.set({ range });
+    void this.reload();
+  }
+
+  setActor(actor: HistoryActor): void {
+    if (actor === this.snapshot.actor) return;
+    this.set({ actor });
+    void this.reload();
+  }
+
   setGrouping(grouping: HistoryGrouping): void {
     if (grouping === this.snapshot.grouping) return;
     this.set({ grouping, groups: groupEntries(this.snapshot.entries, grouping) });
@@ -341,15 +362,20 @@ export class HistoryStore {
   async reload(): Promise<void> {
     if (!this.client) return;
     const generation = ++this.generation;
-    const { text, filter } = this.snapshot;
+    const { text, filter, range, actor } = this.snapshot;
     const params: HistoryListParams = { kinds: filterKinds(filter), text, limit: PAGE_LIMIT };
+    if (range !== "all") params.range = range;
+    if (actor !== "mine") params.actor = actor;
     if (!this.snapshot.loading) this.set({ loading: true });
     try {
       const result = await this.client.call<HistoryListResult>(HistoryOps.list, params);
       if (generation !== this.generation) return;
       // cmux.protocol/2 sends a decimal as a string ("1791916418192"); `new Date("…")` of that is
       // an invalid date, and the grouping threw while rendering (a blank page, cx-hnmbt.8).
-      const entries = result.entries.map((entry) => ({ ...entry, at_ms: Number(entry.at_ms) }));
+      const entries = keepUnchanged(
+        this.snapshot.entries,
+        result.entries.map((entry) => ({ ...entry, at_ms: Number(entry.at_ms) })),
+      );
       const pending = (result.pending_kinds?.length ?? 0) > 0;
       this.set({
         entries,
@@ -439,13 +465,12 @@ export class HistoryStore {
 /** The waits before each re-read of a list that is not complete; the last repeats. */
 const PENDING_WAITS_MS = [1000, 2000, 4000, 8000];
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+/** The plain sentence of a failure; the owner's own text stays in the error, for logs. */
+const message = (error: unknown): string => userMessage(error);
 
 function failure(error: unknown): Partial<HistorySnapshot> {
   if (isPageError(error) && error.code === LINK_CLOSED) {
-    return { connection: "disconnected", error: error.message };
+    return { connection: "disconnected", error: message(error) };
   }
   return { error: message(error) };
 }

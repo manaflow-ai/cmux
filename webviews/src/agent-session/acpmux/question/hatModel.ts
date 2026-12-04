@@ -9,10 +9,11 @@
 //   permissions acpmux holds open for it (model.ts `AcpmuxPermission.question`). They block the
 //   agent's turn, so they come first. The one the card under the hat shows stays the card's to
 //   answer (arrows, number keys, Other, Skip); the hat points to it and answers the rest in a click.
-// - the tagged ask the chat's last turn ended on (conversation/nextStepAsk.ts, `[physical] Can you
-//   ...?`): the transcript's next-step card, while it is the chat's last word (turns.ts
-//   `lastWordAsk`). Once any prompt followed it, a waiting ask is pinned above the composer instead
-//   (conversation/PendingAsks.tsx), never in both. In Messages nothing is pinned; the hat reads it.
+// - in Messages view only (`messages: true`), where the transcript draws no NextStepCard, a tagged
+//   ask the chat's last turn ended on (conversation/nextStepAsk.ts, `[physical] Can you ...?`),
+//   while no prompt of the person's followed it. In Transcript view every wrap-up and tagged ask
+//   already renders as a NextStepCard in the transcript (and pins in PendingAsks once another turn
+//   follows), so the hat never draws a second copy.
 // - the questions of the chats this one started (needsYou/jumpPillModel.ts `pillAsks`): answered in the
 //   hat as their own card would answer them, a choice or a typed answer, which the host sends for
 //   the chat this pane does not show (homeInboxModel.ts `replyElsewhere`). Leo, 2026-11-10, of one
@@ -21,12 +22,11 @@
 // Relevance fade (Leo: "what happens if they respond to it in another way, right? ... the question
 // fade from relevance is a thing that needs to be accounted for"): a tagged ask leaves the hat once
 // the person says anything after it (the transcript's card stays answerable, Leo 2026-11-05), or once
-// any prompt follows it (turns.ts `markLaterTurns`: the pinned card holds it then, with its
-// Dismiss); the chat's own question is declined when the person types a reply instead
+// a later turn ends; the chat's own question is declined when the person types a reply instead
 // (App.tsx `withdrawForTypedReply`), and its transcript record then reads "Answered in chat"
 // (direct.ts `recordQuestion`); one the agent or a Stop withdrew leaves when acpmux says so.
 import { nextStepAsk, type NextStepAsk } from "../conversation/nextStepAsk";
-import { NEXT_STEP, lastWordAsk, type TurnView } from "../conversation/turns";
+import { NEXT_STEP } from "../conversation/turns";
 import { askKey } from "../conversation/waitingAskStore";
 import type { AcpmuxPermission, AcpmuxRow } from "../model";
 import { pillAsks } from "../needsYou/jumpPillModel";
@@ -130,9 +130,10 @@ function ownQuestion(permission: AcpmuxPermission | undefined, onCard = false): 
 const personSaid = (row: AcpmuxRow) =>
   row.kind === "user" && !row.incoming && !row.received && !row.failed && Boolean(row.text);
 
-/// The same in the Messages presentation, whose rows are the source's, unshaped: the reply of a turn
-/// that completed, with nothing the person said after it, read as `turns.ts` reads it. Stopped at the
-/// turn's start, so it also costs the rows since the person's last prompt.
+/// The tagged ask the chat's last turn ended on in the Messages presentation, whose rows are the
+/// source's, unshaped (so no NextStepCard draws in the transcript): the reply of a turn that
+/// completed, with nothing the person said after it, read as `turns.ts` reads it. Stopped at the
+/// turn's start, so it costs the rows since the person's last prompt.
 export function messagesNextStep(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   let completed = false;
   for (let at = rows.length - 1; at >= 0; at -= 1) {
@@ -233,11 +234,13 @@ function childQuestions(
   return out.reverse();
 }
 
-/// Who asks a started chat's question, short: the chat's own name when it has one (`sessionTitle`
+/// Who asks a started chat's question, short: the name it was given, else the chat's own name when it has one (`sessionTitle`
 /// without its title and prompt), else its agent's name, else what Needs you calls it.
 const NO_WORDS: Translate = () => "";
 function askerName(session: AcpmuxSessionEntry | undefined, fallback: string): string {
   if (!session) return fallback;
+  // The name it was given ("Mango", acpmux `displayName`) first.
+  if (session.displayName) return session.displayName;
   const named = sessionTitle({ ...session, title: "", lastPrompt: "" }, NO_WORDS);
   return named || (session.harness ? harnessName(session.harness) : fallback);
 }
@@ -252,12 +255,9 @@ export type HatQuestionInput = {
   permission?: AcpmuxPermission;
   /// The chat's other asks, behind that card (snapshot `permissionsQueued`).
   queued?: readonly AcpmuxPermission[];
-  /// The chat's turn view (App.tsx `lastTurns`), whose cards say which ask is the chat's last word
-  /// (turns.ts `lastWordAsk`), the one the pinned stack leaves to the hat.
-  turns?: Pick<TurnView, "nextSteps" | "rows">;
-  /// In the Messages presentation (`messages`), the source rows, which the hat reads the ask from
-  /// itself: nothing is pinned there.
-  rows?: readonly AcpmuxRow[];
+  /// The shaped rows (App.tsx `turnRowsShown`), where a tagged ask's card is; in the Messages
+  /// presentation (`messages`), the source rows, which the hat reads the ask from itself.
+  rows: readonly AcpmuxRow[];
   messages?: boolean;
   /// The chat a tagged ask's answer would go to (App.tsx `restartOwner`); none, no tagged ask.
   nextStepOwner?: string;
@@ -284,16 +284,13 @@ export function hatQuestions(input: HatQuestionInput): HatQuestion[] {
       if (more) out.push(more);
       seen.add(watched.permission.permissionId);
     }
-  // A tagged ask is the end of a finished turn: while the chat's own question waits, a turn runs.
-  // Only where the composer would send it (App.tsx `restartOwner`): its answer is the person's reply.
+  // In Transcript view, a turn's wrap-up or tagged ask already draws as a NextStepCard in the
+  // transcript (and pins above the composer in PendingAsks once another turn follows), so the hat
+  // never draws a duplicate band for it. Only Messages view, which draws no NextStepCard, reads a
+  // tagged ask into the hat (and only while no blocking question waits and the composer can send).
   const owner = input.nextStepOwner;
   const next =
-    out.length > 0 || !owner
-      ? undefined
-      : nextStepQuestion(
-          input.messages ? messagesNextStep(input.rows ?? []) : input.turns && lastWordAsk(input.turns),
-          owner,
-        );
+    out.length > 0 || !owner || !input.messages ? undefined : nextStepQuestion(messagesNextStep(input.rows), owner);
   if (next) out.push(next);
   if (input.sessionId) out.push(...childQuestions(input.sessionId, input.sessions, input.asks));
   return out;

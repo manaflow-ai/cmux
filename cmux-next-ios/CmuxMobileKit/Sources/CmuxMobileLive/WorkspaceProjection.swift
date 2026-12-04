@@ -76,6 +76,16 @@ public actor WorkspaceProjection {
     /// beyond its own row. `WorkspaceProjectionCostTests` holds a one-row
     /// delta's share of it the same at 1,000 workspaces as at 200.
     private(set) var scannedRows = 0
+    /// What this projection holds of the daemon's tree, sent back as `known`
+    /// (`list-workspaces-known-v1`): the identity and revisions of the last
+    /// whole list that carried a `tree_revision`. Nil until one did.
+    public private(set) var known: KnownTree?
+    /// Rosters written (`updateAgents`; tests: which line wrote to this projection).
+    private(set) var rosterWrites = 0
+    /// The tree shows the places, pins and groups the list before it had (a bind's first list, read
+    /// before the Mac's arrangement), so a row the daemon adds or moves until the arrangement comes
+    /// keeps them too.
+    private var keepsPreviousPlaces = false
 
     public init() {}
 
@@ -97,7 +107,7 @@ public actor WorkspaceProjection {
               nextRows.allSatisfy({ !$0.key.isEmpty }),
               Set(nextRows.map(\.key)).count == nextRows.count else { throw ProjectionError.malformedSnapshot }
         var parsed = try DaemonTree(reply: snapshot, macID: macID, previous: previous, agents: agents, activity: activity)
-        parsed.apply(arrangement)
+        keepsPreviousPlaces = parsed.apply(arrangement, keeping: previous)
         rows = nextRows
         metadata = [:]
         sessionSurfaces = [:]
@@ -112,8 +122,24 @@ public actor WorkspaceProjection {
         self.arrangement = arrangement
         revision = data["workspace_revision"] as? Int
         registryID = data["registry_id"] as? String
+        known = KnownTree(data)
         self.tree = parsed
         return parsed
+    }
+
+    /// The held tree in `arrangement`, after a list the daemon answered
+    /// `unchanged` (the tree is current; only the order or pins were read
+    /// again). Nil when the tree already has that arrangement.
+    public func rearrange(_ arrangement: SidebarArrangement?) -> DaemonTree? {
+        guard var current = tree, arrangement != self.arrangement else { return nil }
+        self.arrangement = arrangement
+        keepsPreviousPlaces = false
+        reorder(&current)
+        current.apply(arrangement)
+        rowsReordered = false
+        rebuildTreeSlots(current)
+        tree = current
+        return current
     }
 
     /// Applies one typed tree/title/agent event. `nil` means the event changes
@@ -141,7 +167,7 @@ public actor WorkspaceProjection {
             case .notification:
                 // The event carries text, but unread markers live in the snapshot.
                 throw ProjectionError.needsSnapshot
-            case .other:
+            case .other, .surfaceOutput:
                 return nil
             case .treeChanged, .resubscribe:
                 throw ProjectionError.needsSnapshot
@@ -156,6 +182,7 @@ public actor WorkspaceProjection {
     /// Updates all rows touched by an agent roster or pending-question change.
     /// This lets setPending and list-agents update only the affected rows.
     public func updateAgents(agents: AgentStates, activity: [Int: Date]) throws -> Update? {
+        rosterWrites += 1
         let old = self.agents
         self.agents = agents
         self.activity = activity
@@ -408,8 +435,9 @@ public actor WorkspaceProjection {
             rebuildTreeSlots(current)
         }
         if topology, reshaped || rearranged || rowsReordered {
+            let before = current.workspaces
             reorder(&current)
-            current.apply(arrangement)
+            if keepsPreviousPlaces { current.apply(arrangement, keeping: before) } else { current.apply(arrangement) }
             scannedRows += current.workspaces.count
             rowsReordered = false
             rebuildTreeSlots(current)
@@ -700,6 +728,44 @@ fileprivate extension WorkspaceProjection.Row {
                 value["screens"] = screens
                 return
             }
+        }
+    }
+}
+
+extension WorkspaceProjection {
+    /// The fields of a whole `list-workspaces` reply that a client sends back
+    /// as `known` (`list-workspaces-known-v1`, cmux-tui
+    /// `server/list_workspaces_page.rs`). The daemon compares them; the phone
+    /// only echoes what it was given.
+    public struct KnownTree: Sendable, Equatable {
+        var registryID: String?
+        var generation: String?
+        var workspaceRevision: Int?
+        var paneRevision: Int?
+        var terminalRevision: Int?
+        var treeRevision: String
+
+        /// From a reply's `data`; nil when it has no `tree_revision` (an older
+        /// daemon, a list sent without `known`, or a `limit` page).
+        init?(_ data: [String: Any]) {
+            guard let treeRevision = data["tree_revision"] as? String else { return nil }
+            self.treeRevision = treeRevision
+            registryID = data["registry_id"] as? String
+            generation = data["generation"] as? String
+            workspaceRevision = data["workspace_revision"] as? Int
+            paneRevision = data["pane_revision"] as? Int
+            terminalRevision = data["terminal_revision"] as? Int
+        }
+
+        /// The `known` object of a `list-workspaces` request.
+        public var params: [String: Any] {
+            var params: [String: Any] = ["tree_revision": treeRevision]
+            if let registryID { params["registry_id"] = registryID }
+            if let generation { params["generation"] = generation }
+            if let workspaceRevision { params["workspace_revision"] = workspaceRevision }
+            if let paneRevision { params["pane_revision"] = paneRevision }
+            if let terminalRevision { params["terminal_revision"] = terminalRevision }
+            return params
         }
     }
 }

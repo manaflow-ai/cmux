@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxConversationCore
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxSpinner
 import OSLog
 import SwiftUI
@@ -190,11 +191,14 @@ public struct ChiefSettingsView: View {
                 ChiefQuickAction(symbol: "message.fill", title: String(localized: "Message"), enabled: true) { onMessage() }
                     .accessibilityIdentifier("chief.settings.message")
             }
-            ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
-                // This Chief's page: the call is to this Chief only.
-                ChiefCallLauncher.shared.call(session)
+            // No calls for v1 (UnfinishedFeature.chiefCalls).
+            if UnfinishedFeature.chiefCalls.isEnabled() {
+                ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
+                    // This Chief's page: the call is to this Chief only.
+                    ChiefCallLauncher.shared.call(session)
+                }
+                .accessibilityIdentifier("chief.settings.call")
             }
-            .accessibilityIdentifier("chief.settings.call")
             if !session.runsInCloud {
                 ChiefQuickAction(symbol: "stop.fill", title: String(localized: "Stop"),
                                  enabled: hasControl && session.isWorking && !stopping,
@@ -458,7 +462,7 @@ public struct ChiefSettingsView: View {
         if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
-        case .macUnreachable: return String(localized: "Your Mac didn't answer. Check that it's on and connected, then try again.")
+        case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")
         case .chiefBusy: return String(localized: "mobile.chief.busy", defaultValue: "Chief is busy. Try again.", bundle: .module)
         default: break
         }
@@ -591,7 +595,7 @@ struct ChiefQuickAction: View {
             .frame(width: ChiefInfoGeometry.quickActionSize, height: ChiefInfoGeometry.quickActionSize)
             .contentShape(.circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFillCircle)
         .disabled(!enabled)
         .accessibilityLabel(title)
         .accessibilityValue(busy ? Text("In progress") : Text(""))

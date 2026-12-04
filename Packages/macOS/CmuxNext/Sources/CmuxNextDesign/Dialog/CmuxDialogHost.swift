@@ -7,6 +7,14 @@ public protocol CmuxDialogHosting: AnyObject {
     /// tab or window closed), and the center then cancels the dialog.
     func show(_ dialog: CmuxDialogPresentation, in scope: CmuxDialogScope, scopeGone: @escaping () -> Void)
     func hide(_ dialog: CmuxDialogPresentation)
+    /// Takes `dialog`'s card off the screen whatever the host still records of it: the center calls it for a card
+    /// that took a press after its dialog ended, which must leave rather than sit there taking presses that end
+    /// nothing (Aziz 2026-11-12, "Close “IOS INTERNAL CI”?": Close, Cancel and the check box did nothing).
+    func discard(_ dialog: CmuxDialogPresentation)
+}
+
+public extension CmuxDialogHosting {
+    func discard(_ dialog: CmuxDialogPresentation) { hide(dialog) }
 }
 
 /// What draws dialogs for ``CmuxDialogOverlayHost``: ``CmuxDialogNativeDrawing`` (AppKit) by default; tests
@@ -159,6 +167,26 @@ public final class CmuxDialogOverlayHost: CmuxDialogHosting {
         drawing?.detach(dialog)
     }
 
+    /// ``hide(_:)`` for a dialog this host still shows; else its card still in a window (the host lost track of it)
+    /// leaves that window's overlay host, with its scrim and its hold on the window's input, or, on no overlay, its view.
+    public func discard(_ dialog: CmuxDialogPresentation) {
+        if shown[ObjectIdentifier(dialog)] != nil { return hide(dialog) }
+        drawing?.detach(dialog)
+        dialog.notePresented(false)
+        guard let view = dialog.view, view.superview != nil else { return }
+        let panel = view.window
+        let overlay = panel.flatMap { panel in
+            panel.parent.flatMap(WindowOverlayHost.existingHost(for:))
+                ?? WindowOverlayHost.existingAppHost.flatMap { $0.panel === panel ? $0 : nil }
+        }
+        if let handle = overlay?.presentedHandles.first(where: { $0.content === view || ($0.clipView.map(view.isDescendant(of:)) ?? false) }) {
+            handle.onDismiss = nil
+            handle.dismiss()
+        } else {
+            view.removeFromSuperview()
+        }
+    }
+
     /// Presents or withdraws the overlay to match the scope's visibility.
     private func sync(_ entry: Shown) {
         guard let scope = entry.scope.live else { return detach(entry) }
@@ -180,6 +208,10 @@ public final class CmuxDialogOverlayHost: CmuxDialogHosting {
             options.anchor = place.region
             options.modalRegion = place.tab
             options.mouseRect = place.card
+        } else if case .window = scope {
+            // The card, not the dimmed region, is the overlay's own: a window image paints a page over
+            // the rest (WindowOverlayHost.inWindowOverlayRects). Clicks stay blocked window-wide (dims).
+            options.mouseRect = entry.dialog.cardRect
         }
         view.frame = NSRect(origin: .zero, size: options.anchor?.size ?? Self.appRegion(holding: entry.dialog.cardRect))
         entry.dialog.view = view
@@ -224,6 +256,10 @@ public final class CmuxDialogOverlayHost: CmuxDialogHosting {
                 guard let handle, let view, let region = Self.windowRegion(scope) else { return }
                 view.setFrameSize(region.size)
                 handle.update(anchor: region)
+            }
+            entry.dialog.onCardRect = { [weak handle, weak dialog = entry.dialog] in
+                guard let handle, let region = Self.windowRegion(scope) else { return }
+                handle.update(anchor: region, modalRegion: nil, mouseRect: dialog?.cardRect)
             }
         }
         entry.handle = handle

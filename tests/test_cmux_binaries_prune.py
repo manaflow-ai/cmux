@@ -114,6 +114,21 @@ class Prune(unittest.TestCase):
         run(bucket)
         self.assertEqual({key.split("/")[1] for key in bucket.deleted}, {sha(7)})
 
+    def test_a_machine_copy_is_kept_30_days_then_deleted_apart_from_its_commit(self):
+        # cmux-tui/<sha>/machine/: the Cloud machine channel's thin copy, its own family. A pinned
+        # commit keeps its shipped prefix; its machine copy still goes after 30 days.
+        pinned, young = trunk(2), trunk(3)
+        bucket = FakeBucket(files={
+            f"cmux-tui/{pinned}/cmux-tui-x86_64-unknown-linux-musl": 40,
+            f"cmux-tui/{pinned}/manifest.json": 40,
+            f"cmux-tui/{pinned}/machine/cmux-tui-x86_64-unknown-linux-musl": 40,
+            f"cmux-tui/{pinned}/machine/early-claim.json": 40,
+            f"cmux-tui/{young}/machine/cmux-tui-x86_64-unknown-linux-musl": 20,
+        }, bodies={"cmux-tui/latest/manifest.json": json.dumps({"commit": MAIN})})
+        run(bucket, pins=[pinned])
+        self.assertEqual(sorted(bucket.deleted), [f"cmux-tui/{pinned}/machine/cmux-tui-x86_64-unknown-linux-musl",
+                                                  f"cmux-tui/{pinned}/machine/early-claim.json"])
+
     def test_other_prefixes_and_trees_are_never_touched(self):
         bucket = FakeBucket(files={
             "mux/latest/cmux-mux-linux": 400, f"mux/{sha(8)}/cmux-mux-linux": 400,
@@ -238,11 +253,11 @@ class Main(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/r2-binaries-prune.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         triggers = workflow.get("on", workflow.get(True))
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(workflow["permissions"], {})
-        job = workflow["jobs"]["prune"]
+        job = workflow["jobs"]["r2-binaries"]
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertEqual(workflow_jobs.resolve(job).environment["name"], "artifacts")
         run_step = next(step for step in job["steps"] if "cmux_binaries_prune.py" in str(step.get("run", "")))

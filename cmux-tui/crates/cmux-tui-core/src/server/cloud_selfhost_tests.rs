@@ -36,7 +36,7 @@ fn cloud_mux() -> (Arc<Mux>, u64, Arc<FakeBackend>) {
     assert!(
         mux.install_cloud_conversations(CloudConversations::with_options(backend.clone(), options))
     );
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, client, backend)
 }
 

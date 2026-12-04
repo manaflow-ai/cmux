@@ -4,12 +4,10 @@
 // place and eases the rest; the way back glides too. The place is set by idle detection (Leo,
 // 2026-11-12: "at least one full screen of idleness"), kept per chat across reloads, and Jump up
 // never shows with Jump to latest nor right after a press of it.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeEach, afterEach, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { keepIdle, loadIdle } from "../src/agent-session/acpmux/jumpUp";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -53,6 +51,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { keepIdle, loadIdle } = await import("../src/agent-session/acpmux/jumpUp");
+const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
@@ -95,6 +96,14 @@ async function frames(scroller: HTMLElement): Promise<number[]> {
   return seen;
 }
 
+beforeEach(() => {
+  // The pair look: `single`, the default, draws no Jump up even with it on.
+  globalThis.cmuxExperiments = { "jump-up": "on", "jump-pair-look": "frosted" };
+});
+afterEach(() => {
+  globalThis.cmuxExperiments = undefined;
+});
+
 const SESSION = "chat-jump-up";
 /// Renders the chat as it opens, with what it kept of the reader's idle stretch.
 async function open(kept: Parameters<typeof keepIdle>[2]) {
@@ -119,7 +128,7 @@ async function open(kept: Parameters<typeof keepIdle>[2]) {
     root,
     scroller: doc.querySelector<HTMLElement>(".acpmux-scroll")!,
     up: doc.querySelector<HTMLButtonElement>(".acpmux-jump-up")!,
-    latest: doc.querySelector<HTMLButtonElement>(".acpmux-jump-latest:not(.acpmux-jump-up)")!,
+    latest: doc.querySelector<HTMLButtonElement>(JUMP_LATEST)!,
   };
 }
 
@@ -238,5 +247,30 @@ test("a press on text while scrolled up is no hand scroll: a row moving the view
     const mark = loadIdle(dom.window.localStorage, SESSION).mark;
     if (input === "press") expect(mark?.place.rowId).toBe("prompt");
     else expect(mark).toBeUndefined();
+  }
+});
+
+test('Jump up, then Jump to latest: at the bottom Jump up does not come back pointing down (Leo: "it appears again")', async () => {
+  const { root, scroller, up, latest } = await open({
+    mark: { place: { rowId: "prompt", offset: 0 }, at: 1, why: "idle" },
+  });
+  try {
+    await act(async () => up.click());
+    await frames(scroller);
+    expect(up.hasAttribute("data-back")).toBe(true);
+    expect(latest.hasAttribute("data-shown")).toBe(true);
+    await act(async () => latest.click());
+    for (let i = 0; i < 120 && scroller.scrollTop !== scrollerEnd(scroller); i++)
+      await act(async () => {
+        await nextFrame();
+        scroller.dispatchEvent(new dom.window.Event("scroll"));
+      });
+    await act(async () => nextFrame());
+    expect(scroller.scrollTop).toBe(scrollerEnd(scroller));
+    expect(latest.hasAttribute("data-shown")).toBe(false);
+    expect(up.hasAttribute("data-back")).toBe(false);
+    expect(up.hasAttribute("data-shown")).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
   }
 });

@@ -6,8 +6,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { pageSwitch } from "./support/pageSwitch";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -45,6 +43,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { pageSwitch } = await import("./support/pageSwitch");
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 
@@ -105,7 +105,8 @@ test("a row that arrives while the chat shows still enters", async () => {
     await act(async () => render(turns));
     await page.switchAwayAndBack();
     page.reset();
-    await act(async () => render([...turns, row("t3-user", "user", "Question 3")]));
+    // It happens now, after the chat was opened (a row from before the open never enters).
+    await act(async () => render([...turns, { ...row("t3-user", "user", "Question 3"), at: Date.now() }]));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(page.entrances().length).toBeGreaterThan(0);
   } finally {

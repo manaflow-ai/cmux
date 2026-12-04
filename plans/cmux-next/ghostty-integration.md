@@ -36,8 +36,8 @@ upstream Ghostty.app built from the SAME upstream commit the ghostty-next pin is
 `c7f68a7f48c6`), in every metric below. "Worse" means: past the upstream arm's own run spread AND past the
 metric's floor. A pin change that makes any metric worse does not land.
 
-**No CI.** This is not a CI gate, job, step or perf-gate row (CLAUDE.md, Lawrence 2026-10-23). The pin
-author runs the bench on the fleet before the pin PR and pastes the parity table into the pin PR
+**No CI.** This is not a CI gate, job, step or perf-gate row (kept off CI under Lawrence's 2026-10-23 rule, since
+lifted). The pin author runs the bench on the fleet before the pin PR and pastes the parity table into the pin PR
 description, with job IDs, host, macOS version and refresh rate. A pin PR without the table is not done.
 Reviewers check the table, not a CI status.
 
@@ -182,7 +182,7 @@ hide a present that does not follow a grid or size change (a scroll, output). Pa
 | P7 | FrameOwner:248-254 | wrappers `ghostty_surface_host_frame`, `..._host_frame_committed` | #33956 | no | yes | see P3 | delete with P1 |
 | P8 | FrameOwner:50-114, :233-244 (`layer.frame` under the lock :242), :341-345 | Old bounds kept on the anchor edge while a size is in flight; frame and layer frame set in the present commit | #33956 | no (bounds follow the view, gravity top-left) | yes | no | move into Ghostty (it owns its layer's bounds; cmux keeps the anchor) |
 | P9 | FrameOwner:176-201; TerminalFramePresenter.swift:179-183, :343-358; T/TerminalHostView+PaneMotion.swift:60-75; CmuxNextDesign/PaneContentAreaView.swift:111-128 | Draw-ahead: the spring's next size (and grid) goes to Ghostty after this turn's pass | 76865dd55e5 #36478 (m26); `drawAheadOfFollow` f801ff735f5 #37108 | no (no springs) | yes | no | **keep** as a size input (a size is embedding); its presenter part goes with P1 |
-| P10 | FrameOwner:153-164; T/TerminalHostView+PaneMotion.swift:90-101; CmuxNextLayout/Views/ScreenContentView+SnapFrame.swift:52-76; CmuxNextLayout/Views/LayoutFrameInput.swift:53 | Reduce Motion key snap waits up to 4 refreshes for the program, chrome and divider included | 67479c6b6cb #38206; SnapFrame 7216215175a1 #37330 | no | yes | no (key snaps only), but it delays chrome too, against the presenter's own rule (:40) | delete when P4 is in Ghostty |
+| P10 | FrameOwner:153-164; T/TerminalHostView+PaneMotion.swift:90-101; CmuxNextLayout/Views/ScreenContentView+SnapFrame.swift:52-76; CmuxNextLayout/Views/LayoutFrameInput.swift:53 | Reduce Motion key snap waited up to 4 refreshes for the program, chrome and divider included | 67479c6b6cb #38206; SnapFrame 7216215175a1 #37330 | no | yes | no (key snaps only), but it delayed chrome too, against the presenter's own rule (:40) | **deleted** (#66131, the user's rule of 2026-11-28: a snap waits for no program; its terminal holds at its placement, as in a drag) |
 | P11 | T/TerminalScreenSwitchWatch.swift:8-67; T/TerminalOutputLane.swift:37-44, :218-229 | Scans each output chunk for a DEC private mode introducer (ESC [ ?) or RIS (ESC c); only then the lane reads Ghostty's `alternate_screen` (`grid_metrics`) into an atomic flag that main reads without a lock | #38206 | no | no (lane) | no | delete: Ghostty knows its screen |
 | P12 | FrameOwner:276-288, :334-338 | Display-scale hold: old `contentsScale` until the frame at the new scale | #33956 | partly (sets the scale at once) | yes | no | move into Ghostty |
 | P13 | T/TerminalSurfaceView.swift:418-426 | `CATransaction` with disabled actions for `contentsScale` | cd5947da1572 #15511 | **yes** (`SurfaceView_AppKit.swift:900-906`) | yes | no | keep |
@@ -388,8 +388,9 @@ move (step 4).
 
 Each step is one PR (a pin PR where the fork changes). Each step has, in its PR body: the parity table of sec. 1.2
 for the rows it touches, before (the feat tip) and after (the PR head), both against the same upstream Ghostty.app
-arm; and a red-first regression test, committed failing before the fix, red and green results named. No step adds a
-CI gate, job, step or perf-gate row. A step that makes any row worse than before beyond the spread does not land.
+arm; and a red-first regression test, committed failing before the fix, red and green results named. The plan
+was written under the 2026-10-23 no-new-CI rule, since lifted: a step may add a CI gate, job, step or perf-gate row,
+in addition to its own fleet runs. A step that makes any row worse than before beyond the spread does not land.
 
 | step | change | rows that must not get worse / must pass | red-first test |
 |---|---|---|---|

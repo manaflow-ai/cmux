@@ -44,8 +44,13 @@ describe("settledAppend", () => {
     // No kept tail: only live records are held.
     expect(settledAppend(page, 0, 40, view)).toBeUndefined();
   });
-  test("a page with nothing past the drawn rows is no match: the page is merged", () => {
-    expect(settledAppend([record(29), record(30)], 30, 30, view)).toBeUndefined();
+  test("a page with nothing past the drawn rows is met and adds nothing: no fold of the rows again", () => {
+    // A chat shown again that did not move while away: the rows drawn are the page's. Undefined here
+    // made the caller rebuild the whole transcript before the chat's first frame (settled page).
+    expect(settledAppend([record(29), record(30)], 30, 30, view)).toEqual([]);
+  });
+  test("an empty page over held rows: met, adds nothing", () => {
+    expect(settledAppend([], 30, 30, view)).toBeUndefined();
   });
   test("drawn rows not held any more: the page is merged", () => {
     expect(settledAppend([record(31)], 30, 0, view)).toBeUndefined();
@@ -61,6 +66,11 @@ describe("settledAttachFailed", () => {
     expect(settledAttachFailed({ message: "attach failed", code: "settled.unreadable" })).toBe(true);
     expect(settledAttachFailed({ message: "attach failed", reason: "settled_view_corrupt" })).toBe(true);
     expect(settledAttachFailed({ message: "attach failed", reason: "settled view corrupt" })).toBe(true);
+  });
+  // A host whose params rule does not know `settled` refuses the whole attach as malformed
+  // (cmux#42185): the chat must still open from the plain attach.
+  test("a host that refuses the settled ask as malformed is retried plain", () => {
+    expect(settledAttachFailed({ message: "Refused by the cmux host", code: "transport.intent_invalid" })).toBe(true);
   });
   test("any other failure is not", () => {
     expect(settledAttachFailed(new Error("session not found"))).toBe(false);

@@ -6,6 +6,7 @@
 //! chief tab's fixed key re-created a closed conversation tab).
 
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use serde_json::Map;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {

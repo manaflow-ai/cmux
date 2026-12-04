@@ -2,8 +2,8 @@
 // A finished turn folds as its harness family's own app does (Leo, 2026-11-01: "separate it per
 // harness/model family. claude gets claude behaviour, codex gets codex").
 //
-// - Codex and ChatGPT: the turn's work, its interim chatter with it, folds under one "Worked for";
-//   the final answer stays below it.
+// - Codex and ChatGPT: the turn's work and short interim chatter fold under one "Worked for";
+//   substantive replies, including the final answer, stay below it.
 // - Claude, as Claude desktop: no "Worked for". Each run of calls, the short notes inside it with
 //   it, folds into its own summary line; a longer message between runs stays in place; the final
 //   answer stays last.
@@ -134,12 +134,12 @@ test("the recorded Claude turn ends as Claude desktop draws it: a line per run, 
   expect(view[summary]?.folded).toBe(false);
 });
 
-test("the same turn in a Codex chat folds its work and every earlier message under one Worked for", async () => {
+test("the same turn in a Codex chat folds its work and short narration under one Worked for", async () => {
   const rows = await replayRows();
   const view = turnView(rows, new Set(), { now: history.at(-1).at + 60_000, agentFamily: "codex" });
   expect(view.filter((row) => row.kind === WORKED)).toHaveLength(1);
-  // As the Codex app ends a turn (Lawrence, 2026-11-11: the fold "does not hide enough stuff"): only
-  // the final answer stays in sight, with no run line or note beside the closed fold.
+  // Only the final answer stays in sight (Lawrence, 2026-11-19), with no run line or short note
+  // beside the closed fold.
   expect(
     assistants(view)
       .filter((row) => LONG.test(row.text ?? ""))
@@ -190,7 +190,7 @@ function steered() {
     run("b3"),
     row("s1", "user", { text: "and the runners", steer: "landed" }),
     run("b4"),
-    row("n2", "assistant", { text: "Now the runners." }),
+    row("n2", "assistant", { text: "Checking the runners." }),
     run("b5"),
     row("answer", "assistant", { text: "All of them are healthy." }),
     row("sum", "turnSummary", { status: "completed" }),
@@ -209,7 +209,7 @@ test("a steered Claude turn keeps the steer and the reply before it in sight, ea
   const notes = (id: string) =>
     (view.find((row) => row.id === id)?.items ?? []).filter((item) => item.kind === "note").map((item) => item.text);
   expect(notes("b1")).toEqual(["Checking the minis."]);
-  expect(notes("b4")).toEqual(["Now the runners."]);
+  expect(notes("b4")).toEqual(["Checking the runners."]);
   expect(notes("b3")).toEqual([]);
 });
 
