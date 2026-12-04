@@ -6,7 +6,7 @@
 // composer's Return path (#22741 caught only that input). A Return that commits an IME candidate
 // belongs to the input method: it neither sends nor adds a line. An open command menu takes
 // Return to pick; once Esc closes it, Return sends what is typed.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -99,6 +99,8 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  setSystemTime();
+  eventClock = undefined;
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();
@@ -225,8 +227,17 @@ function working(): AcpmuxSnapshot {
 }
 
 /** Dispatches `event` on `field` at `timeStamp` (ms), inside act; returns whether its default ran. */
+/// The wall clock when a test's first timed event came: ProseMirror reads `Date.now()` (its WebKit
+/// guard drops an Enter within 200 ms of a composition's end), the field reads event timeStamps, so a
+/// timed event moves the clock with it.
+let eventClock: number | undefined;
+
 async function dispatch(field: HTMLElement, event: Event, timeStamp?: number): Promise<boolean> {
-  if (timeStamp !== undefined) Object.defineProperty(event, "timeStamp", { value: timeStamp });
+  if (timeStamp !== undefined) {
+    Object.defineProperty(event, "timeStamp", { value: timeStamp });
+    eventClock ??= Date.now() - timeStamp;
+    setSystemTime(new Date(eventClock + timeStamp));
+  }
   let proceeded = true;
   await act(async () => {
     proceeded = field.dispatchEvent(event);
@@ -678,7 +689,8 @@ for (const inputType of ["insertParagraph", "insertLineBreak"]) {
       expect(field.textContent).toBe("日本語");
       await dispatch(field, new window.CompositionEvent("compositionend", { bubbles: true }), 2_000);
       await dispatch(field, key({ key: "Enter", keyCode: 229 }), 2_010);
-      await dispatch(field, key({ key: "Enter", keyCode: 13 }), 2_100);
+      // Past prosemirror-view's WebKit window (200 ms after compositionend), where it drops Enter.
+      await dispatch(field, key({ key: "Enter", keyCode: 13 }), 2_300);
       expect(sent).toEqual([{ text: "日本語", steer: false }]);
     });
   }

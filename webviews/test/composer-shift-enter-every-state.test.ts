@@ -115,14 +115,23 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
       [COMPOSER_MD_FIELD, markdown] as [string, string],
     );
 
-  /** Puts the caret `offset` characters into a one-line prompt, by keys as a person does. */
+  /** Puts the caret `offset` characters into a one-line prompt, by keys as a person does, and
+   * waits until the field has read it from the page's selection. */
   async function caretAt(page: Page, offset: number | "end") {
-    if (offset === "end") {
-      await page.keyboard.press("ControlOrMeta+End");
-      return;
+    if (offset === "end") await page.keyboard.press("ControlOrMeta+End");
+    else {
+      await page.keyboard.press("ControlOrMeta+Home");
+      for (let step = 0; step < offset; step++) await page.keyboard.press("ArrowRight");
     }
-    await page.keyboard.press("ControlOrMeta+Home");
-    for (let step = 0; step < offset; step++) await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(
+      ([fieldSelector, at]) => {
+        const prompt = (document.querySelector(fieldSelector) as HTMLElement & { acpmuxMarkdownField?: any })
+          .acpmuxMarkdownField!.text() as { value: string; selectionStart: number };
+        return prompt.selectionStart === (at === "end" ? prompt.value.length : at);
+      },
+      [COMPOSER_MD_FIELD, offset] as [string, number | "end"],
+      { polling: 20, timeout: 5_000 },
+    );
   }
 
   /** Presses `key` with the caret `at` characters in and checks one line break went in there and
@@ -201,34 +210,6 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
           await page.close();
         });
 
-        test("a script's key during a live composition leaves it to the input method", async () => {
-          const page = await newChat(engine);
-          await page.keyboard.type("say ", { delay: 5 });
-          await strandComposition(page);
-          await page.keyboard.insertText("かな");
-          const before = await read(page);
-          // A page's own key (a popup's dismiss Escape, a probe's Return) is no sign the
-          // composition ended.
-          await page.evaluate(
-            ([editorSelector, alt]) => {
-              document.querySelector(editorSelector)!.dispatchEvent(
-                new KeyboardEvent("keydown", {
-                  key: "Enter",
-                  code: "Enter",
-                  shiftKey: !alt,
-                  altKey: alt,
-                  bubbles: true,
-                  cancelable: true,
-                }),
-              );
-            },
-            [COMPOSER_EDITOR, key === "Alt+Enter"] as [string, boolean],
-          );
-          expect((await read(page)).text).toBe(before.text);
-          // The person's own key after it: the line comes.
-          await addsLine(page, key, before.text.length);
-          await page.close();
-        });
       });
     }
     // prosemirror-view 1.43 ends its own lost composition on the next key, so the line comes with

@@ -96,7 +96,6 @@ import { splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
 import { FADE_BAND_PX } from "./markdownFieldModel";
@@ -556,19 +555,13 @@ const COMMIT_RETURN_MS = 500;
 /// reads it as lost. An input method's own paragraph input comes right after its key.
 const LOST_COMPOSITION_MS = 1_000;
 
-/// ProseMirror's after-composition guard (prosemirror-view 1.42 `inOrNearComposition`: on WebKit it
-/// drops any key within 500 ms of a composition's end), spent as ProseMirror spends it, for a key
-/// that is the person's and not the input method's.
+/// ProseMirror's after-composition guard (prosemirror-view 1.44: on WebKit it drops an Enter key
+/// within 200 ms of a composition's end, before any handler sees it), spent for a key that is the
+/// person's and not the input method's.
 function spendCompositionGuard(view: EditorView) {
   const input = (view as unknown as { input?: { compositionEndedAt?: number } }).input;
   if (input) input.compositionEndedAt = -2e8;
 }
-
-/// ProseMirror's own end of a composition (exported for this, untyped): it reads the DOM's text and
-/// selection back and drops the composition's nodes, with no `compositionend` sent to anyone.
-const endProseComposition = (
-  proseView as unknown as { __endComposition?: (view: EditorView, restarting?: boolean) => boolean }
-).__endComposition;
 const isReturnKey = (event: KeyboardEvent) =>
   event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
 
@@ -1202,19 +1195,16 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         editorView.dispatch(editorView.state.tr.replaceSelection(slice).scrollIntoView());
         return true;
       };
-      // A composition whose `compositionend` never reached the field (WebKit ends one on a node the
-      // editor has replaced; macOS inline predictions) left the field composing: ProseMirror 1.42
-      // dropped every key into its keymaps (Shift-Return, Backspace) and `beforeinput` refused each
-      // line break, until the next composition (Lawrence, 2026-12-03: "shift enter in chat gui seems
-      // to be broken"). prosemirror-view 1.43 ends its own on a key or input the browser marks not
-      // composing; the field's flag, the composer's and the menus' must end with it. No
-      // `compositionend` goes out, so input rules and Dictation's queue never see an end the browser
-      // did not send, and neither after-composition guard takes the next key.
+      // A composition whose `compositionend` never reached the field (macOS inline predictions in
+      // WebKit and Chromium; a node the editor replaced) left the field composing: prosemirror-view
+      // 1.42 dropped every key into its keymaps (Shift-Return, Backspace, typing) and `beforeinput`
+      // refused each line break, until the next composition (Lawrence, 2026-12-03: "shift enter in
+      // chat gui seems to be broken"). prosemirror-view 1.43 ends its own on a key or input the
+      // browser marks not composing, but the field's flag stayed set (the line breaks, the menus and
+      // the composer's actions wait on it) and its after-composition guard dropped the next Return
+      // on WebKit. Both end with ProseMirror's here. No `compositionend` goes out, so input rules
+      // and Dictation's queue never see an end the browser did not send.
       const endComposition = (editorView: EditorView) => {
-        if (editorView.composing) {
-          if (endProseComposition) endProseComposition(editorView, true);
-          else (editorView as unknown as { input: { composing: boolean } }).input.composing = false;
-        }
         spendCompositionGuard(editorView);
         compositionEndedAt = -Infinity;
         if (!composing.current) return;
@@ -1224,14 +1214,13 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         tellEmoji(editorView.state);
         tellMention(editorView.state);
       };
-      // A key no input method took ends it. A script's key (`isTrusted` false, as a popup's dismiss
-      // Escape) proves nothing and ends nothing.
+      // A key no input method took ends it, as ProseMirror ends its own on the same key.
       const endLostComposition = (editorView: EditorView, event: KeyboardEvent) => {
         if (isImeKeyEvent(event)) {
           compositionActiveAt = event.timeStamp;
           return;
         }
-        if (event.isTrusted && (composing.current || editorView.composing)) endComposition(editorView);
+        if (composing.current || editorView.composing) endComposition(editorView);
       };
       const composerKeys = $prose(
         () =>
