@@ -8,6 +8,13 @@ import XCTest
 /// whether it names a reason and an ETA, seconds since the tap) for the
 /// ergonomics count; the fleet step records the screen as it runs.
 final class CloudChatsFlowUITests: XCTestCase {
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03: "also remove everything cloud related
+    /// on iOS. we will reimplement it at a much later time."): Home has no Cloud chats button. Kept for when Cloud comes back;
+    /// `NoCloudUITests` checks the app as it ships.
+    override func setUpWithError() throws {
+        throw XCTSkip("Cloud is removed from the iPhone app (CloudGate)")
+    }
+
     override func setUp() {
         continueAfterFailure = false
     }

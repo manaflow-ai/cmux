@@ -26,5 +26,14 @@ extension DevSwitches {
         .uiSpinnerButton,
         .uiSpinnerThinking,
         .uiSpinnerConnecting,
+        .featuresScreenSharing,
+        .featuresClaudeTeams,
+        .featuresCodexTeams,
+        .featuresChiefCalls,
+        .featuresWebrtcTransport,
+        .featuresMatchMacTheme,
+        .featuresLongPressMenus,
+        .tabsQuickSlideLanding,
+        .browserKeybar,
     ]
 }

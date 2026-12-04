@@ -643,7 +643,9 @@ extension AgentChatTranscript {
     }
 }
 
-/// Centered in the space between the header and the composer.
+/// Centered in the space between the header and the composer: the title and the subtitle only,
+/// no glyph above them (Aziz, I51: the terminal mark "doesn't fit here"). The host centers it on
+/// the open area by its own height (``ChatEmptyStateFit``).
 struct AgentChatEmptyState: View {
     let store: AgentChatStore
 
@@ -654,15 +656,12 @@ struct AgentChatEmptyState: View {
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
             VStack(spacing: 12) {
-                // The agent's own mark (the Claude or Codex logo), not a generic glyph.
-                AgentBrandMark(agent: store.summary.harness, size: 24, style: .brand)
-                    .frame(width: 48, height: 48)
-                    .background(Color.cmuxMobileSurfaceRaised, in: .circle)
                 Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
                 Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("agentChat.emptyState")
         }
     }
 }
