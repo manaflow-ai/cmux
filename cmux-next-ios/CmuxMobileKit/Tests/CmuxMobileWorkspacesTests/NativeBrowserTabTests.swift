@@ -223,11 +223,13 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(!native.isNative(tab: "s9", macID: "mac-studio"))
     }
 
+    /// A Mac page only the mirror can show has no Open on iPhone row to refuse with a toast.
     @Test func theMacsLocalhostStaysMirrored() async throws {
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs(defaults: defaults()))
+        #expect(!(try menuIDs(source).contains("browser.openOnPhone")), "only the mirror can show the Mac's localhost")
         source.openOnPhone(tab)
         #expect(try page(source) is StreamedBrowserModel, "the phone's own localhost is not the Mac's")
-        #expect(source.toastText == "localhost:3000 is on Aziz's Mac Studio. It can only be mirrored.")
+        #expect(source.toastText == nil)
     }
 
     /// A Mac that serves `localhost`: its dev server's page loads in the phone's own
@@ -331,9 +333,10 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         native.forwarder = LocalhostForwarder { _, _ in throw CancellationError() }
         native.macForwardsLocalhost = { _ in false }
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: native)
+        #expect(!(try menuIDs(source).contains("browser.openOnPhone")))
         source.openOnPhone(tab)
         #expect(try page(source) is StreamedBrowserModel)
-        #expect(source.toastText == "localhost:3000 is on Aziz's Mac Studio. It can only be mirrored.")
+        #expect(source.toastText == nil)
     }
 
     @Test func aLocalhostLinkOnThePhoneAsksToMirror() async throws {

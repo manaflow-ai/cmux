@@ -122,6 +122,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_live_broker_transport.py"
 
 [[test]]
+path = "tests/test_ios_live_build_slots.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_live_lease_log.py"
 lane = "linux-guard"
 
@@ -168,6 +172,10 @@ path = "tests/test_ios_sim_appearance.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_sim_keyboard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_sim_bundles.py"
 lane = "linux-guard"
 
@@ -196,6 +204,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_enospc.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_enospc.py"
 
 [[test]]
 path = "tests/test_ios_sim_warm_dd.py"

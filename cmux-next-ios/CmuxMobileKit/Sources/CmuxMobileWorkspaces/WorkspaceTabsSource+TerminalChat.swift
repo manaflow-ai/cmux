@@ -179,14 +179,16 @@ extension WorkspaceTabsSource {
                     self?.terminalChatRefusingMacs.insert(macID)
                 }
             } catch {
-                // The terminal stays reachable: the tab falls back to it, and says why.
+                // The terminal stays reachable: the tab falls back to it, with no toast (I62, Aziz,
+                // 2026-12-04: "Agents on this Mac aren't connected. Try again in a moment." over a
+                // terminal tab). The agents channel comes back by itself, and the next look at the
+                // tab asks again.
                 guard let self else { return }
                 terminalChatLog.error("view only chat failed: \(String(describing: error), privacy: .public)")
                 // Not while the Mac's link is down or coming back: the failure is the link's, and the
                 // person's own chat face stays what they chose.
                 let linkUp = self.store.macConnection[macID].map { $0 == .connected } ?? true
                 if linkUp, self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
-                self.show(Self.message(error))
             }
         }
     }
