@@ -158,6 +158,8 @@ import UIKit
     @Test func aSubagentsRecordsReloadItsList() async {
         let store = Self.subagentStore(task: "t", state: .running)
         let list = ChatTranscriptList(store: store, surface: AgentChatSurface(), source: .subagent("s", store: store))
+        let window = ChatRowsGoldenTests.onScreen(list)
+        defer { window.isHidden = true }
         let before = Self.shown(list).count
         store.apply(.subagentUpdate(subagentID: "s", .toolCall(ACPToolCall(id: "c9", title: "Search x", kind: .search, status: .completed))))
         for _ in 0..<20 where list.layout.items.count == before { await Task.yield() }
