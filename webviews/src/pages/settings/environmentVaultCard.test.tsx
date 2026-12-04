@@ -5,9 +5,13 @@
 import { afterAll, expect, test } from "bun:test";
 import type { MockSettingsProvider } from "./mockProvider";
 import { installDom } from "./testDom";
+import { installVirtualSizes } from "../../../test/support/virtualSizes";
+import { settingsCardSizes } from "../../../test/support/settingsCardSizes";
 
 const restore = installDom();
 afterAll(() => restore());
+// A delivery's rows are windowed (cardWindow.ts): give the page a viewport and its rows a height, as a browser would.
+installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 const { renderPage, settle, changeValue, click } = await import("./testing");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="environmentVault"]');
@@ -134,5 +138,26 @@ test("a failed grants read keeps the lists and says so in place of No machine ha
   expect(element.querySelector('[data-vault-entry="NODE_ENV"]')).not.toBeNull();
   expect(element.querySelector('[data-vault-failure="grants"]')!.textContent).toContain("Couldn't load");
   expect(element.querySelector('[data-vault-empty="grants"]')).toBeNull();
+  page.unmount();
+});
+
+test("the vault's 512 entries mount only the rows near the page's viewport, the first and last kept", async () => {
+  const page = await open((provider) => {
+    const entries = Array.from({ length: 512 }, (_, index) => ({
+      name: `VAR_${String(index).padStart(3, "0")}`,
+      revision: 1,
+      updatedAt: Date.UTC(2026, 10, 20),
+      delivery: "env" as const,
+      allowedHosts: [],
+    }));
+    provider.vault = { ...provider.vault, entries };
+  });
+  const variables = card(page.container)!.querySelector('[data-vault-list="env"]')!;
+  const mounted = variables.querySelectorAll("[data-vault-entry]");
+  // An 800 px page of 64 px rows with 12 rows of overscan each side, plus the kept last row.
+  expect(mounted.length).toBeGreaterThan(0);
+  expect(mounted.length).toBeLessThanOrEqual(Math.ceil(800 / 64) + 2 * 12 + 2);
+  expect(variables.querySelector('[data-vault-entry="VAR_000"]')).not.toBeNull();
+  expect(variables.querySelector('[data-vault-entry="VAR_511"]')).not.toBeNull();
   page.unmount();
 });
