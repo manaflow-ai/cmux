@@ -340,14 +340,14 @@ class IssueTests(unittest.TestCase):
         watch.sync_issue(gh, self.stale(), "body", 4.0, "url")
         self.assertEqual(gh.calls, [("POST", "/issues", None)])
 
-    def test_keeps_the_oldest_and_comments_only_on_a_new_reason(self):
+    def test_keeps_the_oldest_and_never_comments_on_a_new_reason(self):
         stage = self.stale()
         gh = FakeGitHub([{"number": 9, "body": ""}, {"number": 7, "body": f"x\n\n{stage.reason}"}])
         watch.sync_issue(gh, stage, "body", 4.0, "url")
         self.assertEqual(gh.calls, [("PATCH", "/issues/7", None), ("POST", "/issues/9/comments", None), ("PATCH", "/issues/9", "closed")])
         gh = FakeGitHub([{"number": 7, "body": "an older reason"}])
         watch.sync_issue(gh, stage, "body", 4.0, "url")
-        self.assertEqual(gh.calls, [("PATCH", "/issues/7", None), ("POST", "/issues/7/comments", None)])
+        self.assertEqual(gh.calls, [("PATCH", "/issues/7", None)])
 
     def test_closes_when_the_feed_catches_up(self):
         gh = FakeGitHub([{"number": 7, "body": ""}])
