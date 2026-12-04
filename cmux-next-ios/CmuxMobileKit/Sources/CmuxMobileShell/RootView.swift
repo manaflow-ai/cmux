@@ -778,6 +778,11 @@ struct ShellView: View {
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
     @State private var inviteEmail = ""
+    /// Screen Sharing's DEV switch (``UnfinishedFeature/screenSharing``): a flip builds or ends the
+    /// service at once. Release builds ignore the stored value.
+    @AppStorage(UnfinishedFeature.screenSharing.switchKey) private var screenSharingSwitch = ""
+    /// WebRTC in the transport picker (hidden for v1): turned off while chosen, the link goes back to WireGuard.
+    @AppStorage(UnfinishedFeature.webrtcTransport.switchKey) private var webrtcSwitch = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -923,6 +928,8 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
+        .onChange(of: screenSharingSwitch) { _, _ in shell.refreshScreenSharing() }
+        .onChange(of: webrtcSwitch) { _, _ in shell.settings.refreshOfferedTransport() }
         .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
             shell.attach(live: live)
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.
@@ -1078,6 +1085,14 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
+    /// Calls are hidden for v1 (UnfinishedFeature.chiefCalls). Voice mode is a call to an agent on
+    /// the same OpenAI key page, so it goes with them: no composer voice button while hidden.
+    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var callsSwitch = ""
+
+    private var voiceAccountID: String? {
+        guard UnfinishedFeature.chiefCalls.isEnabled(stored: callsSwitch), shell.auth.isSignedIn else { return nil }
+        return shell.auth.user?.id
+    }
 
     func body(content: Content) -> some View {
         content
@@ -1108,7 +1123,7 @@ private struct LiveCallHost: ViewModifier {
                 call.configure(store: shell.store, accountID: user?.id,
                                userName: user?.name.split(separator: " ").first.map(String.init))
                 ChiefCallLauncher.shared.handler = { [shell] chief in shell.callChief(chief) }
-                voice.install(accountID: user?.id)
+                voice.install(accountID: voiceAccountID)
                 voice.openKeySettings = { [shell] in shell.openChiefCallSettings() }
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
@@ -1116,6 +1131,7 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
                 ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
             }
+            .onChange(of: voiceAccountID) { _, id in voice.install(accountID: id) }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)

@@ -167,16 +167,19 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-tab", "settings", "-cmuxMobile.settings.compactWorkspaceList", "YES"]),
         ]
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "screenSharing", "accentColor", "automations", "longPressMenus"]
+                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus"]
+        // Chief Calls and Long-Press Menus are hidden for v1 (UnfinishedFeature): captured with their switch on.
+        let switched = ["chiefCalls": "chiefCalls", "longPressMenus": "longPressMenus"]
         for page in pages {
-            scenes.append(Scene(group: g, id: "page-\(page)", args: ["-cmux-mobile-settings-page", page], settle: 3.5))
+            let on = switched[page].map { ["-devswitch.features.\($0)", "on"] } ?? []
+            scenes.append(Scene(group: g, id: "page-\(page)", args: ["-cmux-mobile-settings-page", page] + on, settle: 3.5))
         }
         scenes += [
             Scene(group: g, id: "page-transport-details", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"], settle: 3.5),
             Scene(group: g, id: "devices-remove-this-phone", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
                 C.steps([{ C.scrollDown(app, times: 3) }, { C.tap(C.any(app, "settings.removeThisPhone"), "Remove this iPhone") }])
             },
-            Scene(group: g, id: "devices-mac-row-menu", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
+            Scene(group: g, id: "devices-mac-row-menu", args: ["-cmux-mobile-settings-page", "devices", "-devswitch.features.longPressMenus", "on"], settle: 3.5) { app in
                 C.longPress(C.label(app, contains: "Mac Studio"), "Mac Studio row")
             },
             Scene(group: g, id: "devices-mac-row-swipe", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
@@ -185,7 +188,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "devices-pair-scanner", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
                 C.steps([{ C.scrollDown(app, times: 1) }, { C.tap(C.any(app, "settings.scanMacCode"), "Scan QR row") }])
             },
-            Scene(group: g, id: "chief-calls-key-typed", args: ["-cmux-mobile-settings-page", "chiefCalls"], settle: 3.5) { app in
+            Scene(group: g, id: "chief-calls-key-typed", args: ["-cmux-mobile-settings-page", "chiefCalls", "-devswitch.features.chiefCalls", "on"], settle: 3.5) { app in
                 C.steps([
                     { C.showKeyboard(app, field: C.any(app, "settings.chiefCalls.keyField"), "key field") },
                     { app.typeText("sk-demo-0000000000000000"); return nil },

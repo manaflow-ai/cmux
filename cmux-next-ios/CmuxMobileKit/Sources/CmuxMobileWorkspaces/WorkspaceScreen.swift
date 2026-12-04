@@ -170,6 +170,12 @@ public struct WorkspaceScreen: View {
                     }
                 }
             }
+            // Screen Sharing turned on or off while this workspace shows (its DEV switch, sign-out):
+            // + and the tab follow, and a hidden tab on screen falls back to the opening tab.
+            .onChange(of: screenSharing.map(ObjectIdentifier.init)) { _, _ in
+                source.screenSharing = screenSharing
+                source.offersScreenSharing = screenSharing != nil
+            }
             // Rename Tab… (page and card menus), as the Mac's.
             .onChange(of: source.renamingTab?.id) { _, id in
                 guard let id else { return }

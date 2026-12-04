@@ -86,6 +86,28 @@ public enum DevSwitches {
         ]),
         // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
         FeedGate.devSwitch,
+        // Unfinished features (UnfinishedFeature): hidden as v1 ships; release builds ignore these.
+        DevSwitch("features.screenSharing", title: "Screen Sharing", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.claudeTeams", title: "Launch Claude Teams", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.codexTeams", title: "Launch Codex Teams", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.chiefCalls", title: "Chief Calls", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.webrtcTransport", title: "WebRTC Transport", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.matchMacTheme", title: "Match Mac Theme", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.longPressMenus", title: "Long-Press Menus", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

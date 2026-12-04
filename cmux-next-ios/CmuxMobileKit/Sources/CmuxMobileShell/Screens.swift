@@ -52,14 +52,17 @@ struct HomeScreen: View {
                     shell.homePath.append(destination)
                 } else if case let .mac(conversation) = route {
                     shell.homePath.append(conversation)
-                } else if case let .cloud(conversation) = route {
+                } else if case let .cloud(conversation) = route, CloudGate.enabled {
                     shell.homePath.append(conversation)
                 }
             }) {
                 SidebarToolbarItem(sidebar: shell.sidebar)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cloud chats", systemImage: "cloud") {
-                        shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
+                // Cloud chats: none on the iPhone for now (CloudGate).
+                if CloudGate.enabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cloud chats", systemImage: "cloud") {
+                            shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
+                        }
                     }
                 }
             }
