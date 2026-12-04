@@ -394,6 +394,19 @@ test("the pickers are the harness's own: its models, modes, efforts and other se
   b.stop();
 }, 30_000);
 
+test("a Claude chat lists Claude Code's Auto before any machine reports its modes, so cmux can start it there", async () => {
+  // The composer's Mode chip reads Auto for a Cloud chat with no mode picked (what the current Cloud starts Claude
+  // in); the page sets it right after session/new, and a mode the bridge does not list was never in effect.
+  const { b, sessionId, made } = await chat("claude");
+  expect(made.modes.availableModes.map((m) => m.id)).toEqual(["default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+  expect((await b.peer.request<Pickers>("session/set_mode", { sessionId, modeId: "auto" })).modes.currentModeId).toBe("auto");
+  b.stop();
+  // Any other agent's list is the composer's four.
+  const pi = await chat("pi");
+  expect(pi.made.modes.availableModes.map((m) => m.id)).not.toContain("auto");
+  pi.b.stop();
+}, 30_000);
+
 test("picks made before the start and mid-thread reach the harness; a refused pick is said and nothing moves; the agent's own mode change shows", async () => {
   const { b, sessionId } = await chat("pi");
   await b.peer.request("session/set_model", { sessionId, modelId: "pi/beta" });

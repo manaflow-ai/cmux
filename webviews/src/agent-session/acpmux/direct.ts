@@ -16757,6 +16757,12 @@ export class AcpmuxDirectClient {
     if (!sessionId) return undefined;
     return this.request("session/set_config_option", { sessionId, configId, value });
   }
+  /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF
+  /// Symbol), which every surface draws in place of its harness mark. A Cloud v2 chat takes its agent's mark
+  /// (cloudV2.ts `cloudV2Icon`).
+  async setSessionIcon(sessionId: string, icon: string): Promise<void> {
+    await this.request("_acpmux/rename", { sessionId, newIcon: icon });
+  }
   /// The session's summary reads the agent's answer and full option list: acpmux sends no session
   /// change for it, so otherwise the chip and menu keep the old level.
   async setConfig(configId: string, value: string, ticket?: string): Promise<void> {

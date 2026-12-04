@@ -78,7 +78,7 @@ import {
   pickerOnCloud,
   useCloudFamilies,
 } from "./cloudPickerEntries";
-import { cloudV2On, cloudV2PickerEntries, isCloudV2Chat } from "./cloudV2";
+import { cloudV2ModelName, cloudV2On, cloudV2PickerCatalog, cloudV2PickerEntries, isCloudV2Chat } from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
 import { catalogRow } from "./catalogRow";
@@ -248,7 +248,7 @@ export function ComposerPickers({
   setupPollMs,
   showPlan = true,
   catalogRefresh,
-  pickerCatalog,
+  pickerCatalog: pickerCatalogIn,
   holdsModePick = false,
   holdsStartMode = false,
   startsChat = false,
@@ -257,6 +257,11 @@ export function ComposerPickers({
   acpmuxPerf.render("composer:pickers");
   const reasoningMenu = useComposerContribution(modelPickerLayoutFrom, undefined);
   const t = useT();
+  // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
+  const pickerCatalog = useMemo(
+    () => pickerCatalogIn && cloudV2PickerCatalog(pickerCatalogIn, (bare) => modelIdName(bare, t)),
+    [pickerCatalogIn, t],
+  );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
   // The model button is the row's one model control (Leo 2026-10-20): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
@@ -913,7 +918,13 @@ export function ComposerPickers({
   // "claude-opus-5-5", a profile that lists models without names): the model catalog's row (from
   // any harness, catalogModel), else the session's own name when that is more than its id, else a
   // name read off the id ("Opus 5.5").
-  const ownName = model?.name && model.name !== model.id ? model.name : undefined;
+  // A v2 chat's own name for its model is the bridge's, often the id again (cloudV2.ts `cloudV2ModelName`).
+  const ownName =
+    model?.name && model.name !== model.id
+      ? isCloudV2Chat(summary)
+        ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
+        : model.name
+      : undefined;
   const reportedName = shown
     ? // Only the exact row: "claude-opus-5-5[1m]" keeps its wide-context name (modelIdName).
       ((catalogModel?.id === shown || catalogModel?.release === shown ? catalogModel?.name : undefined) ??

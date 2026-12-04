@@ -9,6 +9,8 @@ import type { ComposerAttachment } from "./attachments";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
 import { cloudV2StartOptions } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
+import { cloudStartMode } from "./harnessModes";
+import { cachedStartMode } from "./startMode";
 
 /// The harness id the bridge's profile carries (cloud-ts/apps/cmux-bridge/src/config.ts `HARNESS_ID`).
 export const CLOUD_V2_HARNESS = "cloud-v2";
@@ -80,6 +82,11 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
     request.harness ? port.family(request.harness) : undefined,
     request.model,
   );
+  // The mode the composer's Mode chip showed: the person's pick, else Cloud's start mode for the agent, as the chip
+  // names it (ComposerPickers `cloudStart`: Claude Code's Auto under full access, its asking mode when new chats
+  // ask). The current Cloud's machine starts a chat with no pick in that same mode; the bridge has no such default,
+  // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
+  const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
   try {
     const opened = await port.open(
       CLOUD_V2_HARNESS,
@@ -88,7 +95,7 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
       // (githubRepos.ts) has no way to the bridge (composer-integration.md, "needs from v2"): that chat starts in
       // the machine's own folder.
       request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null,
-      { ...(model ? { model } : {}), ...(request.mode ? { mode: request.mode } : {}), options },
+      { ...(model ? { model } : {}), ...(mode ? { mode } : {}), options },
     );
     if (!("sessionId" in opened))
       return {
@@ -103,6 +110,14 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
     return { ok: false, code: "cloud_start_failed", ...(message ? { message } : {}), retryable: true };
   }
+}
+
+/// The mode a v2 start that picked none goes in: Cloud's start mode for the agent `model` names (harnessModes.ts
+/// `cloudStartMode`, read with this computer's start level for that agent, as the chip reads it). None for an agent
+/// with no known menu: the machine decides.
+export function cloudV2StartMode(model: string | undefined, cwd?: string): string | undefined {
+  const agent = cloudV2Agent(model);
+  return agent ? cloudStartMode(agent, agent, cachedStartMode(agent, cwd))?.id : undefined;
 }
 
 // ---- A Cloud v2 chat on the page ----
@@ -145,18 +160,65 @@ export function isCloudV2Chat(summary: { harness?: string } | undefined): boolea
 /// A v2 chat's summary as a Cloud chat's: its machine is Cloud's, so the machine chip, the Where picker and every
 /// "is this chat on this Mac" check read Cloud (chatMachine.ts). `label` is the machine chip's word. Any other
 /// summary is returned as it is.
-export function cloudV2Summary<S extends { harness?: string; hostKind?: "local" | "cloud"; host?: string }>(
-  summary: S | undefined,
-  label: string,
-): S | undefined {
-  if (!summary || !isCloudV2Chat(summary) || summary.hostKind === "cloud") return summary;
-  return { ...summary, hostKind: "cloud", host: label };
+///
+/// Its `family` is the agent it runs (`claude`, `codex`; cloudV2Agent), never the bridge's: the chat's mark, mode
+/// menu and model rows are that agent's, as a v1 Cloud chat's are.
+export function cloudV2Summary<
+  S extends { harness?: string; hostKind?: "local" | "cloud"; host?: string; model?: string; family?: string },
+>(summary: S | undefined, label: string): S | undefined {
+  if (!summary || !isCloudV2Chat(summary)) return summary;
+  const agent = cloudV2Agent(summary.model);
+  const family = agent && summary.family !== agent ? { family: agent } : {};
+  if (summary.hostKind === "cloud" && summary.host && !("family" in family)) return summary;
+  return { ...summary, hostKind: "cloud", host: summary.hostKind === "cloud" && summary.host ? summary.host : label, ...family };
+}
+
+const shownEntries = new WeakMap<object, { label: string; shown: object }>();
+
+/// The chat list's entries (`snapshot.sessions`) with each v2 chat's as a Cloud chat's (cloudV2Summary), so a chat
+/// list, hover card or mention reads Cloud and the agent. The same array when no entry is a v2 chat; an entry's
+/// shown copy is kept while the entry is the same object, so a list that did not change keeps its identity per row.
+export function cloudV2Sessions<
+  E extends { harness?: string; hostKind?: "local" | "cloud"; host?: string; model?: string; family?: string },
+>(entries: readonly E[], label: string): readonly E[] {
+  if (!entries.some(isCloudV2Chat)) return entries;
+  return entries.map((entry) => {
+    if (!isCloudV2Chat(entry)) return entry;
+    const kept = shownEntries.get(entry);
+    if (kept && kept.label === label) return kept.shown as E;
+    const shown = cloudV2Summary(entry, label) ?? entry;
+    shownEntries.set(entry, { label, shown });
+    return shown;
+  });
+}
+
+/// The brand icon a v2 chat should carry in this computer's acpmux (`_acpmux/rename` `newIcon`): its agent's mark,
+/// so the tab, the sidebar row and the tab's hover card draw Claude or Codex, never the bridge profile's "Cloud v2"
+/// monogram. None for any other chat, a v2 chat whose agent is unknown yet, or one that already has an icon (the
+/// person's, or this one).
+export function cloudV2Icon(summary: { harness?: string; model?: string; icon?: unknown } | undefined): string | undefined {
+  if (!isCloudV2Chat(summary) || summary?.icon) return undefined;
+  return cloudV2Agent(summary?.model);
 }
 
 /// The agent a v2 chat runs, from its model id (`claude/claude-opus-5-5` is `claude`); none for any other id.
 export function cloudV2Agent(model: string | undefined): string | undefined {
   const head = model?.split("/")[0];
   return head && model !== head && CLOUD_V2_AGENTS.includes(head) ? head : undefined;
+}
+
+/// A v2 model's name as people say it, from the agent's own model rows (`rows`: the model catalog's rows for that
+/// agent, `{ id, name }`), else `named` read off its bare id (defaultChoice.ts `modelIdName`). A name the bridge gave
+/// that is only an id (`claude/claude-opus-5-5`, `claude-opus-5-5`) is no name.
+export function cloudV2ModelName(
+  id: string,
+  given: string | undefined,
+  row: { name: string } | undefined,
+  named: (bare: string) => string,
+): string {
+  if (row?.name) return row.name;
+  const bare = cloudV2ModelId(id);
+  return given && given !== id && given !== bare && !given.includes("/") ? given : named(bare);
 }
 
 /// A v2 model id without its agent (`claude/claude-opus-5-5` is `claude-opus-5-5`); any other id as it is.
@@ -169,14 +231,64 @@ export function cloudV2ModelId(id: string): string {
 /// lists it (the person picks Claude or Codex with Cloud picked, and `cloudV2Start` runs that on the bridge). A
 /// chat already on v2 lists only its own entry, named for the agent it runs, so its models and levels are the
 /// machine's. `agentName` names an agent id for the person ("Claude Code").
-export function cloudV2PickerEntries<E extends { id: string; name: string }>(
+export function cloudV2PickerEntries<E extends { id: string; name: string; family?: string }>(
   entries: readonly E[],
   chat: { harness?: string; model?: string } | undefined,
   agentName: (agent: string) => string | undefined,
 ): E[] {
   if (!isCloudV2Chat(chat)) return entries.filter((entry) => entry.id !== CLOUD_V2_HARNESS);
-  const name = agentName(cloudV2Agent(chat?.model) ?? "");
-  return entries.filter((entry) => entry.id === CLOUD_V2_HARNESS).map((entry) => (name ? { ...entry, name } : entry));
+  const agent = cloudV2Agent(chat?.model);
+  const name = agentName(agent ?? "");
+  // Its family is the agent's too, so the picker draws the agent's mark beside its name.
+  return entries
+    .filter((entry) => entry.id === CLOUD_V2_HARNESS)
+    .map((entry) => (name ? { ...entry, name, ...(agent && "family" in entry ? { family: agent } : {}) } : entry));
+}
+
+type CatalogModel = { id: string; name: string; shortName: string; efforts: unknown[]; searchText: string } & Record<
+  string,
+  unknown
+>;
+type CatalogHarness<M> = { id: string; family?: string; acpmuxHarness: string | null; models: M[] };
+
+/// The model picker's catalog with the bridge's models named as their agent's (the picker's and the chip's rows):
+/// `claude/claude-opus-5-5` is "Opus 5.5" with Claude Code's levels, as on a local Claude chat. The ids stay the
+/// bridge's (a pick sends `<agent>/<model>`). The same object while the catalog has no bridge harness.
+export function cloudV2PickerCatalog<M extends CatalogModel, H extends CatalogHarness<M>, C extends { harnesses: H[] }>(
+  catalog: C,
+  named: (bare: string) => string,
+): C {
+  const at = catalog.harnesses.findIndex((entry) => (entry.acpmuxHarness ?? entry.id) === CLOUD_V2_HARNESS);
+  if (at < 0) return catalog;
+  const bridge = catalog.harnesses[at]!;
+  const rowOf = (agent: string | undefined, bare: string) => {
+    if (!agent) return undefined;
+    const kin = catalog.harnesses.find(
+      (entry) => entry !== bridge && (entry.id === agent || entry.family === agent || entry.acpmuxHarness === agent),
+    );
+    return kin?.models.find((model) => model.id === bare || model.release === bare);
+  };
+  const models = bridge.models.map((model) => {
+    const agent = cloudV2Agent(model.id);
+    const bare = cloudV2ModelId(model.id);
+    const row = rowOf(agent, bare);
+    const name = cloudV2ModelName(model.id, model.name, row, named);
+    if (name === model.name && !row) return model;
+    return {
+      ...model,
+      name,
+      shortName: row?.shortName ?? (model.shortName && model.shortName !== model.name ? model.shortName : name),
+      ...(row && model.efforts.length === 0 && row.efforts.length > 0 ? { efforts: row.efforts } : {}),
+      ...(row && model.defaultEffort === undefined && row.defaultEffort !== undefined
+        ? { defaultEffort: row.defaultEffort }
+        : {}),
+      ...(row?.family ? { family: row.family } : {}),
+      searchText: `${model.searchText} ${name}`.toLowerCase(),
+    };
+  });
+  const harnesses = catalog.harnesses.slice();
+  harnesses[at] = { ...bridge, models: models as M[] };
+  return { ...catalog, harnesses };
 }
 
 /// The command that opens a v2 chat's machine shell, once its thread has a machine; none for any other chat.

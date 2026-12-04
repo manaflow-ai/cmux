@@ -515,7 +515,7 @@ import { ImageViewer } from "./conversation/ImageViewer";
 import { ImageViewerContext } from "./conversation/imageViewerContext";
 import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotionAudit";
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
-import { headerBreadcrumb, setHeaderState, useHeaderState } from "./header/headerState";
+import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
 import {
   draftMessage as subagentDraftMessage,
@@ -602,8 +602,11 @@ import {
   cloudV2Start,
   cloudV2StartHeld,
   cloudV2StartPush,
+  cloudV2Icon,
+  cloudV2Sessions,
   cloudV2Summary,
   cloudV2Terminal,
+  isCloudV2Chat,
 } from "./cloudV2";
 import { cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
 import { type QuickActionMode } from "./header/quickActions";
@@ -1549,8 +1552,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudV2Label = t("composer.cloud");
   const cloudV2Shown = useMemo(() => {
     const summary = cloudV2Summary(clientSnapshot.summary, cloudV2Label);
-    return summary === clientSnapshot.summary ? clientSnapshot : { ...clientSnapshot, summary };
+    const sessions = cloudV2Sessions(clientSnapshot.sessions, cloudV2Label) as AcpmuxSnapshot["sessions"];
+    return summary === clientSnapshot.summary && sessions === clientSnapshot.sessions
+      ? clientSnapshot
+      : { ...clientSnapshot, summary, sessions };
   }, [clientSnapshot, cloudV2Label]);
+  // The App's `place` is this Mac's for a v2 chat (a bridge session here): the place controls read the chat's own
+  // machine instead (header/headerState.ts `setPagePlace`), before the frame paints.
+  const cloudV2Placed = isCloudV2Chat(clientSnapshot.summary);
+  useLayoutEffect(() => setPagePlace(cloudV2Placed, paneView), [cloudV2Placed, paneView]);
+  // A v2 chat carries its agent's mark in acpmux, so the tab, the sidebar row and the tab's card draw Claude or
+  // Codex, never the bridge profile's "Cloud v2" monogram (cloudV2.ts `cloudV2Icon`). Once per chat.
+  const cloudV2IconFor = cloudV2Icon(clientSnapshot.summary);
+  const cloudV2IconChat = cloudV2IconFor ? clientSnapshot.summary?.sessionId : undefined;
+  const cloudV2IconAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!cloudV2IconFor || !cloudV2IconChat || cloudV2IconAsked.current.has(cloudV2IconChat)) return;
+    cloudV2IconAsked.current.add(cloudV2IconChat);
+    void directClient.current?.setSessionIcon(cloudV2IconChat, cloudV2IconFor).catch(() => undefined);
+  }, [cloudV2IconFor, cloudV2IconChat]);
   // The client's snapshot never carries the catalog: all pane views read the fetched one from here.
   const baseSnapshot = useMemo(
     () =>
@@ -4559,7 +4579,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     }
     // Cloud v2 (cloudV2Moves.ts): the bridge moves the chat; a move that is not its own runs as before.
-    if (cloudV2On(snapshotRef.current?.catalog)) {
+    // The fetched catalog: the client's own snapshot never carries one, so v2's move never ran.
+    if (cloudV2On(catalogRef.current)) {
       void cloudV2Offload(kind, {
         on: () => true,
         chat: () => {

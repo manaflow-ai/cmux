@@ -244,9 +244,9 @@ start card's steps and the terminal button are covered by unit tests only.
 | Hosted tool servers of the Cloud options | not yet | Not passed on. |
 | Host calls | one operation | `chat.read`, read-only (move-and-host-calls.md). |
 | Attachments (images, pasted files) | works | Images and embedded files ride in the prompt; a harness that takes no images says so in the chat. A link to a file on this computer stays a mention. |
-| Chat shown as a Cloud chat (machine chip, model name, picker) | works in tests; not seen in the app | The page reads a `cloud-v2` chat's summary as a Cloud chat's (machine chip "Cloud", every "is this chat on this Mac" check), names the model without the bridge's `<agent>/` prefix, and never lists the bridge as an agent: a new chat's picker hides it, a v2 chat's picker shows its own entry under the agent's name. |
+| Chat shown as a Cloud chat (machine chip, model name, picker, tab mark) | works in tests; not seen in the app | The page reads a `cloud-v2` chat's summary and chat-list rows as a Cloud chat's running its agent (machine chip "Cloud", every "is this chat on this Mac" check, family `claude`/`codex` for the mark and mode menu), hides the app's `place` for it (the app's place is this Mac's: `headerState.ts` `setPagePlace`), names the bridge's models as the agent's ("Opus 5.5" with Claude Code's levels), and never lists the bridge as an agent. It sets the chat's acpmux icon to the agent's mark (`_acpmux/rename` `newIcon`), so the tab and sidebar draw Claude or Codex. The tab's cloud marker and its hover card (folder, model id) are drawn by the app from acpmux's summary and still read a local chat: that needs the app (see below). |
 | Wake card, "waking" line after a pause | not yet | The control plane resumes on prompt; nothing is drawn for it. |
-| Mode with no pick | partial | A Cloud send that picked no mode starts in this computer's start mode (`agents.defaultPermissionMode`), not a Cloud default. Seen once in the app: the thread started in `bypassPermissions`. |
+| Mode with no pick | works in tests | A Cloud send that picked no mode starts in the mode the Mode chip showed: Cloud's start mode for the agent (`harnessModes.ts` `cloudStartMode`: Claude Code's Auto under full access, its asking mode when new chats ask), set right after `session/new`. The bridge lists Claude Code's `auto` before any machine reports Claude's modes. Before, acpmux started the chat in its highest mode (`bypassPermissions`). |
 
 ## Needs from v2
 
@@ -453,6 +453,11 @@ sends the whole pack).
   bridge needs `CMUX_CLOUD_V2_TERM_COMMAND` or a `term` subcommand of its own.
 - **Settings page.** `cloud.backend` is in the schema and so in the palette, CLI and MCP; the row is kept off the
   Settings page (`page_hidden` with `palette_shown`) while Cloud v2 is experimental.
+- **The tab and its hover card.** The app draws a chat's tab cloud marker only for a chat a Cloud machine runs or a
+  `cloud.startChat` send opened (`CloudChatTabMark`), and the hover card's folder and model from acpmux's summary
+  (`TabItemMapping+Hover.swift`): a v2 chat (a session of the bridge on this Mac) gets no cloud marker, and its card
+  shows the Mac folder and `claude/<model>`. The app needs to treat harness `cloud-v2` as a Cloud chat there (marker
+  on, no folder, the model named without its agent prefix).
 - **Modes and the daemon's rules.** acpmux lets only the person set a mode it has not reviewed for a harness, and
   refuses such a harness to web-origin (paired device) connections. The app's own page is not such a connection.
   If v2 chats should be reachable from a phone, the harness needs a reviewed asking mode in acpmux.
