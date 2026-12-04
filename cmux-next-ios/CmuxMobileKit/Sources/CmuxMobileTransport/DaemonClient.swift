@@ -328,7 +328,7 @@ public actor DaemonClient {
                 // Only the new bytes are searched, and the lines that ended go in one removal. A
                 // replay line of several MB (a `resized` replay holds the whole history) came in
                 // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
-                // 15 s for 16 MB on an M4 Pro (terminal-speed micro-benchmark, 2026-12-04).
+                // 15 s for 16 MB on an M5 Max (terminal-speed micro-benchmark, 2026-12-04).
                 var lineStart = 0
                 while let newline = nextNewline(from: max(lineStart, searched)) {
                     let base = buffer.startIndex

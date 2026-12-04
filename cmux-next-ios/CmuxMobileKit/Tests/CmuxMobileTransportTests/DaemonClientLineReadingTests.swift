@@ -6,7 +6,7 @@ import Testing
 /// many lines in one chunk, and a multi-MB replay line searched once, never again from its start per chunk.
 @Suite(.timeLimit(.minutes(1))) struct DaemonClientLineReadingTests {
     /// A replay line of 4 MB in 16 KiB chunks: every byte is searched for its newline about once. Before,
-    /// each chunk searched the line from its start (about 128 MB here, a second of CPU on an M4 Pro).
+    /// each chunk searched the line from its start (about 128 MB here, a second of CPU on an M5 Max).
     @Test func aLongLineInManyChunksIsSearchedOnce() async throws {
         let payload = String(repeating: "QUJD", count: 1 << 20)  // 4 MiB of base64
         let line = Data(#"{"event":"resized","surface":1,"replay":""#.utf8) + Data(payload.utf8) + Data(#""}"#.utf8)
