@@ -928,7 +928,26 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           GH_TOKEN: ${{ github.token }}
           POSTMERGE_BATCH_RUN: ${{ needs.postmerge-batch.outputs.run }}
-        run: bash -e scripts/ci/cmux-next-steps/push-head-preflight-check-whether-this-push-is-still-the-branch-head.sh
+        run: |
+          set -euo pipefail
+          current=true
+          if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
+            current=false
+            echo "CI_POSTMERGE_BATCH: $SHA is inside a taken batch window; its window's run covers it."
+          elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then
+            authorization="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+            remote_sha="$(timeout 15 git -c "http.extraHeader=Authorization: Basic $authorization" \
+              ls-remote "${SERVER_URL}/${REPOSITORY}.git" "$REF" 2>/dev/null | awk 'NR==1{print $1}')" || remote_sha=""
+            if [[ -n "$remote_sha" && "$remote_sha" != "$SHA" ]]; then
+              current=false
+              echo "Superseded feat-cmux-next push $SHA; current branch head is $remote_sha."
+            elif [[ -z "$remote_sha" ]]; then
+              echo "::warning::could not resolve the current feat-cmux-next head; keeping macOS work enabled"
+            else
+              echo "Current feat-cmux-next head is $SHA."
+            fi
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
   # Why: note-368
   path_route:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
@@ -1040,7 +1059,52 @@ jobs:
             /scripts/ci/prefetch-sparse-checkout.sh
             /scripts/ci/path-route-sparse-checkout.txt
             /.gitmodules
-        run: bash -e scripts/ci/cmux-next-steps/path_route-pool-mirror-checkout.sh
+        run: |
+          set -euo pipefail
+          mirror=/var/lib/cmux-git/cmux.git/objects
+          [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
+          # Why: 2026-11-29-path-route-workspace.md
+          ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
+          key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
+          have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
+          if [[ "$have" != "$key" ]] && { [[ "$have" =~ ^[0-9a-f]{16}$ ]] || [[ -d "$stash/$key" ]]; }; then
+            mkdir -p "$stash"; cd "$stash"
+            if [[ "$have" =~ ^[0-9a-f]{16}$ ]]; then rm -rf "${stash:?}/$have"; mv "$ws" "$stash/$have"; touch "$stash/$have"; else rm -rf "$ws"; fi
+            if [[ -d "$stash/$key" ]]; then mv "$stash/$key" "$ws"; else mkdir -p "$ws"; fi
+            ls -1t "$stash" | tail -n +5 | while read -r old; do rm -rf "${stash:?}/$old"; done
+          fi
+          cd "$GITHUB_WORKSPACE"
+          reuse=fresh
+          if [[ -d .git && "$(cat .git/objects/info/alternates 2>/dev/null)" == "$mirror" ]] \
+            && [[ -z "$(git config --get remote.origin.promisor || true)$(git config --get extensions.partialclone || true)$(git config --get remote.origin.partialclonefilter || true)" ]] \
+            && [[ "$(git config --get remote.origin.url || true)" == "https://github.com/$GITHUB_REPOSITORY" ]] \
+            && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+            reuse=reused
+            if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
+            # Why: 2026-11-29-at-land-2.md
+            git config --unset-all extensions.worktreeConfig || true
+          fi
+          if [[ $reuse == fresh ]]; then
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            git init -q .
+            echo "$mirror" > .git/objects/info/alternates
+            git config gc.auto 0
+            git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          fi
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          for try in 1 2 3; do
+            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              timeout 150 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
+            [[ $try -lt 3 ]] || { echo "::error::merge ref fetch failed on all 3 tries (150 s each) on runner ${RUNNER_NAME:-unknown}"; exit 1; }
+            echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
+          done
+          git config core.sparseCheckout true
+          { printf '%s\n' "$SPARSE"; git show "$SHA:scripts/ci/path-route-sparse-checkout.txt" 2>/dev/null || true; } > .git/info/sparse-checkout
+          git checkout -q -f --detach "$SHA"
+          # Why: 2026-11-29-sparse-may-be-empty.md
+          if [[ $reuse == reused ]]; then if [[ -n "${SPARSE//[[:space:]]/}" ]]; then git sparse-checkout reapply; else git sparse-checkout disable; fi; fi
+          [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
+          echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1368,7 +1432,21 @@ jobs:
         env:
           PUSHED_AT: ${{ github.event.pull_request.updated_at }}
           QUIET_SECONDS: ${{ vars.CI_PR_QUIET_PERIOD_SECONDS || '300' }}
-        run: bash -e scripts/ci/cmux-next-steps/macos-placement-wait-until-the-pull-request-has-had-no-push-for-the-quiet-pe.sh
+        run: |
+          set -euo pipefail
+          # Why: 2026-11-24-macos-placement-3.md
+          [[ "$QUIET_SECONDS" =~ ^[0-9]+$ ]] || QUIET_SECONDS=300
+          (( QUIET_SECONDS <= 600 )) || QUIET_SECONDS=600
+          now="$(date -u +%s)"
+          pushed="$(date -u -d "$PUSHED_AT" +%s 2>/dev/null)" || pushed="$now"
+          wait=$(( pushed + QUIET_SECONDS - now ))
+          (( wait <= QUIET_SECONDS )) || wait=$QUIET_SECONDS
+          if (( wait <= 0 )); then
+            echo "The last push ($PUSHED_AT) is ${QUIET_SECONDS}s or more ago; no wait."
+            exit 0
+          fi
+          echo "Waiting ${wait}s so a push within ${QUIET_SECONDS}s of $PUSHED_AT replaces this run before its Mac jobs start."
+          sleep "$wait"
       # Why: note-530
       - name: Check out the trusted placement
         timeout-minutes: 1
@@ -2607,10 +2685,22 @@ jobs:
     steps:
       - name: Report the superseded push
         if: ${{ needs.swift-canary-fleet.outputs.verdict == 'superseded' }}
-        run: bash -e scripts/ci/cmux-next-steps/swift-canary-report-the-superseded-push.sh
+        run: |
+          echo "A newer feat-cmux-next push superseded this one; its tip check covers these commits, so this canary did not take a Mac."
+          {
+            echo "### Swift canary"
+            echo
+            echo "Superseded push: the build fleet checks the newest feat-cmux-next tip instead (swift-canary-fleet), and a red there names the commits it covers."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Report the build fleet compile verdict
         if: ${{ needs.swift-canary-fleet.outputs.verdict == 'pass' }}
-        run: bash -e scripts/ci/cmux-next-steps/swift-canary-report-the-build-fleet-compile-verdict.sh
+        run: |
+          echo "The build fleet compiled and linked the cmux-next app at this commit; the Mac canary was not needed."
+          {
+            echo "### Swift canary"
+            echo
+            echo "The build fleet compiled and linked the cmux-next app at this commit (swift-canary-fleet), so this canary did not take a Mac."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: &clear-stale-git-locks |
@@ -3002,7 +3092,29 @@ jobs:
           # Why: note-560
           VERDICT: ${{ needs.fast-tier-fleet-mac.outputs.verdict || needs.fast-tier-fleet.outputs.verdict }}
           RESULT: ${{ needs.fast-tier-fleet-mac.result != 'skipped' && needs.fast-tier-fleet-mac.result || needs.fast-tier-fleet.result }}
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-report-the-build-fleet-s-fast-tier-verdict.sh
+        run: |
+          superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verbatim (tests/test_needs_verdict.py)
+            local what=$1 head bound=()
+            [[ "${GITHUB_EVENT_NAME:-}" == push && -n "${GITHUB_SHA:-}" && -n "${GITHUB_REF:-}" ]] || return 1
+            if command -v timeout >/dev/null; then bound=(timeout 20); fi  # a Mac runner may have none
+            head="$(${bound[@]+"${bound[@]}"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
+              "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}.git" "$GITHUB_REF" 2>/dev/null \
+              | awk 'NR==1{print $1}')" || head=""
+            [[ -n "$head" && "$head" != "$GITHUB_SHA" ]] || return 1
+            echo "::notice title=$what: superseded::not judged at $GITHUB_SHA: a newer push ($head) replaced its waiting job, and that push's run carries the verdict"
+          }
+          if [[ $VERDICT == pass && $RESULT == success ]]; then
+            echo "The build fleet ran the fast tier's Swift suites at this commit and every one passed (cmux-next fast tier (build fleet))."
+            printf '### cmux-next fast tier\n\nNo macOS runner was free, so the build fleet ran the Swift suites (cmux-next fast tier (build fleet)): every one passed.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ $VERDICT == fail || $RESULT == failure ]]; then
+            echo "::error title=cmux-next fast tier::fleet $RESULT, verdict ${VERDICT:-none}; its log is in cmux-next fast tier (build fleet)"
+            exit 1
+          fi
+          if [[ $RESULT == cancelled ]] && superseded_push "fast tier"; then exit 0; fi
+          echo "::error::no verdict: fast tier: fleet $RESULT, verdict ${VERDICT:-none}; re-run"
+          exit 3
       # Why: 2026-11-24-fast-tier-2.md, note-199
       - name: Give this job its own acpmux home
         if: env.CMUX_FAST_TIER_FLEET != 'report'
@@ -4796,7 +4908,11 @@ jobs:
     steps:
       # Why: note-267
       - name: Give this job its own acpmux home
-        run: bash -e scripts/ci/cmux-next-steps/generated-files-linux-give-this-job-its-own-acpmux-home.sh
+        run: |
+          home="$RUNNER_TEMP/acpmux-home"
+          rm -rf "$home" && mkdir -m 700 "$home"
+          echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
+          echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
       - name: Install checkout tools
         # Each apt-get is bounded at 80 s, so three tries plus their waits fit in 9 minutes.
         timeout-minutes: 9
@@ -5353,7 +5469,33 @@ jobs:
           HOST: ${{ needs.path_route.outputs.generated_host }}
           HOST_RESULT: ${{ needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result || needs.daemon-test.result }}
           VERDICT: ${{ needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.outputs.generated_files || needs.daemon-test.outputs.generated_files }}
-        run: bash -e scripts/ci/cmux-next-steps/generated-verdict-read-the-generated-files-verdict-of-the-shared-build.sh
+        run: |
+          superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verbatim (tests/test_needs_verdict.py)
+            local what=$1 head bound=()
+            [[ "${GITHUB_EVENT_NAME:-}" == push && -n "${GITHUB_SHA:-}" && -n "${GITHUB_REF:-}" ]] || return 1
+            if command -v timeout >/dev/null; then bound=(timeout 20); fi  # a Mac runner may have none
+            head="$(${bound[@]+"${bound[@]}"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
+              "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}.git" "$GITHUB_REF" 2>/dev/null \
+              | awk 'NR==1{print $1}')" || head=""
+            [[ -n "$head" && "$head" != "$GITHUB_SHA" ]] || return 1
+            echo "::notice title=$what: superseded::not judged at $GITHUB_SHA: a newer push ($head) replaced its waiting job, and that push's run carries the verdict"
+          }
+          case "$VERDICT" in
+            fresh)
+              echo "Generated cmux-next files are fresh ($HOST checked them on its package build)." | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            autofixed)
+              echo "::notice title=cmux-next generated files (autofixed)::Generated cmux-next files are stale only from this pull request's own changes: the PR autofix regenerates them and pushes them as a commit, whose run checks them strictly ($HOST's step summary)." ;;
+            stale)
+              echo "::error::Generated cmux-next files are stale. $HOST's step summary says how to regenerate them; its cmux-next-generated-patch artifact holds the regenerated files."
+              exit 1 ;;
+            catalog)
+              echo "::error::The action catalog checks fail on $HOST with fresh exports too: a catalog failure, not stale files. Regenerating changes nothing; $HOST's step \"Check generated action catalog, surfaces and inventory\" names the failing test."
+              exit 1 ;;
+            *)
+              if [[ $HOST_RESULT == cancelled ]] && superseded_push "generated files"; then exit 0; fi
+              echo "::error::$HOST ($HOST_RESULT) gave no generated files verdict: its package build failed or it stopped before the checks. Fix or re-run $HOST."
+              exit 1 ;;
+          esac
   # Why: 2026-11-24-generated-verdict-1.md, note-280
   release-compile-fast:
     needs: [path_route, push-head-preflight, macos-placement, compile-status, pure-checks-coalesce]
@@ -5416,7 +5558,13 @@ jobs:
           REF: ${{ github.sha }}
           VERDICT: ${{ needs.release-compile-fast.outputs.verdict }}
           RESULT: ${{ needs.release-compile-fast.result }}
-        run: bash -e scripts/ci/cmux-next-steps/release-compile-fast-admission-record-the-release-compile-admission.sh
+        run: |
+          if [[ "$VERDICT" == pass && "$RESULT" == success ]]; then
+            echo "The fleet fast check compiled this commit in Release mode."
+            exit 0
+          fi
+          echo "::error title=Release compile::the fleet fast check did not compile $REF (verdict ${VERDICT:-none}, job $RESULT); see its log."
+          exit 1
       - name: Checkout the pushed commit for the promotion request
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -5947,7 +6095,18 @@ jobs:
         env:
           DEV_DAILY_SHA: ${{ inputs.dev_daily_sha }}
           SAME_TREE_SHA: ${{ inputs.same_tree_sha }}
-        run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-require-the-requested-dev-daily-commit.sh
+        run: |
+          if [[ -n "$SAME_TREE_SHA" ]]; then
+            [[ "$DEV_DAILY_SHA" == "$SAME_TREE_SHA" ]] || {
+              echo "error: deferred dev_daily asked for $DEV_DAILY_SHA but same-tree mode is $SAME_TREE_SHA" >&2
+              exit 1
+            }
+          else
+            [[ "$DEV_DAILY_SHA" == "$GITHUB_SHA" ]] || {
+              echo "error: dev_daily asked for $DEV_DAILY_SHA but this run checked out $GITHUB_SHA; the next dispatcher tick takes the new tip" >&2
+              exit 1
+            }
+          fi
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: *clear-stale-git-locks
@@ -6419,7 +6578,28 @@ jobs:
         env:
           OUTCOME: ${{ needs.cmux-scheme-compile.outputs.crash_gate }}
           COMPILE: ${{ needs.cmux-scheme-compile.result }}
-        run: bash -e scripts/ci/cmux-next-steps/crash-ends-app-read-the-crash-gate-result.sh
+        run: |
+          superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verbatim (tests/test_needs_verdict.py)
+            local what=$1 head bound=()
+            [[ "${GITHUB_EVENT_NAME:-}" == push && -n "${GITHUB_SHA:-}" && -n "${GITHUB_REF:-}" ]] || return 1
+            if command -v timeout >/dev/null; then bound=(timeout 20); fi  # a Mac runner may have none
+            head="$(${bound[@]+"${bound[@]}"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
+              "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}.git" "$GITHUB_REF" 2>/dev/null \
+              | awk 'NR==1{print $1}')" || head=""
+            [[ -n "$head" && "$head" != "$GITHUB_SHA" ]] || return 1
+            echo "::notice title=$what: superseded::not judged at $GITHUB_SHA: a newer push ($head) replaced its waiting job, and that push's run carries the verdict"
+          }
+          case "$OUTCOME" in
+            success) echo "crash gate: every deliberate crash ended the app in time" ;;
+            failure) echo "::error::crash gate: red; the cause (a crash froze the app, or no app to test) is in the cmux-scheme-compile log, step Crash ends the app"; exit 1 ;;
+            *)
+              if [[ "$COMPILE" == success ]]; then
+                echo "::error::crash gate: the scheme compile succeeded but the gate step did not run (outcome '${OUTCOME:-none}')"; exit 1
+              fi
+              if [[ $COMPILE == cancelled ]] && superseded_push "crash gate"; then exit 0; fi
+              [[ $COMPILE == failure ]] || { echo "::error::no verdict: crash gate: compile ${COMPILE:-none}"; exit 3; }
+              echo "crash gate: not run, the scheme compile ended $COMPILE before it" ;;
+          esac
   # Why: 2026-11-24-crash-ends-app-1.md, note-80
 
   # Why: note-352
@@ -6825,7 +7005,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ inputs.dev_daily_sha }}
           RUN_ID: ${{ github.run_id }}
-        run: bash -e scripts/ci/cmux-next-steps/request-cmux-next-dev-publish-record-source-queue-and-handoff-receipt.sh
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cmux-next-dev-handoff"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/cmux-next-dev-handoff/run.json"
+          # The job has no checkout: read the receipt script at this run's commit.
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/scripts/ci/cmux-next-dev-handoff-receipt.py?ref=$GITHUB_SHA" > "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py"
+          python3 -I "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py" "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json" "$RUNNER_TEMP/cmux-next-dev-handoff/run.json" "$RUN_ID" "$SOURCE_SHA" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.json"
       - name: Upload queue-delay receipt
         if: steps.receipt.outcome == 'success'
         continue-on-error: true
@@ -6845,7 +7032,10 @@ jobs:
           GH_TOKEN: ${{ steps.handoff-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ github.run_id }}
-        run: bash -e scripts/ci/cmux-next-steps/request-cmux-next-dev-publish-dispatch-the-exact-source-run-to-the-publisher.sh
+        run: |
+          set -euo pipefail
+          gh workflow run cmux-next-dev-daily.yml --repo "$GH_REPO" --ref main -f "source_run_id=$SOURCE_RUN_ID"
+          echo "Requested cmux NEXT DEV publication for source run $SOURCE_RUN_ID (manaflow-glaeda-route token)"
       # Why: 2026-11-26-request-cmux-next-dev-publish-dispatch-with-github-token-wai.md
       - name: Dispatch with GITHUB_TOKEN, waiting through a rate limit
         if: steps.app-dispatch.outcome != 'success'
@@ -6854,7 +7044,41 @@ jobs:
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_REPO: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ github.run_id }}
-        run: bash -e scripts/ci/cmux-next-steps/request-cmux-next-dev-publish-dispatch-with-github-token-waiting-through-a-rate-limit.sh
+        run: |
+          set -uo pipefail
+          for pool in ${POOL_TOKENS:-}; do
+            if GH_TOKEN="$pool" gh workflow run cmux-next-dev-daily.yml --repo "$GH_REPO" --ref main -f "source_run_id=$SOURCE_RUN_ID"; then
+              echo "Requested cmux NEXT DEV publication for source run $SOURCE_RUN_ID (CI pool token)"
+              exit 0
+            fi
+          done
+          echo "::warning title=DEV handoff::the manaflow-glaeda-route token did not dispatch; using GITHUB_TOKEN"
+          waited=0
+          for try in 1 2 3; do
+            if out="$(gh workflow run cmux-next-dev-daily.yml --repo "$GH_REPO" --ref main -f "source_run_id=$SOURCE_RUN_ID" 2>&1)"; then
+              echo "Requested cmux NEXT DEV publication for source run $SOURCE_RUN_ID (GITHUB_TOKEN)"
+              exit 0
+            fi
+            echo "$out" >&2
+            grep -qiE 'rate limit exceeded|secondary rate limit|too many requests|HTTP 429' <<<"$out" || exit 1
+            [[ "$try" -lt 3 ]] || exit 1
+            now="$(date +%s)"
+            reset="$(gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
+            [[ "$reset" =~ ^[0-9]+$ ]] || reset=0
+            wait=$(( reset > now ? reset - now + 5 : 60 ))
+            (( wait > 3600 - waited )) && wait=$(( 3600 - waited ))
+            (( wait > 0 )) || exit 1
+            echo "::notice title=GitHub API budget::dispatch refused for the rate limit (try $try of 3); waiting ${wait}s for the reset"
+            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+              until_z="$(date -u -d "@$(($(date +%s) + wait))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait))" +%H:%MZ)"
+              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+              exit 1
+            fi
+            sleep "$wait"
+            waited=$(( waited + wait ))
+          done
+          exit 1
   # Why: 2026-11-24-request-cmux-next-dev-publish-2.md, note-340
   pr-red-checks:
     needs: [checks]
