@@ -234,3 +234,31 @@ test("a diff annotation names its file, lines and side, and its parse keeps wher
   const noRoot = { ...diffAnnotation.where, root: "" };
   expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noRoot } })).toBeUndefined();
 });
+
+const browserPick: ResponseAnnotation = {
+  id: "design-1",
+  text: "Sign in",
+  annotation: "make it primary",
+  source: { messageId: "browser:tab-a", startOffset: 0, endOffset: 0 },
+  where: {
+    kind: "browser",
+    tab: "tab-a",
+    url: "https://example.com/",
+    selector: "#login",
+    details: "Element: <button>",
+  },
+};
+
+test("a browser pick names its page and element, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([browserPick]);
+  expect(block).toContain('"page":"https://example.com/"');
+  expect(block).toContain('"details":"Element: <button>"');
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([browserPick]);
+  expect(viewerAnnotationChange({ op: "put", annotation: browserPick })).toEqual({
+    op: "put",
+    annotation: browserPick,
+  });
+  // A pick with no tab or no selector is no viewer's annotation.
+  const noTab = { ...browserPick.where, tab: "" };
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...browserPick, where: noTab } })).toBeUndefined();
+});

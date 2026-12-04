@@ -71,4 +71,34 @@ struct ViewerAnnotationRelayTests {
         relay.report(session: "s1", list: [])
         #expect(shown.count == 2)
     }
+
+    /// A browser pick names its tab: only that tab's page takes it, and each pick's chat number comes
+    /// back by its selector (BrowserPickAnnotations).
+    @Test func aBrowserPickBelongsToItsTabAndKeepsTheChatNumber() {
+        let pick: JSONValue = ["op": "put", "annotation": [
+            "id": "design-1", "text": "Sign in",
+            "where": ["kind": "browser", "tab": "tab-a", "url": "https://example.com", "selector": "#login"],
+        ]]
+        #expect(ViewerAnnotationRelay.checkedId(of: pick, scope: .browser(tab: "tab-a")) == "design-1")
+        #expect(ViewerAnnotationRelay.checkedId(of: pick, scope: .browser(tab: "tab-b")) == nil)
+        let reported: JSONValue = ["id": "design-1", "number": 3, "where": ["kind": "browser", "tab": "tab-a", "selector": "#login"]]
+        #expect(BrowserPickAnnotations.numbers(in: [reported]) == ["#login": 3])
+    }
+
+    /// A pick a chat held and then let go of (removed or sent) is released; one no chat echoed yet is not.
+    @Test func aPickTheChatLetGoOfIsReleased() {
+        let relay = ViewerAnnotationRelay { _ in nil }
+        let picks = BrowserPickAnnotations(relay: relay)
+        var released: [[String]] = [], numbers: [[String: Int]] = []
+        picks.follow(tab: "tab-a", numbers: { numbers.append($0) }, released: { released.append($0) })
+        let item: JSONValue = ["id": "design-1", "text": "Sign in", "number": 1,
+                               "where": ["kind": "browser", "tab": "tab-a", "url": "https://example.com", "selector": "#login"]]
+        relay.report(session: "s1", list: [item])
+        #expect(numbers.last == ["#login": 1] && released.isEmpty)
+        relay.report(session: "s1", list: [])
+        #expect(released == [["design-1"]])
+        picks.stop(tab: "tab-a")
+        relay.report(session: "s1", list: [item])
+        #expect(numbers.count == 3)
+    }
 }

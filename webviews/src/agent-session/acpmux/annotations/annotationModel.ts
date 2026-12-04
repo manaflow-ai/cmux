@@ -19,7 +19,12 @@ export type AnnotationSource = { messageId: string; startOffset: number; endOffs
  *  viewer's text. Absent for a reply's annotation. */
 export type AnnotationWhere =
   | { kind: "file"; path: string; startLine?: number; endLine?: number }
-  | { kind: "diff"; root: string; path: string; side: DiffSide; startLine: number; endLine: number };
+  | { kind: "diff"; root: string; path: string; side: DiffSide; startLine: number; endLine: number }
+  | BrowserWhere;
+
+/** A browser design mode pick: the page, the picked element's selector, and what the agent reads of
+ *  it (`details`: tag, selectors, styles, HTML). `tab` names the browser tab that drew its pin. */
+export type BrowserWhere = { kind: "browser"; tab: string; url: string; selector: string; details?: string };
 
 /** A diff's side: `deletions` are the old lines, `additions` the new ones (and unchanged context). */
 export type DiffSide = "additions" | "deletions";
@@ -324,31 +329,33 @@ export const REQUEST_HEADING = "## My request:";
 export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
-  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
+  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
   `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
 export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
   if (!annotations.length) return "";
   const items = annotations.map(({ id, text, annotation, source, where }) =>
-    where
-      ? {
-          id,
-          text,
-          annotation,
-          file: where.path,
-          lines: linesOf(where),
-          ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
-          source,
-          where,
-        }
-      : { id, text, annotation, source },
+    where?.kind === "browser"
+      ? { id, text, annotation, page: where.url, source, where }
+      : where
+        ? {
+            id,
+            text,
+            annotation,
+            file: where.path,
+            lines: linesOf(where),
+            ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
+            source,
+            where,
+          }
+        : { id, text, annotation, source },
   );
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
 }
 
 /** A file annotation's lines as the agent reads them: "12" or "12-18"; absent with no lines. */
-function linesOf(where: AnnotationWhere): string | undefined {
+function linesOf(where: Exclude<AnnotationWhere, BrowserWhere>): string | undefined {
   if (!where.startLine) return undefined;
   const end = where.endLine ?? where.startLine;
   return end > where.startLine ? `${where.startLine}-${end}` : String(where.startLine);
@@ -379,6 +386,15 @@ function annotationOf(value: unknown): ResponseAnnotation | undefined {
 
 function whereOf(value: unknown): { where?: AnnotationWhere } {
   const raw = (value ?? {}) as Record<string, unknown>;
+  if (raw.kind === "browser") {
+    const text = (item: unknown) => (typeof item === "string" && item ? item : undefined);
+    const tab = text(raw.tab),
+      url = text(raw.url),
+      selector = text(raw.selector),
+      details = text(raw.details);
+    if (!tab || !url || !selector) return {};
+    return { where: { kind: "browser", tab, url, selector, ...(details ? { details } : {}) } };
+  }
   if (typeof raw.path !== "string" || !raw.path) return {};
   const line = (item: unknown) => (Number.isInteger(item) && (item as number) >= 1 ? (item as number) : undefined);
   const startLine = line(raw.startLine);

@@ -6,6 +6,8 @@ import { postNative } from "../native";
 /** Scrolls an annotation's text to the middle of the transcript; false while its row is not drawn.
  *  One made in a file opens the file at its line instead (its viewer shows its marker); false. */
 export function revealAnnotation(annotation: ResponseAnnotation, doc: Document = document): boolean {
+  // A browser pick's pin is on its page, which stays where it is.
+  if (annotation.where?.kind === "browser") return false;
   if (annotation.where) {
     const { path, startLine } = annotation.where;
     // A diff's old lines are not in the file now: it opens at its top.

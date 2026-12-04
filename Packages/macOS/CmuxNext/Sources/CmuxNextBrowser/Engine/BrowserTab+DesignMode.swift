@@ -44,6 +44,15 @@ extension BrowserTab {
                                 world: .isolated, gesture: .cmux)
     }
 
+    /// Gives each pick's marker the agent chat's number for it (`selector: number`), so the page's
+    /// markers and the chat's annotations chip count alike.
+    public func setDesignModePinNumbers(_ numbers: [String: Int]) async {
+        // main-actor-ok: one number per pick on one page, bounded by the runtime (500).
+        let data = (try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys])) ?? Data("{}".utf8)
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(String(decoding: data, as: UTF8.self))); true",
+                                world: .isolated, gesture: .cmux)
+    }
+
     /// Offers Command-Return (send the pick to the agent as a comment thread) in the comment bubble,
     /// or takes it away: the workspace's agent chat keeps comment threads (`diff-comments-threads-v1`) or not.
     public func setDesignModeSendAvailable(_ available: Bool) async {
