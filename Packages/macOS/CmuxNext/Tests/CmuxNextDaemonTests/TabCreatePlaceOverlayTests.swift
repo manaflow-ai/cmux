@@ -97,8 +97,10 @@ struct TabCreatePlaceOverlayTests {
     @Test func createTabSpawnsAtAfterStartAndGroupRulesWithoutSplittingRuns() throws {
         let group = TabGroupID(rawValue: "g1")
         let pinned = TabSnapshot(surface: SurfaceID(rawValue: 1), pinned: true)
-        let gA = TabSnapshot(surface: SurfaceID(rawValue: 2))
-        let gB = TabSnapshot(surface: SurfaceID(rawValue: 3))
+        var gA = TabSnapshot(surface: SurfaceID(rawValue: 2))
+        var gB = TabSnapshot(surface: SurfaceID(rawValue: 3))
+        gA.tabGroup = group
+        gB.tabGroup = group
         let tail = TabSnapshot(surface: SurfaceID(rawValue: 4))
         let groupSnap = TabGroupSnapshot(id: group, name: "G", color: "blue", surfaces: [gA.surface, gB.surface])
         let store = Self.store(tabs: [pinned, gA, gB, tail], tabGroups: [groupSnap])
