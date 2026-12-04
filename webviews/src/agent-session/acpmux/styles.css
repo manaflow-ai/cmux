@@ -88,8 +88,8 @@
 .acpmux-picker-button>span{overflow:hidden;text-overflow:ellipsis}
 .acpmux-picker-button[aria-expanded=true]{background:var(--acpmux-pill-hover,color-mix(in srgb,var(--agent-text) 11%,transparent));box-shadow:none}@media (hover:hover) and (pointer:fine){.acpmux-picker-button:hover{background:var(--acpmux-pill-hover,color-mix(in srgb,var(--agent-text) 11%,transparent))}}
 .acpmux-picker-button:focus-visible,:where(button).acpmux-plan:focus-visible,.acpmux-send:focus-visible{outline:1.5px solid var(--agent-text);outline-offset:2px}.acpmux-model .acpmux-picker-button:focus-visible,.acpmux-effort .acpmux-picker-button:focus-visible,.acpmux-access .acpmux-picker-button:focus-visible{background:var(--acpmux-pill-hover,color-mix(in srgb,var(--agent-text) 11%,transparent));box-shadow:none}
-.acpmux-mode .acpmux-picker-button{gap:6px;padding:0 8px 0 6px;color:var(--agent-muted)}
-:where(button).acpmux-plan{display:flex;align-items:center;gap:6px;height:var(--acpmux-composer-control,28px);padding:0 8px 0 6px;border:0;border-radius:6px;background:none;color:var(--agent-muted);font:inherit;white-space:nowrap}
+.acpmux-mode .acpmux-picker-button{gap:6px;padding:0 8px 0 6px;color:var(--acpmux-chip-ink,var(--agent-muted))}
+:where(button).acpmux-plan{display:flex;align-items:center;gap:6px;height:var(--acpmux-composer-control,28px);padding:0 8px 0 6px;border:0;border-radius:6px;background:none;color:var(--acpmux-chip-ink,var(--agent-muted));font:inherit;white-space:nowrap}
 :where(button).acpmux-plan:hover{background:var(--acpmux-composer-hover);color:var(--agent-text)}
 /* Plan on is the lit-glyph ink (the accent, never fainter than at rest) with no pill at rest (Leo 2026-10-19); hover, focus and a press draw the chips' soft pill. */
 :where(button).acpmux-plan[aria-pressed=true]{color:var(--agent-lit-glyph,var(--agent-accent,var(--agent-text)))}
@@ -105,7 +105,7 @@
 /* The model picker follows T3: one harness/model button and a stable two-column popover. */
 .acpmux-model-name{color:var(--agent-text)}
 .acpmux-model-effort{flex:none;margin-left:var(--ds-space-fixed-1);padding:2px 6px;border-radius:4px;background:var(--acpmux-menu-hover);color:var(--agent-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height)}
-.acpmux-effort .acpmux-picker-button,.acpmux-picker-button .acpmux-icon:last-child{color:var(--agent-muted)}
+.acpmux-effort .acpmux-picker-button,.acpmux-picker-button .acpmux-icon:last-child{color:var(--acpmux-chip-ink,var(--agent-muted))}
 /* The context ring is a button the size of the mic; resting on it or focusing it shows the context card (contextCard.css). It always reads as a gauge, never a spinner: the remaining share is a clearly visible track (ComposerPickers.tsx CONTEXT_RING_LOOKS, test/context-ring-gauge.test.tsx). */
 .acpmux-context{flex:none}
 .acpmux-context-ring{flex:none;display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:none;color:var(--agent-muted)}
@@ -642,8 +642,6 @@
 /* No lists to show: no wrapper either, so the hero centers exactly as without this feature. */
 .acpmux-home-area:empty{display:none}
 .acpmux-home-area{overflow:auto;padding:0 max(16px,calc((100% - 760px)/2)) 12px;font-family:var(--font-ui);-webkit-font-smoothing:antialiased}
-/* The stage while a New Tab start's composer glides home: the transcript draws once it lands (composer/composerHandover.ts). */
-.acpmux-landing{flex:1;min-height:0}
 .acpmux-home{display:flex;flex-direction:column;gap:var(--ds-space-3);padding:var(--ds-space-3) 0 0}
 .acpmux-home-list{padding:var(--ds-space-1);border-radius:16px;background:color-mix(in srgb,var(--acpmux-composer-bg) 72%,transparent)}
 .acpmux-home-list ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:var(--grid-half-step)}
@@ -1058,7 +1056,17 @@ fieldset.acpmux-question[hidden]{display:none}
 .acpmux-secret-card-action:disabled{color:var(--acpmux-composer-dim);cursor:default}
 .acpmux-secret-card-action:not(:disabled):hover{background:var(--acpmux-composer-hover)}
 .acpmux-secret-card-action:focus-visible{outline:1.5px solid var(--agent-text);outline-offset:1px}
-.acpmux-elevation-card-command{display:block;padding:var(--ds-space-fixed-1) var(--ds-space-fixed-2);border-radius:6px;background:var(--agent-page-bg,var(--acpmux-base));color:var(--agent-text);font-family:var(--font-mono,ui-monospace,monospace);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+/* The sudo card (ElevationCard.tsx) is an ask Surface like the permission card; only what that role does not
+   draw is here: the command well's height cap and its argument-wise wrap, the muted note line (the permission
+   card's scope line), and the password field that leads the actions row, before Deny and Approve. */
+.acpmux-elevation-card-command{max-height:calc(8 * 1.5em + 2 * var(--ds-space-fixed-2));margin:0;user-select:text;-webkit-user-select:text}
+.acpmux-elevation-card-command code{font:inherit}
+.acpmux-elevation-card-word{display:inline-block;max-width:100%;overflow-wrap:anywhere;vertical-align:top}
+.acpmux-elevation-card-note{margin:0;color:var(--ds-color-muted);font-size:var(--text-caption);line-height:1.3;letter-spacing:var(--text-caption--letter-spacing)}
+.acpmux-elevation-card{min-width:0}
+/* The field takes the row; under about 180px beside Deny and Approve it wraps to a row of its own. */
+.acpmux-elevation-card-field{flex:1 1 180px;min-width:0}
+.acpmux-elevation-card-actions .ui-surface-actions-end{flex-wrap:nowrap}
 
 /* A permission ask (PermissionCard.tsx) is a `<Surface role="ask">` (ui/surface): the shell, the header,
    the command well and the answers row are the role's and the slots' (ui/surface/surface.css, the
@@ -1281,3 +1289,34 @@ fieldset.acpmux-permission-card:focus:not(:focus-visible) {
 .acpmux-extension-chips{display:flex;flex-wrap:wrap;gap:var(--grid-half-step);padding:0 var(--grid-composer-inset) var(--grid-half-step)}
 .acpmux-extension-chip{border:1px solid var(--acpmux-composer-edge);border-radius:var(--ds-radius-full, 999px);background:transparent;color:var(--agent-muted);font:inherit;font-size:var(--text-detail);line-height:var(--text-detail--line-height);padding:0 var(--grid-gap);cursor:default}
 .acpmux-extension-chip:hover{color:var(--agent-text)}
+
+/* The browser's sign-in (browser/BrowserSignIn.tsx): over the whole pane until this browser has a device. */
+.acpmux-browser-sign-in {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--ds-space-fixed-3);
+  background: var(--agent-surface);
+}
+.acpmux-browser-sign-in-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-2);
+  width: min(100%, 360px);
+}
+.acpmux-browser-sign-in-card h1 { margin: 0; font-size: var(--text-title); }
+.acpmux-browser-sign-in-card p { margin: 0; color: var(--agent-muted); font-size: var(--text-detail); }
+.acpmux-browser-sign-in-card input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  border: 1px solid var(--agent-border);
+  border-radius: var(--ds-radius-control);
+  color: var(--agent-text);
+  background: transparent;
+  font: inherit;
+}
+.acpmux-browser-sign-in-card .acpmux-browser-sign-in-error { color: var(--agent-danger, var(--agent-text)); }
+.acpmux-browser-sign-in-actions { display: flex; justify-content: flex-end; gap: var(--ds-space-fixed-2); }

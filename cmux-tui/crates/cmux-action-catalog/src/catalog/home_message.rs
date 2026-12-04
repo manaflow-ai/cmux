@@ -36,19 +36,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "home.sendSelectionToChief",
-        group: GROUP,
-        title: t("HomeActions", "action.home.sendSelectionToChief", "Send to Chief"),
-        keywords: &["home", "send", "chief", "selection", "quote", "message", "chat", "text"],
-        category: "window",
-        symbol: "paperplane",
-        surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("liveInput"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("terminalSelection", "edit", 10), Placement::at("browserSelection", "edit", 10)], ..SurfacePlan::DEFAULT },
-        arguments: &[args::TEXT_5.optional()],
-        cli_name: "action home-send-selection-to-chief",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "home.sendSelectionTo",
         group: GROUP,
         title: t("HomeActions", "action.home.sendSelectionTo", "Send To…"),

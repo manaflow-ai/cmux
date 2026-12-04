@@ -748,6 +748,17 @@ else
 fi
 fi
 archived_app="$archive/Products/Applications/CmuxMobileApp.app"
+if [[ -z "$from_archive" && $unsigned == 1 ]]; then
+  # The same asset catalog inputs ship the same Assets.car bytes: actool names
+  # the icon's generated renditions at random (stable-assets-car.sh). Only
+  # unsigned archives, which --from-archive signs later, so no seal breaks.
+  "$script_dir/stable-assets-car.sh" "$archived_app" "$cache/assets-car" \
+    "config=$config" \
+    "icon=$(git -C "$repo" rev-parse "$sha:AppIcon.icon" 2>/dev/null)" \
+    "catalog=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/App/Assets.xcassets" 2>/dev/null)" \
+    "settings=$(grep -E 'ASSETCATALOG|DEPLOYMENT_TARGET|DEVICE_FAMILY|^    iOS:' <<<"$project_yml" | shasum -a 256)" \
+    | tee -a "$out/logs/assets-car.log" || true
+fi
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
   # A simulator app of the same commit and configuration, for the fleet
   # simulator check (scripts/verify-remote.sh ios --client-app). Signed ad hoc
