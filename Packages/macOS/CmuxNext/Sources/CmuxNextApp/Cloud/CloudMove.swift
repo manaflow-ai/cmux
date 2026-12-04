@@ -11,29 +11,20 @@ import CmuxNextDesign
 import CmuxNextSettings; import CmuxNextWorkspaceRepair
 import Foundation
 
-/// Move to Cloud (cmuxterm-hq#1874 slice 3): the one action behind the palette's
-/// "Move to Cloud", the tab and chat right-click menus and `cmux cloud move`.
-/// For a chat tab of this Mac it takes the named Cloud machine, else makes a new
-/// one (never another of the person's machines), copies the chat's folder there
-/// (`cmux link seed push`), moves the chat (`cmux link agent move`), and shows
-/// it on that machine: a Cloud workspace whose only tab is the chat, bound to
-/// the moved session through the machine's store, so the tab attaches through
-/// that machine and carries its badge, in place of this Mac's tab (``open``),
-/// which closes with its chat.
+/// Move to Cloud (cmuxterm-hq#1874 slice 3): the one action behind the palette, the tab and chat menus, File, Opt-Cmd-L,
+/// the sidebar chat row and `cmux cloud move`. For a chat tab of this Mac it takes the named Cloud machine, else makes a
+/// new one (never another of the person's machines), copies the chat's folder there (`cmux link seed push`), moves the
+/// chat (`cmux link agent move`), and shows it on that machine: a Cloud workspace whose only tab is the chat, bound to the
+/// moved session through the machine's store, in place of this Mac's tab (``open``), which closes with its chat.
 ///
-/// The chat keeps its session, history, draft and queue, not its tab id: a tab
-/// lives in exactly one machine's store, which mints its ids, and a chat on a
-/// machine attaches by a tab of that machine's own store
+/// The chat keeps its session, history, draft and queue, not its tab id: a tab lives in exactly one machine's store,
+/// which mints its ids, and a chat on a machine attaches by a tab of that machine's own store
 /// (`agent-session-attach` names a surface of the daemon's store).
 ///
-/// Progress and failures are toasts on the window, never a sheet. A stopped
-/// move leaves this Mac's tab and a retry (``CloudMoveRetries``), which the
-/// toast's Retry and running the action again on that tab both use. A move
-/// that may not have finished runs again on the same machine (a second sync
-/// writes only changes, and a rerun of the move resolves an unresolved one
-/// first). A move that committed only opens its tab on the machine, never
-/// syncs or moves again. Bring Back Local is the reverse (``CloudBringBack``);
-/// a committed move is recorded for it (``CloudMovedChats``).
+/// Progress and failures are toasts, never a sheet. A stopped move leaves this Mac's tab and a retry
+/// (``CloudMoveRetries``), which the toast's Retry and running the action again both use. A move that may not have
+/// finished runs again on the same machine (a second sync writes only changes); one that committed only opens its tab
+/// on the machine. Bring Back Local is the reverse (``CloudBringBack``); a committed move is recorded for it (``CloudMovedChats``).
 @MainActor
 struct CloudMove {
     static let action: ActionID = "cloudMove"

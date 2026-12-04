@@ -55,12 +55,6 @@ struct SidebarPriorityRowActions {
     /// Runs a row button's action through the registry, as its menu row does.
     static func perform(_ action: SidebarPriorityAction, in registry: ActionRegistry) {
         guard let (id, chat) = route(action) else { return }
-        // Restore is new to the Rust action catalog; until the app's pinned FFI catalog lists it
-        // (docs/ci/app-ffi-release.md), the Archived fold's button restores straight through the chats.
-        if id == Self.restore, registry.action(for: id) == nil {
-            _ = AgentPriorityChats.app.restore(chat)
-            return
-        }
         registry.perform(id, invocation: ActionInvocation(target: target(chat), origin: .user))
     }
 

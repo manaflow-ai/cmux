@@ -76,7 +76,8 @@ enum MainMenu {
         ],
         .file: [
             "newTab", "newBrowserWorkspace", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
-            "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
+            "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "cloudMove", "cloudBringBack", "cloudMoveToMachine",
+            "closeTab", "closeWorkspace", "closeWindow",
             "reopenClosedWorkspace", "reopenClosedBrowserPanel", "home.stopAllAgents",
         ],
         .view: [

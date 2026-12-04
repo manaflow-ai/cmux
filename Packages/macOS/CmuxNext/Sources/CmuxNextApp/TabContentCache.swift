@@ -366,13 +366,6 @@ final class TabContentCache {
         await browserRouting.configuration(for: tab, base: base, configure: configureBrowser)
     }
 
-    /// The surface the phones know tab `key` by (``PhoneTabPictures``): a tab of this Mac's daemon showing a page that is not incognito, or with no page yet (restored, not shown) and a last picture on disk.
-    func phoneSurface(_ key: String) -> UInt64? {
-        guard browsers[key] != nil || (pageFrames?.keys.contains(key) == true && !browserTabs.isIncognitoTab(key)), !cef.stores.offTheRecord.isOffTheRecord(browsers[key]?.tab.profileID ?? browserProfile?(key) ?? .default),
-              let tab = tabModel(key), browserTabs.daemon(for: tab).isLocal else { return nil }
-        return tab.surface.rawValue
-    }
-
     /// The tab with durable id `key` on any machine.
     func tabModel(_ key: String) -> TabModel? {
         browserTabs.tabModel(key) ?? findTab?(key)
