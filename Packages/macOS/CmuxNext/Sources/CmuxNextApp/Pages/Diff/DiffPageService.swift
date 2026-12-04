@@ -209,6 +209,7 @@ final class DiffPageService: InternalPageProvider {
         }
         guard before.contains(key), tabs[key]?.source.chatPatch != patch else { return key }
         tabs[key]?.source = .chat(patch)
+        services.retitlePageTab(key) // the tab is named for its patch
         tabs[key]?.provider?.show(patch, from: tabs[key]?.runtime ?? runtime) { [weak page = tabs[key]?.page] in page?.reload() }
         return key
     }
@@ -346,7 +347,7 @@ final class DiffPageService: InternalPageProvider {
         if tabs[key]?.repository?.root != repository.root { tabs[key]?.turn = nil }
         tabs[key]?.repository = repository
         tabs[key]?.source = source
-        if let pane = services.paneController(showingTab: key) { pane.apply(pane.snapshot()) }
+        services.retitlePageTab(key)
     }
 
     /// `cmux.diff.openFile` (D4): a file of tab `key`'s repository, checked by its provider.

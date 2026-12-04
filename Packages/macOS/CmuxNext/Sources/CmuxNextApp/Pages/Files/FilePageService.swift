@@ -320,7 +320,7 @@ final class FilePageService: InternalPageProvider {
         if let previous = tabs[key]?.file, previous != url { left(previous, tab: key) }
         tabs[key]?.file = url
         tabs[key]?.bar?.show(url)
-        if let pane = services.paneController(showingTab: key) { pane.apply(pane.snapshot()) }
+        services.retitlePageTab(key)
     }
 
     fileprivate func pane(of key: String) -> PaneController? {
