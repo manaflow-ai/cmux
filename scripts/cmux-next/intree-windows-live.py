@@ -284,21 +284,29 @@ try:
                 wait_stable(lambda: json.dumps([(x.get("key"), x.get("visible")) for x in panels()]), "the popup again",
                             timeout=5, interval=0.1, reads=6, raise_on_timeout=False)
             sampler = subprocess.Popen([opts.onscreen, str(app.pid), "16", "1500"], stdout=subprocess.PIPE, text=True) if opts.onscreen else None
+            started = time.monotonic()
             time.sleep(0.05)  # test harness: the sampler's first line is before the close
+            asked_ms = (time.monotonic() - started) * 1000
             if how == "close-button":
                 rpc("debug.popups", {"action": "close"})
             else:
                 js("window.__pop && window.__pop.close()")
+            answered_ms = (time.monotonic() - started) * 1000
             samples = [json.loads(line) for line in (sampler.communicate(timeout=30)[0].splitlines() if sampler else []) if line.strip()]
             gone = wait(lambda: not panels(), 5)
-            lingering = [{"t_ms": s["t_ms"], "windows": [w for w in s["windows"] if w["n"] not in BASELINE]}
-                         for s in samples[1:] if any(w["n"] not in BASELINE for w in s["windows"])]
-            lingered[how] = {"gone": bool(gone), "until_ms": lingering[-1]["t_ms"] if lingering else 0, "last": lingering[-1:],
+            # Visible: a window of the app not on screen before the popup, alpha above 5%, sampled after the close
+            # call answered (the window's close ran by then: debug.popups closes in its call; window.close() asks
+            # Chromium, whose close comes back to the app within a frame or two).
+            visible = lambda w: w["n"] not in BASELINE and w["alpha"] > 0.05  # noqa: E731
+            lingering = [{"t_ms": s["t_ms"], "windows": [w for w in s["windows"] if visible(w)]}
+                         for s in samples if s["t_ms"] >= answered_ms and any(visible(w) for w in s["windows"])]
+            lingered[how] = {"gone": bool(gone), "close_asked_ms": round(asked_ms), "close_answered_ms": round(answered_ms),
+                             "until_ms": round(lingering[-1]["t_ms"] - answered_ms) if lingering else 0, "last": lingering[-1:],
                              "samples": len(samples),
                              # Each lingering window's alpha over time: a fade-out, or a window shown as it was.
                              "series": [(x["t_ms"], [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 3)) for w in x["windows"]])
                                         for x in lingering][::2]}
-        row("1257 close-gone", all(v["gone"] and v["until_ms"] <= 120 for v in lingered.values()), popup_frame=frame, **lingered)
+        row("1257 close-gone", all(v["gone"] and v["until_ms"] <= 50 for v in lingered.values()), popup_frame=frame, **lingered)
     guarded('1257 close-gone', row_1257)
 
     # 1271: an extension's action popup closes on a press outside it.
@@ -351,7 +359,12 @@ try:
         probe = jsj("window.__probe || []") or []
         created = [e for e in probe if "popout created" in e.get("event", "")]
         gets = [e for e in probe if e.get("event") == "get: to the extension"]
-        row("1272 one-popout", len(panels()) == 1 and len(created) == 1, panels=len(panels()), popouts_created=len(created),
+        # What the person sees: the app's windows on screen now that were not before any popup (one popout window,
+        # not two copies of it).
+        shown = [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 2)) for x in onscreen(app.pid)[:1]
+                 for w in x["windows"] if w["n"] not in BASELINE and w["alpha"] > 0.05]
+        row("1272 one-popout", len(panels()) == 1 and len(created) == 1 and (len(shown) == 1 if opts.onscreen else True),
+            on_screen=shown, panel_frames=[x.get("frame") for x in panels()], panels=len(panels()), popouts_created=len(created),
             gets=len(gets), clicks=js("window.__clicks"), probe=probe[-8:], cef_popup_windows=(rpc("debug.cef") or {}).get("popup_windows"))
         rpc("debug.popups", {"action": "close"})
     guarded('1272 one-popout', row_1272)
@@ -360,13 +373,21 @@ try:
     # of the window behind it brings that window forward and gives its page the keyboard, as Chrome's activation does.
     def row_window():
         record("window")
-        rpc("action.run", {"action": "newWindow", "origin": "script", "focus": True})
+        # From the page with the keyboard (the app active, the page pressed), Cmd-N as the person types it.
+        subprocess.run(["/usr/bin/open", APP], check=False)
+        wait(lambda: (rpc("debug.focus") or {}).get("app_active"), 10)
+        p = page_point(at=(60, 420))
+        step("press the page first", point=p, reply=press(p), focus=focus())
+        wait(lambda: js("document.hasFocus()", tab=TAB) is True, 5)
+        step("Cmd-N", page_had_focus=js("document.hasFocus()", tab=TAB),
+             reply=rpc("debug.key", {"key": "n", "modifiers": ["command"]}))
         wait(lambda: len((rpc("debug.focus") or {}).get("windows") or []) >= 2, 15)
         wait_stable(lambda: json.dumps([(w.get("id"), w.get("is_key")) for w in (rpc("debug.focus") or {}).get("windows") or []]),
                     "the new window's key", timeout=6, interval=0.1, reads=8, raise_on_timeout=False)
         report = rpc("debug.focus") or {}
         new = [w for w in report.get("windows") or [] if w.get("id") != MAIN["id"]]
         row("1255 cmd-n-key", bool(new) and new[0].get("is_key") is True, key_window=report.get("key_window"),
+            app_active=report.get("app_active"), windows=len(report.get("windows") or []),
             new_window=(new or [{}])[0].get("appkit"))
         p = page_point(at=(60, 420))
         step("press page behind the new window", point=p, reply=press(p))
@@ -377,6 +398,7 @@ try:
         mine = next((w for w in report.get("windows") or [] if w.get("id") == MAIN["id"]), {})
         has = js("document.hasFocus()", tab=TAB)
         row("1256 click-behind-window", mine.get("is_key") is True and has is True, page_has_focus=has, is_key=mine.get("is_key"),
+            app_active=report.get("app_active"), key_window=report.get("key_window"),
             appkit=mine.get("appkit"), in_tree=report.get("in_tree"))
     guarded("1256 click-behind-window", row_window)
 

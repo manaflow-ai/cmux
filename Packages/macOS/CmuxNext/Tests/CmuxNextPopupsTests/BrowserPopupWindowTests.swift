@@ -398,6 +398,20 @@ import Testing
         #expect(tab.isClosed)
     }
 
+    /// CMUX-1257: the close fade showed the in-tree page for about 300 ms after the popup closed.
+    @Test func everyCloseTakesTheWindowAwayWithNoFade() {
+        let (popups, tab, window, _) = open("https://example.com")
+        window.animationBehavior = .documentWindow // as with motion on
+        #expect(popups.handle(tab, .close))
+        #expect(window.animationBehavior == .none, "window.close(): no close fade")
+        let (other, otherTab, closed, _) = open("https://example.com")
+        closed.animationBehavior = .documentWindow
+        closed.close() // the close button's and Cmd-W's path
+        #expect(closed.animationBehavior == .none, "the close button: no close fade")
+        #expect(otherTab.isClosed)
+        other.closeAll()
+    }
+
     @Test func aPopupsOwnPopupIsAnotherPopupWindowOfTheSameOpenerTab() throws {
         let (popups, tab, window, _) = open("https://example.com")
         defer { popups.closeAll() }

@@ -331,8 +331,12 @@ public final class BrowserPopupWindow: NSWindow {
         addressBar.focus()
     }
 
-    /// Every close path (close button, Cmd-W, `window.close()`) ends here once.
+    /// Every close path (close button, Cmd-W, `window.close()`) ends here once. The window goes in the frame it closes,
+    /// with no fade (CMUX-1257): AppKit's document-window close animation fades a snapshot of the window for about
+    /// 300 ms, and with in-tree pages (cmux#72530) that snapshot holds the page, which used to be a child window of its
+    /// own that left at once. Chrome closes a popup the same way, with nothing left on screen.
     override public func close() {
+        animationBehavior = .none
         observation?.cancel()
         observation = nil
         sizeObservation?.cancel()
