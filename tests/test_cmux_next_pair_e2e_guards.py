@@ -94,5 +94,28 @@ class OptionsOnce(unittest.TestCase):
         self.assertEqual(twice, [], f"declared more than once: {twice}")
 
 
+    def test_every_launch_into_the_shell_says_setup_is_done(self):
+        # A fresh install starts signed out and drops the plist's setupComplete before the auto-login, so a
+        # launch without the argument opens on setup's intro page and no leg reaches a terminal (2026-12-04).
+        self.assertEqual(PAIR.SETUP_DONE, ["-cmuxMobile.setupComplete", "YES"])
+        source = PAIR_E2E.read_text()
+        # Each `simctl launch` of the phone's own bundle, as one statement (to its closing parenthesis line).
+        missing = []
+        lines = source.splitlines()
+        for i, line in enumerate(lines):
+            if '["launch"' not in line or "com.apple.Preferences" in line:
+                continue
+            statement = line
+            j = i
+            while statement.count("(") > statement.count(")") and j + 1 < len(lines):
+                j += 1
+                statement += lines[j]
+            # Settings > Devices (the pairing legs) and the upload probe need no shell.
+            if '"-cmux-mobile-settings-page"' in statement or "] + args, env=phone_env, check=True" in statement:
+                continue
+            if "SETUP_DONE" not in statement:
+                missing.append(f"line {i + 1}: {line.strip()}")
+        self.assertEqual(missing, [], "launches into the shell without SETUP_DONE")
+
 if __name__ == "__main__":
     unittest.main()
