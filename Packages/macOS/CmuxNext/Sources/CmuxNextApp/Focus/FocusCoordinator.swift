@@ -78,7 +78,7 @@ final class FocusCoordinator {
             return
         }
         // The input dispatched now (nil between dispatches), the same stamp the claim took (`dispatchingInputEvent`).
-        if event.isPersonsOwn, event.changesView { personIntents = (personIntents.count &+ 1, (NSApp as? CmuxApplication)?.inputDispatch?.event?.timestamp) }
+        if event.isPersonsOwn, event.changesView { personIntents = (personIntents.count &+ 1, input?.event?.timestamp) }
         // A changed topology goes first: the event (and its effects) see the current panes and tabs.
         if case .topology = event {} else { reducePendingTopologies() }
         queue.append((event, ActionRunScope.current?.menuPick == true))

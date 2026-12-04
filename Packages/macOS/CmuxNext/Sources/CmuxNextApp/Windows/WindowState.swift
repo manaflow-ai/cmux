@@ -108,7 +108,7 @@ final class WindowState: CloseSelectionWindow {
     /// keep `full_screen` while it is set.
     var restoresFullScreen = false
 
-    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput, input: InputDispatchContext? = nil) {
+    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput, input: InputDispatchContext?) {
         (self.id, focus) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput), input: input))
         self.workspaceID = workspaceID
         self.machineID = machineID ?? MachineRegistry.localID
@@ -124,7 +124,7 @@ extension WindowState {
     }
 
     /// The state saved for one window.
-    convenience init(record: WindowRecord, focusInput: FocusInput, input: InputDispatchContext? = nil) {
+    convenience init(record: WindowRecord, focusInput: FocusInput, input: InputDispatchContext?) {
         self.init(id: record.id, focusInput: focusInput, input: input)
         adopt(record)
     }
