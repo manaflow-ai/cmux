@@ -3,7 +3,6 @@ import Foundation
 import CmuxNextWakeups
 import os
 import CmuxNextCompat
-import Security
 
 /// After an update: hand a running acpmux daemon of another build off to the
 /// bundled build (plans/cmux-next/durable-sessions.md section 3), and one whose
@@ -75,51 +74,13 @@ nonisolated enum AcpmuxVersionHandoff {
     /// Whether a lookup that may start daemons stops the one `status` describes: another build or a
     /// replaced bundle (``decide(_:_:_:chatsOnDisk:replaced:)``), or, when its chats survive the
     /// restart, another agent launch policy (``launchPolicyDiffers(daemon:environment:)``) or an
-    /// older login session (``LoginSessions/outlived(pid:)``).
+    /// older login session (``LoginSessions/outlived(_:)``).
     static func restarts(_ status: AcpmuxStatus, bundled: String?, replaced: Bool, policyDiffers: Bool,
                          outlivedLogin: Bool = false) -> Bool {
         if decide(status.build, bundled, status.agentHosts, chatsOnDisk: status.chatsOnDisk, replaced: replaced) == .restart {
             return true
         }
         return (policyDiffers || outlivedLogin) && keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk)
-    }
-
-    /// The macOS login session of this app and of a daemon, by audit session id. The daemon a launch
-    /// starts inherits the app's session; one that runs in another session outlived the login it
-    /// started in (2026-12-03: WindowServer crashed at 15:15, the person logged in again, and the
-    /// NIGHTLY daemon from 12:44 ran on in session 100024 while the new login was 103876; every
-    /// Claude chat then failed "Not logged in" and Codex "Failed to synchronize managed
-    /// preferences", while the same `claude` in a terminal was signed in). That daemon still reports
-    /// `loginSession` true: its ended session keeps its graphic access bit.
-    struct LoginSessions: Sendable {
-        /// This app's audit session id, nil when this app is not in a login with graphic access (a
-        /// test runner or a launch from ssh): such an app never hands a daemon off for its session.
-        var app: @Sendable () -> UInt32?
-        /// The audit session id of process `pid`, nil when it cannot be read.
-        var process: @Sendable (Int32) -> UInt32?
-
-        static let live = LoginSessions(app: LoginSessions.appSession, process: LoginSessions.processSession(pid:))
-
-        /// Whether daemon `pid` runs in another login session than this app: both read, and not equal.
-        func outlived(pid: Int32) -> Bool {
-            guard let app = app(), let daemon = process(pid) else { return false }
-            return app != daemon
-        }
-
-        /// `SessionGetInfo` for this process: its session id when the session has graphic access.
-        @Sendable static func appSession() -> UInt32? {
-            var id = SecuritySessionId()
-            var attributes = SessionAttributeBits()
-            // `callerSecuritySession` is `(SecuritySessionId)-1`, a macro Swift does not import.
-            guard SessionGetInfo(SecuritySessionId.max, &id, &attributes) == errSecSuccess,
-                  attributes.contains(.sessionHasGraphicAccess) else { return nil }
-            return id
-        }
-
-        /// The audit session id in process `pid`'s audit token (`val.6`, `audit_token_to_asid`).
-        @Sendable static func processSession(pid: Int32) -> UInt32? {
-            AcpmuxDaemonStop.auditToken(pid: pid).map { $0.val.6 }
-        }
     }
 
     /// Whether daemon `pid` runs an executable whose file is gone: the app's bundle was replaced
@@ -168,7 +129,7 @@ nonisolated enum AcpmuxVersionHandoff {
         AgentPaneLaunchTimings.shared.mark("acpmux.bundled_build_read")
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: true)
         let policy = launchPolicyDiffers(daemon: status.agentLaunch, environment: environment.childEnvironment)
-        let outlived = status.pid.map(sessions.outlived(pid:)) ?? false
+        let outlived = sessions.outlived(status)
         guard restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
               let pid = status.pid else {
             return false
@@ -177,7 +138,7 @@ nonisolated enum AcpmuxVersionHandoff {
             logger.info("acpmux \(pid) runs agent launch \(status.agentLaunch ?? "?", privacy: .public); this app's is \(AcpmuxEnvironment.agentLaunchDisabled(environment.childEnvironment) ? "deny" : "allow", privacy: .public)")
         }
         if outlived {
-            logger.info("acpmux \(pid) runs in login session \(sessions.process(pid).map(String.init) ?? "?", privacy: .public); this app's is \(sessions.app().map(String.init) ?? "?", privacy: .public)")
+            logger.info("acpmux \(pid) runs in login session \(status.guiSession.map(String.init) ?? "?", privacy: .public); this app's is \(sessions.app().map(String.init) ?? "?", privacy: .public)")
         }
         let key = handOffKey(environment, bundled: bundled, pid: pid)
         // The key is used up and Settings' daemon line marked restarting in one step, so a read
@@ -205,8 +166,10 @@ nonisolated enum AcpmuxVersionHandoff {
         let trigger = isReplaced ? "replaced executable" : policy ? "agent launch policy differs"
             : outlived ? "older login session" : "another build"
         let reason = "version handoff: \(trigger) (build \(status.build ?? "?") -> \(bundled ?? "?"))"
-        // A replaced bundle's daemon swaps to the installed build itself, make-before-break.
-        if isReplaced, await swapReplaced(environment, pid: pid, reason: reason) { return true }
+        // A replaced bundle's daemon swaps to the installed build itself, make-before-break. Not one
+        // from an ended login: the build it starts would inherit that session too, so this app
+        // stops it and starts the bundled build in its own.
+        if isReplaced, !outlived, await swapReplaced(environment, pid: pid, reason: reason) { return true }
         do {
             try await handOffShutdown(environment, pid: pid, reason: reason)
             AgentPaneLaunchTimings.shared.mark("acpmux.handoff_shutdown_sent")
@@ -298,7 +261,7 @@ nonisolated enum AcpmuxVersionHandoff {
                          sessions: LoginSessions = .live) -> (replaced: Bool, handsOff: Bool) {
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: false)
         let policy = launchPolicyDiffers(daemon: status.agentLaunch, environment: environment.childEnvironment)
-        let outlived = status.pid.map(sessions.outlived(pid:)) ?? false
+        let outlived = sessions.outlived(status)
         guard !environment.isAttached,
               restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
               let pid = status.pid else { return (isReplaced, false) }

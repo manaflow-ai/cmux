@@ -22,46 +22,56 @@ import Testing
     }
 
     /// The bundled build, same launch policy, answering from this test process's pid (its
-    /// executable exists, so it is not a replaced bundle's daemon).
-    private static func status(agentHosts: Bool = true, store: String = "local") -> AcpmuxStatus {
-        AcpmuxStatus(["build": "abc", "pid": NSNumber(value: getpid()), "agentHosts": agentHosts,
-                      "store": ["mode": store], "agentLaunch": "allow"])
+    /// executable exists, so it is not a replaced bundle's daemon), in GUI login `gui` (none: an
+    /// ssh login's daemon, or one from before `guiSession`).
+    private static func status(agentHosts: Bool = true, store: String = "local",
+                               gui: UInt32? = 100_024) -> AcpmuxStatus {
+        var result: [String: Any] = ["build": "abc", "pid": NSNumber(value: getpid()), "agentHosts": agentHosts,
+                                     "store": ["mode": store], "agentLaunch": "allow"]
+        if let gui { result["guiSession"] = NSNumber(value: gui) }
+        return AcpmuxStatus(result)
     }
 
-    /// The app in login `app`, every process in login `daemon`.
-    private static func sessions(app: UInt32?, daemon: UInt32?) -> Sessions {
-        Sessions(app: { app }, process: { _ in daemon })
+    /// The app in login `app`.
+    private static func sessions(app: UInt32?) -> Sessions {
+        Sessions(app: { app })
     }
 
-    @Test func aDaemonInAnotherLoginSessionOutlivedItsLogin() {
-        #expect(Self.sessions(app: 103_876, daemon: 100_024).outlived(pid: getpid()))
+    @Test func theStatusReadsTheDaemonsGuiLogin() {
+        #expect(Self.status(gui: 100_024).guiSession == 100_024)
+        #expect(Self.status(gui: nil).guiSession == nil)
+        #expect(AcpmuxStatus(["guiSession": NSNull()]).guiSession == nil, "null: an ssh login's daemon")
     }
 
-    @Test func theSameSessionOrAnUnreadOneIsNotOutlived() {
-        #expect(!Self.sessions(app: 103_876, daemon: 103_876).outlived(pid: getpid()))
-        #expect(!Self.sessions(app: nil, daemon: 100_024).outlived(pid: getpid()),
+    @Test func aDaemonInAnotherGuiLoginOutlivedItsLogin() {
+        #expect(Self.sessions(app: 103_876).outlived(Self.status(gui: 100_024)))
+    }
+
+    @Test func theSameLoginOrAnUnreadOneIsNotOutlived() {
+        #expect(!Self.sessions(app: 103_876).outlived(Self.status(gui: 103_876)))
+        #expect(!Self.sessions(app: nil).outlived(Self.status(gui: 100_024)),
                 "an app outside a graphic login (a test runner, a launch from ssh) never hands a daemon off")
-        #expect(!Self.sessions(app: 103_876, daemon: nil).outlived(pid: getpid()),
-                "a daemon whose session cannot be read is kept")
+        #expect(!Self.sessions(app: 103_876).outlived(Self.status(gui: nil)),
+                "a daemon an ssh login started, or one from before guiSession, is kept")
     }
 
     @Test func aLookupHandsOffTheSameBuildsDaemonFromAnEndedLogin() {
         let handoff = AcpmuxVersionHandoff.handsOff(Self.status(), environment: Self.environment(), bundled: "abc",
-                                                    sessions: Self.sessions(app: 103_876, daemon: 100_024))
+                                                    sessions: Self.sessions(app: 103_876))
         #expect(handoff.handsOff)
         #expect(!handoff.replaced)
     }
 
     @Test func aLookupKeepsTheSameBuildsDaemonInThisLogin() {
-        let handoff = AcpmuxVersionHandoff.handsOff(Self.status(), environment: Self.environment(), bundled: "abc",
-                                                    sessions: Self.sessions(app: 103_876, daemon: 103_876))
+        let handoff = AcpmuxVersionHandoff.handsOff(Self.status(gui: 103_876), environment: Self.environment(),
+                                                    bundled: "abc", sessions: Self.sessions(app: 103_876))
         #expect(!handoff.handsOff)
     }
 
     /// The session trigger adds to the others: another build in this login still hands off.
     @Test func anotherBuildStillHandsOffInThisLogin() {
-        let handoff = AcpmuxVersionHandoff.handsOff(Self.status(), environment: Self.environment(), bundled: "def",
-                                                    sessions: Self.sessions(app: 103_876, daemon: 103_876))
+        let handoff = AcpmuxVersionHandoff.handsOff(Self.status(gui: 103_876), environment: Self.environment(),
+                                                    bundled: "def", sessions: Self.sessions(app: 103_876))
         #expect(handoff.handsOff)
     }
 
@@ -70,7 +80,7 @@ import Testing
     @Test func aDaemonThatWouldLoseItsChatsIsKeptInAnEndedLogin() {
         let handoff = AcpmuxVersionHandoff.handsOff(Self.status(agentHosts: false, store: "memory"),
                                                     environment: Self.environment(), bundled: "abc",
-                                                    sessions: Self.sessions(app: 103_876, daemon: 100_024))
+                                                    sessions: Self.sessions(app: 103_876))
         #expect(!handoff.handsOff)
     }
 
@@ -89,38 +99,20 @@ import Testing
                 "the default is no session trigger, as before")
     }
 
-    // MARK: The live readers
+    // MARK: The live reader
 
-    /// A process this test starts is in this process's session: a daemon the app starts itself is
-    /// never taken for one from another login.
-    @Test func aChildProcessSharesThisProcesssSession() throws {
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        child.arguments = ["30"]
-        try child.run()
-        defer { child.terminate(); child.waitUntilExit() }
-        let own = try #require(Sessions.processSession(pid: getpid()))
-        #expect(Sessions.processSession(pid: child.processIdentifier) == own)
-        #expect(!Sessions.live.outlived(pid: child.processIdentifier))
-    }
-
-    /// The app's session id from `SessionGetInfo` is the audit session id in its audit token, the
-    /// one read for the daemon. Without a graphic login (a headless runner) the app reads none.
+    /// The app's session id from `SessionGetInfo` is the audit session id in its audit token: the
+    /// id the daemon reports from the same call. Without a graphic login (a headless runner) the app
+    /// reads none and hands no daemon off for its session.
     @Test func theAppsSessionIsItsAuditSession() throws {
-        let own = try #require(Sessions.processSession(pid: getpid()))
+        let own = try #require(AcpmuxDaemonStop.auditToken(pid: getpid())).val.6
         if let app = Sessions.appSession() {
             #expect(app == own)
+            #expect(!Sessions.live.outlived(Self.status(gui: app)))
+            #expect(Sessions.live.outlived(Self.status(gui: app &+ 1)))
+        } else {
+            #expect(!Sessions.live.outlived(Self.status(gui: own &+ 1)))
         }
-        #expect(!Sessions.live.outlived(pid: getpid()))
-    }
-
-    @Test func aProcessThatIsGoneHasNoSession() throws {
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-        try child.run()
-        child.waitUntilExit()
-        #expect(Sessions.processSession(pid: child.processIdentifier) == nil)
-        #expect(!Sessions.live.outlived(pid: child.processIdentifier))
     }
 }
 
@@ -144,7 +136,8 @@ struct AcpmuxLoginSessionHandoffShutdownTests {
     /// Same build as far as the app can tell (the bundled build reads as unknown here), same
     /// launch policy: only the session differs.
     private static let status = AcpmuxStatus(["build": "abc", "pid": NSNumber(value: getpid()), "agentHosts": true,
-                                              "store": ["mode": "local"], "agentLaunch": "allow"])
+                                              "store": ["mode": "local"], "agentLaunch": "allow",
+                                              "guiSession": NSNumber(value: 100_024)])
 
     @Test func aDaemonFromAnEndedLoginIsAskedToStop() async throws {
         let home = try Self.home()
@@ -152,7 +145,7 @@ struct AcpmuxLoginSessionHandoffShutdownTests {
         let environment = Self.environment(home)
         let daemon = try FakeDaemon(socketPath: environment.socketPath)
         defer { daemon.stop() }
-        let ended = AcpmuxVersionHandoff.LoginSessions(app: { 103_876 }, process: { _ in 100_024 })
+        let ended = AcpmuxVersionHandoff.LoginSessions(app: { 103_876 })
         _ = await AcpmuxVersionHandoff.handOffIfStale(Self.status, environment: environment,
                                                       daemons: AcpmuxLocalDaemons(), sessions: ended)
         #expect(daemon.calls.joined().contains("_acpmux/shutdown"), "\(daemon.calls)")
@@ -164,7 +157,7 @@ struct AcpmuxLoginSessionHandoffShutdownTests {
         let environment = Self.environment(home)
         let daemon = try FakeDaemon(socketPath: environment.socketPath)
         defer { daemon.stop() }
-        let same = AcpmuxVersionHandoff.LoginSessions(app: { 103_876 }, process: { _ in 103_876 })
+        let same = AcpmuxVersionHandoff.LoginSessions(app: { 100_024 })
         let stopped = await AcpmuxVersionHandoff.handOffIfStale(Self.status, environment: environment,
                                                                 daemons: AcpmuxLocalDaemons(), sessions: same)
         #expect(!stopped)
