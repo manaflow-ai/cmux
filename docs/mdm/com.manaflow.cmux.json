@@ -207,6 +207,12 @@
       "title" : "Chat Interface Font Family",
       "type" : "string"
     },
+    "agentPane.display.framesPreview" : {
+      "default" : false,
+      "description" : "A floating window over the chat with a live picture of what the agent's turn changes.",
+      "title" : "Floating Turn Preview",
+      "type" : "boolean"
+    },
     "agentPane.display.fullWidth" : {
       "default" : false,
       "description" : "The chat fills the whole pane instead of the text width.",
@@ -1129,6 +1135,12 @@
       "description" : "A model id such as gpt-6.2-sol. Empty starts on the last model you picked.",
       "title" : "Codex Model for New Chats",
       "type" : "string"
+    },
+    "agents.desktopSessions.enabled" : {
+      "default" : true,
+      "description" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+      "title" : "Show Desktop App Chats",
+      "type" : "boolean"
     },
     "agents.env" : {
       "default" : {
@@ -4223,7 +4235,7 @@
     },
     "cloud.useMyGitHubLogin" : {
       "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "description" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -5527,6 +5539,12 @@
       "title" : "Show App Store",
       "type" : "boolean"
     },
+    "labs.autoCloud" : {
+      "default" : false,
+      "description" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
+      "title" : "AutoCloud",
+      "type" : "boolean"
+    },
     "labs.automations" : {
       "default" : false,
       "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
@@ -6784,10 +6802,28 @@
       "title" : "More Screenshot Folders",
       "type" : "array"
     },
+    "sessions.agentResumeNeverAsk" : {
+      "description" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]. Nested; see `cmux settings schema` for its shape.",
+      "items" : {
+        "maxLength" : 64,
+        "minLength" : 1,
+        "type" : "string"
+      },
+      "maxItems" : 64,
+      "title" : "Never Offer Resume For",
+      "type" : "array",
+      "uniqueItems" : true
+    },
     "sessions.allowFullAccess" : {
       "default" : true,
       "description" : "Off, cmux won't switch an agent into a mode that skips approvals.",
       "title" : "Allow Full-Access Modes",
+      "type" : "boolean"
+    },
+    "sessions.askAgentResume" : {
+      "default" : true,
+      "description" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
+      "title" : "Offer Resume for Other Agents",
       "type" : "boolean"
     },
     "sessions.keepAwake" : {

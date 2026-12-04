@@ -173,8 +173,7 @@ fn raw_and_resource_agent_reports_share_durable_order_across_restart() {
         serde_json::json!([hook["result"]["value"].clone()])
     );
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -215,8 +214,7 @@ fn raw_and_resource_agent_reports_share_durable_order_across_restart() {
     );
     assert_eq!(reopened.resource_agent_projection_count_for_test().unwrap(), 1);
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -656,8 +654,7 @@ fn agent_session_id_survives_restart() {
     .unwrap();
     let before = crate::resource_api::public_session_snapshot(&mux).unwrap()["agents"].clone();
     assert_eq!(before[0]["extra"]["agent_session_id"], "claude-durable");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -679,8 +676,7 @@ fn agent_session_id_survives_restart() {
     );
     assert_eq!(listed["result"], before);
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -738,8 +734,7 @@ fn a_checkpoint_keeps_no_last_reply_of_an_agent() {
     assert_eq!(agents[0]["extra"]["agent_session_id"], "claude-checkpoint");
     assert!(!captured.state.to_string().contains("CHECKPOINT_REPLY_SENTINEL"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 

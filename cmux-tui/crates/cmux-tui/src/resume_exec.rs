@@ -62,8 +62,9 @@ pub(crate) fn run(path: &std::ffi::OsStr) -> u8 {
         eprintln!("cmux: not resuming: the resume file is damaged");
         return 1;
     };
-    let argv: Vec<String> = body["argv"]
-        .as_array()
+    let argv: Vec<String> = body
+        .get("argv")
+        .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|arg| arg.as_str().map(str::to_string))
@@ -72,9 +73,9 @@ pub(crate) fn run(path: &std::ffi::OsStr) -> u8 {
         eprintln!("cmux: not resuming: the resume file names no program");
         return 1;
     };
-    if let Some(cwd) = body["cwd"].as_str()
+    if let Some(cwd) = body.get("cwd").and_then(serde_json::Value::as_str)
         && std::env::set_current_dir(cwd).is_err()
-        && body["cwd_from_key"].as_bool() == Some(true)
+        && body.get("cwd_from_key").and_then(serde_json::Value::as_bool) == Some(true)
     {
         eprintln!("cmux: not resuming {program}: {cwd} is gone");
         return 1;

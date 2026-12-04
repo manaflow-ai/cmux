@@ -295,6 +295,9 @@ public enum TaskDeliveryFailure: Hashable, Sendable {
 /// Why New Task's Start is off, in the composer's words; nil when it can start.
 public enum TaskStartBlocker: Hashable, Sendable {
     case noMac
+    /// A Mac is online, but none offers an agent this phone may start (I37: New Task stays,
+    /// and says what to do).
+    case noAgentSetUp
     case noPrompt
     case noAgent
     case noFolder
@@ -303,6 +306,7 @@ public enum TaskStartBlocker: Hashable, Sendable {
     public var message: String {
         switch self {
         case .noMac: "No Mac is online to start the task on."
+        case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
         case .noFolder: "Agents start in a project folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…)."
@@ -345,7 +349,7 @@ extension WorkspaceCreator {
 
     /// Why `draft` can't start now; nil when it can.
     public func taskBlocker(_ draft: TaskDraft) -> TaskStartBlocker? {
-        guard let mac = taskMac(for: draft) else { return .noMac }
+        guard let mac = taskMac(for: draft) else { return availableMacs.isEmpty ? .noMac : .noAgentSetUp }
         if draft.trimmedPrompt.isEmpty { return .noPrompt }
         if draft.picks.count > TaskDraft.agentLimit { return .tooManyAgents }
         if taskFolder(for: draft, on: mac.id) == nil { return .noFolder }
@@ -600,8 +604,11 @@ extension WorkspaceCreator {
         return pick
     }
 
-    /// The drafts list's rows: the saved drafts but the one the composer holds.
-    public var otherTaskDrafts: [SavedTaskDraft] { taskDrafts.drafts.filter { $0.id != taskDraft.id } }
+    /// How many rows the drafts list has: the saved drafts but the one the composer holds. The
+    /// list itself reads them a page at a time (``TaskDraftStore/page(after:limit:excluding:)``).
+    public var otherTaskDraftCount: Int {
+        max(0, taskDrafts.count - (taskDrafts.entry(taskDraft.id) == nil ? 0 : 1))
+    }
 
     /// "Claude", "Codex", else the harness capitalized; "Agent" for the Mac's default.
     public static func agentTitle(_ harness: String) -> String {

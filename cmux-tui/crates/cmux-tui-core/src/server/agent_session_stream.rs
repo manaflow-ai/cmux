@@ -376,13 +376,15 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
                 return;
             }
             let event = json!({"event": "agent-session-record", "surface": attachment.surface, "record": params});
+            // The echo mark first: a reader who got this record (the Cloud agent's wake timing, a
+            // test) then finds its mark. Marked after the send, the record could reach the
+            // client before the mark was set. A send that fails ends the stream either way.
+            attachment.note_streamed();
             // Never blocks: a client that does not keep up overflows its
             // stream, which ends with the `overflow` close (the stream's own
             // overflow text), and the client replays from what it holds.
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
-            } else {
-                attachment.note_streamed();
             }
         }
         "_acpmux/permission_pending" if same_session => {

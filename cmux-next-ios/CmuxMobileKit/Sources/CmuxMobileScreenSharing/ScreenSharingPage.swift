@@ -1,6 +1,7 @@
 #if os(iOS)
 public import CmuxDeviceHub
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxScreenKit
 import CmuxScreenKitUI
 public import SwiftUI
@@ -39,7 +40,7 @@ public struct ScreenSharingPage: View {
         // tint, and a switch takes its on track from the tint (white under a white knob in Dark
         // Mode, user 2026-11-05). Pickers follow `label`, switches stay green.
         .cmuxMobileNeutralControlTint()
-        .refreshable { await service.refresh() }
+        .cmuxRefreshable { await service.refresh() }
         .onAppear {
             service.start()
             // An already read list is kept for the next showing too, not only one that changes.
@@ -198,7 +199,7 @@ struct ScreenSharingMacRow: View {
                 }
                 Spacer(minLength: 8)
                 if connecting {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .connecting)
                 } else if available {
                     Image(systemName: "chevron.right").font(theme.type.meta).foregroundStyle(theme.colors.label2)
                 }
