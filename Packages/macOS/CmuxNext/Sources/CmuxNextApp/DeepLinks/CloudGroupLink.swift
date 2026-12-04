@@ -20,7 +20,7 @@ enum CloudGroupLink {
             } catch {
                 reply = nil
             }
-            let open = services.machines.allWorkspaces.map(\.0)
+            let open = services.machines.workspaceModels
             let plan = DeepLink.groupPlan(reply: reply, named: named) { ws in open.contains { $0.resourceID?.rawValue == ws } }
             switch plan {
             case .reveal(let ws):

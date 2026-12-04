@@ -186,7 +186,7 @@ final class WindowRecordSaver {
         let front = records.filter { !$0.isClosed && $0.frame != nil }.min { $0.order < $1.order }
         // Keys on every machine, plus those whose machine has not loaded yet
         // (they must survive until it reconnects).
-        let live = Set(services.machines.allWorkspaces.compactMap(\.0.key))
+        let live = Set(services.machines.workspaceModels.compactMap(\.key))
             .union(records.flatMap(\.workspaceKeys).filter { !manager.isDead($0.rawValue) })
         do {
             try await windowState.update { document in

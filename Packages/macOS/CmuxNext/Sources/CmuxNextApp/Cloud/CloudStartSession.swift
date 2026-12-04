@@ -158,7 +158,7 @@ struct CloudStartSession {
     /// Cloud machine (a session this command started there may start another).
     static func chat(_ session: String, services: AppServices) -> TabModel? {
         let tabs = services.agentTabs
-        for (workspace, _) in services.machines.allWorkspaces {
+        for workspace in services.machines.workspaceModels {
             for pane in workspace.screens.flatMap(\.panes) {
                 if let tab = pane.tabs.first(where: { (tabs.sessions[tabs.tabKey(of: $0)] ?? $0.agentSession?.session) == session }) { return tab }
             }

@@ -180,7 +180,7 @@ enum AgentSessionWorkspace {
             }
         }
         let own = placement?.belowCaller == true
-            ? AgentSessionParents.workspace(of: parent, in: windows.services.machines.allWorkspaces.map { $0.0 }) : nil
+            ? AgentSessionParents.workspace(of: parent, in: windows.services.machines.workspaceModels) : nil
         let slot = own.flatMap { WorkspaceSlot.belowGrouped($0, in: windows.controllers.flatMap { $0.sidebar.model.sections }) }
         let defaultSlot: WindowRules.SessionPlacement.DefaultSlot? = if let placement { placement.defaultSlot } else { .newWorkspace }
         let rule: NewWorkspaceDefaultSlot? = switch defaultSlot {

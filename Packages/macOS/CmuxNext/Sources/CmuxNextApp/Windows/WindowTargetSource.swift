@@ -34,7 +34,7 @@ final class WindowTargetSource: PaletteTargetSource {
         let shown = services.windows.active?.state.workspaceID
         let order = services.windows.active?.sidebar.model.allWorkspaces.map(\.id.rawValue) ?? []
         let listed = Set(order)
-        let rest = services.machines.allWorkspaces.map(\.0.id).filter { !listed.contains($0) }
+        let rest = services.machines.workspaceModels.map(\.id).filter { !listed.contains($0) }
         let options = (order + rest).compactMap { id in
             services.workspace(id: id).map { PaletteTargetOption(id: id, title: services.shownWorkspaceName($0), symbol: "rectangle.stack") }
         }

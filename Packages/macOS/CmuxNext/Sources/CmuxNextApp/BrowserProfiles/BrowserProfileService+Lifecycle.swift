@@ -44,7 +44,7 @@ extension BrowserProfileService {
     /// Every browser tab (on every machine) whose record names `id`.
     func browserTabs(in id: String) -> [(TabModel, PaneModel)] {
         var found: [(TabModel, PaneModel)] = []
-        for (workspace, _) in services.machines.allWorkspaces {
+        for workspace in services.machines.workspaceModels {
             for pane in workspace.screens.flatMap(\.panes) {
                 for tab in pane.tabs where tab.isFrontendOwned && tab.browserProfileID == id { found.append((tab, pane)) }
             }

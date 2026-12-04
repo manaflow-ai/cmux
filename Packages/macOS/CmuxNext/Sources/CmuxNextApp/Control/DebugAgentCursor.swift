@@ -57,7 +57,7 @@ enum DebugAgentCursor {
     }
 
     private static func browserTabs(_ services: AppServices) -> [String] {
-        let daemonTabs = services.machines.allWorkspaces.flatMap { workspace, _ in
+        let daemonTabs = services.machines.workspaceModels.flatMap { workspace in
             workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .browser }.map(\.id)
         }
         let localTabs = services.windows.controllers.flatMap { $0.state.localBrowserTabs.all.flatMap { $0.tabs.map(\.id) } }
