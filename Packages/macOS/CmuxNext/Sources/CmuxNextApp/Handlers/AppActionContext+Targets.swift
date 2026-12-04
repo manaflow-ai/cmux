@@ -155,8 +155,9 @@ extension AppActionContext {
         return refuse(RefusalStrings.notShownInAnyWindow(String(describing: target)))
     }
 
-    /// The targeted tab (with its controller), else the focused pane's selected tab.
+    /// The targeted tab (with its controller), else the focused pane's selected tab once lagging strips map and their topologies reduce (as `select`).
     func tab(_ invocation: ActionInvocation) -> (pane: PaneController, id: StripTabID)? {
+        if explicitTarget(invocation, kinds: [.tab, .pane]) == nil, let content = focusedContent { content.syncStaleStrips(); _ = content.focus.currentState() }
         guard let pane = paneController(invocation) else { return nil }
         if let target = explicitTarget(invocation, kinds: [.tab]) { return (pane, StripTabID(target.id)) }
         guard let id = pane.stripModel.selectedID else { return refuseQuietly(RefusalStrings.focusedPaneHasNoTab) }

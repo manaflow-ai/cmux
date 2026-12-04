@@ -398,8 +398,8 @@ enum TabLifecycle {
             let input = trace.isArmed ? ctx.registry.dispatchingInputEvent()?.timestamp ?? invocation.inputTimestamp : nil
             // Cmd-W while the focus a creation asked for is still on its way (Cmd-D, then Cmd-W at
             // once: its pane may have no controller yet, and the old pane still has the focus): the
-            // creation it focuses closes, never the old pane's tab (CancelledCreation).
-            if let content = ctx.focusedContent, case .tab(let id)? = content.focus.state.expectation?.key, content.daemon.cancelCreation(tab: id) {
+            // creation it focuses closes, never the old pane's tab (CancelledCreation). Read after this turn's queued topologies.
+            if let content = ctx.focusedContent, case .tab(let id)? = content.focus.currentState().expectation?.key, content.daemon.cancelCreation(tab: id) {
                 trace.mark(.creationCancelled, input: input)
                 ctx.services.keyRouter.creationInputCoordinator.drop(tab: id, in: content.contentView.window); return content.showCancelledCreation()
             }
@@ -437,12 +437,11 @@ enum TabLifecycle {
                 if empties { pane.workspace?.focus.noteEmptied(pane.paneKey, by: press) }
                 trace.closed(tabs: [id.rawValue], emptiesPane: empties, input: input)
             }
-            // A link's tab outside the pane it was clicked in gives the focus back there, only as
-            // its pane closes with it; while the pane has tabs, the focus stays (LinkOpener).
+            // A link's tab outside the pane it was clicked in gives the focus back there (LinkOpener), only once its pane left in
+            // this turn: a close that still waits (a page deciding) keeps the focus, and its landing takes the one close rule.
             let back = ctx.services.linkOpener.returnPane(closing: id, in: pane, emptiesPane: empties)
-            // A user's Cmd-W gets an undo toast (REOPEN-CLOSED); automation does not.
-            CloseUndoToasts.close(in: pane, [id])
-            if let back, let content = back.workspace { PaneHandlers.focus(back.layoutPaneID, in: content) }
+            CloseUndoToasts.close(in: pane, [id]) // a user's Cmd-W gets an undo toast (REOPEN-CLOSED); automation does not
+            if let back, let content = back.workspace, content.layoutModel.isClosing(pane.layoutPaneID), content.focus.state.pane != back.paneKey { PaneHandlers.focus(back.layoutPaneID, in: content) }
             return
         }
         guard let (tab, pane) = ctx.daemonTab(invocation) else { return }
