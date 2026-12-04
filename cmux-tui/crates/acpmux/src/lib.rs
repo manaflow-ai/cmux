@@ -107,6 +107,7 @@ pub mod codex_desktop;
 mod codex_device_sign_in;
 pub mod codex_repo_gate;
 mod codex_signed_out;
+pub mod collate;
 pub mod complete;
 pub mod compose_wake;
 pub mod computer_use;
@@ -449,6 +450,8 @@ pub mod share_approval;
 pub mod share_host;
 pub(crate) mod single_flight;
 mod stamp_pool;
+/// The manifest a move asks its target about before it freezes anything (`transfer_preflight.rs`).
+pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
@@ -525,6 +528,7 @@ pub mod trust_auto;
 pub mod tui_entry;
 pub mod turn_attestation;
 pub(crate) mod turn_errors;
+pub use turn_errors::failure_cause;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
 pub(crate) mod update_caller;

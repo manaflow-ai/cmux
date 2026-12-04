@@ -285,6 +285,7 @@
     "method:_acpmux/perf",
     "method:_acpmux/person_enroll",
     "method:_acpmux/place",
+    "method:_acpmux/place_cancel",
     "method:_acpmux/place_chat",
     "method:_acpmux/place_get",
     "method:_acpmux/place_set",
@@ -1135,6 +1136,9 @@
     "machine-enroll-v1": [
       "method:_acpmux/machine_enroll",
       "method:_acpmux/machine_leave_if_auto"
+    ],
+    "machine-join-live-v1": [
+      "method:_acpmux/machine_join_apply"
     ],
     "machine-join-ssh-v1": [
       "method:_acpmux/machine_candidates",

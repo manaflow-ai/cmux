@@ -169,11 +169,18 @@ public final class FeedStore {
 
     /// Shown on an item answered while no Mac is connected.
     public static let notConnectedMessage = "Not connected to your Mac. Nothing was sent."
+    /// A pull to refresh with no Mac connected: nothing was being sent, so it doesn't say so (I37).
+    public static let notConnectedRefreshMessage = "Not connected to your Mac."
 
     /// The Feed before live data: sample items only with mock content on (DEBUG).
     static func initialItems(mockContentEnabled: Bool) -> [FeedItem] {
         #if DEBUG
-        if mockContentEnabled { return FeedStore.mockItems(now: Date()) }
+        if mockContentEnabled {
+            let now = Date()
+            // `-cmux-mobile-feed-marks`: one short row per kind of sender first, for screenshots of the avatars.
+            let marks = CommandLine.arguments.contains("-cmux-mobile-feed-marks") ? FeedStore.markSamples(now: now) : []
+            return marks + FeedStore.mockItems(now: now)
+        }
         #endif
         return []
     }
@@ -598,7 +605,7 @@ public final class FeedStore {
     /// `actions`. Fails visibly (`refreshError`) with no Mac connected.
     public func refresh() async {
         guard let actions else {
-            refreshError = answersLocally ? nil : Self.notConnectedMessage
+            refreshError = answersLocally ? nil : Self.notConnectedRefreshMessage
             return
         }
         do {
@@ -619,7 +626,7 @@ public final class FeedStore {
 
     #if DEBUG
     public func setRefreshErrorForDemo() {
-        refreshError = Self.notConnectedMessage
+        refreshError = Self.notConnectedRefreshMessage
     }
 
     /// FeedShiftProbe: the header's error goes again.

@@ -162,13 +162,13 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                 C.steps([{ Self.openGrid(app) }, { C.longPress(app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).firstMatch, "a tab card") }])
             },
             Scene(group: g, id: "grid-more-menu", args: Self.list) { app in
-                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More") }])
+                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More", timeout: 2) == nil ? nil : C.longPress(app.buttons["tabs.overview.done"], "grid Done (touch and hold)") }])
             },
             Scene(group: g, id: "grid-select-mode", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.longPress(app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).firstMatch, "a tab card") }, { C.tap(C.label(app, contains: "Select Tabs"), "Select Tabs") }])
             },
             Scene(group: g, id: "close-all-confirm", args: Self.list) { app in
-                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More") }, { C.tap(C.label(app, contains: "Close All"), "Close All Tabs") }])
+                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["More"].firstMatch, "grid More", timeout: 2) == nil ? nil : C.longPress(app.buttons["tabs.overview.done"], "grid Done (touch and hold)") }, { C.tap(C.label(app, contains: "Close All"), "Close All Tabs") }])
             },
             Scene(group: g, id: "new-tab-menu", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }])
@@ -179,7 +179,7 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "screen-sharing-sheet", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(app.buttons["Screen Sharing"].firstMatch, "Screen Sharing") }])
             },
-            Scene(group: g, id: "refused-tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
+            Scene(group: g, id: "tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
             Scene(group: g, id: "page-menu", args: Self.list) { app in
                 C.steps([{ Self.openCmux(app) }, { C.pause(1.5); return C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") }])
             },

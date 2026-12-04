@@ -43,8 +43,10 @@ export type Matcher =
   | { $absent: true }
   | { $exists: true }
   | { $re: string }
-  | { $gte: number }
-  | { $lte: number }
+  /** A number, or a whole `${var}` a step saved (interpolated to that number before matching). */
+  | { $gt: number | string }
+  | { $gte: number | string }
+  | { $lte: number | string }
   | { $len: number }
   | { $not: Matcher }
   | { $oneOf: Matcher[] }
@@ -176,6 +178,8 @@ export function mismatch(actual: unknown, want: Matcher, at = "$"): string | nul
         return actual === undefined || actual === null ? `${at}: expected a value` : null;
       case "$re":
         return typeof actual === "string" && new RegExp(w.$re).test(actual) ? null : `${at}: ${short(actual)} does not match /${w.$re}/`;
+      case "$gt":
+        return typeof actual === "number" && typeof w.$gt === "number" && actual > w.$gt ? null : `${at}: ${short(actual)} is not > ${w.$gt}`;
       case "$gte":
         return typeof actual === "number" && actual >= w.$gte ? null : `${at}: ${short(actual)} is not >= ${w.$gte}`;
       case "$lte":

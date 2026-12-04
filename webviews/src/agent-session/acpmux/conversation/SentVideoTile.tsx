@@ -40,7 +40,8 @@ type Shown = { src: string; expanded: boolean };
 
 /// `width` and `height`: the tile's box, by default its video's own shape under a sent image's rule
 /// (userBubbleModel.ts `sentVideoSize`), which the row's estimate reads too. The poster fills it
-/// whole, loaded or still loading: the box is the picture's shape, so it has no bands and no crop.
+/// whole, loaded or still loading: the box is the picture's shape within the composer chip's bounds
+/// (composer/videoShape.ts VIDEO_RATIO), so it has no bands, and is cropped only past those bounds.
 type SentVideoTileProps = { video: SentVideo; width?: number; height?: number };
 
 /// A sent video's tile. One whose preview throws while it draws is the video's file chip instead

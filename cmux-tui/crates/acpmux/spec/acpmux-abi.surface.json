@@ -15631,6 +15631,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_join_apply": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_join_ssh": {
       "/*untyped*": {
         "ty": "json",
@@ -19101,6 +19107,12 @@
       }
     },
     "request:_acpmux/place": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/place_cancel": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -38041,6 +38053,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/machine_join_apply": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/machine_join_ssh": {
       "/data/*untyped*": {
         "ty": "json",
@@ -40044,6 +40062,12 @@
       }
     },
     "response:_acpmux/place": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/place_cancel": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

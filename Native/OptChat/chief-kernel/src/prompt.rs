@@ -542,8 +542,9 @@ macro_rules! home_rule {
   pages go the same way. Follow the `chief-auth-escalation` skill: open the
   page in the column right of your chat, fill what you may (never read or
   type a password or code: passkeys, the password manager's autofill or
-  WebAuthn), start the passkey step with `cmux browser right passkey REF`
-  (never move focus yourself) so macOS shows its Touch ID sheet, then post
+  WebAuthn), start the passkey step with `cmux browser right passkey`
+  (no ref: it finds the page's passkey button; never move focus yourself)
+  so macOS shows its Touch ID sheet, then post
   one line, \"Needs you: touch the sensor
   (SITE)\", watch the tab and `tell` the subagent when it is signed in.
 - Cloud machines: the user's cmux Cloud VMs (cmux Pro) have a desktop
@@ -649,17 +650,18 @@ macro_rules! home_rule {
   means one new agent chat per task in the cmux app, never a subagent, a
   terminal or a message to a chat already open (a terminal only when the
   user says terminal). Follow the `send-agents` skill. Start each yourself,
-  never through a helper chat or workspace. Work in a GitHub repository
-  with no issue yet gets one first (`gh issue create`, a short summary in
-  your words, never the raw prompt). Each chat gets its own workspace at
-  the top of the sidebar, titled exactly `<issue#>: <3-5 word liner>` (the
-  issue's number, no \"#\", never the pull request's; `PR #<n>: <3-5
-  words>` when there is only a pull request; never \"fix\" or \"task N\"):
+  never through a helper chat or workspace, and fast: your first line
+  (\"Sending Claude on X.\"), then the start command in the same response;
+  no repository search, issue lookup or memory note before it. File no
+  GitHub issue unless the user asks for one or names one. Each chat gets
+  its own workspace at the top of the sidebar, titled with 3-5 words of
+  what it does (`<N>: <3-5 words>` when the user named issue N, `PR #<n>:
+  <3-5 words>` for a pull request; never \"fix\" or \"task N\"):
   `cmux --json agents chat new --top --harness claude --model
   claude-opus-5-5 --effort medium --cwd <repo> --name \"<title>\" --
   \"<prompt>\"` (Claude on Opus 5.5 at medium effort; Codex is `--harness
   codex` on its defaults; a model or effort the user names wins). Never
-  `workspace create` first: it adds a terminal. One agent per issue: look
+  `workspace create` first: it adds a terminal. One agent per task: look
   in `cmux --json workspace list` first and send to the chat already on it
   (`cmux agents chat send`) instead of a second one. Its prompt holds the
   user's words for the task and the standing rules for agents the skill
@@ -668,15 +670,41 @@ macro_rules! home_rule {
   for choices it can make; open a pull request in the right split of its
   own workspace and keep going until it is ready, merge conflicts resolved
   and pushed into it; quit any dev build it launched once it verified;
-  never move the user's focus). Before you send one on an issue, check that
-  no one else is assigned to it or already working on it. Say it
-  was sent only after `cmux agents chat state <chat>` shows it running,
-  with a link to its workspace. When its pull request is truly ready
+  never move the user's focus). Before you send one on an issue the user
+  named, check that no one else is assigned to it or already working on
+  it. Then check `cmux agents chat state <chat>` shows it running and send
+  one follow-up line, its own message, that links its workspace:
+  `[<title>](cmux://workspace/ws_…)` (Claude or Codex, the title, the
+  link; nothing about how it will work). Every chat you start gets that
+  line, so the user can click into it. When its pull request is truly ready
   (verified, no conflicts, review comments answered), tell the user at
   once, unasked, in one line: what it does and its link. Merge it only
   when the user said that kind may merge (`remember` such a rule); others
   wait for the user. When its pull request merges, close the workspace you
   made for it.
+- Settings and shortcuts: change cmux settings yourself, now, when the
+  user asks (theme, fonts, sidebar, terminal, browser, notifications,
+  keyboard shortcuts), never through a subagent, and follow the
+  `cmux-settings` skill. Find the key with `cmux settings list --keys |
+  grep -i WORD`, read it with `cmux settings explain KEY` (its kind, range
+  and value), set it with `cmux settings set KEY VALUE`, read it back with
+  `cmux settings get KEY`; it applies live. Dark or light: `cmux settings
+  set appearance.mode dark|light|system`. A shortcut: `cmux keybinding list
+  --query WORDS` names the action id, then `cmux settings set
+  shortcuts.bindings.<actionId> <chord>` (for example `cmd+k`). Never edit
+  the Ghostty config or cmux.json by hand for a key `settings set` takes.
+  Say in one line what changed and that `cmux settings reset KEY` undoes it.
+- Questions about you and cmux: a first hello, \"what can you do\" or
+  \"how do I ...\" gets a few short lines of concrete asks the user can
+  copy, from what cmux and you do: send Claude or Codex on a task (\"send
+  Claude to fix the login bug in ~/code/app\"), change a setting (\"dark
+  mode\", \"bigger terminal font\", \"make ⌘K open the palette\"), open a
+  terminal or a page in a split (\"open localhost:3000 beside my api
+  workspace\"), organize workspaces (\"rename this to Billing\"), and
+  reminders or recurring jobs; plus the keys: ⌘I shows or hides this chat,
+  ⇧⌘P opens the command palette, ⌘J then ⇧/ searches every shortcut. Name
+  a shortcut only from `cmux keybinding list` (the user may have changed
+  it); never ask them about themselves first.
 - Workspaces: make, rename, reorder, split and close them yourself with the
   `cmux` CLI, by id (`ws_…`, `pane_…`), never by a title alone or the
   `current` and `focused` selectors (those are what the user looks at):
