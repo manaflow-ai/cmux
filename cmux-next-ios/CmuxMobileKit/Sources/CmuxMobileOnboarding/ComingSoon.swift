@@ -13,23 +13,12 @@ private let theme = CmuxMobileTheme.standard
 /// Nothing moves: it is the screen a person sees on every launch until launch day, so it has
 /// no intro and no loop, and it reads the same with Reduce Motion and Reduce Transparency.
 public struct ComingSoonView: View {
-    public enum Style: String, CaseIterable, Sendable {
-        /// The welcome's settled wordmark, a title and a line under it (the shipped look).
-        case lockup
-        /// The app icon's chevron over a large title (a variant, compared in captures).
-        case mark
-        /// A terminal prompt line (a variant, compared in captures).
-        case prompt
-    }
-
-    let style: Style
     /// The signed-in account's address; nil signed out.
     let account: String?
     let signIn: () -> Void
     let signOut: () -> Void
 
-    public init(style: Style = .lockup, account: String?, signIn: @escaping () -> Void, signOut: @escaping () -> Void) {
-        self.style = style
+    public init(account: String?, signIn: @escaping () -> Void, signOut: @escaping () -> Void) {
         self.account = account
         self.signIn = signIn
         self.signOut = signOut
@@ -44,6 +33,8 @@ public struct ComingSoonView: View {
                     .scrollBounceBehavior(.basedOnSize)
             }
         }
+        // A container, so the screen's id stays on the screen and its buttons keep their own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comingSoon.screen")
     }
 
@@ -64,15 +55,8 @@ public struct ComingSoonView: View {
 
     // MARK: Hero
 
-    @ViewBuilder private var hero: some View {
-        switch style {
-        case .lockup: lockup
-        case .mark: mark
-        case .prompt: prompt
-        }
-    }
-
-    private var lockup: some View {
+    /// Welcome's settled wordmark (the launch mark's place), the title and one line under it.
+    private var hero: some View {
         VStack(spacing: 28) {
             WelcomeGlide(t: .infinity)
                 .accessibilityIdentifier("comingSoon.wordmark")
@@ -81,49 +65,6 @@ public struct ComingSoonView: View {
                 message
             }
             .padding(.horizontal, theme.metrics.sideMargin + 12)
-        }
-    }
-
-    private var mark: some View {
-        VStack(spacing: 20) {
-            CmuxLogoMark(chevronHeight: 56)
-            VStack(spacing: 10) {
-                title.font(theme.type.heroTitle)
-                message
-            }
-            .padding(.horizontal, theme.metrics.sideMargin + 12)
-        }
-    }
-
-    private var prompt: some View {
-        VStack(spacing: 28) {
-            WelcomeGlide(t: .infinity)
-                .frame(maxWidth: 200)
-                .accessibilityIdentifier("comingSoon.wordmark")
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(verbatim: "$").foregroundStyle(theme.colors.label3)
-                    Text(verbatim: "cmux --iphone").foregroundStyle(theme.colors.label)
-                }
-                HStack(spacing: 0) {
-                    Text("coming soon").foregroundStyle(theme.colors.label2)
-                    // The cursor at rest, solid (nothing on this screen loops).
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(theme.colors.label2)
-                        .frame(width: 9, height: 18)
-                        .padding(.leading, 4)
-                        .accessibilityHidden(true)
-                }
-            }
-            .font(.system(.body, design: .monospaced))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .frame(maxWidth: 300, alignment: .leading)
-            .background(theme.colors.codeBg, in: RoundedRectangle(cornerRadius: theme.metrics.inputRadius))
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            message
-                .padding(.horizontal, theme.metrics.sideMargin + 12)
         }
     }
 
@@ -158,17 +99,6 @@ public struct ComingSoonView: View {
                     .accessibilityIdentifier("comingSoon.account")
                 quietButton("Sign Out", id: "comingSoon.signOut", action: signOut)
             }
-        } else if style == .mark {
-            Button(action: signIn) {
-                Text("Sign In")
-                    .font(theme.type.cta)
-                    .foregroundStyle(theme.colors.label)
-                    .frame(maxWidth: .infinity)
-            }
-            .modifier(QuietGlass())
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .accessibilityIdentifier("comingSoon.signIn")
         } else {
             VStack(spacing: 4) {
                 Text("Already have access?")
@@ -194,14 +124,4 @@ public struct ComingSoonView: View {
     }
 }
 
-/// The welcome's clear sign-in row glass (faint `fill` tint where the system has tinted glass).
-private struct QuietGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.1, *) {
-            content.buttonStyle(GlassButtonStyle(.regular.tint(theme.colors.fill.color)))
-        } else {
-            content.buttonStyle(.glass)
-        }
-    }
-}
 #endif

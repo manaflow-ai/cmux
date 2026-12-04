@@ -138,8 +138,6 @@ public struct RootView: View {
     @State private var comingSoon = ComingSoonGate.shared
     /// DEBUG `devswitch.coming-soon`; release builds ignore it.
     @AppStorage(ComingSoonGate.switchKey) private var comingSoonSwitch: String?
-    /// DEBUG `devswitch.coming-soon.style`: which Coming Soon look draws (captures).
-    @AppStorage(DevSwitches.key("coming-soon.style")) private var comingSoonStyle: String?
     /// Coming Soon's "Sign In" was tapped: Welcome shows over it until sign-in or Back.
     @State private var comingSoonSignIn = false
     @Environment(\.scenePhase) private var scenePhase
@@ -196,7 +194,6 @@ public struct RootView: View {
                     switch destination {
                     case .comingSoon:
                         ComingSoonView(
-                            style: ComingSoonView.Style(rawValue: comingSoonStyle ?? "") ?? .lockup,
                             account: auth.isSignedIn ? (auth.user?.email ?? auth.user?.name) : nil,
                             signIn: { comingSoonSignIn = true },
                             signOut: { Task { await auth.signOut() } }

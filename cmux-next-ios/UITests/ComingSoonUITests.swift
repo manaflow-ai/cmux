@@ -7,7 +7,7 @@ import XCTest
 /// production flag unless the switch says `remote`): `off` is the app, `on` acts as if the flag
 /// were on, `remote` reads the flag endpoint, which `CMUX_MOBILE_COMING_SOON_URL` points at an
 /// address nothing answers (offline). A stored answer comes in as `-cmuxMobile.comingSoon.flag`.
-/// Every Coming Soon state is captured in light and dark for each look
+/// Every Coming Soon state is captured in light and dark
 /// (`cmux-next-ios-sim.sh test ui=ComingSoonUITests`, `device=ipad-13` for the iPad).
 final class ComingSoonUITests: XCTestCase {
     private static let offline = "http://127.0.0.1:9/api/client-config"
@@ -17,14 +17,14 @@ final class ComingSoonUITests: XCTestCase {
 
     @MainActor
     private func launch(switch value: String, signedIn: Bool, look: XCUIDevice.Appearance = .light,
-                        style: String = "lockup", args: [String] = [], env: [String: String] = [:]) -> XCUIApplication {
+                        args: [String] = [], env: [String: String] = [:]) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look == .dark ? "dark" : "light",
                                 "-cmuxMobile.setupComplete", "YES",
-                                "-devswitch.coming-soon", value, "-devswitch.coming-soon.style", style] + args
+                                "-devswitch.coming-soon", value] + args
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if !signedIn { app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1" }
         for (key, value) in env { app.launchEnvironment[key] = value }
@@ -66,28 +66,27 @@ final class ComingSoonUITests: XCTestCase {
     }
 
     /// Flag on: Coming Soon signed out (with Sign In) and signed in (with the account and Sign Out),
-    /// in light and dark, for every look. Sign In opens Welcome over it and Back returns.
+    /// in light and dark. Sign In opens Welcome over it and Back returns.
     @MainActor
     func testFlagOnShowsComingSoon() {
-        for style in ["lockup", "mark", "prompt"] {
-            for look in Self.looks {
-                let app = launch(switch: "on", signedIn: false, look: look, style: style)
-                XCTAssertTrue(comingSoon(app).waitForExistence(timeout: 20), "\(style) \(look): Coming Soon\n\(app.debugDescription)")
-                XCTAssertTrue(app.buttons["comingSoon.signIn"].exists, "\(style): Sign In")
-                XCTAssertFalse(welcome(app).exists, "\(style): Welcome is under Coming Soon")
-                XCTAssertFalse(app.tabBars.firstMatch.exists, "\(style): no app behind it")
-                Self.pause(1)
-                shot("\(style)-signed-out")
-                app.terminate()
+        for look in Self.looks {
+            let app = launch(switch: "on", signedIn: false, look: look)
+            XCTAssertTrue(comingSoon(app).waitForExistence(timeout: 20), "\(look): Coming Soon\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["comingSoon.signIn"].exists, "Sign In\n\(app.debugDescription)")
+            XCTAssertFalse(welcome(app).exists, "Welcome is under Coming Soon")
+            XCTAssertFalse(app.tabBars.firstMatch.exists, "no app behind it")
+            Self.pause(1)
+            shot("signed-out")
+            app.terminate()
 
-                let signedIn = launch(switch: "on", signedIn: true, look: look, style: style)
-                XCTAssertTrue(comingSoon(signedIn).waitForExistence(timeout: 20), "\(style) \(look): signed-in Coming Soon")
-                XCTAssertTrue(signedIn.buttons["comingSoon.signOut"].exists, "\(style): Sign Out")
-                XCTAssertFalse(signedIn.tabBars.firstMatch.exists, "\(style): no Home behind it")
-                Self.pause(1)
-                shot("\(style)-signed-in")
-                signedIn.terminate()
-            }
+            let signedIn = launch(switch: "on", signedIn: true, look: look)
+            XCTAssertTrue(comingSoon(signedIn).waitForExistence(timeout: 20), "\(look): signed-in Coming Soon")
+            XCTAssertTrue(signedIn.buttons["comingSoon.signOut"].exists, "Sign Out\n\(signedIn.debugDescription)")
+            XCTAssertTrue(signedIn.staticTexts["comingSoon.account"].exists, "the signed-in account")
+            XCTAssertFalse(signedIn.tabBars.firstMatch.exists, "no Home behind it")
+            Self.pause(1)
+            shot("signed-in")
+            signedIn.terminate()
         }
         // Sign In opens Welcome over Coming Soon; Back returns to it.
         for look in Self.looks {
@@ -97,7 +96,7 @@ final class ComingSoonUITests: XCTestCase {
             XCTAssertTrue(welcome(app).waitForExistence(timeout: 10), "Sign In opens Welcome\n\(app.debugDescription)")
             XCTAssertTrue(app.buttons["comingSoon.back"].exists, "Welcome over Coming Soon has Back")
             Self.pause(1.5)
-            shot("lockup-sign-in")
+            shot("sign-in")
             app.buttons["comingSoon.back"].tap()
             XCTAssertTrue(comingSoon(app).waitForExistence(timeout: 10), "Back returns to Coming Soon")
             app.terminate()
