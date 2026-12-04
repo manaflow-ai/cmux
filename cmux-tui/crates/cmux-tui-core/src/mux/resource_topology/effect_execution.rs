@@ -936,6 +936,9 @@ impl Mux {
                 // A `fit` column on a screen that fits the window shares it.
                 let fits = fit && screen.strip_fits_window();
                 let column_id = column.id;
+                // Columns that end short of the window are shown filling it: the last one keeps
+                // that width, so the new column resizes no column on screen (R3b).
+                screen.fill_strip_before_insert();
                 anyhow::ensure!(
                     screen.insert_layout_column_beside(target, base, column, before),
                     "target pane disappeared from its layout"

@@ -90,3 +90,22 @@ fn a_split_tree_and_a_fitting_strip_fit_and_a_wide_strip_does_not() {
     assert!(screen(&[0.5, 0.5]).strip_fits_window());
     assert!(!screen(&[1.0, 0.5]).strip_fits_window());
 }
+
+#[test]
+fn columns_that_end_short_fill_the_window_before_a_column_opens() {
+    // Shown as [0.5, 0.5] by the app (the strip always fills the window): New Column keeps both.
+    let mut short = screen(&[0.5, 0.25]);
+    assert!(short.fill_strip_before_insert());
+    close(&widths(&short), &[0.5, 0.5]);
+    // A strip that fills or scrolls keeps its widths.
+    for widths_before in [[0.5, 0.5], [1.0, 0.5]] {
+        let mut full = screen(&widths_before);
+        assert!(!full.fill_strip_before_insert());
+        close(&widths(&full), &widths_before);
+    }
+    // A docked column does not count, and the last scrolling column takes the rest.
+    let mut docked = screen(&[0.3, 0.25, 0.25, 0.4]);
+    docked.layout_columns[3].dock = Some(ColumnDock::new(DockEdge::Right, DockMode::Docked));
+    assert!(docked.fill_strip_before_insert());
+    close(&widths(&docked), &[0.3, 0.25, 0.45, 0.4]);
+}
