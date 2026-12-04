@@ -80,8 +80,9 @@ GITHUB_OUTPUT="$registry_state" \
 
 read_registry_state() {
   local name="$1"
-  local matches=()
-  mapfile -t matches < <(
+  local matches=() line
+  # A read loop, not mapfile: macOS /bin/bash 3.2 has none.
+  while IFS= read -r line; do matches+=("$line"); done < <(
     grep -E "^${name}=(match|missing)$" "$registry_state" || true
   )
   if (( ${#matches[@]} != 1 )); then

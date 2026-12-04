@@ -289,6 +289,9 @@ export class SettingsStore {
   private themeColorsRequested = false;
   /** The last composed state and its inputs (getSnapshot returns it while they are equal). */
   private composed: { ui: UiState; cache: CacheView; state: SettingsState } | null = null;
+  /** The cache changed since `composed` was made: getSnapshot reads the cache again only then
+   * (every row's useSyncExternalStore calls it on every render, so the read stays O(1)). */
+  private cacheChanged = true;
   /** The newest revision a finished or running scope read is sure to show. */
   private covered = 0;
   /** Settings > Appearance's undo stack (appearanceHistory.ts): page state, never written. */
@@ -339,7 +342,12 @@ export class SettingsStore {
         new Map((await this.native("cmux.settings.theme.colors")).themes.map((theme) => [theme.name, theme])),
     });
     // Any cache change is a new page state.
-    this.unsubscribers.push(this.queryClient.getQueryCache().subscribe(() => this.emit()));
+    this.unsubscribers.push(
+      this.queryClient.getQueryCache().subscribe(() => {
+        this.cacheChanged = true;
+        this.emit();
+      }),
+    );
   }
 
   /** Subscribes to changes and the connection, then reads everything once. */
@@ -1279,6 +1287,13 @@ export class SettingsStore {
     return { library: answer.library ?? null, refusal };
   }
 
+  /** Settings > Accounts > Delete Account: the app's dialog, then the deletion and sign-out. The reply's
+   * `message` is the refusal in the person's words (`cmux.page.cancelled` when they said no on the dialog). */
+  async deleteAccount(confirmation: string): Promise<Reply<{ deleted: boolean }> & { message: string }> {
+    const reply = await this.request("cmux.settings.account.delete", { confirmation });
+    return { ...reply, message: reply.ok ? "" : userMessage(reply.error, SETTINGS_SENTENCES) };
+  }
+
   /** Settings > Appearance > Looks: one `cmux setup` verb. Answers its JSON, the consent card an
    * install without `yes` answers, or the CLI's refusal in its own words; null when the host has no
    * Looks part or no CLI (a call it could not run), so the card draws nothing. */
@@ -1464,8 +1479,10 @@ export class SettingsStore {
   /** The page's state; the same object until the UI state or a cached part changes, so
    * useSyncExternalStore subscribers render only on a real change. */
   getSnapshot = (): SettingsState => {
-    const cache = this.cacheView();
     const last = this.composed;
+    if (last && last.ui === this.ui && !this.cacheChanged) return last.state;
+    this.cacheChanged = false;
+    const cache = this.cacheView();
     if (
       last &&
       last.ui === this.ui &&

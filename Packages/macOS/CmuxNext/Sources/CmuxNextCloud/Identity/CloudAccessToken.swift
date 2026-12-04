@@ -213,6 +213,25 @@ extension CloudAuth {
         }
     }
 
+    /// `cmux auth token --machine-routes`'s mint (acpmux's Auto mode): a fresh token for
+    /// ``CloudAccessToken/machineRoutesTeam(activeStackTeam:managedStackTeam:stackProjectID:)``, the install's own team
+    /// where the app makes and lists this Mac's Cloud machines (a managed device: only its managed team). Auto's store
+    /// finds the person's Cloud machine in the token's team; with the active team it found none in an account whose
+    /// active team differs (chat-move readback, run 46827880157: `auto.no_machine`, the personal team held 18).
+    /// Throws only ``CloudAccessToken/Refusal``, naming the team it was for.
+    public func machineRoutesAccessToken(identity: MacInstallIdentity) async throws -> CloudAccessToken {
+        var team: String?
+        do {
+            team = try CloudAccessToken.machineRoutesTeam(activeStackTeam: activeTeam.id, managedStackTeam: managedTeamID,
+                                                          stackProjectID: configuration.stackProjectID)
+            return try await identity.accessToken(team: team)
+        } catch {
+            let failure = CloudAccessToken.failure(error)
+            if team == nil, let own = try? await identity.installToken() { team = MacInstallIdentity.team(ofToken: own) }
+            throw CloudAccessToken.Refusal(failure: failure, team: team)
+        }
+    }
+
     /// `cmux auth token`'s mint: a fresh token from `identity` for the team ``accessTokenTeam(requested:)`` picks.
     /// Throws only ``CloudAccessToken/Refusal``, naming the team it was for: the picked one, else the install
     /// token's own (`cmux whoami` said "team -" for the app's own team, Leo's NIGHTLY, 2026-11-11).

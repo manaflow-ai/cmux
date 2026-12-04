@@ -105,12 +105,17 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         return harnesses.last(where: { $0.harness == harness })?.model
     }
 
-    /// Records `pick` for every folder and for `folder`.
-    public mutating func record(_ pick: Pick, folder: String?) {
-        global = pick
+    /// Records `pick` as its harness's own last choice: the newest of ``harnesses``.
+    public mutating func recordHarness(_ pick: Pick) {
         harnesses.removeAll { $0.harness == pick.harness }
         harnesses.append(Pick(harness: pick.harness, model: pick.model))
         if harnesses.count > Self.maxHarnesses { harnesses.removeFirst(harnesses.count - Self.maxHarnesses) }
+    }
+
+    /// Records `pick` for every folder and for `folder`.
+    public mutating func record(_ pick: Pick, folder: String?) {
+        global = pick
+        recordHarness(pick)
         guard let folder else { return }
         folders.removeAll { $0.folder == folder }
         folders.append(FolderPick(folder: folder, harness: pick.harness, model: pick.model))
@@ -132,15 +137,15 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// The person started a Cloud chat in this folder of this Mac or GitHub repository (`cloudStarted`,
     /// `github:owner/name`): later pages with Cloud picked default to it (cmux#53226).
     public var cloudStarted: String?
+    /// The pick is its harness's own last choice only (`scope: "harness"`, a started chat's): it updates
+    /// ``AgentPaneLastPicks/harnesses`` and leaves the New Tab's agent and picks as they were (cmux#74125).
+    public var harnessOnly = false
     /// The agent pick is for a Cloud machine (`place: "cloud"`): it is Cloud's last pick
     /// (``AgentPaneLastPicks/cloud``), never this Mac's.
     public var forCloud = false
     /// The level picked with a Cloud pick (`effort`, with `place: "cloud"`); nil keeps the level last
-    /// picked on the same agent unless ``exact`` is true.
+    /// picked on the same agent.
     public var effort: String?
-    /// `true`: the pick is a whole chat's state (`selectedChatPick.ts`), so an omitted model or level
-    /// clears what Cloud remembered for that agent instead of keeping it.
-    public var exact = false
     /// A permission mode picked (or one the agent refused, `forget`) for a new chat (`newChatMode`):
     /// the mode the next new chat in its bucket starts in (``AgentPaneLastPicks/newChatModes``).
     public var newChatMode: NewChatMode?
@@ -183,38 +188,5 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
         self.agent = agent
         self.model = model
         self.folder = folder
-    }
-
-    /// Decodes a `newTab.remember` request's params; nil when no recognized choice is present.
-    public init?(params: [String: Any]?) {
-        if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
-            let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
-            let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
-            self.init(agent: agent, model: model, folder: folder)
-            // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
-            self.forCloud = params?["place"] as? String == "cloud"
-            if self.forCloud {
-                self.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
-                self.exact = params?["exact"] as? Bool == true
-            }
-        } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
-            // The project of a chat the person picked and started (a page choice like the agent pick).
-            self.init(agent: "")
-            self.started = started
-        } else if let cloud = params?["cloudStarted"] as? String, Self.isCloudPick(cloud) {
-            // The folder or repository of a Cloud chat the person started (Cloud's own default, cmux#53226).
-            self.init(agent: "")
-            self.cloudStarted = cloud
-        } else if let mode = Self.NewChatMode(params?["newChatMode"]) {
-            // A permission mode picked for a new chat (newChatMode.ts): kept past the launch.
-            self.init(agent: "")
-            self.newChatMode = mode
-        } else if params?["harnessHint"] as? String == "dismissed" {
-            // Integrate a harness dismissed for good (a page choice like the agent pick).
-            self.init(agent: "")
-            self.dismissesHarnessHint = true
-        } else {
-            return nil
-        }
     }
 }

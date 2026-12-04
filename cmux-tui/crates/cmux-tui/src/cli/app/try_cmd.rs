@@ -66,6 +66,7 @@ pub(in crate::cli) mod cu_upgrade;
 mod daemon_updates;
 mod helper;
 mod live;
+mod replaced;
 mod resolve;
 mod share;
 mod tip;
@@ -1441,6 +1442,9 @@ fn undo(global: &GlobalArgs, store: &Store, dry_run: bool) -> i32 {
     let messages = messages();
     let started = Instant::now();
     let last = store.last();
+    if let Some(code) = replaced::undo_if_replaced(global, store, last.as_ref(), dry_run) {
+        return code;
+    }
     let Some(last) = last
         .filter(|last| last.get_str("action") == Some("try") && last.get_bool("ok") == Some(true))
     else {
@@ -1547,29 +1551,12 @@ fn undo_app(
     app: &Path,
     dry_run: bool,
 ) -> i32 {
+    if let Some(code) = replaced::undo_if_replaced(global, store, Some(last), dry_run) {
+        return code;
+    }
     let messages = messages();
     let original =
         app_build::receipt_original(last).unwrap_or_else(|| app_build::original_path(store, app));
-    if !app_build::is_try(app) || !original.is_dir() {
-        let text = messages
-            .undo_app_updated
-            .replace("{app}", &app.to_string_lossy())
-            .replace("{commit}", short(commit));
-        if !dry_run {
-            let _lock = store.lock();
-            let _ = std::fs::remove_dir_all(&original);
-            let receipt = json!({ "schema": 1, "action": "undo", "path": "app", "commit": commit, "app": app.to_string_lossy(), "at": now(), "ok": true, "note": text });
-            let _ = store.record(&receipt);
-        }
-        if global.output == OutputMode::Human {
-            println!("{text}");
-            return 0;
-        }
-        return super::super::wire::print_local_success(
-            &json!({ "path": "app", "updated": true, "message": text }),
-            global.output,
-        );
-    }
     let text = messages
         .undo_app
         .replace("{original}", &original.to_string_lossy())
@@ -1642,6 +1629,9 @@ fn status(global: &GlobalArgs, store: &Store) -> i32 {
     let Some(last) = store.last() else {
         return failure("try.no_receipt", messages.no_receipt, global.output);
     };
+    if let Some(code) = replaced::status_if_replaced(global, store, &last) {
+        return code;
+    }
     if global.output != OutputMode::Human {
         return super::super::wire::print_local_success(&last, global.output);
     }

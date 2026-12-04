@@ -72,6 +72,57 @@ extension AgentChatListing {
     }
 }
 
+/// A chat's state as the Mac's acpmux last told this phone (no request): what a row shown takes
+/// in place while the Chats list is open (``AgentChatsBackend/liveAgentChat(_:on:)``).
+public struct AgentChatLive: Hashable, Sendable {
+    public var id: String
+    public var title: String?
+    public var status: String
+    public var updatedAt: Date?
+    public var lastPrompt: String?
+    public var archived: Bool
+    /// One of this Mac's own chats, not a peer's (another machine's): only those are listed.
+    public var local: Bool
+
+    public init(id: String, title: String?, status: String, updatedAt: Date?, lastPrompt: String?, archived: Bool, local: Bool) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.updatedAt = updatedAt
+        self.lastPrompt = lastPrompt
+        self.archived = archived
+        self.local = local
+    }
+}
+
+/// Which chats the Mac told this phone about since a revision
+/// (``AgentChatsBackend/agentChatChanges(on:since:)``).
+public struct AgentChatChanges: Hashable, Sendable {
+    /// The revision these changes run to: the next call passes it.
+    public var revision: Int
+    /// The chats told changed, by id. Nil: the backend can't say which (a page of the list landed,
+    /// or more changed than it keeps), so every row shown takes its state again.
+    public var ids: Set<String>?
+
+    public init(revision: Int, ids: Set<String>?) {
+        self.revision = revision
+        self.ids = ids
+    }
+}
+
+extension AgentChatListing {
+    /// This chat with the state the Mac told live; its place in the list stays.
+    public func applying(_ live: AgentChatLive) -> AgentChatListing {
+        var chat = self
+        chat.title = live.title
+        chat.status = live.status
+        chat.updatedAt = live.updatedAt ?? updatedAt
+        chat.lastPrompt = live.lastPrompt
+        chat.archived = live.archived
+        return chat
+    }
+}
+
 /// The Mac's agent chats on a phone: the Chats list (Search Agent Chats), opening one in a
 /// tab or a new workspace (Open Agent Session in Tab / in New Workspace), Archive and
 /// Unarchive, and Open Chat Folder in Terminal.
@@ -99,6 +150,22 @@ public protocol AgentChatsBackend: AnyObject {
     /// Mac lists it.
     func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                           in workspace: Workspace) async throws -> WorkspaceTab
+    /// Moves each time the Mac tells this phone a chat changed (no request). A view or a loop that
+    /// reads it under observation hears every change; 0 from a backend told nothing live.
+    func agentChatsRevision(on macID: String) -> Int
+    /// The chats told changed after `revision` (a previous ``agentChatsRevision(on:)`` or
+    /// ``AgentChatChanges/revision``).
+    func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges
+    /// A chat's state as the Mac last told it; nil when this phone holds none.
+    func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive?
+}
+
+extension AgentChatsBackend {
+    public func agentChatsRevision(on macID: String) -> Int { 0 }
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        AgentChatChanges(revision: revision, ids: [])
+    }
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { nil }
 }
 
 /// One of the Mac's acpmux chats as Toggle Terminal and Chat pairs it with a terminal: the harness

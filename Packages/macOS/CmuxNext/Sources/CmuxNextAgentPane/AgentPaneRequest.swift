@@ -316,6 +316,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `customizations.menu {point}`: the chat's Customize button under the composer
     /// (experiments.composerCustomizer) pops the app's Customizations menu at `point`, CSS px.
     case customizationsMenu(x: Double, y: Double)
+    /// `newTab.toolbarMenu {button, x, y, width, height}`: trailing New Tab omnibar menu buttons
+    /// (Extensions, Browser Profile, More) open their native menus anchored to the clicked button's CSS rect.
+    case newTabToolbarMenu(button: AgentPaneNewTabToolbarButton, x: Double, y: Double, width: Double, height: Double)
     /// `pane.tabRowTools.openMenu {id, menuItemId?}`: opens a native page menu for palette expansion.
     case tabRowToolsOpenMenu(id: String, menuItemID: String?)
     /// `/btw <question>` asks acpmux for one bounded inline side answer.
@@ -575,4 +578,11 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
         guard let id = params?["id"] as? String, !id.isEmpty, id.utf8.count <= 64 else { return nil }
         return id
     }
+}
+
+/// Trailing omnibar buttons on the New Tab page that open native App menus.
+public nonisolated enum AgentPaneNewTabToolbarButton: String, Equatable, Sendable {
+    case extensions
+    case profile
+    case more
 }

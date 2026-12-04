@@ -3081,6 +3081,13 @@ pub struct ProcessInfoRequest {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProgramResumeRecordsRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PutBlobRequest {
     pub data: String,
@@ -4416,6 +4423,9 @@ pub type UpdateBrowserProfileResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateFrontendBrowserTabRequest {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub engine: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub favicon_url: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -5804,6 +5814,10 @@ impl CmuxClient {
 
     pub fn process_info(&mut self, request: ProcessInfoRequest) -> Result<T::ProcessInfoResult> {
         self.execute(&PROCESS_INFO_METADATA, &request)
+    }
+
+    pub fn program_resume_records(&mut self, request: ProgramResumeRecordsRequest) -> Result<T::ProgramResumeRecordsResult> {
+        self.execute(&PROGRAM_RESUME_RECORDS_METADATA, &request)
     }
 
     pub fn put_blob(&mut self, request: PutBlobRequest) -> Result<PutBlobResult> {

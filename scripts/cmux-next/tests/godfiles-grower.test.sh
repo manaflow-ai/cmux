@@ -59,4 +59,40 @@ after="$(packs)"; echo "blobless packs written: $(( after - before ))"
 diff <(sed "s#$tmp/blobless#R#g" "$tmp/blobless.out") <(sed "s#$repo#R#g" "$tmp/full") > /dev/null ||
   { diff <(sed "s#$tmp/blobless#R#g" "$tmp/blobless.out") <(sed "s#$repo#R#g" "$tmp/full") || true; fail "a blobless clone must report what a full one does"; }
 (( after - before <= 3 )) || fail "a blobless clone wrote $(( after - before )) packs for 3 files' history (one fetch per file: at most 3)"
+
+# The script never feeds a here-string or here-document to itself. bash 5.1+ writes one into
+# a pipe that the same process reads only after the write ends; under memory pressure macOS
+# gives a new pipe a 512-byte buffer that does not grow while it holds data, so a longer
+# document blocks forever. On 2026-12-02 safe-push and gate-run god-file steps hung 22 min to
+# 3.1 h in `done <<<"$files"` (8 --file paths, 554 bytes; the stuck pipe held exactly 512),
+# and this test hung twice the same way on the laptop. The kernel state cannot be forced, so
+# the cause is pinned (no `<<` outside comments), then the rewritten paths run: a --file list
+# over 512 bytes, --base, FAIL and a base NOTE.
+script="$ROOT_DIR/scripts/cmux-next/check-no-godfiles.sh"
+if hits="$(grep -nE '<<' "$script" | grep -vE '^[0-9]+:[[:space:]]*#')"; then
+  printf '%s\n' "$hits" >&2
+  fail "check-no-godfiles.sh feeds a here-string or here-document to itself (a pipe that can block forever on macOS); use printf ... | cmd or < <(printf ...)"
+fi
+# Physical path: the script names a Swift file by its path under the package root it was given,
+# and git resolves symlinks (/tmp -> /private/tmp), so a symlinked root would rename every file.
+srepo="$(cd "$tmp" && pwd -P)/swift"; spkg="$srepo/Packages/macOS/CmuxNext"; smod="$spkg/Sources/Fixture"
+mkdir -p "$smod" "$srepo/scripts/cmux-next"
+cp "$script" "$srepo/scripts/cmux-next/check-no-godfiles.sh"
+: > "$srepo/scripts/cmux-next/godfile-baseline.tsv"
+git -C "$srepo" init -q -b main
+git -C "$srepo" config user.email test@example.invalid
+git -C "$srepo" config user.name test
+lines 450 > "$smod/Old.swift"; lines 10 > "$smod/New.swift"
+git -C "$srepo" add -A; git -C "$srepo" commit -qm base
+sbase="$(git -C "$srepo" rev-parse HEAD)"
+lines 420 > "$smod/New.swift"; git -C "$srepo" add -A; git -C "$srepo" commit -qm grow
+sargs=()
+for (( i = 0; i < 40; i++ )); do sargs+=(--file "Packages/macOS/CmuxNext/Sources/Fixture/Absent$i.swift"); done
+sargs+=(--file Packages/macOS/CmuxNext/Sources/Fixture/Old.swift --file Packages/macOS/CmuxNext/Sources/Fixture/New.swift)
+rc=0
+GODFILES_WARN_SLACK=0 bash "$srepo/scripts/cmux-next/check-no-godfiles.sh" --only swift --base "$sbase" "${sargs[@]}" "$spkg" > "$tmp/swift.out" 2>&1 || rc=$?
+[[ "$rc" == 1 ]] || { cat "$tmp/swift.out"; fail "a Swift file grown past its limit must fail (exit $rc)"; }
+grep -q 'god file: Sources/Fixture/New.swift has 420 lines (limit 400)' "$tmp/swift.out" || { cat "$tmp/swift.out"; fail "New.swift must be named"; }
+grep -q 'Sources/Fixture/Old.swift has 450 lines (limit 400), over budget on the base too' "$tmp/swift.out" || { cat "$tmp/swift.out"; fail "Old.swift must be a base note"; }
+grep -q 'god file: .*Old.swift' "$tmp/swift.out" && { cat "$tmp/swift.out"; fail "Old.swift did not grow and must not fail"; }
 echo "godfiles grower: ok"

@@ -2624,18 +2624,9 @@ async fn dispatch_method(
             Ok(json!({"warmed": warmed}))
         }
         method::MUX_PREWARM => {
-            // A Cloud machine's first home chat folder, warm before the chat exists
-            // (`hub/pool/reserved.rs`): this machine's own socket only.
             if params.get("reserveHome").and_then(Value::as_bool) == Some(true) {
-                if conn.origin != Origin::Local {
-                    return Err(RpcError::invalid_params(
-                        "reserveHome is asked on this machine's own socket only",
-                    ));
-                }
-                let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
-                // The harnesses and models the person set up (personal spares, ask-30d56720f6).
-                let shapes = crate::hub::parse_home_shapes(params.get("shapes"))?;
-                return heap(|| hub.reserve_home_warm(wait, shapes)).await;
+                let (local, caller) = (conn.origin == Origin::Local, conn.caller());
+                return heap(|| hub.reserve_home_from_params(&params, local, caller)).await;
             }
             let s = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_owned);
             // A Cloud chat's coming start (cmux#45953): its owner credential, from this machine's
@@ -2758,16 +2749,20 @@ async fn dispatch_method(
         }
         "_acpmux/place" => Ok(super::place::place(hub, &params).await),
         // Moves a chat from the place menu (`place_set.rs`): this machine's own clients only.
-        "_acpmux/place_set" | "_acpmux/place_undo" | "_acpmux/place_get"
+        "_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel"
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
         {
             Err(RpcError::invalid_params(
-                "_acpmux/place_set, place_undo and place_get answer on this machine's unix socket and the app's own pane only",
+                "the _acpmux/place_* moves answer on this machine's unix socket and the app's own pane only",
             ))
         }
-        "_acpmux/place_set" => super::place_set::set(hub, &params).await,
-        "_acpmux/place_undo" => super::place_set::undo(hub, &params).await,
-        "_acpmux/place_get" => super::place_set::get(hub, &params).await,
+        m @ ("_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
         // A new chat's place mode and where it starts with it (`chat_place.rs`): the composer's
         // place picker and chip, on the same sockets `_acpmux/place` answers on.
         "_acpmux/chat_place" | "_acpmux/chat_place_set"
@@ -3873,8 +3868,7 @@ async fn dispatch_method(
                     .with_data(json!({"reason": "register.origin_refused"})));
                 }
             };
-            let req = crate::hub::register::RegisterRequest::from_params(&params)?;
-            hub.register_caller(pid, req).await
+            hub.register_request(pid, &params).await
         }
         method::MUX_INBOX_RELAY => {
             // As register: the session served is the one the kernel's pid runs under.

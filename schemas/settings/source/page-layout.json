@@ -12,6 +12,7 @@
     {"id": "browserProfiles"},
     {"id": "machines"},
     {"id": "accounts"},
+    {"id": "accountDelete", "note": "Settings > Accounts > Delete Account, last on the page: deletes the signed-in cmux account through cmux.com's existing DELETE /api/account (`cmux.settings.account.delete`, CmuxNextApp SettingsAccountDelete.swift), then signs this Mac out. Never one click: Delete Account… opens a panel naming what goes, Delete My Account stays disabled until the person types DELETE, and this Mac's own destructive dialog names the account and asks again; the app refuses a call without the typed word or the dialog's approval (webviews AccountDeleteCard)."},
     {"id": "agentHarnesses"},
     {"id": "agentIntegrations"},
     {"id": "agentTools", "note": "Settings > Agents > Agents on This Mac: each coding agent and whether it gets cmux's MCP server when cmux starts it (`cmux setup mcp`, which writes nothing), with Turn On (once turned off), an old cmux entry in its own config with Remove (the person's click only), and the manual lines for agents started elsewhere, right under the agents.cmuxMcp choice row (on by default); `cmux.settings.agentTools.*`."},
@@ -68,7 +69,7 @@
     "rooms": ["space.new", "space.switch", "space.rename", "space.setTheme", "space.clearTheme", "palette.openCmuxSettingsFile"],
     "machines": ["device.add", "remote.connect", "newCloudMachine", "palette.auth.signIn"],
     "advanced": ["reloadConfiguration", "liveSwift.start", "liveSwift.stop"],
-    "development": []
+    "development": ["openDebugSettings"]
   },
   "sidebar_sections": [
     {
@@ -331,7 +332,7 @@
           "note": "How the agent chat looks and reads. Agents keeps what the agents may do.",
           "groups": [
             {"title": {"key": "settings.pageGroup.transcript", "text": "Transcript"}, "note": "Unread Banner is here, not in Chat Layout, so Chat Layout stays under max_rows_per_card.", "keys": [
-              "agentPane.display.detail", "agentPane.display.sendPop", "agentPane.display.sendScrollsToTop", "agentPane.display.compactShortTurns",
+              "agentPane.display.transcriptLook", "agentPane.display.detail", "agentPane.display.sendPop", "agentPane.display.sendScrollsToTop", "agentPane.display.compactShortTurns",
               "agentPane.display.statusVerbs.mode", "agentPane.display.statusVerbs.custom", "agentPane.display.liveLineTokens",
               "agentPane.display.streaming",
               "agentPane.needsYou.enabled", "agentPane.display.finishSound", "agentPane.showMachineLoadWarnings",
@@ -504,6 +505,7 @@
             {"group": "settings.group.machineColors"}
           ],
           "lead": ["accounts", "billing", "machines"],
+          "trail": ["accountDelete"],
           "actions": ["accounts", "machines"],
           "aliases": ["accounts", "machines"]
         },

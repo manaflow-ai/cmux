@@ -19,15 +19,15 @@ failed=0
 checked=0
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in ''|'#'*) continue ;; esac
-  read -r -a words <<<"$line"
+  read -r -a words < <(printf '%s\n' "$line")
   checked=$((checked + 1))
   set +e
   out="$(env -i HOME="$scratch" PATH=/usr/bin:/bin "$cli" "${words[@]}" 2>&1 </dev/null)"
   status=$?
   set -e
-  if [ "$status" -ne 0 ] || grep -Eqi 'not found in PATH|cannot start|No such file or directory' <<<"$out"; then
+  if [ "$status" -ne 0 ] || grep -Eqi 'not found in PATH|cannot start|No such file or directory' < <(printf '%s\n' "$out"); then
     echo "bundled cli: \`cmux $line\` failed (exit $status):" >&2
-    sed -n '1,5p' <<<"$out" >&2
+    sed -n '1,5p' < <(printf '%s\n' "$out") >&2
     failed=1
   else
     echo "bundled cli: cmux $line ok"

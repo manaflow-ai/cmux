@@ -367,8 +367,10 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         ? header.place
         : undefined;
     const offloads = offloadsOf(header.moves);
-    const moves = sessionMachineMoves(sessionForMenu);
     const cloud = props.cloud;
+    // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
+    const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
+    const moves = sessionMachineMoves(sessionForMenu, say);
     const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
     return machineMenuEntries(
       {
@@ -376,7 +378,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         place,
         offloads,
         offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
-        actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo),
+        actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
+        ...(props.machineName ? { localName: props.machineName } : {}),
         ...(cloud?.modes?.length
           ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
           : {}),
@@ -391,6 +394,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     props.cloud,
     machineNow.kind,
     machineNow.name,
+    props.machineName,
     t,
   ]);
   const actions = new NativeInfoActions();

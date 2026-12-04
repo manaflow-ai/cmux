@@ -34,11 +34,12 @@ public final class OmnibarToolbarView: ArrowCursorView {
     public static let forwardIdentifier = "omnibar.toolbar.forward"
     public static let reloadIdentifier = "omnibar.toolbar.reload"
 
-    /// The pane shows its tab strip right above this row (``ToolbarEdgeHosting/meetsTabStrip``, through its host).
+    /// The pane shows its tab strip right above this row (``ToolbarEdgeHosting/meetsTabStrip``, through its host): the open
+    /// card reaches up to its tabs (`OmnibarStyle.cardTopOutset`), so the bar measures its reach again.
     public var meetsTabStrip = false {
-        didSet { if meetsTabStrip != oldValue { density.reapply() } }
+        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
-    /// Whether the row is a pane's toolbar row, under its tab strip, with the pane chrome's gaps (``OmnibarStyle/barTop(scale:withButtons:underStrip:)``).
+    /// Whether the row is a pane's toolbar row, under its tab strip, with the pane chrome's gaps (``OmnibarStyle/barTop(scale:withButtons:)``).
     /// A window's own location row (the popup window's) is not: its bar is centered in the row its host sizes.
     private let paneRow: Bool
 
@@ -76,7 +77,7 @@ public final class OmnibarToolbarView: ArrowCursorView {
             density.bind(addressBar.topAnchor.constraint(equalTo: topAnchor)) { [weak self, paneRow] in
                 let scale = OmnibarStyle.scale(of: self)
                 guard paneRow else { return (OmnibarStyle.rowContentHeight(scale: scale, withButtons: withButtons) - OmnibarStyle.barHeight(scale: scale)) / 2 }
-                return OmnibarStyle.barTop(scale: scale, withButtons: withButtons, underStrip: self?.meetsTabStrip ?? false)
+                return OmnibarStyle.barTop(scale: scale, withButtons: withButtons)
             },
             density.bind(addressBar.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in OmnibarStyle.barHeight(scale: OmnibarStyle.scale(of: self)) },
         ])
@@ -131,7 +132,7 @@ public final class OmnibarToolbarView: ArrowCursorView {
     public var preferredHeight: CGFloat {
         let scale = OmnibarStyle.scale(of: self)
         guard paneRow else { return OmnibarStyle.rowContentHeight(scale: scale, withButtons: hasButtons) }
-        return OmnibarStyle.toolbarHeight(scale: scale, withButtons: hasButtons, underStrip: meetsTabStrip)
+        return OmnibarStyle.toolbarHeight(scale: scale, withButtons: hasButtons)
     }
 
     /// The row's height (`preferredHeight`); a density or `browser.omnibar.*` size change

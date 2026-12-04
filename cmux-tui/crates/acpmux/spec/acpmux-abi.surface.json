@@ -11420,6 +11420,10 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/inOrder": {
         "ty": "boolean",
         "nullable": true
@@ -11453,6 +11457,10 @@
       },
       "/subagent": {
         "ty": "string",
+        "nullable": true
+      },
+      "/turns": {
+        "ty": "uint64",
         "nullable": true
       }
     },
@@ -11554,6 +11562,12 @@
       },
       "/target": {
         "ty": "string",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/fork_merge": {
+      "/*untyped*": {
+        "ty": "json",
         "nullable": true
       }
     },
@@ -19412,6 +19426,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/place_cancel": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/place_chat": {
       "/*untyped*": {
         "ty": "json",
@@ -19774,6 +19794,12 @@
         "ty": "json"
       },
       "/_meta/acpmux/worktree": {
+        "ty": "json"
+      },
+      "/claudeMachineLogin": {
+        "ty": "json"
+      },
+      "/claudeTeamRoute": {
         "ty": "json"
       },
       "/credentials": {
@@ -37600,6 +37626,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/events": {
         "ty": "array",
         "required": true
@@ -37644,6 +37674,10 @@
         "required": true
       },
       "/data/seenSeq": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/data/turns": {
         "ty": "uint64",
         "nullable": true
       }
@@ -37711,6 +37745,12 @@
     "response:_acpmux/follow": {
       "/data/following": {
         "ty": "string",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/fork_merge": {
+      "/data/*untyped*": {
+        "ty": "json",
         "nullable": true
       }
     },
@@ -40317,6 +40357,12 @@
       }
     },
     "response:_acpmux/place": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/place_cancel": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
