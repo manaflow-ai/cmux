@@ -85,12 +85,42 @@ struct ControlSnapshotLazyPublishTests {
         #expect(publisher.builds == builds, "\(publisher.builds - builds) snapshot builds for 100 work-queue frames with no reader (want 0)")
 
         // One read: the snapshot is built for it, once.
-        let reply = await router.handle(ControlRequest(method: "system.ping"))
+        let reply = await router.handle(ControlRequest(method: "snapshot.get"))
         #expect((try? reply.get()) != nil)
         #expect(publisher.builds == builds + 1, "\(publisher.builds - builds) builds for one read after the frames (want 1)")
         // A second read with nothing changed builds nothing.
-        _ = await router.handle(ControlRequest(method: "system.ping"))
+        _ = await router.handle(ControlRequest(method: "snapshot.get"))
         #expect(publisher.builds == builds + 1)
+    }
+
+    /// A liveness probe and the stall and queue reports read no snapshot, so a stale one is not built for them: they
+    /// answer without the main actor, also during a main-thread stall (the build waited for the stall to end, and a
+    /// probe with a timeout called the app dead). The snapshot stays stale until a read of it, which builds it once.
+    @Test func diagnosticMethodsBuildNoStaleSnapshotAndASnapshotReadBuildsOnce() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
+                                   executor: Executor(), configuration: .init(requestDeadline: .seconds(30)), frameSource: SoonFrames())
+        let publisher = ControlSnapshotPublisher(router: router, services: services, frames: SoonFrames(), notifications: NotificationCenter())
+        publisher.start()
+        defer { publisher.stop() }
+        for _ in 0..<8 { await Task.yield() }
+        _ = await router.snapshots.fresh()
+        try await router.workQueue.run(method: "test.write", deadline: .now + .seconds(10)) {}
+        for _ in 0..<8 { await Task.yield() }
+        #expect(router.snapshots.isStale, "the write did not mark the snapshot stale")
+        let builds = publisher.builds
+
+        for method in ["system.ping", "app.hangs", "debug.hangs", "debug.queue"] {
+            let reply = await router.handle(ControlRequest(method: method))
+            #expect((try? reply.get()) != nil, "\(method) failed: \(reply)")
+        }
+        #expect(publisher.builds == builds, "\(publisher.builds - builds) snapshot builds for 4 diagnostic calls (want 0)")
+        #expect(router.snapshots.isStale, "a diagnostic call built the stale snapshot")
+
+        _ = try await router.handle(ControlRequest(method: "snapshot.get")).get()
+        #expect(publisher.builds == builds + 1, "\(publisher.builds - builds) builds for one snapshot read (want 1)")
+        #expect(!router.snapshots.isStale)
     }
 
     // MARK: Model changes in a large session

@@ -81,13 +81,13 @@ public final class PerfProbes {
         for name in Self.gatedMethods {
             if name == "perf.hangs" {
                 // Off the main actor, as `debug.hangs`: it reads the watchdog's atomics, so it answers while the main thread stalls.
-                methods.append(.snapshot(name) { [gate, watchdog] _ in try Self.hangs(gate: gate, watchdog: watchdog) })
+                methods.append(.snapshot(name) { [gate, watchdog] _ in try Self.hangs(gate: gate, watchdog: watchdog) }.readingNoSnapshot())
             } else if name == PerfRecord.method {
                 // Off the main actor too: it answers mid-stall, and symbolicating its stacks stays off the main thread.
                 methods.append(.snapshot(name) { [gate, record] call in
                     try gate.requireEnabled(for: name)
                     return try record.handle(call.params)
-                })
+                }.readingNoSnapshot())
             } else {
                 methods.append(.mainActor(name) { [self] call in .value(try handle(name, call.params)) })
             }

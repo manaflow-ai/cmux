@@ -64,6 +64,11 @@ public struct ControlMethod: Sendable {
     /// unless ``leavingSnapshotFresh()``.
     public private(set) var marksSnapshotStale = true
 
+    /// Whether the method reads ``ControlCall/snapshot`` (its body, its deadline or its limit): true unless
+    /// ``readingNoSnapshot()``. The router builds a stale snapshot on the main actor before a method that reads it; a
+    /// method that reads none gets the published one as it is, so it never waits for the main thread first.
+    public private(set) var readsSnapshot = true
+
     /// ``name`` interned on the app's main-thread board, once, when the router registers the
     /// method (nil before, or without a board): each request starts its task with no lock.
     public internal(set) var owner: MainTaskOwner?
@@ -84,6 +89,15 @@ public struct ControlMethod: Sendable {
     public func leavingSnapshotFresh() -> ControlMethod {
         var method = self
         method.marksSnapshotStale = false
+        return method
+    }
+
+    /// This method, which reads nothing from ``ControlCall/snapshot`` (`system.ping`, the stall and queue reports): a
+    /// request answers at once from the published snapshot, also while the main thread is stalled and the snapshot is
+    /// stale (building it is main-actor work, so a liveness probe or a hang report waited for the stall to end).
+    public func readingNoSnapshot() -> ControlMethod {
+        var method = self
+        method.readsSnapshot = false
         return method
     }
 
@@ -137,6 +151,7 @@ public struct ControlMethod: Sendable {
         method.claimsProgress = claimsProgress
         method.limitOverride = limitOverride
         method.workClass = workClass
+        method.readsSnapshot = readsSnapshot
         return method
     }
 
