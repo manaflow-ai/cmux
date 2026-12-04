@@ -12,6 +12,21 @@ built the Rust FFI cold (1982-4259 s), six at once, and the host sat at load 600
 host.sh runs here for real (Linux or a Mac, no Xcode): its test tree is a clone of a scratch repo whose
 scripts/ci/cmux-next-ios-sim.sh is a fake that calls `xcodebuild`, and the "real" xcodebuild and cargo after the
 shims on PATH are fakes that log and wait for a release file.
+
+IosLiveDiskCap (below): the disk cap the launchd supervisor keeps (supervisor_version 6). 2026-12-04: slot hosts fell
+back under the 40 GiB Data floor within about 30 min of a cleanup. A cold slot build takes 25-50 GiB (src, test-src,
+test-dd) and the floor only stopped new work once the volume was already under it; a client older than #74522 also wrote
+warm_slots=6 / warm_every=600 into host.conf on every take. aws-m4pro-1 reached 0 bytes free and its test runs died on
+ENOSPC. An old client runs its own host.sh for slot-take and test-start, so the cap lives in the supervisor and acts
+through the slot leases every host.sh honours:
+  - the warm keeper keeps at most 2 slots, one start per 1800 s, whatever host.conf says (test_ios_live_person_slot.sh);
+  - with no room for one cold slot over the floor the supervisor holds the free cold slots (lease owner
+    ios-live-disk-cap), so an old client's take gets a built slot or none, and lets them go once there is room;
+  - this host.sh's slot-take hands out no cold slot without room, and says why;
+  - under the floor plus one cold slot it trims finished test runs over 2 h old and the build products of free slots,
+    never a held slot, a run still going, a pair or a person slot.
+Those run with a fake `df -g` (FAKE_DF_FREE, or FAKE_DF_FILE's number), `lsof` (FAKE_LSOF_OPEN names a folder something
+has open) and `launchctl`.
 """
 from __future__ import annotations
 
@@ -334,6 +349,252 @@ class IosLiveBuildSlots(unittest.TestCase):
 def genv_only(genv: dict) -> dict:
     return {k: genv[k] for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
                                  "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL")}
+
+
+# --- the disk cap ------------------------------------------------------------------------------------------------------
+TIP = "a" * 40
+
+# df -g as macOS prints it. FAKE_DF_FILE (a number in a file) wins over FAKE_DF_FREE, so a trim can see space come back.
+FAKE_DF = r'''#!/usr/bin/env bash
+[[ "${1:-}" == -g ]] || { echo "fake df: only -g" >&2; exit 1; }
+free="${FAKE_DF_FREE:-400}"
+if [[ -n "${FAKE_DF_FILE:-}" && -f "$FAKE_DF_FILE" ]]; then free="$(cat "$FAKE_DF_FILE")"; fi
+echo "Filesystem 1G-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 500 $((500 - free)) $free 90% /System/Volumes/Data"
+'''
+# launchctl: logged, never the real one (slot-take on a Mac installs the supervisor for the scratch HOME otherwise).
+FAKE_LAUNCHCTL = r'''#!/usr/bin/env bash
+echo "$*" >>"${FAKE_LAUNCHCTL_LOG:-/dev/null}"
+'''
+# lsof -t +D DIR: a pid when DIR is under FAKE_LSOF_OPEN (exit 0), else nothing (exit 1), as lsof answers.
+FAKE_LSOF = r'''#!/usr/bin/env bash
+d="${@: -1}"
+if [[ -n "${FAKE_LSOF_OPEN:-}" && "$d" == "$FAKE_LSOF_OPEN"* ]]; then echo 4242; exit 0; fi
+exit 1
+'''
+
+
+class IosLiveDiskCap(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ios-live-diskcap-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "home" / "ios-live"
+        (self.root / "logs").mkdir(parents=True)
+        (self.root / "slots").mkdir()
+        # The supervisor starts a trim under the mark at most every 10 min (logs/trim.stamp): none here, but in the trim
+        # tests, so a background trim never races the others (it would take a free slot's test-dd).
+        (self.root / "logs" / "trim.stamp").touch()
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for name, text in (("df", FAKE_DF), ("lsof", FAKE_LSOF), ("launchctl", FAKE_LAUNCHCTL)):
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        # The warm keeper is off (IOS_LIVE_WARM_SLOTS=0): with no fleet mirror it would read the tip from GitHub and build.
+        # Its clamp and room check are in tests/test_ios_live_person_slot.sh, against a scratch mirror.
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("IOS_LIVE_")}
+        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", HOME=str(self.tmp / "home"),
+                        IOS_LIVE_ROOT=str(self.root), IOS_LIVE_SLOTS_PER_HOST="4", IOS_LIVE_WARM_SLOTS="0",
+                        CMUX_CI_STEP_GLAEDA_MIRROR_DIR=str(self.tmp / "no-mirror"))
+
+    # --- helpers -------------------------------------------------------------------------------------------------------
+    def host(self, *args: str, ok: bool = True, **extra: str) -> subprocess.CompletedProcess:
+        env = dict(self.env, **extra)
+        p = subprocess.run(["bash", str(HOST_SH), *args], env=env, capture_output=True, text=True, timeout=120)
+        if ok:
+            self.assertEqual(p.returncode, 0, f"host.sh {' '.join(args)}:\n{p.stdout}\n{p.stderr}")
+        return p
+
+    def slot(self, n: int) -> Path:
+        d = self.root / "slots" / str(n)
+        (d / "lease").mkdir(parents=True, exist_ok=True)
+        return d
+
+    def up(self, n: int) -> None:  # an app build at the tip, as `up` leaves state.json
+        (self.slot(n) / "state.json").write_text(json.dumps({"base": TIP, "bundle_id": "dev.cmux.test"}))
+
+    def hold(self, n: int, owner: str, minutes: int = 30, since: int | None = None) -> None:
+        now = int(time.time())
+        (self.slot(n) / "lease" / "owner.json").write_text(
+            json.dumps({"owner": owner, "since": since or now, "until": now + 60 * minutes}))
+
+    def owner(self, n: int) -> str:
+        try:
+            cur = json.loads((self.slot(n) / "lease" / "owner.json").read_text())
+        except (OSError, ValueError):
+            return ""
+        return cur.get("owner", "") if cur.get("until", 0) > time.time() else ""
+
+    def supervise(self, free: int, **extra: str) -> str:
+        p = self.host("supervise", FAKE_DF_FREE=str(free), **extra)
+        return p.stdout + p.stderr
+
+    def run_dir(self, n: int, name: str, ended_h: float | None, size_kb: int = 64) -> Path:
+        d = self.slot(n) / "tests" / name
+        d.mkdir(parents=True)
+        (d / "evidence.zip").write_bytes(b"z" * size_kb * 1024)
+        if ended_h is not None:
+            (d / "rc").write_text("0\n")
+            t = time.time() - ended_h * 3600
+            os.utime(d / "rc", (t, t))
+        return d
+
+    def trim(self, free_file: Path, **extra: str) -> str:
+        # The trim in the foreground, as disk_cap_tick starts it (it runs detached there).
+        p = self.host("_disk-trim", FAKE_DF_FILE=str(free_file), **extra)
+        return p.stdout + p.stderr
+
+    # --- the holds ---------------------------------------------------------------------------------------------------------
+    def test_no_room_holds_free_cold_slots_and_an_old_take_skips_them(self) -> None:
+        # Slot 1 built and free, 2 held by an agent, 3 and 4 free and never built. 60 GiB free: over the 40 GiB floor,
+        # under the 75 GiB a cold slot needs. The supervisor holds 3 and 4; a plain take (as an old host.sh's slots_py
+        # does: it skips any held slot) gets the built slot 1, then nothing.
+        self.up(1)
+        self.hold(2, "agent-b")
+        out = self.supervise(60)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], ["", "agent-b", "ios-live-disk-cap", "ios-live-disk-cap"])
+        self.assertIn("disk: Data 60 GiB free, room for 0 cold slot builds of 35 GiB over the 40 GiB floor; "
+                      "holding free slots 3,4 (took 3,4, released none)", out)
+        ev = [json.loads(x) for x in (self.root / "leases.jsonl").read_text().splitlines()]
+        self.assertEqual([(e["event"], e["slot"], e["owner"]) for e in ev],
+                         [("take", "3", "ios-live-disk-cap"), ("take", "4", "ios-live-disk-cap")])
+        # A take with this host.sh: the built slot, then refused with the reason (exit 3: the client goes on).
+        self.assertEqual(self.host("slot-take", "agent-c", "20", FAKE_DF_FREE="60").stdout.split()[-1], "1")
+        p = self.host("slot-take", "agent-d", "20", ok=False, FAKE_DF_FREE="60")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn(": Data 60 GiB free, under the 75 GiB a cold slot needs (the 40 GiB floor, 35 GiB to build it); "
+                      "no new cold slot here", p.stdout)
+        self.assertEqual(self.owner(3), "ios-live-disk-cap")
+        # The holder of slot 2 still renews hers, and the supervisor never touches a slot an agent holds.
+        self.assertEqual(self.host("slot-take", "agent-b", "20", FAKE_DF_FREE="60").stdout.split()[-1], "2")
+
+    def test_holds_go_once_there_is_room_and_take_back_none_held(self) -> None:
+        self.supervise(60)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], ["ios-live-disk-cap"] * 4)
+        # 110 GiB free: room for (110 - 40) // 35 = 2 cold builds, so slots 1 and 2 open and 3 and 4 stay held.
+        out = self.supervise(110)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], ["", "", "ios-live-disk-cap", "ios-live-disk-cap"])
+        self.assertIn("released 1,2", out)
+        # A cold take now gets slot 1 and counts as still growing (taken cold, not up, no test run ended), so the room
+        # left is 1: slot 2 stays open, and a second cold take after it is refused while slot 1 builds.
+        self.assertEqual(self.host("slot-take", "agent-a", "20", FAKE_DF_FREE="110").stdout.split()[-1], "1")
+        self.assertEqual(self.host("slot-take", "agent-b", "20", FAKE_DF_FREE="110").stdout.split()[-1], "2")
+        p = self.host("slot-take", "agent-c", "20", ok=False, FAKE_DF_FREE="110")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("for each of 2 slots still building", p.stdout)
+        # Plenty of room: every hold goes, and nothing an agent holds changes.
+        self.supervise(400)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], ["agent-a", "agent-b", "", ""])
+
+    def test_under_the_floor_every_free_slot_is_held_built_or_not(self) -> None:
+        self.up(1)
+        self.up(2)
+        self.hold(2, "agent-b")
+        self.supervise(30)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)],
+                         ["ios-live-disk-cap", "agent-b", "ios-live-disk-cap", "ios-live-disk-cap"])
+        # A hold is a 10 min lease, renewed by the supervisor; never a held slot's.
+        cur = json.loads((self.slot(1) / "lease" / "owner.json").read_text())
+        self.assertLessEqual(cur["until"] - time.time(), 600 + 5)
+
+    def test_a_slot_with_its_test_tree_built_counts_as_warm(self) -> None:
+        # Most agents only run tests: a slot whose test-dd is built costs little more disk. It stays open with no room.
+        (self.slot(3) / "test-dd").mkdir(parents=True)
+        self.supervise(60)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], ["ios-live-disk-cap", "ios-live-disk-cap", "", "ios-live-disk-cap"])
+        self.assertEqual(self.host("slot-take", "agent-a", "20", FAKE_DF_FREE="60").stdout.split()[-1], "3")
+
+    def test_cap_is_off_with_no_floor_no_supervisor_or_no_df(self) -> None:
+        self.supervise(60, IOS_LIVE_SUPERVISE="0")
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], [""] * 4)
+        self.supervise(10, IOS_LIVE_MIN_FREE_GIB="0")
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], [""] * 4)
+        self.assertEqual(self.host("slot-take", "agent-a", "20", FAKE_DF_FREE="10", IOS_LIVE_MIN_FREE_GIB="0").stdout.split()[-1], "1")
+
+    def test_supervisor_floor_is_40_whatever_host_conf_says(self) -> None:
+        # The last take's client wrote no floor, or 0 (a client older than the floor drops min_free_gib): the
+        # supervisor still holds the cold slots at 60 GiB free.
+        (self.root / "host.conf").write_text("slots=4\nwarm_slots=6\nwarm_every=600\nmin_free_gib=0\n")
+        self.supervise(60)
+        self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)], ["ios-live-disk-cap"] * 4)
+
+    # --- the trim ----------------------------------------------------------------------------------------------------------
+    def test_trim_removes_only_finished_unheld_data(self) -> None:
+        free = self.tmp / "free"
+        free.write_text("50\n")  # under the 75 GiB mark: the trim runs until the volume is back over it
+        # Slot 1: held by an agent: nothing in it is touched, not even its old finished run.
+        self.hold(1, "agent-a")
+        held_run = self.run_dir(1, "held-old", ended_h=5)
+        (self.slot(1) / "test-dd").mkdir()
+        # Slot 2: free. An old finished run goes; a recent one, one still running (no rc) and one something has open stay.
+        old = self.run_dir(2, "old", ended_h=3)
+        recent = self.run_dir(2, "recent", ended_h=1)
+        running = self.run_dir(2, "running", ended_h=None)
+        open_run = self.run_dir(2, "open", ended_h=4)
+        (self.slot(2) / "src" / "cmux-next-ios" / "rust" / "target").mkdir(parents=True)
+        (self.slot(2) / "test-dd" / "Build").mkdir(parents=True)
+        (self.slot(2) / "test-src" / "cmux-tui" / "target").mkdir(parents=True)
+        (self.slot(2) / "src" / "cmux-next-ios" / "App.swift").parent.mkdir(parents=True, exist_ok=True)
+        (self.slot(2) / "src" / "cmux-next-ios" / "App.swift").write_text("// the checkout\n")
+        # Slot 3: free, but a build holds its drive lock (a swap is running): untouched.
+        (self.slot(3) / "test-dd").mkdir()
+        lock = open(self.slot(3) / "lease" / "drive.lock", "w")
+        self.addCleanup(lock.close)
+
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A pair and a person slot: never the trim's.
+        pair_dd = self.root / "pairs" / "1" / "dd"
+        pair_dd.mkdir(parents=True)
+        person_dd = self.root / "people" / "aziz" / "test-dd"
+        person_dd.mkdir(parents=True)
+        out = self.trim(free, FAKE_LSOF_OPEN=str(open_run))
+        self.assertIn("trim: start: Data 50 GiB free, under the 75 GiB mark", out)
+        self.assertFalse(old.exists(), out)
+        for kept in (recent, running, open_run, held_run, self.slot(1) / "test-dd", self.slot(3) / "test-dd", pair_dd,
+                     person_dd, self.slot(2) / "src" / "cmux-next-ios" / "App.swift"):
+            self.assertTrue(kept.exists(), f"{kept} was trimmed:\n{out}")
+        # The free slot's build products went (the volume never came back over the mark here).
+        for gone in ("src/cmux-next-ios/rust/target", "test-dd", "test-src/cmux-tui/target"):
+            self.assertFalse((self.slot(2) / gone).exists(), f"{gone} stayed:\n{out}")
+        self.assertIn("slot 2: removed test run old (ended 3.0 h ago)", out)
+        self.assertIn("slot 2: removed test-dd", out)
+
+    def test_trim_stops_once_back_over_the_mark(self) -> None:
+        # The fake df answers from a file the fake rm can't change, so the stop is shown by the volume being over the
+        # mark from the start: nothing goes, not even an old finished run.
+        free = self.tmp / "free"
+        free.write_text("80\n")
+        old = self.run_dir(2, "old", ended_h=3)
+        (self.slot(2) / "test-dd").mkdir()
+        out = self.trim(free)
+        self.assertTrue(old.exists(), out)
+        self.assertTrue((self.slot(2) / "test-dd").exists(), out)
+        self.assertIn("trim: end: Data 80 GiB free (was 80)", out)
+
+    def test_supervise_starts_the_trim_under_the_mark_at_most_every_10_min(self) -> None:
+        (self.root / "logs" / "trim.stamp").unlink()
+        old = self.run_dir(4, "old", ended_h=3)
+        out = self.supervise(60)
+        self.assertIn("disk: Data 60 GiB free, under 75 GiB; trimming", out)
+        for _ in range(200):
+            if "trim: end" in (self.root / "logs" / "disk.log").read_text(errors="replace") if (self.root / "logs" / "disk.log").exists() else False:
+                break
+            time.sleep(0.05)
+        self.assertFalse(old.exists(), (self.root / "logs" / "disk.log").read_text())
+        self.assertNotIn("trimming", self.supervise(60))  # within 10 min of the last start
+        self.assertNotIn("trimming", self.supervise(80))  # over the mark
+
+    # --- the supervisor copy -----------------------------------------------------------------------------------------------
+    def test_an_older_host_sh_never_replaces_the_v6_supervisor(self) -> None:
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        newer = bin_dir / "supervise-host.sh"
+        newer.write_text("#!/usr/bin/env bash\nsupervisor_version=99\n")
+        p = self.host("supervise-install", FAKE_LAUNCHCTL_LOG=str(self.tmp / "launchctl.log"))
+        self.assertIn("version 99 runs, newer than this host.sh's", p.stdout)
+        self.assertEqual(newer.read_text(), "#!/usr/bin/env bash\nsupervisor_version=99\n")
+        self.assertFalse((self.tmp / "launchctl.log").exists())
+        version = [x for x in HOST_SH.read_text().splitlines() if x.startswith("supervisor_version=")]
+        self.assertEqual(version, ["supervisor_version=6"])
 
 
 if __name__ == "__main__":
