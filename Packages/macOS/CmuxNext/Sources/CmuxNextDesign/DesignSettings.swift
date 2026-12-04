@@ -474,6 +474,24 @@ public final class DesignSettings {
     /// sets; ``MenuLook/standard`` (every key unset) is today's. The App's menus read it at each open, and
     /// pages get it through ``WebTheme`` (``WebTheme/pushInputs`` carries it, so a save repaints every page).
     public var menuLook = MenuLook.standard
+    /// Debug `menus.style` (``MenuStyle``): the look of every menu at once. A change restyles the menu
+    /// panels that stay alive between opens (``MenuStyleSurfaces``) and repaints every page
+    /// (``WebTheme/pushInputs`` carries it).
+    /// It is the Debug choice (persisted with the other Debug Settings); a set writes that choice, or,
+    /// where the store is inert (Release, tests), holds the value here.
+    public var menuStyle: MenuStyle {
+        get { menuStyleFallback ?? MenuStyle.tunable.value }
+        set {
+            if TunableStore.shared.isActive, TunableStore.shared.set(MenuStyle.tunable.key, newValue.tunableValue) != nil {
+                menuStyleFallback = nil
+            } else {
+                menuStyleFallback = newValue
+            }
+            MenuStyleSurfaces.shared.restyleAll()
+        }
+    }
+    /// The style set while the Debug store is inert.
+    private var menuStyleFallback: MenuStyle?
     /// `appearance.cornerFlush`: how the selected tab meets the content card (``CornerFlush``); nil while the key is
     /// unset, so the default (`flush`, no goo) draws only over the stock chrome (``CornerFlush/current``). A Debug
     /// Settings pick of `chrome.cornerFlush` still overrides it. A change repaints, as the tone does.

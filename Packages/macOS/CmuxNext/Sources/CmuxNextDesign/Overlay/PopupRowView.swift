@@ -50,7 +50,7 @@ open class PopupRowView: NSView {
     /// The pointer moved onto the row (enabled interactive rows only).
     public var onHover: (() -> Void)?
     /// The owner's highlight (the keyboard's row in a menu).
-    public var isHighlighted = false { didSet { if oldValue != isHighlighted { needsDisplay = true } } }
+    public var isHighlighted = false { didSet { if oldValue != isHighlighted { highlightChanged() } } }
     public var isEnabled = true {
         didSet {
             titleLabel.ink = isEnabled ? .primary : .tertiary
@@ -64,9 +64,13 @@ open class PopupRowView: NSView {
     public var takesFocus = false
     public let isInteractive: Bool
 
-    private var isHovering = false { didSet { if oldValue != isHovering { needsDisplay = true } } }
+    private var isHovering = false { didSet { if oldValue != isHovering { highlightChanged() } } }
+    /// The menu style this row was made in (``MenuStyle``): its highlight fill and ink.
+    private let style = MenuStyle.active.spec
+    /// The row's own inks, kept while the style's highlight ink stands in for them.
+    private var restingInks: (title: (() -> NSColor)?, leading: (() -> NSColor)?, trailing: (() -> NSColor)?)?
     private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
-    private var showsFocus = false { didSet { needsDisplay = true } }
+    private var showsFocus = false { didSet { highlightChanged() } }
     private var tracking: NSTrackingArea?
 
     public init(leading: NSView?, title: String, subtitle: String? = nil, trailing: NSView? = nil,
@@ -79,7 +83,7 @@ open class PopupRowView: NSView {
         focusRingType = .none
         titleLabel.stringValue = title
         subtitleLabel.stringValue = subtitle ?? ""
-        for (label, font, ink) in [(titleLabel, Typography.body, ThemeInk.primary), (subtitleLabel, Typography.caption, .secondary)] {
+        for (label, font, ink) in [(titleLabel, Self.titleFont, ThemeInk.primary), (subtitleLabel, Typography.caption, .secondary)] {
             label.font = font
             label.ink = ink
             label.lineBreakMode = .byTruncatingTail
@@ -149,10 +153,20 @@ open class PopupRowView: NSView {
         return mark
     }
 
+    /// The row title's type: the body, or the menu style's size and weight (``MenuStyleSpec/fontSize``)
+    /// at the same Text Size.
+    public static var titleFont: NSFont {
+        let spec = MenuStyle.active.spec
+        guard spec.fontSize != nil || spec.fontWeight != .regular else { return Typography.body }
+        let body = Typography.body
+        let size = (spec.fontSize ?? 13) * body.pointSize / 13
+        return NSFont.systemFont(ofSize: size, weight: spec.fontWeight)
+    }
+
     /// A shortcut for the trailing view, in the quiet text color.
     public static func shortcut(_ text: String) -> NSView {
         let label = ThemedLabel(labelWithString: text)
-        label.font = Typography.body
+        label.font = MenuStyle.active.spec.fontSize.map { _ in NSFont.systemFont(ofSize: titleFont.pointSize) } ?? Typography.body
         label.ink = .tertiary
         return label
     }
@@ -170,14 +184,67 @@ open class PopupRowView: NSView {
         return isHighlighted || showsFocus || (rowLayout.hoverFills && isHovering)
     }
 
+    /// The highlight's fill in the row's menu style.
+    private var highlightFill: NSColor {
+        switch style.highlight {
+        case .current: Palette.hoverFill
+        case .neutral(let share): Palette.textPrimary.withAlphaComponent(share)
+        case .accent: Palette.accentFill
+        case .systemAccent: NSColor.controlAccentColor
+        case .inverse: Palette.textPrimary
+        }
+    }
+
+    /// The highlighted row's ink in the row's menu style, nil where the row keeps its own.
+    private var highlightInk: (() -> NSColor)? {
+        switch style.highlight {
+        case .current, .neutral: nil
+        case .accent: { Palette.onAccent }
+        case .systemAccent: { NSColor.white }
+        case .inverse: { Palette.popupSurface.withAlphaComponent(1) }
+        }
+    }
+
+    /// The highlight came or went: redraw, and swap in the style's highlight ink (an accent or inverse
+    /// highlight's text) or put the row's own inks back.
+    private func highlightChanged() {
+        needsDisplay = true
+        guard let ink = highlightInk else { return }
+        let lit = drawsHighlight
+        if lit, restingInks == nil {
+            restingInks = (titleLabel.themeColor, (leadingView as? ThemedImageView)?.themeTint, Self.trailingInk(trailingView))
+            titleLabel.themeColor = ink
+            (leadingView as? ThemedImageView)?.themeTint = ink
+            Self.setTrailingInk(trailingView, ink)
+        } else if !lit, let resting = restingInks {
+            restingInks = nil
+            titleLabel.themeColor = resting.title
+            if let image = leadingView as? ThemedImageView {
+                image.themeTint = resting.leading
+                if resting.leading == nil, image.ink == nil { image.contentTintColor = nil }
+            }
+            Self.setTrailingInk(trailingView, resting.trailing)
+        }
+    }
+
+    private static func trailingInk(_ view: NSView?) -> (() -> NSColor)? {
+        (view as? ThemedLabel)?.themeColor ?? (view as? ThemedImageView)?.themeTint
+    }
+
+    private static func setTrailingInk(_ view: NSView?, _ ink: (() -> NSColor)?) {
+        if let label = view as? ThemedLabel { label.themeColor = ink }
+        if let image = view as? ThemedImageView { image.themeTint = ink }
+        if let stack = view as? NSStackView { stack.arrangedSubviews.forEach { setTrailingInk($0, ink) } }
+    }
+
     open override func draw(_ dirtyRect: NSRect) {
         let pressed = isPressed && isEnabled && isInteractive
         guard pressed || drawsHighlight else { return }
-        let radius = rowLayout.fillRadius ?? PopupStyle.standard.rowCornerRadius
+        let radius = rowLayout.fillRadius ?? style.highlightRadius ?? PopupStyle.standard.rowCornerRadius
         let rect = bounds.insetBy(dx: rowLayout.fillInset.width, dy: rowLayout.fillInset.height)
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         performWithTheme {
-            (pressed ? Palette.pressedFill : Palette.hoverFill).setFill()
+            (pressed && style.highlight == .current ? Palette.pressedFill : highlightFill).setFill()
             path.fill()
             guard showsFocus else { return }
             let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: radius, yRadius: radius)

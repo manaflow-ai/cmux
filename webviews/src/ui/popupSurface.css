@@ -80,12 +80,20 @@
    composer's pickers). Panels that slide in from an edge (presence, data-enter) and dialogs keep
    their own motion. test/popover-instant-open.test.ts and popover-instant-open-pane.test.ts hold
    this.
-   A closing popup draws nothing from the frame its close starts (data-ending-style): its content,
-   its glass and its backdrop are all at opacity 0, so no trace of it stays where it was while Base
-   UI unmounts it, a frame later (popover-close-trace.test.ts). Opacity, not visibility: focus
-   inside it stays put until Base UI hands it back to the trigger. */
+   A closing popup fades out as the system menu does (Lawrence, 2026-12-03: "no animations on appear,
+   but yes fade away animation, we must match durations and easing ... of macos context menu"):
+   opacity only, no scale and no movement, 225 ms along the steps measured from AppKit's own close
+   (MenuDismissMotion.swift, --menu-dismiss-easing). Content, glass and backdrop fade as one layer.
+   Opacity, not visibility: focus inside it stays put until Base UI hands it back to the trigger.
+   Animations off ends it at once (WebTheme ends every transition); Reduce Motion keeps it, as the
+   system's does, since it moves nothing (popover-close-trace.test.ts). */
+:root {
+  --menu-dismiss-duration: 225ms;
+  --menu-dismiss-easing: linear(0, 0.039, 0.082, 0.139, 0.21, 0.288, 0.369, 0.447, 0.519, 0.585, 0.643, 0.695, 0.741, 0.781, 0.817, 0.848, 0.875, 0.899, 0.919, 0.937, 0.952, 0.964, 0.975, 0.983, 0.99, 0.995, 0.998, 1);
+}
 :where(.ui-popup[data-ending-style]) {
   opacity: 0;
+  transition: opacity var(--menu-dismiss-duration) var(--menu-dismiss-easing);
 }
 
 /* A dialog and its backdrop fade in and out (POLISH: no flash; the page darkened in one frame), as
@@ -802,3 +810,35 @@
 .ui-popup-resize[data-dragging]::after { opacity: 1; }
 /* A menu made taller than its rows keeps them at its top; its scroller takes the room. */
 .ui-popup.ui-popup-scroll-shell[data-resized-height] > .ui-popup-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+
+/* Menu style tokens (MenuStyleSpec.webVariables, the Debug "Menu Style" switch). Each part applies only
+   while its flag is set (a style query on --menu-style-*), so an unset style keeps today's look exactly:
+   the highlighted row's fill and ink, the row type, the icon column, an opaque or tinted card fill, and
+   the edge's width. */
+@container style(--menu-style-type: set) {
+  .ui-popup:is(.ui-menu, .ui-context-menu) .ui-menu-item {
+    font-size: var(--menu-font-size);
+    font-weight: var(--menu-font-weight);
+  }
+}
+@container style(--menu-style-hover: set) {
+  .ui-popup:is(.ui-menu, .ui-context-menu) .ui-menu-item[data-highlighted] {
+    background: var(--menu-hover-fill);
+    color: var(--menu-hover-ink, inherit);
+  }
+}
+@container style(--menu-style-icons: none) {
+  .ui-popup:is(.ui-menu, .ui-context-menu) .ui-menu-item > :is(.ui-menu-icon, .icon-menu-emoji) {
+    display: none;
+  }
+}
+@container style(--menu-style-fill: set) {
+  .ui-popup:is(.ui-menu, .ui-context-menu, .ui-popover) {
+    background-image: linear-gradient(var(--menu-fill), var(--menu-fill));
+  }
+}
+@container style(--menu-style-border: set) {
+  .ui-popup:is(.ui-menu, .ui-context-menu, .ui-popover) {
+    --cmux-hairline: var(--menu-border-width);
+  }
+}

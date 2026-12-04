@@ -37,6 +37,8 @@ public final class GlassMenu {
     /// itself, a toggle), not a click outside that closes and then reopens it.
     private weak var anchorView: NSView?
     private var closed = false
+    /// A picked row is blinking before the chain closes (root only).
+    private var blinking = false
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
     private var holdsSelf: GlassMenu?
 
@@ -101,7 +103,7 @@ public final class GlassMenu {
         guard rows.contains(where: { $0.item != nil }) else { return false }
         self.scope = scope
         scope.adopt(panel)
-        applyLook(DesignSettings.shared.menuLook)
+        applyLook(MenuStyle.active.spec.look(over: DesignSettings.shared.menuLook))
         list.load(rows)
         let size = list.fittingMenuSize()
         guard host.show(size: size, anchor: anchor, in: window, preferred: preferred, trailing: trailing, makeKey: makeKey,
@@ -185,7 +187,7 @@ public final class GlassMenu {
             if let (menu, index) = hit {
                 guard let index, let item = menu.list.row(at: index)?.item, item.isEnabled, item.submenu == nil,
                       !(item is GlassMenuStepperItem) else { return }
-                root.finish(runs: item)
+                menu.blinkThenFinish(runs: item, at: index)
                 return
             }
             if root.isOnAnchor(screenPoint: point) { return }
@@ -255,7 +257,38 @@ public final class GlassMenu {
         if item.submenu != nil { return openSubmenu(index, fromKeyboard: true) }
         // A stepper row's buttons run its items; the row itself never closes the menu.
         if item is GlassMenuStepperItem { return }
-        root.finish(runs: item)
+        blinkThenFinish(runs: item, at: index)
+    }
+
+    /// The picked row blinks as a system menu's does (``MenuDismissMotion``: its highlight off, then on),
+    /// then the chain closes with the fade and the row runs. A menu off screen, or with Animations off,
+    /// closes at once. Clicks and keys during the blink do nothing.
+    private func blinkThenFinish(runs item: NSMenuItem, at index: Int) {
+        let root = root
+        guard !root.blinking else { return }
+        guard !root.closed, isShown, Motion.canAnimate(in: list), Motion.overlays.duration(.fadeOut) > 0 else {
+            return root.finish(runs: item)
+        }
+        root.blinking = true
+        var menu: GlassMenu? = root
+        while let current = menu {
+            current.panel.ignoresMouseEvents = true
+            menu = current.child
+        }
+        list.highlight(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + MenuDismissMotion.blinkOff) { [self] in
+            list.highlight(index)
+            DispatchQueue.main.asyncAfter(deadline: .now() + MenuDismissMotion.blinkOn) { [self] in
+                let root = self.root
+                var menu: GlassMenu? = root
+                while let current = menu {
+                    current.panel.ignoresMouseEvents = false
+                    menu = current.child
+                }
+                root.blinking = false
+                root.finish(runs: item)
+            }
+        }
     }
 
     /// Runs the root menu's item whose key equivalent `event` presses; false when none does.
@@ -329,7 +362,7 @@ public final class GlassMenu {
     /// `alone`. The root runs `item` on the next turn of the run loop, after its panels have gone.
     private func finish(runs item: NSMenuItem?, alone: Bool = false) {
         if !alone, let parentMenu { return parentMenu.root.finish(runs: item) }
-        guard !closed else { return }
+        guard !closed, !blinking || item != nil else { return }
         closed = true
         closeChild()
         list.postAccessibility(list, GlassMenuListView.menuClosed, nil)

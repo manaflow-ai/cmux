@@ -47,7 +47,7 @@ final class GlassMenuListView: NSView {
         self.rows = rows
         highlighted = nil
         views.forEach { $0.removeFromSuperview() }
-        let iconColumn = rows.contains { $0.item?.image != nil }
+        let iconColumn = MenuStyle.active.spec.showsIcons && rows.contains { $0.item?.image != nil }
         views = rows.enumerated().map { index, row in
             guard let item = row.item else { return GlassMenuSeparatorView(inset: look.resolvedPadding, inkShare: look.separator.inkShare) }
             let view = makeRow(item, iconColumn: iconColumn)

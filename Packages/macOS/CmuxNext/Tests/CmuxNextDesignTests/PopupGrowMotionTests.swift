@@ -87,10 +87,12 @@ import Testing
         #expect(window.alphaValue == 1, "the window alpha fade does not show on the glass card")
         let fade = try #require(layer.animation(forKey: "opacity"), "the card does not fade out")
         #expect(layer.opacity == 0)
-        #expect(fade.duration > 0.1, "a close of \(fade.duration) s reads as a cut")
-        let shrink = try #require(layer.animation(forKey: "sublayerTransform"))
-        let to = try #require(Self.scale((shrink as? CABasicAnimation)?.toValue))
-        #expect(to < 1 && to > 0.95, "shrinks to \(to)")
+        // The system menu's close (MenuDismissMotion): the measured steps, opacity only, no shrink.
+        let steps = try #require(fade as? CAKeyframeAnimation, "the close is not the measured keyframe fade")
+        #expect(abs(steps.duration - MenuDismissMotion.duration) < 0.0001)
+        #expect((steps.values as? [NSNumber])?.map(\.floatValue) == MenuDismissMotion.opacityKeyframes)
+        #expect(layer.animation(forKey: "sublayerTransform") == nil, "the close shrinks; a menu only fades")
+        #expect(layer.animationKeys() == ["opacity"], "the close animates more than opacity: \(layer.animationKeys() ?? [])")
         // The end needs frames on screen; a mini whose display does not advance skips this part.
         if await GUIAnimationTestSupport.animatesHere() {
             #expect(await GUIAnimationTestSupport.settle { ended }, "the close never ended")

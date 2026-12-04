@@ -117,10 +117,10 @@ extension NativePopupContent {
         accessory?.spacing = 6
         var layout = PopupRowView.Layout()
         layout.hoverFills = false
-        layout.minHeight = row.caption != nil ? 44 : PopupStyle.standard.rowHeight
+        layout.minHeight = row.caption != nil ? 44 : (MenuStyle.active.spec.rowHeight ?? PopupStyle.standard.rowHeight)
         let mark = PopupRowView.checkMark(row.checked == true && row.kind != .toggle)
         let leading: NSView
-        if hasIconColumn {
+        if hasIconColumn, MenuStyle.active.spec.showsIcons {
             let icon = NSImageView()
             if let name = row.icon { icon.image = NSImage.icon(IconName(name), size: 16) }
             let columns = NSStackView(views: [mark, icon])

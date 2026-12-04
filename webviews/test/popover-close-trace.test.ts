@@ -2,8 +2,9 @@
 // the context window card over the composer: "the fade-in, the fade-out, is just so stupid... It
 // just looks so bad when it's so slow like this... sometimes you get this trace of something").
 // Each surface closes the way Base UI closes it: it takes `data-ending-style` and stays mounted until
-// its transitions end. The frame painted right after the close starts must be the page as it is with
-// no surface at all: no fading card, no glass, no shadow, no backdrop blur.
+// its transitions end. The close fades the whole surface by opacity alone along the system menu's
+// measured 225 ms curve (Lawrence, 2026-12-03): its first frame is the surface as it was, and once the
+// fade has run the page is as it is with no surface at all: no card, no glass, no shadow, no blur.
 //
 // The page is the real shared stylesheets (pages/shared/desktop.css, ui/popupSurface.css, ui/ui.css,
 // ui/glass/glass.css) in Chromium, over bars of ink, each surface as its component draws it.
@@ -124,9 +125,25 @@ await requireBrowserLane("popover-close-trace.test.ts", async () => {
             // raf-read: waits for the frame the close paints in; reads nothing from layout.
             await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           });
+          // The close's first frame is the surface as it was: a fade, never a cut or a jump (Lawrence,
+          // 2026-12-03: menus "disappear with fade opacity", as the system menu does; MenuDismissMotion).
+          const first = pixels(await page.screenshot(), rect);
+          const firstWorst = first.reduce((most, value, index) => Math.max(most, Math.abs(value - shown[index]!)), 0);
+          expect({ name, reducedMotion, first: firstWorst <= 12 ? "whole" : firstWorst }).toEqual({
+            name,
+            reducedMotion,
+            first: "whole",
+          });
+          // Once the fade's 225 ms have run, nothing of the surface stays: no channel more than 2 levels
+          // from the bare page (no trace, no glass, no shadow).
+          await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+          await surface.evaluate(async () => {
+            // raf-read: waits past the fade's end on painted frames; reads nothing from layout.
+            const end = performance.now() + 320;
+            while (performance.now() < end) await new Promise((resolve) => requestAnimationFrame(resolve));
+          });
           const closing = pixels(await page.screenshot(), rect);
           const worst = closing.reduce((most, value, index) => Math.max(most, Math.abs(value - bare[index]!)), 0);
-          // Nothing of the surface: no channel more than 2 levels from the bare page.
           expect({ name, reducedMotion, worst: worst <= 2 ? "none" : worst }).toEqual({
             name,
             reducedMotion,

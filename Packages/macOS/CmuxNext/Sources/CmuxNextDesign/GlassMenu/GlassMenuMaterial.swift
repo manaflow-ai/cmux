@@ -155,12 +155,14 @@ extension Glass {
     @MainActor
     public static func makeMenuPanel(content: NSView? = nil, cornerRadius: CGFloat? = nil,
                                        interactive: Bool = true) -> OverlaySurfaceView {
-        let surface = makeSurface(.menu, content: content, cornerRadius: cornerRadius ?? GlassMenuMaterial.cornerRadius,
-                                  interactive: interactive)
+        let base = cornerRadius ?? GlassMenuMaterial.cornerRadius
+        let surface = makeSurface(.menu, content: content, cornerRadius: base, interactive: interactive)
         surface.tintLevel = GlassMenuMaterial.level
         let veil = GlassMenuVeilView(frame: surface.contentView.bounds)
         veil.autoresizingMask = [.width, .height]
         surface.contentView.addSubview(veil, positioned: .below, relativeTo: nil)
+        // The debug menu style (``MenuStyle``): its material, corner, fill and edge, now and on each change.
+        MenuStyleSurfaces.shared.register(surface, baseRadius: base)
         return surface
     }
 }
@@ -181,11 +183,18 @@ public final class GlassMenuVeilView: NSView {
 
     public override var wantsUpdateLayer: Bool { true }
 
+    /// The menu style of this card: the one its ``MenuStyleFillView`` beside it shows (a gallery card keeps
+    /// its own), else the active one.
+    private var styleSpec: MenuStyleSpec {
+        superview?.subviews.lazy.compactMap { $0 as? MenuStyleFillView }.first?.spec ?? MenuStyle.active.spec
+    }
+
     public override func updateLayer() {
         let glass = enclosingOverlayMaterial.map { $0 != .opaque } ?? true
         layer?.backgroundColor = glass
             ? performWithTheme {
-                Palette.surfaceBackground.withAlphaComponent(GlassMenuMaterial.veil(for: ThemeContext.active ?? ThemeScope.app.tokens))
+                Palette.surfaceBackground.withAlphaComponent(GlassMenuMaterial.veil(for: ThemeContext.active ?? ThemeScope.app.tokens)
+                    * MenuStyleSurfaces.veilScale(styleSpec))
             }.cgColor
             : NSColor.clear.cgColor
     }
