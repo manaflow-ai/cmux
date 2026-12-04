@@ -41,6 +41,8 @@ public struct WorkspacesList: View {
     var switchTeam: ((String) -> Void)?
     /// Opens Settings → Account (the empty state, when no Mac uses this account).
     var openAccount: (() -> Void)?
+    /// The terminal pages: a pressed row starts its opening tab's attach ahead of the page.
+    var terminal: (any TerminalTabContent)?
     @State private var filter: MacFilter
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
@@ -81,9 +83,6 @@ public struct WorkspacesList: View {
     @State private var listControl = WorkspacesListControl()
     /// Settings → Compact Workspace List.
     @AppStorage(CmuxMobilePreferences.Key.compactWorkspaceList) private var compactList = false
-    /// Settings → Needs You Look (the Mac's `notifications.attention.mark`): badge, or a glow until opened.
-    @AppStorage(CmuxMobilePreferences.Key.attentionMark) private var attentionMarkRaw = AttentionMarkLook.default.rawValue
-    private var attentionMark: AttentionMarkLook { AttentionMarkLook(stored: attentionMarkRaw) }
     /// Each row's frame in the list (read on demand, never drawn from).
     @State var rowFrames = RowFrames()
     /// The inbox, built once per change of what it reads.
@@ -97,14 +96,12 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
-    /// The row the person comes back to: its selection fill shows as the list shows again and
-    /// fades out, as UIKit's lists clear it; no row stays drawn as selected (``ReturnHighlight``).
-    @State private var returnHighlight = ReturnHighlight()
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
                 refresh: (() async -> Void)? = nil, retryLoad: (() async -> Void)? = nil,
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
+                terminal: (any TerminalTabContent)? = nil,
                 filter: MacFilter = MacFilter(),
                 open: @escaping (Workspace) -> Void) {
         self.store = store
@@ -116,6 +113,7 @@ public struct WorkspacesList: View {
         self.retryLoad = retryLoad
         self.switchTeam = switchTeam
         self.openAccount = openAccount
+        self.terminal = terminal
         _filter = State(initialValue: filter)
         self.open = open
     }
@@ -176,11 +174,8 @@ public struct WorkspacesList: View {
         store.tracksMacData ? WorkspaceInbox.ListState(store.macDataPhase(macID)) : .live
     }
 
-    /// Refreshing: the team is loading, or the linked Mac's list has not arrived. It takes the
-    /// inbox (nil before the list loads), so only the views that read the workspaces read it.
-    private func isRefreshing(_ inbox: WorkspaceInbox?) -> Bool {
-        store.teamDataState == .loading || inbox?.isUpdating == true
-    }
+    /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
+    var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
 
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
@@ -202,6 +197,9 @@ public struct WorkspacesList: View {
         content
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
+            // Says "Updating…" only when a refresh is slow: it reads the inbox (every workspace),
+            // so it is its own view, re-run by a Mac update instead of this page.
+            .background { WorkspacesRefreshWatch(host: self, showsUpdating: $showsUpdating) }
             // The chosen Mac is the linked Mac: on a choice, on launch with a
             // remembered choice, and when the chosen Mac comes online.
             .onChange(of: scope.macToLink(in: macs), initial: true) { _, id in
@@ -296,9 +294,7 @@ public struct WorkspacesList: View {
         }
         let state = launchState
         // One loading indicator at a time: over the placeholder rows the page already says it loads.
-        // placeholder-ok: a subtitle over the rows on screen, never instead of them.
-        let listShowsPlaceholder = inbox.map { $0.isLoading && $0.folds.isEmpty } ?? false
-        if showsUpdating && isRefreshing(inbox) && state.allowsUpdatingSubtitle && !listShowsPlaceholder { return "Updating…" }
+        if showsUpdating && isRefreshing && state.allowsUpdatingSubtitle && !Self.listShowsPlaceholder(inbox) { return "Updating…" }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = state, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
@@ -355,10 +351,6 @@ public struct WorkspacesList: View {
     /// (`AppStore.openingTab`). Clears its "Done".
     func openWorkspace(_ ws: Workspace, status: WorkspaceStatus, tab: WorkspaceTab? = nil) {
         LaunchMarks.shared.mark("workspace_row_tap")
-        LaunchMarks.shared.rearm(tap: "workspace_row")
-        #if DEBUG
-        OpenMarks.shared?.begin("workspace_row_tap")
-        #endif
         if status == .offline {
             theme.haptics.warning()
             unavailable = ws
@@ -368,18 +360,31 @@ public struct WorkspacesList: View {
             store.requestOpen(tabID: tab.id, in: ws.id)
         }
         store.markSeen(ws.id)
-        returnHighlight.opened(ws.id)
         // Its tabs come from its Mac: opening a workspace links that Mac.
         if let id = MacScope.macToLink(opening: ws, in: macs) { linking?.link(id) }
         open(ws)
+    }
+
+    /// A row's press began (the finger is down and the list did not take it as a scroll):
+    /// the tab `openWorkspace` will show starts its Mac attach now, so the page built after
+    /// the lift shows the Mac's screen in its first frames. A press that becomes a scroll lets
+    /// it go (`listScrollBegan`); one never lifted is let go after its grace.
+    func rowPressBegan(_ ws: Workspace, status: WorkspaceStatus) {
+        guard status != .offline, let terminal else { return }
+        let tab = (status == .needsYou ? ws.agentTab(for: .needsYou) : nil) ?? store.openingTab(for: ws)
+        guard let tab, tab.kind == .terminal else { return }
+        terminal.attachAhead(for: tab, in: ws)
+    }
+
+    /// The list began to scroll under a finger: a press that started an attach ahead was a scroll.
+    func listScrollBegan() {
+        terminal?.letGoAttachAhead()
     }
 
     /// The placeholder rows show while the team loads (`firstLoad`) and then while the Macs'
     /// lists load (`showsPlaceholderRows`). Both phases draw this one view in one place, so the
     /// hand-off between them keeps it: two copies were two views, and the second started
     /// hidden for its show delay, so the rows blinked out for a quarter second mid-load.
-    /// Never over rows the phone has listed before: a launch and a team switch draw the team's
-    /// cached rows (`LiveSnapshotStore`), so these show only on an install that never listed it.
     /// The skeleton is its own view (`WorkspacesSkeletonHost`): whether it shows reads the
     /// inbox, and the page reads no workspace.
     private var content: some View {
@@ -393,8 +398,17 @@ public struct WorkspacesList: View {
     /// Whether the page's skeleton shows (`WorkspacesSkeletonHost`'s body); `inbox` is nil on
     /// the team's first load.
     func showsSkeleton(_ inbox: WorkspaceInbox?) -> Bool {
-        launchState.showsPlaceholderRows(hasMacs: !macs.isEmpty, listLoading: inbox?.isLoading == true,
-                                         hasMacLines: inbox.map { !$0.folds.isEmpty } ?? false)
+        switch launchState {
+        case .firstLoad: true
+        case .noMacs, .content: !macs.isEmpty && Self.listShowsPlaceholder(inbox)
+        case .failed: false
+        }
+    }
+
+    /// The list's own placeholder rows fill the page (Macs known, no rows yet).
+    static func listShowsPlaceholder(_ inbox: WorkspaceInbox?) -> Bool {
+        guard let inbox else { return false }
+        return inbox.isLoading && inbox.folds.isEmpty
     }
 
     /// The skeleton and the load flag the list's own placeholder rows read: set when the page's
@@ -405,7 +419,6 @@ public struct WorkspacesList: View {
         // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
         let shows = showsSkeleton(inbox)
         return Group {
-            // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
             if shows { skeleton(store.isOffline ? "Waiting for a connection…" : "Loading workspaces…") }
         }
         .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
@@ -445,12 +458,9 @@ public struct WorkspacesList: View {
 
     /// The first load's placeholder rows, captioned with what they wait for.
     private func skeleton(_ caption: LocalizedStringKey) -> some View {
-        // placeholder-ok: only when `showsSkeleton`, a team this phone never listed.
         ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption).padding(.top, 8) }
             .scrollDisabled(true)
             .accessibilityIdentifier("workspaces.loading")
-            .loadProbePlaceholder()
-            .placeholderBound("workspaces.skeleton", .milliseconds(2000))
     }
 
     /// The inbox as the UIKit list shows it: one collection view with a
@@ -461,18 +471,8 @@ public struct WorkspacesList: View {
     /// reads re-run it alone.
     func rows() -> some View {
         let inbox = inbox
-        let refreshing = isRefreshing(inbox)
         return list(inbox)
             .navigationSubtitle(subtitle(inbox))
-            .task(id: refreshing) {
-                // Say "Updating…" only when a refresh is slow, not on every one.
-                guard refreshing else {
-                    showsUpdating = false
-                    return
-                }
-                try? await Task.sleep(for: .seconds(1.5))
-                if !Task.isCancelled { showsUpdating = true }
-            }
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
@@ -492,10 +492,7 @@ public struct WorkspacesList: View {
             .animation(theme.motion.smooth.animation.unlessReduceMotion, value: inbox.scope)
             // verify/fast-connect.md: a Mac's rows turn live (one check for the list, not one per row).
             .onChange(of: liveRowMacs(inbox)) { old, new in
-                if !new.subtracting(old).isEmpty {
-                    ConnectTimeline.shared.mark("workspace_row_live")
-                    LaunchMarks.shared.firstContent("workspaces", cached: false)
-                }
+                if !new.subtracting(old).isEmpty { ConnectTimeline.shared.mark("workspace_row_live") }
             }
             // Reveal Workspace in List (a workspace's page menu): once the list shows again, its row
             // scrolls into view and flashes.
@@ -506,19 +503,8 @@ public struct WorkspacesList: View {
             .onAppear {
                 isShown = true
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
-                // Back from a workspace: its row shows the selection fill, then it fades out.
-                if returnHighlight.appeared() != nil { endReturnHighlight() }
             }
             .onDisappear { isShown = false }
-    }
-
-    /// Fades the return highlight out after ``ReturnHighlight/hold`` (the row's fill animates
-    /// its own opacity), so the list never keeps a row drawn as selected.
-    private func endReturnHighlight() {
-        Task { @MainActor in
-            try? await Task.sleep(for: ReturnHighlight.hold)
-            returnHighlight.ended()
-        }
     }
 
     /// Everything the collection's model reads besides the inbox (named by its memo's build):
@@ -531,7 +517,6 @@ public struct WorkspacesList: View {
         var pending: Set<String>
         var tracks: Bool
         var compact: Bool
-        var attentionMark: AttentionMarkLook
         var grouping: WorkspaceListGrouping
         var unfolded: Set<String>
         var searching: Bool
@@ -543,8 +528,6 @@ public struct WorkspacesList: View {
         /// listed Mac's groups as it lists them (a group made or deleted on the Mac), in Mac order only.
         var groupsRevision: Int
         var macGroups: [String: [MacWorkspaceGroup]]
-        /// The row the person just came back to (``ReturnHighlight``), while its fill shows.
-        var returningWorkspaceID: String?
     }
 
     /// Sections and items for the collection, built once per change of their input.
@@ -559,11 +542,10 @@ public struct WorkspacesList: View {
             }
         }
         let input = ListModelInput(inboxBuild: inboxMemo.builds, names: macNames(), rights: rights,
-                                   pending: store.pendingWorkspaceIDs, tracks: store.tracksMacData, compact: compactList, attentionMark: attentionMark,
+                                   pending: store.pendingWorkspaceIDs, tracks: store.tracksMacData, compact: compactList,
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
-                                   groupsRevision: creator.groupsRevision, macGroups: macGroups,
-                                   returningWorkspaceID: returnHighlight.flashing)
+                                   groupsRevision: creator.groupsRevision, macGroups: macGroups)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -587,8 +569,7 @@ public struct WorkspacesList: View {
                 let key = WorkspacesListModel.rowID(id)
                 guard case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
                 model.items[key] = .row(rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none,
-                                                 pending: input.pending, tracks: input.tracks,
-                                                 isReturning: ws.id == input.returningWorkspaceID))
+                                                 pending: input.pending, tracks: input.tracks))
                 items.insert(key)
             }
             model.patchedFrom = model.version
@@ -648,13 +629,10 @@ public struct WorkspacesList: View {
         func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
             list.map { ws in
                 let mac = rights[ws.macID] ?? .none
-                return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending,
-                                                                        tracks: tracks, isReturning: ws.id == input.returningWorkspaceID)))
+                return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
             }
         }
-        // Every Mac asleep: over rows it heads the list; with no row the page's empty state says
-        // it, never both (cmux#52200 walk drew two, one over the other).
-        if inbox.allAsleep && !input.searching && !inbox.isEmpty { add("asleep", [("asleep", .asleep)]) }
+        if inbox.allAsleep && !input.searching { add("asleep", [("asleep", .asleep)]) }
         if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
         if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
         if !inbox.recent.isEmpty {
@@ -701,7 +679,6 @@ public struct WorkspacesList: View {
         }
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
-        // Only with no row at all (`isLoading`): a Mac whose rows are cached draws them, not this.
         if inbox.isLoading, !inbox.folds.isEmpty { add("loading", [("loading", .loading)]) }
         return model
     }
@@ -715,7 +692,8 @@ public struct WorkspacesList: View {
             content: { _, item in host.content(item) },
             menu: { _, item in host.menu(item) },
             swipe: { _, item in host.swipeActions(item) },
-            refresh: refresh
+            refresh: refresh,
+            scrollBegan: { host.listScrollBegan() }
         )
     }
 
@@ -737,13 +715,10 @@ public struct WorkspacesList: View {
         case .loading:
             // Its show delay keeps a quick load from flashing rows. Taking over from the page's
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
-            // placeholder-ok: no row of any Mac on screen was ever listed (cached rows replace it).
             AnyView(SkeletonList(rows: 4, leadingSquare: nil,
                                  delay: placeholdersShown ? .zero : theme.motion.skeletonDelay)
                 .allowsHitTesting(false)
-                .accessibilityIdentifier("workspaces.loading")
-                .loadProbePlaceholder()
-                .placeholderBound("workspaces.page.skeleton", .milliseconds(2000)))
+                .accessibilityIdentifier("workspaces.loading"))
         }
     }
 
@@ -788,7 +763,7 @@ public struct WorkspacesList: View {
     /// worked out once per pass: the same answers as `canManage`, `canArrange`
     /// and `canDuplicate` for this workspace.
     private func rowModel(_ ws: Workspace, _ inbox: WorkspaceInbox, _ names: [String: String], rights: WorkspaceCreator.MacRights,
-                          pending: Set<String>, tracks: Bool, isReturning: Bool) -> WorkspaceRowModel {
+                          pending: Set<String>, tracks: Bool) -> WorkspaceRowModel {
         let status = inbox.status(ws)
         let macName = names[ws.macID]
         let canManage = status != .offline && !pending.contains(ws.id) && rights.manage
@@ -798,10 +773,7 @@ public struct WorkspacesList: View {
                                  offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
                                  tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
                                  canDuplicate: canManage && !ws.isHome, canMoveUp: moves.up, canMoveDown: moves.down,
-                                 compact: compactList,
-                                 glows: WorkspaceRow.glows(status: status, look: attentionMark, seenAt: store.seenAt[ws.id],
-                                                           lastActivityAt: ws.lastActivityAt),
-                                 isReturning: isReturning)
+                                 compact: compactList)
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
@@ -815,6 +787,8 @@ public struct WorkspacesList: View {
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: header.macID, !group.isCollapsed) }
         } label: {
             GroupHeaderLabel(group: group, count: header.count)
+                // One identity per group: a cell reused for another group's header shows its fold at once.
+                .id(group.id)
                 // The row's spacing is part of the target (it was the text's
                 // line only, about 17 pt): same layout, a 32 pt tap target.
                 .padding(.top, 10)
@@ -966,9 +940,7 @@ public struct WorkspacesList: View {
         let detail = switch fold.reason {
         case .offline: RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: fold.mac.lastSeenAt)
         case .notConnected: "Not connected"
-        // A Tailscale Only dial says which side to fix (#53546); any other failure is "Can't connect".
-        case .failed:
-            if case .tailscale = store.macReachability(fold.mac) { store.macReachability(fold.mac).statusText(now: now) } else { "Can't connect" }
+        case .failed: "Can't connect"
         }
         return Button {
             switch fold.reason {
@@ -1022,10 +994,6 @@ public struct WorkspacesList: View {
                 .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)"))
                 Spacer(minLength: 8)
                 if fold.reason != .offline {
-                    // Connect moves this phone's link to a Mac it is not linked to (the person's choice);
-                    // Retry redials a failed Mac, which re-asks the Mac's "Allow … to connect?" when it
-                    // refused this phone (LiveCoordinator.retry(macID:)), so it waits for the person.
-                    // retry-prompt-ok: links another Mac, or re-asks the Mac's Allow prompt (a side effect on the Mac)
                     if reconnect != nil { Text(fold.reason == .notConnected ? "Connect" : "Retry") }
                 } else if !fold.isForcedOpen {
                     Text("\(fold.workspaces.count)")
@@ -1056,10 +1024,12 @@ public struct WorkspacesList: View {
                 .font(.system(size: 28))
                 .foregroundStyle(theme.colors.label)
                 .accessibilityHidden(true)
-            Text("Your Macs are asleep")
+            // The service only knows no Mac has cmux connected (quit, restarting, no network
+            // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
+            Text("Your Macs are offline")
                 .font(theme.type.emptyTitle)
                 .foregroundStyle(theme.colors.label)
-            Text("Wake a Mac or open cmux on it to open its workspaces.")
+            Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
                 .multilineTextAlignment(.center)
@@ -1087,8 +1057,9 @@ public struct WorkspacesList: View {
         } else {
             EmptyState(
                 symbol: "moon.zzz",
-                title: "Your Macs are asleep",
-                message: "Wake a Mac or open cmux on it to see its workspaces."
+                // Same as the header above: the service only knows no Mac has cmux connected.
+                title: "Your Macs are offline",
+                message: "Open cmux on a Mac and make sure it's awake and online to see its workspaces."
             )
             .accessibilityIdentifier("workspaces.empty.asleep")
         }
@@ -1112,9 +1083,6 @@ public struct WorkspacesList: View {
                 symbol: "bolt.horizontal.circle",
                 title: "Can't connect to \(displayName(mac))",
                 message: "\(displayName(mac)) is online, but this iPhone can't reach it.",
-                // A redial re-asks the Mac's "Allow … to connect?" when it refused this phone
-                // (LiveCoordinator.retry(macID:)); the Mac's link redials on its own.
-                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
                 primaryTitle: reconnect == nil ? nil : "Retry",
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
@@ -1124,7 +1092,6 @@ public struct WorkspacesList: View {
                 symbol: "link",
                 title: "\(displayName(mac)) isn't connected",
                 message: "Connect to this Mac to view its workspaces.",
-                // retry-prompt-ok: Connect links this phone to a Mac it is not linked to (the person's choice).
                 primaryTitle: reconnect == nil ? nil : "Connect",
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
@@ -1146,7 +1113,6 @@ public struct WorkspacesList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("workspaces.empty.connecting")
-            .placeholderBound("workspaces.mac.connecting", .milliseconds(0))
         case .empty(let canCreate):
             EmptyState(
                 symbol: "macwindow",
@@ -1211,6 +1177,26 @@ struct WorkspacesSkeletonHost: View {
     var body: some View { host.skeletonHost() }
 }
 
+/// The page's slow-refresh watch (`WorkspacesList.isRefreshing`): "Updating…" shows in the
+/// subtitle only when a refresh takes 1.5 s, not on every one. Its own view because it reads the
+/// inbox, which every Mac update changes.
+struct WorkspacesRefreshWatch: View {
+    let host: WorkspacesList
+    @Binding var showsUpdating: Bool
+
+    var body: some View {
+        let refreshing = host.isRefreshing
+        Color.clear.task(id: refreshing) {
+            guard refreshing else {
+                showsUpdating = false
+                return
+            }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { showsUpdating = true }
+        }
+    }
+}
+
 /// The toolbar's model (its New Workspace menu lists recent folders by the Mac's activity): its
 /// own view, so reading the workspaces for it does not re-run the page.
 struct WorkspacesToolbarHost: View {
@@ -1238,11 +1224,6 @@ struct WorkspaceRowModel: Equatable {
     var canMoveDown: Bool
     /// Settings → Compact Workspace List: the name line only.
     var compact = false
-    /// Settings → Needs You Look is Glow and the row waits unseen (`WorkspaceRow.glows`).
-    var glows = false
-    /// The workspace the person just came back from: its selection fill shows as the list
-    /// shows again, then fades out (``ReturnHighlight``). Never a lasting selected state.
-    var isReturning = false
 }
 
 /// One Workspaces row and what it carries: the tap, the press fill, the
@@ -1264,26 +1245,12 @@ struct WorkspaceListRow: View, Equatable {
             host.openWorkspace(ws, status: model.status)
         } label: {
             WorkspaceRow(workspace: ws, status: model.status, macName: model.macName, offlineMacName: model.offlineMacName,
-                         compact: model.compact, glows: model.glows)
-                .background {
-                    RoundedRectangle(cornerRadius: theme.metrics.selectedRowRadius, style: .continuous)
-                        .fill(theme.colors.fillSelected)
-                        .opacity(model.isReturning ? 1 : 0)
-                        // Off with a fade, as a UIKit list deselects the row you come back to;
-                        // on at once.
-                        .animation(model.isReturning ? nil : .easeOut(duration: ReturnHighlight.fade), value: model.isReturning)
-                        .padding(.horizontal, -theme.metrics.selectedRowInset)
-                }
+                         compact: model.compact)
         }
         // Not the List's cell highlight: it stuck on as a gray pill while a
         // swipe was under way. A press fill that ends when the touch moves.
-        .buttonStyle(RowPressStyle())
-        // The layout-shift count (ios-placeholder-bounds suite): this row must not move once drawn.
-        .layoutShiftTracked("workspace.\(ws.id)")
+        .buttonStyle(RowPressStyle { host.rowPressBegan(ws, status: model.status) })
         // Last-known rows (live mode), dimmed until the Mac answers on this link.
-        // No lasting selected trait: a list in a navigation stack keeps no row selected
-        // after you come back (Apple HIG, Lists and tables), and a stuck "selected" row was the
-        // TestFlight report (Aziz, 2026-11-25).
         .opacity(model.isStale ? 0.55 : 1)
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.isStale)
         .onAppear {
@@ -1294,8 +1261,6 @@ struct WorkspaceListRow: View, Equatable {
             let countsForLaunch = true
             #endif
             if countsForLaunch { LaunchMarks.shared.markNextFrame("workspaces_list_frame") }
-            // R1/R2: a row drawn from the phone's last-known rows (stale) or from the Mac's reply.
-            LaunchMarks.shared.firstContent("workspaces", cached: model.isStale)
             // verify/fast-connect.md: when a row is first on screen, cached or live.
             if model.tracksMacData {
                 ConnectTimeline.shared.mark(model.isStale ? "workspace_row_cached" : "workspace_row_live")
@@ -1493,6 +1458,9 @@ struct FrameProbe: UIViewRepresentable {
 /// while the finger is down. A scroll or a swipe cancels the press, so it
 /// never stays on behind swipe actions.
 struct RowPressStyle: ButtonStyle {
+    /// The press began (the fill shows): the row's warm ahead (`rowPressBegan`).
+    var pressBegan: () -> Void = {}
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
@@ -1500,6 +1468,9 @@ struct RowPressStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 1 : 0)
                     .padding(.vertical, -10)
                     .padding(.trailing, -20)
+            }
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { pressBegan() }
             }
     }
 }
@@ -1539,6 +1510,8 @@ struct GroupHeaderLabel: View {
             Image(systemName: "chevron.right")
                 .font(theme.type.meta.weight(.semibold))
                 .rotationEffect(.degrees(group.isCollapsed ? 0 : 90))
+                // Turns with the rows sliding out or in (the list animates the fold), not at once.
+                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: group.isCollapsed)
                 .foregroundStyle(theme.colors.label2)
                 .frame(width: Self.titleLeading(typeSize))
             Text(group.displayName)
@@ -1686,9 +1659,6 @@ struct WorkspaceRow: View {
     var offlineMacName: String?
     /// The Mac's Compact Workspace List: one line (the status line goes; VoiceOver still reads it).
     var compact = false
-    /// Settings → Needs You Look is Glow and the row waits unseen: the gutter's dot goes
-    /// (keeping its room) and the row breathes a halo in its color (`WorkspaceRow+NeedsYouGlow`).
-    var glows = false
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The status gutter; the title, separators and section titles start after it.
     private var gutter: CGFloat { Self.textLeading(typeSize) }
@@ -1723,11 +1693,10 @@ struct WorkspaceRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             mark
-                .opacity(glows ? 0 : 1)
                 .frame(width: gutter)
                 .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + needsYouDisc / 2 }
                 .animation(theme.motion.snap.animation.unlessReduceMotion, value: status)
-            VStack(alignment: .leading, spacing: CmuxMobileListRowMetrics.lineSpacing) {
+            VStack(alignment: .leading, spacing: 3) {
                 // The time stays trailing on line 1, beside a name that wraps
                 // to two lines at accessibility sizes (no line of its own).
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1742,9 +1711,8 @@ struct WorkspaceRow: View {
                 }
             }
         }
-        .frame(minHeight: showsStatusLine ? CmuxMobileListRowMetrics.minHeight : CmuxMobileListRowMetrics.compactMinHeight, alignment: .center)
+        .frame(minHeight: showsStatusLine ? 40 : 32, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { needsYouGlow }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
@@ -1994,7 +1962,6 @@ final class ShimmerHighlightView: UIView {
         CATransaction.commit()
         // motion: allow the sweep is the shimmer itself; Reduce Motion never mounts it (ShimmerText).
         let sweep = CABasicAnimation(keyPath: "position.x")
-        sweep.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         sweep.fromValue = -width * 0.4
         sweep.toValue = width
         sweep.duration = 1.6
@@ -2350,35 +2317,3 @@ final class DebugLaunch {
 #endif
 
 #endif
-
-/// The selection fill of the row you come back to, as UIKit's lists draw it in a navigation
-/// stack (`clearsSelectionOnViewWillAppear`): it shows as the list shows again and fades out,
-/// and no row stays drawn as selected. Aziz's TestFlight build (2026-11-25) kept the last
-/// visited row ("Browser Dogfood") filled for good after every pop: #53590 drew the fill on
-/// the remembered row for as long as it was remembered. The press itself is `RowPressStyle`.
-struct ReturnHighlight: Equatable {
-    /// How long the fill stays before it fades.
-    static let hold: Duration = .milliseconds(300)
-    /// How long the fade takes, in seconds.
-    static let fade: Double = 0.35
-
-    /// The workspace opened from this list: it flashes when the list shows again.
-    private(set) var opened: String?
-    /// The row drawing the fill now; nil once it faded.
-    private(set) var flashing: String?
-
-    /// A row was tapped and its workspace pushed.
-    mutating func opened(_ id: String) { opened = id }
-
-    /// The list shows again (a pop): the row opened from it flashes, once. Nil when nothing was
-    /// opened since the last appearance.
-    mutating func appeared() -> String? {
-        guard let id = opened else { return nil }
-        opened = nil
-        flashing = id
-        return id
-    }
-
-    /// The fill fades: no row is drawn as selected.
-    mutating func ended() { flashing = nil }
-}

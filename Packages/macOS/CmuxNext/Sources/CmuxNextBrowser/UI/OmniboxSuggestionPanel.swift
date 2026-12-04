@@ -111,10 +111,9 @@ final class OmniboxSuggestionPanel {
             let top = cardHeight - OmnibarStyle.rowGap - CGFloat(index) * rowStep
             row.frame = NSRect(x: OmnibarStyle.rowSideInset, y: top - OmnibarStyle.rowHeight,
                                width: cardWidth - 2 * OmnibarStyle.rowSideInset, height: OmnibarStyle.rowHeight)
-            // Icon and text line up with the bar's chip and text while the card is open (Chrome indents the bar's to the
-            // rows' columns: `OmnibarStyle.popupChipLeading`, lane B).
-            row.leadingIconCenter = outset + OmnibarStyle.popupChipLeading + OmnibarStyle.chipSize / 2 - OmnibarStyle.rowSideInset
-            row.textLeading = outset + OmnibarStyle.popupChipLeading + OmnibarStyle.chipSize + OmnibarStyle.popupTextLeading - OmnibarStyle.rowSideInset - OmnibarStyle.rowLabelTextInset
+            // Icon and text line up with the bar's chip and text.
+            row.leadingIconCenter = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize / 2 - OmnibarStyle.rowSideInset
+            row.textLeading = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize + OmnibarStyle.textLeading - OmnibarStyle.rowSideInset - OmnibarStyle.rowLabelTextInset
         }
         content.needsLayout = true
         // The card takes the omnibar's theme scope (its room or workspace).

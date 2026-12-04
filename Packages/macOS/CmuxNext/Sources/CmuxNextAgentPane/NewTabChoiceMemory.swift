@@ -34,8 +34,7 @@ public final class NewTabChoiceMemory {
 
     public var picks: AgentPaneLastPicks? {
         _ = revision
-        // main-actor-ok: a UserDefaults blob of at most AgentPaneLastPicks.maxFolders (50) folder picks, maxHarnesses (50) harness picks and one global pick.
-        return defaults.data(forKey: Self.picksKey).flatMap { try? JSONDecoder().decode(AgentPaneLastPicks.self, from: $0) }
+        return defaults.data(forKey: Self.picksKey).flatMap(AgentPaneLastPicks.init(stored:))
     }
 
     /// Integrate a harness was dismissed on a New Tab page (Leo 2026-10-12: the dismissal sticks).
@@ -76,8 +75,7 @@ public final class NewTabChoiceMemory {
         }
         if let mode = pick.newChatMode {
             var picks = picks ?? AgentPaneLastPicks()
-            // main-actor-ok: at most AgentPaneLastPicks.maxFolders (50) folder picks plus two small mode buckets.
-            if picks.record(mode), let data = try? JSONEncoder().encode(picks) {
+            if picks.record(mode), let data = picks.stored {
                 defaults.set(data, forKey: Self.picksKey)
                 revision += 1
             }
@@ -90,14 +88,30 @@ public final class NewTabChoiceMemory {
             let model = pick.model ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.model : nil) ?? AgentPaneLastPicks.defaultModel
             let effort = pick.effort ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.effort : nil)
             picks.cloud = .init(harness: pick.agent, model: model, effort: effort)
+        } else if pick.harnessOnly {
+            // A started chat's pick: its harness comes back on it; the New Tab's agent and picks stay.
+            let model = pick.model ?? picks.harnesses.last(where: { $0.harness == pick.agent })?.model ?? AgentPaneLastPicks.defaultModel
+            picks.recordHarness(.init(harness: pick.agent, model: model))
         } else {
             defaults.set(pick.agent, forKey: Self.agentKey)
             let model = pick.model ?? picks.lastModel(harness: pick.agent, folder: pick.folder) ?? AgentPaneLastPicks.defaultModel
             picks.record(.init(harness: pick.agent, model: model), folder: pick.folder)
         }
-        // main-actor-ok: at most AgentPaneLastPicks.maxFolders (50) folder picks, maxHarnesses (50) harness picks and one global pick.
-        if let data = try? JSONEncoder().encode(picks) { defaults.set(data, forKey: Self.picksKey) }
+        if let data = picks.stored { defaults.set(data, forKey: Self.picksKey) }
     }
+}
+
+/// The `newTab.lastPicks` blob ``NewTabChoiceMemory`` keeps, as JSON: decoded and encoded by this nonisolated value
+/// type, not in the memory's main-actor code.
+nonisolated extension AgentPaneLastPicks {
+    /// The picks a stored blob holds; nil when it holds none.
+    init?(stored data: Data) {
+        guard let picks = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = picks
+    }
+
+    /// These picks as the stored blob; nil when they do not encode.
+    var stored: Data? { try? JSONEncoder().encode(self) }
 }
 
 public extension AgentPaneNewTab {

@@ -61,8 +61,6 @@ struct TabCard<Content: View>: View {
     /// The zoom draws this card's content and close button; its title row
     /// stays here and fades in with the others.
     var contentHidden = false
-    /// What the content shows that the title does not (`cardAccessibilityValue(for:)`).
-    var accessibilityValue: String?
     var onOpen: () -> Void = {}
     var onClose: () -> Void
     @ViewBuilder var content: Content
@@ -94,8 +92,6 @@ struct TabCard<Content: View>: View {
                     .truncationMode(.tail)
             }
             .frame(width: width, height: m.titleRow)
-            // A title never draws past its own card into a neighbour's.
-            .clipped()
             .padding(.top, 2)
             .offset(y: titleOffset)
             .opacity(titleOpacity)
@@ -105,7 +101,6 @@ struct TabCard<Content: View>: View {
         // Open and Close actions (no nested images or buttons).
         .accessibilityRepresentation {
             Button("\(title), tab", action: onOpen)
-                .accessibilityValue(accessibilityValue ?? "")
                 .accessibilityAction(named: "Open", onOpen)
                 .accessibilityAction(named: "Close", onClose)
         }
@@ -183,6 +178,8 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// The grid is at rest (no zoom running): cards off screen are built
     /// ahead only then, so the zoom's frames build nothing but what it shows.
     var isSettled = true
+    /// The settle animation's scale and blur (`TabTransitionVariant`).
+    var transition: TabTransitionVariant = .safari
 
     var body: some View {
         let tabs = source.tabs
@@ -242,6 +239,9 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
             .onScrollPhaseChange { _, phase in
                 residency.setScrolling(phase.isScrolling)
+                // A card's touch-down warmed it; the touch became a drag (`.interacting`; `.tracking` is a
+                // touch not yet scrolling, which may still be a tap), so that tab is not opening.
+                if phase == .interacting { source.letGoWarmAhead() }
                 onScrolling(phase.isScrolling)
             }
             .scrollIndicators(.hidden)
@@ -261,8 +261,8 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .scaleEffect(1.06 - 0.06 * shown)
-            .blur(radius: 10 * (1 - shown))
+            .scaleEffect(transition.gridScale(shown: shown))
+            .blur(radius: transition.gridBlur(shown: shown))
             .allowsHitTesting(gridInteractive || swipeInteractive)
 
             // Glass ignores inherited opacity, so the hidden controls are
@@ -276,11 +276,19 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !parked || controlsInteractive || swipeInteractive || gridInteractive {
             Group {
                 Group {
-                    if selecting { selectControls } else { topControls }
+                    if selecting { selectControls } else if !theme.metrics.controlsAtTop { topControls }
                 }
                     .opacity(shown)
                     .allowsHitTesting(gridInteractive)
-                bottomBar(count: tabs.count)
+                // One toolbar at the top (`controlsEdge`): New and Done are the top row's trailing
+                // group; Select Tabs puts its own controls there.
+                Group {
+                    if theme.metrics.controlsAtTop {
+                        if !selecting { topTrailingGroup }
+                    } else {
+                        bottomBar(count: tabs.count)
+                    }
+                }
                     .opacity(shown)
                     .allowsHitTesting(controlsInteractive)
             }
@@ -332,8 +340,7 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     /// An unbuilt card's accessibility element, named as its built card is.
     private func standIn(_ tab: TabsKitTab, rect: CGRect, pinned: Bool) -> CardStandIn {
-        CardStandIn(label: pinned ? "\(tab.title), Pinned" : "\(tab.title), tab",
-                    value: pinned ? nil : source.cardAccessibilityValue(for: tab.id), rect: rect,
+        CardStandIn(label: pinned ? "\(tab.title), Pinned" : "\(tab.title), tab", rect: rect,
                     open: { [onSelect] in onSelect(tab.id) },
                     close: pinned ? nil : { Task { _ = await closeTapped(tab.id) } })
     }
@@ -370,8 +377,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size, width: r.width, height: r.height,
                 radius: layout.cardRadius, showsClose: !selecting, closeOpacity: chrome.closeOpacity,
                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
-                contentHidden: tab.id == hiddenTabId, accessibilityValue: source.cardAccessibilityValue(for: tab.id),
-                onOpen: { onSelect(tab.id) },
+                contentHidden: tab.id == hiddenTabId, onOpen: { onSelect(tab.id) },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
             source.card(for: tab)
                 .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
@@ -398,6 +404,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 },
                 dragKey: selecting || !source.supportsReordering ? nil : tab.id,
                 onMenu: { open in swipes.menuChanged(tab.id, open) },
+                onTouchDown: { if !selecting { source.warmAhead(tab.id) } },
                 onTap: {
                     if selecting { selection.toggle(tab.id) }
                     else if gridInteractive { onSelect(tab.id) } else if swipeInteractive { onQueueSelect(tab.id) }
@@ -449,6 +456,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     },
                     dragKey: nil,
                     onMenu: { open in swipes.menuChanged(tab.id, open) },
+                    onTouchDown: { if !selecting { source.warmAhead(tab.id) } },
                     onTap: { if selecting { selection.toggle(tab.id) } else if gridInteractive { onSelect(tab.id) } },
                     onPan: { _ in }, onDragStart: {}, onDragEnd: {})
             }
@@ -596,7 +604,6 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     private func bottomBar(count: Int) -> some View {
         let bar = layout.barRect
-        let options = source.newTabOptions
         // One glass container for the bar: the controls share one backdrop
         // capture, re-rendered on every scroll frame (spacing 0: they never
         // blend into one shape).
@@ -604,29 +611,10 @@ struct TabOverview<Source: TabsDataSource>: View {
         ZStack(alignment: .topLeading) {
             // Glass ignores inherited opacity: out of the hierarchy while selecting.
             if !selecting {
-            Group {
-                if options.count > 1 {
-                    // Several kinds: (+) asks which.
-                    Menu {
-                        ForEach(options) { option in
-                            Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
-                        }
-                    } label: {
-                        plusGlyph
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                } else {
-                    Button { if let first = options.first { onNewTab(first) } } label: { plusGlyph }
-                        .buttonStyle(.plain)
-                        .disabled(options.isEmpty)
-                }
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: 38 + 24, y: bar.midY)
-            // Several kinds make (+) a menu: "New", with a hint naming them.
-            .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
-            .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
+            // Several kinds: (+) asks which.
+            newTabButton
+                .glassEffect(.regular.interactive(), in: .circle)
+                .position(x: 38 + 24, y: bar.midY)
             }
 
             // One glass shape per control (nested glass reads as a double background).
@@ -655,6 +643,65 @@ struct TabOverview<Source: TabsDataSource>: View {
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         }
+    }
+
+    /// The top row's trailing group with the controls at the top (`TabsKitTheme.Metrics.controlsEdge`):
+    /// New, then Done, the bottom bar's two circles at `OverviewLayout.topTrailingRect`. More's one
+    /// item, Close All Tabs, is Done's touch-and-hold menu (Safari's own place for it) and a
+    /// VoiceOver action, so the group stays at two. The count is the host title's.
+    private var topTrailingGroup: some View {
+        let r = layout.topTrailingRect
+        let d = theme.metrics.overviewTopControl
+        return GlassEffectContainer(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                newTabButton
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .position(x: r.minX + d / 2, y: r.midY)
+                Menu {
+                    Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
+                } label: {
+                    Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: d, height: d).contentShape(.circle)
+                } primaryAction: {
+                    onDone()
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
+                .position(x: r.maxX - d / 2, y: r.midY)
+                .accessibilityLabel("Done")
+                .accessibilityHint("Touch and hold to close all tabs")
+                .accessibilityIdentifier("tabs.overview.done")
+                .accessibilityAction(named: "Close All Tabs", onCloseAll)
+            }
+            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        }
+    }
+
+    /// (+): one kind makes it at once; several make it a menu ("New", with a hint naming them).
+    @ViewBuilder private var newTabButton: some View {
+        let options = source.newTabOptions
+        Group {
+            if options.count > 1 {
+                Menu {
+                    ForEach(options) { option in
+                        Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
+                    }
+                } label: {
+                    plusGlyph
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+            } else {
+                Button { if let first = options.first { onNewTab(first) } } label: { plusGlyph }
+                    .buttonStyle(.plain)
+                    .disabled(options.isEmpty)
+            }
+        }
+        .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
+        .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
     }
 
     private var plusGlyph: some View {

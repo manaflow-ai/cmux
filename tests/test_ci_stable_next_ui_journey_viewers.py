@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -283,6 +284,58 @@ class FixtureTests(unittest.TestCase):
             diff = subprocess.run(["git", "-C", str(repo), "diff", "--numstat"], capture_output=True, text=True,
                                   timeout=30, check=True).stdout.split()
             self.assertEqual(diff[:3], [str(ui.DIFF_LINES), str(ui.DIFF_LINES), "a.txt"])
+
+
+class CaptureGateTests(unittest.TestCase):
+    """The journey's screenshots and session recording are evidence only, and `screencapture` from a CI job is charged
+    to the runner's bash: on a screen nobody watches macOS leaves '"bash" is requesting to bypass the system private
+    window picker' up for days. The journey takes neither when the smoke's capture gate refuses (an unattended Mac
+    without the MDM bypass), and both as before when it allows. screencapture is a stub that records each run."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="journey-capture-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        (self.dir / "bin").mkdir()
+        self.ran = self.dir / "ran"
+        stub = self.dir / "bin" / "screencapture"
+        stub.write_text(f"#!/bin/sh\necho \"$@\" >>{self.ran}\n")
+        stub.chmod(0o755)
+        self.path = {"PATH": f"{self.dir / 'bin'}:/usr/bin:/bin"}
+
+    def journey(self, refusal):
+        journey = ui.Journey(process=None, socket_path=Path("/nonexistent"), env={}, app=Path("/nonexistent.app"),
+                             out=self.dir, report={})
+        journey.refusal = refusal
+        return journey
+
+    def runs(self) -> list[str]:
+        return self.ran.read_text().splitlines() if self.ran.exists() else []
+
+    def test_a_refused_run_takes_no_shot_and_no_recording(self):
+        asked = []
+        journey = self.journey(lambda: asked.append(1) or "unattended Mac without the MDM bypass")
+        with unittest.mock.patch.dict(os.environ, self.path):
+            journey.start_recording()
+            journey.step("terminal", True)
+            journey.step("echo", True)
+            journey.stop_recording()
+        self.assertIsNone(journey.recorder)
+        self.assertEqual(self.runs(), [], "screencapture ran on a screen nobody watches")
+        self.assertEqual(asked, [1], "the gate is read once")
+
+    def test_an_allowed_run_shoots_and_records(self):
+        journey = self.journey(lambda: None)
+        with unittest.mock.patch.dict(os.environ, self.path):
+            journey.start_recording()
+            journey.recorder.wait(timeout=10)
+            journey.step("terminal", True)
+        runs = self.runs()
+        self.assertEqual(len(runs), 2, runs)
+        self.assertTrue(any("-v" in r.split() for r in runs), runs)
+
+    def test_the_default_gate_is_the_smokes(self):
+        journey = ui.Journey(process=None, socket_path=Path("/x"), env={}, app=Path("/x.app"), out=None, report={})
+        self.assertIs(journey.refusal, ui.smoke.screenshot_refusal)
 
 
 if __name__ == "__main__":

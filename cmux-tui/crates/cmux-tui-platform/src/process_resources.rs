@@ -231,6 +231,9 @@ pub fn parent_process(pid: u32) -> Option<u32> {
     imp::parent_process(pid)
 }
 
+mod uid;
+pub use uid::process_uid;
+
 /// When one process started, as the system keeps it for the process: on
 /// Linux the clock ticks since the boot (`/proc/<pid>/stat` field 22), on
 /// macOS the time of day in microseconds. It does not change while the
