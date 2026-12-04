@@ -70,6 +70,10 @@ pub struct MachineFacts {
     pub gpus: Option<Vec<String>>,
     /// The tools of [`TOOLS`] found on `PATH`, in that order.
     pub tools: Vec<String>,
+    /// Whether a heavy build or test run started here goes to a run VM (a fork of this machine,
+    /// `placement/run_vm.rs`): a Cloud machine with an id and the run-VM switch on, the same
+    /// test the Bash hook routes by (`bg_hook.rs`). False on the person's own computer.
+    pub run_vms: bool,
 }
 
 /// Tools worth naming when found on `PATH`.
@@ -90,6 +94,9 @@ impl MachineFacts {
             disk_total_bytes: total,
             gpus: gpus(),
             tools: tools_on_path(std::env::var_os("PATH").as_deref()),
+            run_vms: place != Place::Local
+                && crate::placement::run_vm::run_vms_on()
+                && crate::placement::sub_fork::this_machine().is_some(),
         }
     }
 
@@ -450,11 +457,20 @@ fn intro(place: Place) -> &'static str {
     }
 }
 
+/// What a Cloud agent is told about where its heavy work runs (Leo, 2026-12-01: "agent home vm /
+/// their work vm / them knowing wtf is going on"). Constant per machine, so it sits before the
+/// numbers without costing the prompt cache.
+pub const RUN_VMS_LINE: &str = "This machine is your home: it runs you and your tools. Builds and test runs you start (cargo build or test, swift, go, xcodebuild, bun, npm or pnpm test, pytest and the like) run on a run VM, a fork of this machine cmux makes for that one call; their output streams back and the files they change land here before the call returns, so run them as usual. If no run VM can be had, the command runs here and says why.";
+
 /// The card's text: what never changes first, then what the agent can get
 /// ([`can_get::CanGet::lines`]), then this machine's numbers.
 pub fn render(facts: &MachineFacts, enabled: &[Enabled], can_get: &can_get::CanGet) -> String {
     let mut text = String::from("<where-you-are>\n");
     text.push_str(intro(facts.place));
+    if facts.run_vms {
+        text.push(' ');
+        text.push_str(RUN_VMS_LINE);
+    }
     text.push_str("\nWhat cmux lets you do in this chat (details: `cmux capabilities`):\n");
     for c in enabled {
         text.push_str("- ");
