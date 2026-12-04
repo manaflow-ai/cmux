@@ -22,9 +22,21 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs. Exactly four; there is no Search tab.
+/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
+/// while ``FeedGate`` allows it (a DEV build's `features.feed` switch); otherwise the other three.
 enum RootTab: String, Hashable, CaseIterable {
     case home, workspaces, feed, settings
+
+    /// The tabs the bar shows, in order.
+    static func shown(feedEnabled: Bool) -> [RootTab] {
+        feedEnabled ? allCases : allCases.filter { $0 != .feed }
+    }
+
+    /// `tab`, or Home (the first tab) where the bar has no such tab: a saved or requested Feed
+    /// while it is hidden.
+    static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
+        tab == .feed && !feedEnabled ? .home : tab
+    }
 }
 
 /// Shell-level state and actions shared by the tabs and the sidebar.
@@ -48,8 +60,21 @@ final class ShellModel {
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
 
+    /// Whether the Feed tab shows (``FeedGate``; `ShellTabs` follows the DEV switch live, a test
+    /// names it). Turned off while on the Feed: Home, and no chat is kept on the Feed's stack.
+    var feedEnabled: Bool {
+        didSet {
+            guard !feedEnabled else { return }
+            feedPath.removeAll()
+            if tab == .feed { tab = .home }
+        }
+    }
+
     var tab: RootTab = .home {
         didSet {
+            // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
+            // a saved or launch tab): Home instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .home; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -141,7 +166,9 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard,
+         feedEnabled: Bool = FeedGate.isEnabled()) {
+        self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
         self.auth = auth
@@ -696,6 +723,15 @@ final class ShellModel {
         if let macID = restoreLinkMac, location.macID != macID { restoreLinkMac = nil }
         lastOpen.save(location)
     }
+
+    #if DEBUG
+    /// A DEBUG demo, rig or launch that drives the Feed (`-CmuxMobileDemo chat-feed`, the list
+    /// stress rig's Feed screen) shows it for this process, as the `features.feed` switch does.
+    func showFeedForDemo() {
+        feedEnabled = true
+        tab = .feed
+    }
+    #endif
 
     /// How many screens are pushed on `tab`'s stack.
     private func depth(of tab: RootTab) -> Int {

@@ -68,6 +68,7 @@ import {
 import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "./tokenSplit";
 import { continuesTurn } from "./turnStart";
 import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "./hostRetry";
+import { KeptRowKeys } from "./rows/keptKeys";
 import { SELF_RESEND_FIRST_MS, SELF_RESEND_MAX_MS, sendsHeldForHost, untilHostAnswers } from "./sendWhenReady";
 import { mergeModelCatalog } from "./modelCatalog";
 import { commandsFromUpdate, type SlashCommand } from "./slashCommands";
@@ -1845,6 +1846,10 @@ export class AcpmuxDirectClient {
   private cleared?: ShownRows & { cause: string; landings: number };
   /// Attaches that landed on this client, so a re-read knows whether its answer is in.
   private attachLandings = 0;
+  /// The keys rows read again from another source keep (rows/keptKeys.ts), and whether the last frame's
+  /// rows came from the row store.
+  private readonly keptKeys = new KeptRowKeys();
+  private drawnFromStore = false;
   /// Delisted tab chat's tail (`select`).
   private leftTail?: { sessionId: string; tail: KeptTail };
   /// Rows shown at reset (`shownRowsToKeep`): a same-chat resync reuses unchanged row objects and
@@ -12153,20 +12158,35 @@ export class AcpmuxDirectClient {
     const indexedRows = actualIds ? [...placeholders.values()].filter((row) => !actualIds.has(row.id)) : [];
     // Placeholders (prompt text only) go in at their seq, keeping rail slots as a sparse page fills.
     // Held rows keep `OrderedRows` order: most lack `seq`, so a seq sort piled them after footers.
-    const publishedRows =
+    const rowsToDraw =
       indexedRows.length === 0
         ? actualRows
         : withPlaceholders(actualRows, indexedRows, (row) =>
             fromStore ? (row.seq ?? Number.POSITIVE_INFINITY) : this.rows.orderOf(row.id),
           );
     // A re-read of the chat on screen that has drawn nothing yet keeps its rows up (`rowsWhileRereading`).
-    const rereading = this.rowsWhileRereading(publishedRows);
+    const rereading = this.rowsWhileRereading(rowsToDraw);
+    let shownRows: AcpmuxRow[];
     if (rereading) {
       const { cause: _cause, landings: _landings, ...shown } = this.cleared!;
       this.drawn = shown;
-    } else this.noteReplace(publishedRows);
-    // The rows drawn before the reset, as the snapshot carries them (never changed in place).
-    const shownRows = (rereading as AcpmuxRow[] | undefined) ?? publishedRows;
+      shownRows = rereading as AcpmuxRow[];
+    } else {
+      // Rows read again from another source (a reset of the same chat, the store's window for v1's rows or
+      // back) keep the keys they were drawn under (rows/keptKeys.ts).
+      const chat = this.selectedSessionId ?? this.missingSession;
+      const sourceTurned =
+        this.drawn !== undefined && this.drawn.sessionId === chat && this.drawnFromStore !== (fromStore !== undefined);
+      const before =
+        this.cleared && this.cleared.sessionId === chat
+          ? this.cleared.rows
+          : sourceTurned
+            ? this.drawn?.rows
+            : undefined;
+      this.drawnFromStore = fromStore !== undefined;
+      shownRows = this.keptKeys.draw(chat, rowsToDraw, before);
+      this.noteReplace(shownRows);
+    }
     const progressSource = this.subagents.progressSource;
     markAgentProgressSource(shownRows, progressSource);
     const changedProgress = progressSource.takeChangedProgress();
