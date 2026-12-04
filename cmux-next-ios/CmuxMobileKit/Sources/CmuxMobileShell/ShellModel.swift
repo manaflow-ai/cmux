@@ -22,9 +22,21 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs. Exactly four; there is no Search tab.
+/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
+/// while ``FeedGate`` allows it (a DEV build's `features.feed` switch); otherwise the other three.
 enum RootTab: String, Hashable, CaseIterable {
     case home, workspaces, feed, settings
+
+    /// The tabs the bar shows, in order.
+    static func shown(feedEnabled: Bool) -> [RootTab] {
+        feedEnabled ? allCases : allCases.filter { $0 != .feed }
+    }
+
+    /// `tab`, or Home (the first tab) where the bar has no such tab: a saved or requested Feed
+    /// while it is hidden.
+    static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
+        tab == .feed && !feedEnabled ? .home : tab
+    }
 }
 
 /// Shell-level state and actions shared by the tabs and the sidebar.
@@ -48,8 +60,21 @@ final class ShellModel {
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
 
+    /// Whether the Feed tab shows (``FeedGate``; `ShellTabs` follows the DEV switch live, a test
+    /// names it). Turned off while on the Feed: Home, and no chat is kept on the Feed's stack.
+    var feedEnabled: Bool {
+        didSet {
+            guard !feedEnabled else { return }
+            feedPath.removeAll()
+            if tab == .feed { tab = .home }
+        }
+    }
+
     var tab: RootTab = .home {
         didSet {
+            // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
+            // a saved or launch tab): Home instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .home; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -141,7 +166,9 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard,
+         feedEnabled: Bool = FeedGate.isEnabled()) {
+        self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
         self.auth = auth
@@ -161,6 +188,8 @@ final class ShellModel {
         // the list's pending row can be seen (verify/record-wsdesign.sh).
         let delay = UserDefaults.standard.double(forKey: "cmux-mobile-mock-create-delay")
         let mock = delay > 0 ? MockWorkspaceCreationBackend(latency: .seconds(delay)) : MockWorkspaceCreationBackend()
+        // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
+        mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
@@ -239,8 +268,16 @@ final class ShellModel {
         offlineCreation = UnavailableWorkspaceCreationBackend()
         #endif
         // New Task's drafts: on disk for a signed-in account, in memory on sample data.
-        creator = WorkspaceCreator(store: store, backend: offlineCreation,
-                                   taskDrafts: TaskDraftStore(directory: mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)))
+        #if DEBUG
+        // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
+        // captures and memory checks with thousands of drafts; at most a window of them in memory).
+        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
+            .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
+            ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
+        #else
+        let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
+        #endif
+        creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in
@@ -410,10 +447,6 @@ final class ShellModel {
         }
     }
 
-    /// Points terminal tabs and new workspaces at `live`, or back at the
-    /// offline fallbacks when it is nil (the mocks only in DEBUG mock mode). RootView creates the coordinator when the account
-    /// resolves, which can be after this shell was built (a restored session,
-    /// a DEBUG auto sign-in), so this runs on every change, not once.
     /// ``attach(live:)`` when `live` is not the coordinator this shell already has: each new
     /// ShellView (the kept model outlives it) hands its coordinator over on appearing, and the
     /// same one is never wired twice.
@@ -422,6 +455,10 @@ final class ShellModel {
         attach(live: live)
     }
 
+    /// Points terminal tabs and new workspaces at `live`, or back at the
+    /// offline fallbacks when it is nil (the mocks only in DEBUG mock mode). RootView creates the coordinator when the account
+    /// resolves, which can be after this shell was built (a restored session,
+    /// a DEBUG auto sign-in), so this runs on every change, not once.
     func attach(live: LiveCoordinator?) {
         if self.live !== live, self.live != nil { terminalTabs.reset() }
         self.live = live
@@ -694,6 +731,15 @@ final class ShellModel {
         if let macID = restoreLinkMac, location.macID != macID { restoreLinkMac = nil }
         lastOpen.save(location)
     }
+
+    #if DEBUG
+    /// A DEBUG demo, rig or launch that drives the Feed (`-CmuxMobileDemo chat-feed`, the list
+    /// stress rig's Feed screen) shows it for this process, as the `features.feed` switch does.
+    func showFeedForDemo() {
+        feedEnabled = true
+        tab = .feed
+    }
+    #endif
 
     /// How many screens are pushed on `tab`'s stack.
     private func depth(of tab: RootTab) -> Int {

@@ -26,6 +26,7 @@ use events::stream_events;
 use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
+use options::Options;
 use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot, takes_caller};
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
@@ -52,7 +53,9 @@ mod move_wait;
 mod nightly;
 mod open;
 mod open_link;
+mod options;
 mod page;
+mod passkey;
 mod perf_doctor;
 mod phone;
 mod published;
@@ -218,6 +221,11 @@ pub(super) enum AppCommand {
     },
     /// Local settings completion/schema/validation (`app/settings.rs`).
     Settings(settings::Command),
+    /// `browser.page.passkey`, then its status until the person answers or `limit` passes (app/passkey.rs).
+    PasskeyWait {
+        params: Value,
+        limit: Duration,
+    },
     /// `browser.page.right`'s tab, then `then` (app/right.rs).
     Right {
         params: Value,
@@ -353,6 +361,11 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
+        // `app versions NAME` is a published app's versions (`cmux_apps`); with no NAME
+        // (`app versions [--limit N]`) it is the nightly builds. Both spellings are in `app --help`.
+        ("app", Some("versions")) if rest.get(1).is_some_and(|word| !word.starts_with('-')) => {
+            AppCommand::Published(published::parse(rest).map_err(UsageError::new)?)
+        }
         ("app", Some(verb @ ("versions" | "use"))) => {
             AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
         }
@@ -1030,9 +1043,12 @@ pub(super) struct ConnectFailure {
 /// [`connect_command`] that says whether its failure may pass by waiting.
 pub(super) fn connect_command_or_wait(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
     let stream = connect_command_or_wait_unchecked(global)?;
-    // Warns, once, when the app on the other end is older than this installed CLI.
-    if let Ok(socket) = command_socket(global) {
-        super::stale_app::warn_if_stale(global, &socket.path);
+    // Warns, once, when the app on the other end is older than this installed CLI: the app the
+    // stream reached (a `--socket` daemon's app, not the daemon).
+    if let Some(path) =
+        stream.peer_addr().ok().and_then(|at| at.as_pathname().map(Path::to_path_buf))
+    {
+        super::stale_app::warn_if_stale(global, &path);
     }
     Ok(stream)
 }
@@ -1078,6 +1094,15 @@ fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, 
             Err(_) => false,
         };
         if !is_app {
+            // `--socket` names a session daemon: its app ([`socket_path`]) answers the app half,
+            // so one `--socket` serves a command that reads the daemon and then the app (`ext shot
+            // --no-reload`'s picture). Only a daemon no app owns is the wrong kind.
+            if let Ok(owner) = socket_path(global) {
+                return connect_for_uid(&owner, uid).map_err(|error| ConnectFailure {
+                    may_pass: socket_gone(&error),
+                    error: typed("app.unreachable", connect_message(&owner, &error), None),
+                });
+            }
             let message = messages.wrong_kind.replace("{path}", &path);
             return Err(fixed(typed("socket.wrong_kind", message, Some(&socket))));
         }
@@ -1149,6 +1174,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Record(request) => return Ran::Done(record::run(global, request)),
         AppCommand::Settings(command) => return Ran::Done(command.run(global)),
         AppCommand::Right { params, then } => return right::run(global, stream, params, *then),
+        AppCommand::PasskeyWait { params, limit } => {
+            return Ran::Done(passkey::run(global, stream, &params, limit));
+        }
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, &command)),
         AppCommand::Live(command) => {
@@ -1504,8 +1532,33 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
         .map_err(|error| super::wire::resolve_failure_message(&error))?;
     match identity {
         Some(identity) if app_owns_daemon(&identity, &daemon) => Ok(identity.control_socket(&home)),
-        _ => Err(no_app()),
+        // A `cmux` in no app (a copied binary, ssh in): the channel app whose daemon this is.
+        // A `cmux` of one app never takes another app's (per-build isolation S4, cx-is1kf.5).
+        None => channel_owner(&daemon).map(|owner| owner.control_socket(&home)).ok_or_else(no_app),
+        Some(_) => Err(no_app()),
     }
+}
+
+/// The untagged channel apps (release, NIGHTLY, RC, staging): one of them owns a daemon a `cmux`
+/// in no app names. A tagged DEV build's daemon is reached with `--app-socket`.
+const CHANNEL_BUNDLE_IDS: [&str; 4] = [
+    "com.cmuxterm.app",
+    "com.cmuxterm.app.nightly",
+    "com.cmuxterm.app.rc",
+    "com.cmuxterm.app.staging",
+];
+
+/// The channel app whose session daemon listens at `daemon`.
+fn channel_owner(daemon: &Path) -> Option<AppIdentity> {
+    CHANNEL_BUNDLE_IDS
+        .into_iter()
+        .map(|bundle_id| AppIdentity {
+            bundle_id: Some(bundle_id.to_owned()),
+            tag: None,
+            socket_override: None,
+            shipped_tag: None,
+        })
+        .find(|identity| app_owns_daemon(identity, daemon))
 }
 
 /// Daemon named, app not: `--socket`, `--session`, or `CMUX_TUI_SOCKET`/`CMUX_MUX_SOCKET`
@@ -1927,59 +1980,6 @@ pub(super) fn failure(code: &str, message: &str, output: OutputMode, exit_code: 
         output,
         exit_code,
     )
-}
-
-/// `--key value` / `--key=value` options (repeatable) and boolean flags.
-struct Options {
-    values: Vec<(String, String)>,
-    flags: Vec<String>,
-}
-
-impl Options {
-    fn parse(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Self, UsageError> {
-        let messages = &crate::localization::catalog().app_control;
-        let mut options = Options { values: Vec::new(), flags: Vec::new() };
-        let mut index = 0;
-        while index < args.len() {
-            let arg = args[index].as_str();
-            let Some(name) = arg.strip_prefix("--") else {
-                return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
-            };
-            if let Some((name, value)) = name.split_once('=')
-                && valued.contains(&name)
-            {
-                options.values.push((name.into(), value.into()));
-            } else if valued.contains(&name) {
-                let value = args.get(index + 1).ok_or_else(|| {
-                    UsageError::new(messages.missing_value.replace("{flag}", arg))
-                })?;
-                options.values.push((name.into(), value.clone()));
-                index += 1;
-            } else if flags.contains(&name) {
-                options.flags.push(name.into());
-            } else {
-                return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
-            }
-            index += 1;
-        }
-        Ok(options)
-    }
-
-    fn value(&self, key: &str) -> Option<&str> {
-        self.values.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.as_str())
-    }
-
-    fn values(&self, key: &str) -> Vec<&str> {
-        self.values
-            .iter()
-            .filter(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
-            .collect()
-    }
-
-    fn flag(&self, key: &str) -> bool {
-        self.flags.iter().any(|flag| flag == key)
-    }
 }
 
 #[cfg(test)]
