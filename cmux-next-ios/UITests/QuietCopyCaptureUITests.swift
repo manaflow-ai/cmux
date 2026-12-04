@@ -17,16 +17,6 @@ final class QuietCopyCaptureUITests: UIStateCaptureCase {
         "How a terminal is sized when this iPhone and other devices show it at once. Each Mac keeps its own setting.",
     ]
 
-    /// Drags the transcript down until its first row is on screen.
-    @MainActor
-    static func scrollToTop(_ app: XCUIApplication, times: Int = 5) -> String? {
-        for _ in 0..<times {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
-        }
-        return nil
-    }
-
     @MainActor
     static func openFirstMac(_ app: XCUIApplication) -> String? {
         C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Mac'")).firstMatch, "a Mac row")
@@ -36,11 +26,11 @@ final class QuietCopyCaptureUITests: UIStateCaptureCase {
     func testQuietCopyStates() {
         let g = "Quiet copy"
         capture([
-            Scene(group: g, id: "chief-conversation-top", args: ["-cmux-mobile-demo", "chief-open"], settle: 5) { app in
-                Self.scrollToTop(app)
-            },
-            Scene(group: g, id: "chief-info", args: ["-cmux-mobile-demo", "chief-settings"], settle: 7),
-            Scene(group: g, id: "chief-info-bottom", args: ["-cmux-mobile-demo", "chief-settings"], settle: 7) { app in
+            // The demo scrolls the transcript to its start (a drag waits on an app that never idles).
+            Scene(group: g, id: "chief-conversation-top", args: ["-cmux-mobile-demo", "chief-top"], settle: 9),
+            // The chief-settings demo flips Hide Alerts and Send Read Receipts until about 12 s in.
+            Scene(group: g, id: "chief-info", args: ["-cmux-mobile-demo", "chief-settings"], settle: 13),
+            Scene(group: g, id: "chief-info-bottom", args: ["-cmux-mobile-demo", "chief-settings"], settle: 13) { app in
                 C.scrollDown(app, times: 3)
             },
             Scene(group: g, id: "settings-terminal", args: ["-cmux-mobile-settings-page", "terminal"], settle: 3.5),
@@ -68,16 +58,14 @@ final class QuietCopyCaptureUITests: UIStateCaptureCase {
             for text in Self.removed { XCTAssertFalse(shows(app, text), "\(screen) still says \"\(text)\"") }
         }
 
-        var app = launch(["-cmux-mobile-demo", "chief-open"])
-        C.pause(5)
-        _ = Self.scrollToTop(app)
-        C.pause(1)
+        var app = launch(["-cmux-mobile-demo", "chief-top"])
+        C.pause(9)
         XCTAssertTrue(C.any(app, "conversation.header.name").exists, "the header names Chief")
         noneRemoved(app, "Chief's transcript")
         app.terminate()
 
         app = launch(["-cmux-mobile-demo", "chief-settings"])
-        C.pause(7)
+        C.pause(13)
         XCTAssertTrue(C.any(app, "chief.settings.hideAlerts").exists, "Hide Alerts stays")
         XCTAssertTrue(C.any(app, "chief.settings.readReceipts").exists, "Send Read Receipts stays")
         _ = C.scrollDown(app, times: 3)
