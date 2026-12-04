@@ -6,161 +6,86 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// MEM-CAP in the list (FEED-15): as the window slides, rows leave and come back above the reader,
-/// far off screen; the reader's row stays where it is and nothing counts as new.
+/// MEM-CAP in the list (FEED-15): however deep the reader goes, the Feed behaves as the shipped one
+/// does (every event in memory), while it holds at most `FeedStore.memoryCap` rows. Pages read from
+/// disk at either edge of the window land with the reader's row where it was; the pill and the
+/// status bar scroll, animated, to the Feed's newest; resting at the window's top moves nothing.
 @MainActor @Suite(.serialized) struct FeedMemoryCapListTests {
-    @Test func rowsLeavingAndComingBackAboveTheReaderDoNotMoveIt() async throws {
-        let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
-        store.useSpill(FeedSpillTests.spill())
-        defer { store.useSpill(nil) }
-        for start in stride(from: 0, to: 3000, by: 500) {
-            store.mergeHistory((start..<(start + 500)).map { FeedReadBackPillTests.item($0) })
-        }
-        #expect(store.visibleItems.count == FeedStore.memoryLimit)
-
-        let control = FeedListControl()
-        let list = FeedListController(context: FeedRowContext(store: store), swipe: FeedSwipeCoordinator(), control: control)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = FeedCollectionController(collection: list.makeView())
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        let update = {
-            list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
-        }
-        update()
-        await FeedListSettle.settle(window, list, rows: store.visibleItems.count)
-        list.scrollTo(id: "e2700", animated: false)
-        await FeedListSettle.settle(window, list, rows: store.visibleItems.count)
-        let table = try #require(list.collectionView)
-        let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
-
-        func idle() async {
-            let deadline = Date().addingTimeInterval(10)
-            while store.isLoadingOlder || store.isLoadingNewer, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
-        }
-        // Seven pages older: five fill the window to the cap, two slide it, sending the 200 newest
-        // events (all above the reader) to disk.
-        var moved: [String] = []
-        for _ in 0..<7 {
-            await idle()
-            await store.loadOlderPage()
-            update()
-            await FeedListSettle.settle(window, list, rows: store.visibleItems.count)
-            if let top = FeedReadBackPillTests.topRow(table), top != before { moved.append(top) }
-        }
-        #expect(store.items.count == FeedStore.memoryCap)
-        #expect(store.newerOnDisk == 200)
-        #expect(store.item(id: "e2999") == nil)
-        #expect(moved.isEmpty, "the reader's row moved as rows left above it: \(moved) at the top, not \(before)")
-
-        // A page comes back above the reader: it stays put, and the rows are not new.
-        await idle()
-        await store.loadNewerPage()
-        update()
-        await FeedListSettle.settle(window, list, rows: store.visibleItems.count)
-        #expect(store.newerOnDisk == 100)
-        #expect(store.items.first?.id == "e2899")
-        #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved: \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not \(before)")
-        #expect(control.newAbove == 0, "the pill counts \(control.newAbove) rows read back from disk as new")
+    /// A reader walking 3,000 events down a few screens at a time, then back up: at each stop, while
+    /// the pages the list asks for land (above it and below it), the row at the top of the screen does
+    /// not move, and the Feed never holds more than the cap. Nothing returns to the newest on its own.
+    @Test func aReaderGoingDeepAndBackNeverMovesAndStaysCapped() async throws {
+        let rig = try await Rig.make(events: 3000)
+        defer { rig.close() }
+        let down = await rig.walk(by: 3000, until: { rig.store.newerOnDisk >= 300 })
+        #expect(rig.store.newerOnDisk >= 300, "the walk never slid the window: \(rig.store.newerOnDisk) newer on disk")
+        #expect(down.drift <= 0.5, "a page moved the reader's row \(down.drift) pt on the way down: \(down.worst)")
+        #expect(down.maxHeld <= FeedStore.memoryCap, "the Feed held \(down.maxHeld) rows")
+        let up = await rig.walk(by: -3000, until: { rig.store.newerOnDisk == 0 && rig.atOffsetTop })
+        #expect(up.drift <= 0.5, "a page moved the reader's row \(up.drift) pt on the way up: \(up.worst)")
+        #expect(up.maxHeld <= FeedStore.memoryCap, "the Feed held \(up.maxHeld) rows")
+        #expect(up.returns == 0, "the Feed returned to its newest \(up.returns) times on its own (no jump)")
+        #expect(rig.store.newerOnDisk == 0)
+        #expect(FeedReadBackPillTests.topRow(rig.table) == "e2999")
     }
 
-    /// A reader at the list's end reads the next page; the slide drops only events above the
-    /// reader's bound, never the rows they are on (FEED-15), and the window settles (no page back
-    /// and forth between the edges).
-    @Test func aSlideNeverDropsTheReadersRows() async throws {
-        try await slideAtTheEnd { FeedReadBackPillTests.item($0) }
-    }
-
-    /// At the window's first row while newer events wait on disk the list is not at the Feed's top:
-    /// the pill stays. A status-bar tap jumps as the pill does and brings the newest back, at the top.
-    @Test func aStatusBarTapWhileDeepReturnsToTheNewest() async throws {
-        let rig = try await Rig.deep({ FeedReadBackPillTests.item($0) }, reader: "e2700")
+    /// At rest on the window's first row while newer events wait on disk: the reader stays where they
+    /// are (the newer pages land above them, unseen), with no return to the newest.
+    @Test func restingAtTheWindowsTopDoesNotMoveTheReader() async throws {
+        let rig = try await Rig.deep()
         defer { rig.close() }
         let table = rig.table
+        // To the window's first row, as a slow drag up there would.
         table.contentOffset.y = -table.adjustedContentInset.top
-        #expect(!rig.control.atTop, "the window's first row counts as the Feed's top with \(rig.store.newerOnDisk) newer events on disk")
+        rig.window.layoutIfNeeded()
+        let before = try #require(rig.reader())
         await rig.quiet()
-        #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's own scroll to the top ran")
-        try await rig.newest()
+        let after = rig.place(of: before.id)
+        #expect(after.map { abs($0 - before.y) <= 0.5 } == true,
+                "the reader's row \(before.id) moved from \(before.y) to \(after.map { "\($0)" } ?? "gone")")
+        #expect(!rig.store.showsHead, "resting at the window's top brought the newest in")
+        #expect(!rig.control.atTop, "the window's first row counted as the Feed's top")
     }
 
-    /// A jump from deep (the pill, or a status-bar tap) lands on the newest: no frame from the tap until
-    /// the list rests shows the list at its top with any row but the Feed's newest first, and that row
-    /// does not move once there (the jump went up first and showed the window's old top for up to a
-    /// third of a second before the newest from disk replaced it).
-    @Test(arguments: [false, true])
-    func aJumpFromDeepShowsOnlyTheNewestAtTheTop(statusBar: Bool) async throws {
-        let rig = try await Rig.deep({ FeedReadBackPillTests.item($0) }, reader: "e2700")
+    /// The pill's jump from deep scrolls, animated as at any depth, to the Feed's newest: the newest go
+    /// in above the window in the turn of the tap with the reader's row kept, the jump never lands in
+    /// one frame, and no frame at the top shows a row older than the newest.
+    @Test func thePillScrollsAnimatedToTheNewest() async throws {
+        let rig = try await Rig.deep()
+        defer { rig.close() }
+        try await rig.jump { rig.control.scrollToTop() }
+    }
+
+    /// The status bar: UIKit's own scroll to the top (the list lets it run), to the Feed's newest.
+    @Test func theStatusBarScrollsWithUIKitToTheNewest() async throws {
+        let rig = try await Rig.deep()
         defer { rig.close() }
         let table = rig.table
-        #expect(rig.store.newerOnDisk == 200)
-        if statusBar {
-            #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's own scroll to the top ran")
-        } else {
-            rig.control.scrollToTop()
+        try await rig.jump {
+            #expect(rig.list.scrollViewShouldScrollToTop(table), "the list refused UIKit's scroll to the top")
+            // UIKit's scroll to the top, then its callback once it is there.
+            table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: true)
+        } landed: {
+            rig.list.scrollViewDidScrollToTop(table)
         }
-        var wrong: [String] = []
-        var rowY: [CGFloat] = []
-        var calm = 0
-        let deadline = Date().addingTimeInterval(20)
-        while calm < 30, Date() < deadline {
-            rig.update()
-            rig.window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(16))
-            if table.contentOffset.y + table.adjustedContentInset.top <= 0.5 {
-                let top = FeedReadBackPillTests.topRow(table)
-                if top != "e2999" { wrong.append(top ?? "none") }
-                if let index = table.indexPathsForVisibleRows?.filter({ $0.section == 1 }).min() {
-                    rowY.append(table.rectForRow(at: index).minY - table.contentOffset.y)
-                }
-            }
-            let rests = rig.store.newerOnDisk == 0 && !rig.store.isLoadingNewer && !rig.list.hasPendingWork
-                && !rig.control.jumpingToTop && rig.control.atTop
-            calm = rests ? calm + 1 : 0
-        }
-        #expect(calm >= 30, "the jump never came to rest at the newest: newer=\(rig.store.newerOnDisk) atTop=\(rig.control.atTop); trace: \(table.accessibilityValue ?? "")")
-        #expect(wrong.isEmpty, "frames at the top showed \(Set(wrong).sorted().prefix(5)) first, not the newest (\(wrong.count) frames); trace: \(table.accessibilityValue ?? "")")
-        let slide = (rowY.max() ?? 0) - (rowY.min() ?? 0)
-        #expect(slide <= 0.5, "the first row moved \(slide) pt at the top")
-        #expect(FeedReadBackPillTests.topRow(table) == "e2999")
-        #expect(rig.store.items.count <= FeedStore.memoryCap)
     }
 
-    /// A filter while deep (every tenth event an error): a newer page may add no row to show, so none
-    /// is asked for; at the list's top, at rest, the Feed returns to its newest (review 10: the
-    /// newest were out of reach).
-    @Test func aFilteredListAtTheWindowsTopReturnsToTheNewest() async throws {
-        let rig = try await Rig.deep({ Self.failing($0, when: $0 % 10 == 0) }, reader: "e2700")
+    /// Live events while the reader is deep: the reader's row stays, the pill counts each (as the
+    /// shipped Feed counts rows landing above the reader), and the jump lands on the newest of them.
+    @Test func arrivalsWhileDeepCountInThePillAndLandAtTheTop() async throws {
+        let rig = try await Rig.deep()
         defer { rig.close() }
-        rig.store.filter = .errors
+        let before = try #require(rig.reader())
+        for index in 3000..<3005 { rig.store.insert(FeedReadBackPillTests.item(index), atTop: true) }
         rig.update()
         await rig.quiet()
-        let table = rig.table
-        // A fling ends at the top: its end callback comes in the frame of its last move (review 12:
-        // the list still counted as moving and never asked again).
-        rig.toTop()
-        rig.list.scrollViewDidEndDecelerating(table)
-        try await rig.newest(top: "e2990")
+        #expect(rig.place(of: before.id).map { abs($0 - before.y) <= 0.5 } == true, "an arrival moved the reader's row")
+        #expect(rig.control.newAbove + rig.store.unseenNewIDs.count == 5, "the pill counts \(rig.control.newAbove + rig.store.unseenNewIDs.count), not 5")
+        try await rig.jump(newest: "e3004") { rig.control.scrollToTop() }
+        #expect(rig.control.newAbove + rig.store.unseenNewIDs.count == 0, "the pill's count stayed after the jump")
     }
 
-    /// A filter that matches nothing in the window while its matches wait on disk above it: the list
-    /// shows no row (no cell asks for a page, no touch comes), and once it rests the Feed returns to
-    /// its newest (review 11: "No matching events" with the matches on disk).
-    @Test func aFilterWithNoMatchInTheWindowReturnsToTheNewest() async throws {
-        let rig = try await Rig.deep({ Self.failing($0, when: $0 >= 2900) }, reader: "e2700")
-        defer { rig.close() }
-        rig.store.filter = .errors
-        rig.update()
-        try await rig.newest(top: "e2999")
-    }
-
-    private static func failing(_ index: Int, when fails: Bool) -> FeedItem {
-        var item = FeedReadBackPillTests.item(index)
-        if fails { item.kind = .failed }
-        return item
-    }
-
-    /// A list over a store whose window slid seven pages: 200 newer events on disk.
+    /// A list over a store of `events`, and what a reader sees of it.
     @MainActor struct Rig {
         let store: FeedStore
         let control: FeedListControl
@@ -168,163 +93,148 @@ import UIKit
         let window: UIWindow
         let table: UITableView
 
-        /// `reader`: the list shows the newest and scrolls there before the window slides; nil: the
-        /// list comes up over the slid window.
-        static func deep(_ item: @escaping (Int) -> FeedItem, reader: String?) async throws -> Rig {
+        static func make(events: Int) async throws -> Rig {
             let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
             store.useSpill(FeedSpillTests.spill())
-            for start in stride(from: 0, to: 3000, by: 500) { store.mergeHistory((start..<(start + 500)).map(item)) }
+            for start in stride(from: 0, to: events, by: 500) {
+                store.mergeHistory((start..<min(events, start + 500)).map { FeedReadBackPillTests.item($0) })
+            }
             let control = FeedListControl()
             let list = FeedListController(context: FeedRowContext(store: store), swipe: FeedSwipeCoordinator(), control: control)
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-            if reader == nil { for _ in 0..<7 { await store.loadOlderPage() } }
             window.rootViewController = FeedCollectionController(collection: list.makeView())
             window.makeKeyAndVisible()
             let table = try #require(list.collectionView)
             let rig = Rig(store: store, control: control, list: list, window: window, table: table)
             rig.update()
             await rig.quiet()
-            if let reader {
-                list.scrollTo(id: reader, animated: false)
-                await rig.quiet()
-                for _ in 0..<7 {
-                    await store.loadOlderPage()
-                    rig.update()
-                    await rig.quiet()
-                }
-                #expect(store.newerOnDisk == 200)
-            }
             return rig
         }
 
-        /// To the list's true top as a fling ends there: the rows coming on screen are measured on the
-        /// way and the bounce holds the top (a single set from deep left rows measured after it).
-        func toTop() {
-            for _ in 0..<8 {
-                table.contentOffset.y = -table.adjustedContentInset.top
+        /// A reader past the cap: the window slid, the newest wait on disk.
+        static func deep() async throws -> Rig {
+            let rig = try await make(events: 3000)
+            _ = await rig.walk(by: 3000, until: { rig.store.newerOnDisk >= 300 })
+            #expect(rig.store.newerOnDisk >= 300)
+            return rig
+        }
+
+        var atOffsetTop: Bool { table.contentOffset.y + table.adjustedContentInset.top <= 0.5 }
+
+        /// The first event row on screen and its top on screen.
+        func reader() -> (id: String, y: CGFloat)? {
+            guard let id = FeedReadBackPillTests.topRow(table) else { return nil }
+            return place(of: id).map { (id, $0) }
+        }
+
+        /// Where row `id` starts on screen, if the list has it.
+        func place(of id: String) -> CGFloat? {
+            guard table.numberOfSections > 1 else { return nil }
+            let rows = table.numberOfRows(inSection: 1)
+            let source = table.dataSource as? UITableViewDiffableDataSource<FeedListController.Section, String>
+            guard let path = source?.indexPath(for: id), path.row < rows else { return nil }
+            return table.rectForRow(at: path).minY - table.contentOffset.y
+        }
+
+        struct Walk {
+            var drift: CGFloat = 0
+            var worst = ""
+            var maxHeld = 0
+            var returns = 0
+        }
+
+        /// Scrolls `step` points at a time until `done` (at most 120 stops); at each stop the pages land
+        /// while the reader rests, and the reader's row is measured before and after.
+        func walk(by step: CGFloat, until done: () -> Bool) async -> Walk {
+            var walk = Walk()
+            for _ in 0..<120 where !done() {
+                let top = -table.adjustedContentInset.top
+                let end = max(top, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+                table.contentOffset.y = min(max(table.contentOffset.y + step, top), end)
                 window.layoutIfNeeded()
-                if table.contentOffset.y + table.adjustedContentInset.top <= 0.5 { break }
+                let showedHead = store.showsHead
+                guard let before = reader() else { continue }
+                await quiet()
+                walk.maxHeld = max(walk.maxHeld, store.rowsHeld())
+                if !showedHead, store.showsHead { walk.returns += 1 }
+                let after = place(of: before.id) ?? .infinity
+                let moved = abs(after - before.y)
+                if moved > walk.drift {
+                    walk.drift = moved
+                    walk.worst = "\(before.id) \(before.y)->\(after) new=\(store.newerOnDisk) old=\(store.olderOnDisk) edges: \(list.edgeLog.suffix(6))"
+                }
             }
+            return walk
+        }
+
+        /// A jump from deep (`start`), measured frame by frame until it rests at the newest: the head
+        /// goes in with the reader's row kept, the list scrolls over several frames, and every frame at
+        /// the top shows `newest` first. `landed` runs once the list is at its top (UIKit's callback).
+        func jump(newest: String = "e2999", sourceLocation: SourceLocation = #_sourceLocation,
+                  _ start: () -> Void, landed: () -> Void = {}) async throws {
+            let before = try #require(reader(), sourceLocation: sourceLocation)
+            let startY = table.contentOffset.y
+            start()
+            // In the turn of the tap: the newest are in above, and nothing on screen moved.
+            #expect(store.showsHead, "the jump did not bring the newest in", sourceLocation: sourceLocation)
+            let kept = place(of: before.id)
+            #expect(kept.map { abs($0 - before.y) <= 0.5 } == true,
+                    "the head's insert moved the reader's row \(before.id) from \(before.y) to \(kept.map { "\($0)" } ?? "gone")",
+                    sourceLocation: sourceLocation)
+            var frames = 0, framesAtTop = 0, calledLanded = false
+            var older: [String] = []
+            var firstMove: CGFloat?
+            let deadline = Date().addingTimeInterval(20)
+            var calm = 0
+            while calm < 20, Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(16))
+                window.layoutIfNeeded()
+                frames += 1
+                if firstMove == nil, abs(table.contentOffset.y - startY) > 0.5 { firstMove = table.contentOffset.y }
+                if atOffsetTop {
+                    framesAtTop += 1
+                    if !calledLanded {
+                        calledLanded = true
+                        landed()
+                    }
+                    let top = FeedReadBackPillTests.topRow(table)
+                    if top != newest { older.append(top ?? "none") }
+                }
+                update()
+                let rests = atOffsetTop && store.newerOnDisk == 0 && !store.isLoadingNewer && !list.hasPendingWork && !control.jumpingToTop
+                calm = rests ? calm + 1 : 0
+            }
+            #expect(calm >= 20, "the jump never came to rest at the newest: y=\(Int(table.contentOffset.y + table.adjustedContentInset.top)) newer=\(store.newerOnDisk); trace: \(table.accessibilityValue ?? "")", sourceLocation: sourceLocation)
+            // Animated: the first frame that moved the list did not put it at the top.
+            let top = -table.adjustedContentInset.top
+            #expect(firstMove.map { abs($0 - top) > 0.5 } == true, "the jump landed in one frame (no scroll)", sourceLocation: sourceLocation)
+            #expect(older.isEmpty, "frames at the top showed \(Set(older).sorted().prefix(5)) first, not the newest (\(older.count) of \(framesAtTop) frames)", sourceLocation: sourceLocation)
+            #expect(FeedReadBackPillTests.topRow(table) == newest, sourceLocation: sourceLocation)
+            #expect(control.atTop, sourceLocation: sourceLocation)
+            #expect(!store.showsHead, "the return to the newest never finished", sourceLocation: sourceLocation)
+            #expect(store.rowsHeld() <= FeedStore.memoryCap, sourceLocation: sourceLocation)
         }
 
         func update() {
             list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
         }
 
+        /// Until nothing is on its way for six frames: no page load, no apply, no held change.
         func quiet() async {
             let deadline = Date().addingTimeInterval(30)
             var calm = 0
             while calm < 6, Date() < deadline {
+                update()
                 window.layoutIfNeeded()
                 try? await Task.sleep(for: .milliseconds(16))
                 calm = list.hasPendingWork || store.isLoadingOlder || store.isLoadingNewer ? 0 : calm + 1
             }
-        }
-
-        /// The return to the newest runs to the end: the newest event is the list's first row, at the
-        /// top, and the list is at the Feed's top.
-        func newest(top: String = "e2999", sourceLocation: SourceLocation = #_sourceLocation) async throws {
-            let deadline = Date().addingTimeInterval(30)
-            while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
-                update()
-                await quiet()
-            }
-            update()
-            await quiet()
-            #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk); y=\(Int(table.contentOffset.y + table.adjustedContentInset.top)) loading=\(store.isLoadingOlder)/\(store.isLoadingNewer) pending=\(list.hasPendingWork); edges: \(list.edgeLog.suffix(12)); trace: \(table.accessibilityValue ?? "")", sourceLocation: sourceLocation)
-            #expect(store.items.first?.id == "e2999", sourceLocation: sourceLocation)
-            #expect(store.items.count <= FeedStore.memoryCap, sourceLocation: sourceLocation)
-            #expect(FeedReadBackPillTests.topRow(table) == top,
-                    "the list shows \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not the newest", sourceLocation: sourceLocation)
-            #expect(control.atTop, "the list is not at the Feed's top after the return", sourceLocation: sourceLocation)
         }
 
         func close() {
             window.isHidden = true
             store.useSpill(nil)
         }
-    }
-
-    private func slideAtTheEnd(_ item: @escaping (Int) -> FeedItem) async throws {
-        let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
-        store.useSpill(FeedSpillTests.spill())
-        defer { store.useSpill(nil) }
-        for start in stride(from: 0, to: 3000, by: 500) { store.mergeHistory((start..<(start + 500)).map(item)) }
-        for _ in 0..<5 { await store.loadOlderPage() }
-        #expect(store.items.count == FeedStore.memoryCap)
-
-        let control = FeedListControl()
-        let list = FeedListController(context: FeedRowContext(store: store), swipe: FeedSwipeCoordinator(), control: control)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = FeedCollectionController(collection: list.makeView())
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        let update = {
-            list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
-        }
-        func quiet() async {
-            let deadline = Date().addingTimeInterval(30)
-            var calm = 0
-            while calm < 6, Date() < deadline {
-                window.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(16))
-                calm = list.hasPendingWork || store.isLoadingOlder || store.isLoadingNewer ? 0 : calm + 1
-            }
-        }
-        update()
-        await quiet()
-        let table = try #require(list.collectionView)
-        // The list came up at its top, so the window went back to the newest `memoryLimit` events
-        // (`restoreWindow`). The reader goes to the list's end, again each round as a reader reads on
-        //: the rows near
-        // it ask for the next page, which grows the window to the cap, then slides it.
-        let disk = store.olderOnDisk
-        func toEnd() async {
-            let rows = table.numberOfRows(inSection: 1)
-            guard rows > 0 else { return }
-            table.scrollToRow(at: IndexPath(row: rows - 1, section: 1), at: .bottom, animated: false)
-            await quiet()
-        }
-        func round() async {
-            update()
-            await quiet()
-            list.scrollViewDidEndDecelerating(table)
-            await quiet()
-        }
-        var states: [String] = []
-        var moved: [String] = []
-        var dropped: [String] = []
-        // The reader reads on for two rounds after the first slide: a second slide keeps their rows too.
-        var afterSlide = 0
-        for _ in 0..<14 where afterSlide < 3 {
-            await toEnd()
-            guard let top = FeedReadBackPillTests.topRow(table) else {
-                states.append("no top")
-                continue
-            }
-            // Only a round that read counts toward the rounds after the slide.
-            if store.newerOnDisk > 0 { afterSlide += 1 }
-            await round()
-            states.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
-            if store.item(id: top) == nil { dropped.append(top) }
-            if let now = FeedReadBackPillTests.topRow(table), now != top { moved.append("\(top)->\(now)") }
-        }
-        #expect(store.olderOnDisk < disk, "the list never read the next page")
-        #expect(store.newerOnDisk > 0, "nothing slid: the reader reached the end without a slide; \(states); edges: \(list.edgeLog.suffix(12))")
-        #expect(store.items.count <= FeedStore.memoryCap)
-        // The slide drops only events above the reader's bound: the rows the reader is on stay,
-        // and their row never moves.
-        #expect(dropped.isEmpty, "a slide dropped the reader's row: \(dropped)")
-        #expect(moved.isEmpty, "the reader's row moved: \(moved)")
-        // The reader is still: the window settles (no page back and forth between the edges).
-        let before = FeedReadBackPillTests.topRow(table)
-        var still: [String] = []
-        for _ in 0..<3 {
-            await round()
-            still.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
-        }
-        #expect(still.suffix(2).first == still.last, "the window kept moving: \(still); edges: \(list.edgeLog.suffix(12))")
-        #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved at rest: \(FeedReadBackPillTests.topRow(table) ?? "none"), not \(before ?? "none")")
     }
 }
 #endif

@@ -41,8 +41,19 @@ extension LiveFeed {
             guard let page else { return }
             let complete = page["hasMore"].map { $0 == .bool(false) } ?? false
             let reply = Self.lastReply(page["events"]?.arrayValue ?? [], sessionID: sessionID, turnID: turnID, complete: complete)
-            // A card away from memory (the reader is deep in history) is read again once it is back.
-            guard store.item(id: item.id) != nil else { return }
+            // A card away from memory (the reader is deep in history, MEM-CAP) takes the reply on disk:
+            // it comes back with it, as it would show had it stayed. One the Feed no longer holds is
+            // read again if it comes back.
+            if store.item(id: item.id) == nil {
+                guard let reply, item.markdown != reply else {
+                    fullReplies[item.id] = reply ?? ""
+                    return
+                }
+                var away = item
+                away.markdown = reply
+                if store.updateAway(away) { fullReplies[item.id] = reply }
+                return
+            }
             fullReplies[item.id] = reply ?? ""
             guard let reply, var current = store.item(id: item.id), current.kind == .response, current.markdown != reply else { return }
             log.info("feed reply \(item.id, privacy: .public): \(reply.count, privacy: .public) chars")

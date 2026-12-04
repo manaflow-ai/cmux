@@ -12,6 +12,8 @@ import Testing
 @Suite(.serialized) struct FeedMemoryCapTests {
     /// The cap the acceptance states, written out so the walk fails on a store without one.
     static let cap = 1000
+    /// The window's own bound while it slides: the cap less the head of newest events kept while deep.
+    static let window = FeedStore.slideCap
     static let events = 10_000
     static let bodyBytes = 1024
 
@@ -51,10 +53,11 @@ import Testing
             await store.loadOlderPage()
             steps += 1
             let bytes = store.residentBytes()
-            maxRows = max(maxRows, store.items.count)
+            maxRows = max(maxRows, store.rowsHeld())
             maxBytes = max(maxBytes, bytes)
-            if store.items.count > Self.cap { over += 1 }
-            if atCapBytes == 0, store.items.count >= Self.cap { atCapBytes = bytes }
+            if store.rowsHeld() > Self.cap { over += 1 }
+            // Full once the window slid (the head of newest events is held from then on).
+            if atCapBytes == 0, store.newerOnDisk > 0 { atCapBytes = bytes }
         }
         let endBytes = store.residentBytes()
         let line = "MEMCAP feed events=\(Self.events) body=\(Self.bodyBytes)B cap=\(Self.cap) steps=\(steps) maxRows=\(maxRows) endRows=\(store.items.count) row=\(rowBytes)B startBytes=\(startBytes) atCapBytes=\(atCapBytes) maxBytes=\(maxBytes) endBytes=\(endBytes)"
@@ -100,8 +103,8 @@ import Testing
             await store.loadOlderPage()
             steps += 1
         }
-        #expect(store.items.count == Self.cap)
-        #expect(store.newerOnDisk == Self.events - Self.cap)
+        #expect(store.items.count == Self.window)
+        #expect(store.newerOnDisk == Self.events - Self.window)
 
         // 30 live events while the reader is deep: they wait above the window, counted as new.
         let deepTop = store.items.first?.id
@@ -109,7 +112,7 @@ import Testing
             store.insert(FeedSpillTests.item(index, bytes: Self.bodyBytes), atTop: true)
         }
         #expect(store.items.first?.id == deepTop, "a live event landed above the reader")
-        #expect(store.items.count == Self.cap)
+        #expect(store.items.count == Self.window)
         #expect(store.unseenNewIDs.count == 30)
         // Reaching the top of the window does not count them seen: the Feed's top is above it.
         store.clearUnseen()
@@ -117,7 +120,7 @@ import Testing
         // The Mac re-reports its newest history (on disk above the window): nothing comes back early.
         store.mergeHistory(((Self.events - 256)..<Self.events).map { FeedSpillTests.item($0, bytes: Self.bodyBytes) })
         #expect(store.items.first?.id == deepTop)
-        #expect(store.items.count == Self.cap)
+        #expect(store.items.count == Self.window)
         // The baseline: the deep window and the 30 arrivals waiting in memory.
         let deepBytes = store.residentBytes()
 
@@ -126,7 +129,7 @@ import Testing
         while store.newerOnDisk > 0, steps < 200 {
             await store.loadNewerPage()
             steps += 1
-            if store.items.count > Self.cap { over += 1 }
+            if store.rowsHeld() > Self.cap { over += 1 }
             if !Self.isOneRun(store.items) { broken += 1 }
             maxBytes = max(maxBytes, store.residentBytes())
         }
@@ -136,7 +139,7 @@ import Testing
         #expect(over == 0, "\(over) pages left more than \(Self.cap) events in memory")
         #expect(broken == 0, "\(broken) pages left the window out of order, with a gap or a duplicate")
         #expect(store.items.first?.id == "e\(Self.events + 29)")
-        #expect(store.items.map(\.id) == (Self.events + 30 - Self.cap ..< Self.events + 30).reversed().map { "e\($0)" })
+        #expect(store.items.map(\.id) == (Self.events + 30 - Self.window ..< Self.events + 30).reversed().map { "e\($0)" })
         #expect(maxBytes <= deepBytes + deepBytes / 10, "memory grew on the way back: \(deepBytes) deep, \(maxBytes) at most")
         // The arrivals are in the list now: it counts them above the reader, the store no longer does.
         #expect(store.unseenNewIDs.isEmpty)
@@ -154,10 +157,10 @@ import Testing
         let store = Self.store(events: total)
         defer { store.useSpill(nil) }
         while store.olderOnDisk > 0 { await store.loadOlderPage() }
-        #expect(store.items.first?.id == "e999")
+        #expect(store.items.first?.id == "e\(Self.window - 1)")
         // 150 arrivals: a page of them goes to disk, 50 wait in memory.
         for index in total..<(total + 150) { store.insert(FeedSpillTests.item(index), atTop: true) }
-        #expect(store.newerOnDisk == total - Self.cap + 150)
+        #expect(store.newerOnDisk == total - Self.window + 150)
         store.markRead(["e2900", "e3050", "e3100"])
         store.remove("e2901")
         store.remove("e3120")
@@ -239,7 +242,7 @@ import Testing
         let store = Self.store(events: 3000)
         defer { store.useSpill(nil) }
         while store.olderOnDisk > 0 { await store.loadOlderPage() }
-        #expect(store.newerOnDisk == 2000)
+        #expect(store.newerOnDisk == 3000 - Self.window)
         let task = Task { await store.returnToNewest() }
         // Pages come back nearest the window first: wait until the return holds some of the newest 500.
         let deadline = Date().addingTimeInterval(30)
@@ -267,7 +270,7 @@ import Testing
         var broken: [String] = [], over = 0, steps = 0
         func check(_ step: String) {
             steps += 1
-            if store.items.count > Self.cap { over += 1 }
+            if store.rowsHeld() > Self.cap { over += 1 }
             if !Self.isOneRun(store.items) {
                 broken.append("\(step): \(store.items.first?.id ?? "-")...\(store.items.last?.id ?? "-") (\(store.items.count))")
             }
@@ -370,36 +373,36 @@ import Testing
     @Test func theReadersBoundLimitsEachSlide() async {
         let store = Self.store(events: 3000)
         defer { store.useSpill(nil) }
-        for _ in 0..<5 { await store.loadOlderPage() }
-        #expect(store.items.count == Self.cap)
-        #expect(store.items.first?.id == "e2999" && store.items.last?.id == "e2000")
+        for _ in 0..<3 { await store.loadOlderPage() }
+        #expect(store.items.count == Self.window)
+        #expect(store.items.first?.id == "e2999" && store.items.last?.id == "e2200")
         func time(_ index: Int) -> Date { FeedSpillTests.item(index).createdAt }
 
         // The reader near the window's top: only the 49 events above e2950 may go.
         await store.loadOlderPage(keepingFrom: time(2950))
         #expect(store.items.first?.id == "e2950")
-        #expect(store.items.last?.id == "e1951")
-        #expect(store.items.count == Self.cap)
+        #expect(store.items.last?.id == "e2151")
+        #expect(store.items.count == Self.window)
         #expect(Self.isOneRun(store.items))
-        #expect(store.olderOnDisk == 2000 - 49)
+        #expect(store.olderOnDisk == 2200 - 49)
         // No room left above the bound: nothing is read.
         await store.loadOlderPage(keepingFrom: time(2950))
-        #expect(store.items.first?.id == "e2950" && store.items.last?.id == "e1951")
+        #expect(store.items.first?.id == "e2950" && store.items.last?.id == "e2151")
         // Unbounded: what went back to disk comes back first, in order, then a whole page.
         await store.loadOlderPage()
-        #expect(store.items.last?.id == "e1900")
+        #expect(store.items.last?.id == "e2100")
         #expect(Self.isOneRun(store.items))
         await store.loadOlderPage()
-        #expect(store.items.last?.id == "e1800")
+        #expect(store.items.last?.id == "e2000")
         #expect(Self.isOneRun(store.items))
 
-        // The reader near the window's end: only the 30 events below e1830 may go.
-        await store.loadNewerPage(keepingThrough: time(1830))
-        #expect(store.items.last?.id == "e1830")
+        // The reader near the window's end: only the 30 events below e2030 may go.
+        await store.loadNewerPage(keepingThrough: time(2030))
+        #expect(store.items.last?.id == "e2030")
         #expect(store.items.count <= Self.cap)
         #expect(Self.isOneRun(store.items))
         let top = store.items.first?.id
-        await store.loadNewerPage(keepingThrough: time(1830))
+        await store.loadNewerPage(keepingThrough: time(2030))
         #expect(store.items.first?.id == top, "a page came in with no room below the bound")
         // And back to the top: every event once, in order.
         var broken = 0
@@ -472,5 +475,37 @@ import Testing
         #expect(over == 0)
         #expect(store.needsYouIDs == ["e2500"])
         #expect(store.items.first?.id == "e2999")
+    }
+
+    /// While the reader is deep the archive saves what it saves at the top: the Feed's newest 200
+    /// (`newestRows`), live events that came meanwhile first, so a relaunch opens as the shipped one did.
+    @Test func theArchiveKeepsTheNewestWhileDeep() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        var heads = 0
+        store.onHeadChange = { heads += 1 }
+        for _ in 0..<6 { await store.loadOlderPage() }
+        #expect(store.newerOnDisk > 0)
+        for index in 3000..<3010 { store.insert(FeedSpillTests.item(index), atTop: true) }
+        #expect(heads == 10, "the archive was not told of \(10 - heads) arrivals while deep")
+        store.markRead(["e2995"])
+        let saved = store.newestRows
+        #expect(saved.map(\.id) == (2810..<3010).reversed().map { "e\($0)" })
+        #expect(saved.first { $0.id == "e2995" }?.isRead == true)
+        #expect(store.rowsHeld() <= Self.cap)
+    }
+
+    /// A full reply read for a card that is on disk below the window (the reader scrolled back up
+    /// past it): it comes back with the reply, as if it had stayed in memory.
+    @Test func aFullReplyReadWhileOnDiskBelowComesBackWithTheRow() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        #expect(store.item(id: "e2400") == nil)
+        var update = FeedSpillTests.item(2400, bytes: Self.bodyBytes)
+        update.markdown = "the whole reply"
+        #expect(store.updateAway(update), "the store did not take the reply for a row on disk")
+        while store.item(id: "e2400") == nil, store.olderOnDisk > 0 { await store.loadOlderPage() }
+        #expect(store.item(id: "e2400")?.markdown == "the whole reply")
+        #expect(!store.updateAway(FeedSpillTests.item(99_999)), "a reply for an event the Feed never held was kept")
     }
 }

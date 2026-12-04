@@ -349,9 +349,25 @@ public final class FeedStore {
     @ObservationIgnored private var awayUpdates: [String: FeedItem] = [:]
     @ObservationIgnored private var awayUpdateOrder: [String] = []
     static let awayUpdatesLimit = 100
-    /// Called with the Feed's top rows just before the window first slides off them (the reader went
-    /// deep): the archive saves them then, since it skips saves while the newest are on disk.
-    @ObservationIgnored public var onLeavingTop: (@MainActor ([FeedItem]) -> Void)?
+    /// While the reader is deep (newer events on disk) the Feed's newest `headLimit` events stay in
+    /// memory too, apart from the window: taken as the window first leaves the top, with each live
+    /// arrival added. A jump to the top shows them at once (`showHead`), so the pill and the status
+    /// bar scroll to the newest as at any depth; the archive saves them (the true newest, as it does
+    /// at the top). They count against `memoryCap` (the window slides at `slideCap`).
+    @ObservationIgnored private var head: [FeedItem] = [] { didSet { headIDs = Set(head.map(\.id)) } }
+    @ObservationIgnored private var headIDs: Set<String> = []
+    /// The head changed while the window did not (a live event while deep): live mode saves the
+    /// archive then (`newestRows`), as it does on every change at the top.
+    @ObservationIgnored public var onHeadChange: (@MainActor () -> Void)?
+    /// The newest events the archive keeps: as many as the head holds.
+    public static let headLimit = FeedArchive.limit
+    /// The window's own bound while it slides: the cap less the head's share.
+    public static let slideCap = FeedStore.memoryCap - FeedStore.headLimit
+    /// The head's rows a jump put above the window (`showHead`): in the window until the return to
+    /// the newest is in, never held above it as arrivals.
+    @ObservationIgnored private(set) var headShownIDs: Set<String> = []
+    /// The head is in the window (a jump from deep put it there): the list's top is the Feed's top.
+    public var showsHead: Bool { !headShownIDs.isEmpty }
     /// Strays that came as live events (a Mac whose clock runs behind): new to the person.
     @ObservationIgnored private var newStrayIDs: Set<String> = []
     /// A live event is being written (`insert`): one that waits above the window is new.
@@ -364,7 +380,11 @@ public final class FeedStore {
     /// Events newer than the window and not in memory: the newer spill's and the arrivals. A Feed with
     /// some has more above its first row (`loadNewer`).
     public private(set) var newerOnDisk = 0 {
-        didSet { if (newerOnDisk > 0) != hasNewerOnDisk { hasNewerOnDisk = newerOnDisk > 0 } }
+        didSet {
+            if (newerOnDisk > 0) != hasNewerOnDisk { hasNewerOnDisk = newerOnDisk > 0 }
+            // Back at the newest without a jump (read up a page at a time): the head is in the window.
+            if newerOnDisk == 0, headShownIDs.isEmpty, !head.isEmpty { head = [] }
+        }
     }
     /// `newerOnDisk > 0`, observed apart: it changes only when the count crosses 0 (the list's
     /// update reads it, not each arrival's count).
@@ -376,9 +396,6 @@ public final class FeedStore {
     @ObservationIgnored private var pressureWaiting = false
     /// The person reached the top while a page load ran: the return runs when it ends.
     @ObservationIgnored private var wantsNewest = false
-    /// The time of the reader's row when a jump from deep asked for the newest (`restoreWindow(around:)`):
-    /// the return keeps the window's rows around it shown until the newest replace them, not its top.
-    @ObservationIgnored private var returnAround: Date?
     /// Ids `returnToNewest` holds outside `items` while it runs: a re-report never re-arrives them.
     @ObservationIgnored private(set) var returningIDs: Set<String> = []
     /// The most rows `returnToNewest` held at once (`items` and the pages it gathered), for tests.
@@ -439,7 +456,7 @@ public final class FeedStore {
     /// `keepingFrom`: the list's bound near the reader; no event at or older than it is dropped.
     private func droppingNewest(_ rows: [FeedItem], to limit: Int, keepingFrom anchor: Date? = nil) -> [FeedItem] {
         guard let newerSpill, rows.count > limit else { return rows }
-        if newerOnDisk == 0, returningIDs.isEmpty { onLeavingTop?(Array(rows.prefix(Self.memoryLimit))) }
+        if newerOnDisk == 0, returningIDs.isEmpty, headShownIDs.isEmpty { head = Array(rows.prefix(Self.headLimit)) }
         var excess = rows.count - limit
         var kept: [FeedItem] = []
         kept.reserveCapacity(limit)
@@ -490,9 +507,16 @@ public final class FeedStore {
     private func holdingNewer(_ next: [FeedItem]) -> [FeedItem] {
         guard newerOnDisk > 0 || !returningIDs.isEmpty else { return next }
         let floor = aboveWindowFloor
+        // A jump put the head in the window: its rows, and anything newer than them, are the top.
+        let headTop = headShownIDs.isEmpty ? nil : items.first { headShownIDs.contains($0.id) }?.createdAt
         var kept: [FeedItem] = []
         kept.reserveCapacity(next.count)
         for item in next {
+            if headShownIDs.contains(item.id) || headTop.map({ item.createdAt >= $0 }) == true {
+                kept.append(item)
+                continue
+            }
+            if headIDs.contains(item.id), let index = head.firstIndex(where: { $0.id == item.id }) { head[index] = item }
             let away = newerSpilledIDs.contains(item.id) || arrivalIDs.contains(item.id) || strayIDs.contains(item.id)
                 || returningIDs.contains(item.id)
             if keepsOutsideWindow(item) {
@@ -614,6 +638,7 @@ public final class FeedStore {
 
     /// An event newer than every event on disk above the window: it waits, and the pill counts it.
     private func arrive(_ item: FeedItem, isNew: Bool = true) {
+        addToHead(item)
         arrivalIDs.insert(item.id)
         arrivals.append(item)
         lastArrivalAt = max(lastArrivalAt ?? item.createdAt, item.createdAt)
@@ -628,6 +653,85 @@ public final class FeedStore {
         let times = arrivals.map(\.createdAt)
         arrivalPages.append((page, arrivals.map(\.id), times.min() ?? item.createdAt, times.max() ?? item.createdAt))
         arrivals = []
+    }
+
+    /// A newer copy of an event that is out of memory now (on disk above or below the window, or
+    /// waiting above it): it comes back with the event, as the source's copies do (`readBack`), so the
+    /// row shows as it would have had it stayed in memory. False for an event the Feed does not hold.
+    @discardableResult
+    public func updateAway(_ item: FeedItem) -> Bool {
+        let id = item.id
+        guard itemIndex[id] == nil else { return false }
+        if headIDs.contains(id), let index = head.firstIndex(where: { $0.id == id }) { head[index] = item }
+        if let index = arrivals.firstIndex(where: { $0.id == id }) {
+            arrivals[index] = item
+            return true
+        }
+        if let index = strays.firstIndex(where: { $0.id == id }) {
+            strays[index] = item
+            return true
+        }
+        guard spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id) || returningIDs.contains(id) else {
+            return false
+        }
+        noteAwayUpdate(item)
+        return true
+    }
+
+    /// A live event newer than the window while deep: the head keeps the newest `headLimit`.
+    private func addToHead(_ item: FeedItem) {
+        guard newerOnDisk > 0 || !head.isEmpty else { return }
+        head.removeAll { $0.id == item.id }
+        head.insert(item, at: head.firstIndex { $0.createdAt <= item.createdAt } ?? head.endIndex)
+        if head.count > Self.headLimit { head.removeLast(head.count - Self.headLimit) }
+        onHeadChange?()
+    }
+
+    /// The head as the Feed shows it now: what the person did to its rows since they were taken (a
+    /// read, Mark All as Read, Done, a withdrawal) and the source's newer copies applied.
+    func currentHead() -> [FeedItem] {
+        head.compactMap { stored in
+            guard !removedWhileSpilled.contains(stored.id), !evictedDoneSet.contains(stored.id) else { return nil }
+            var item = stored
+            if let update = awayUpdates[stored.id] {
+                item = update
+                item.isRead = stored.isRead || update.isRead
+                item.isDone = stored.isDone
+                item.resolution = stored.resolution ?? update.resolution
+                item.replies = stored.replies
+                item.pending = stored.pending ?? update.pending
+                item.error = stored.error ?? update.error
+                item.createdAt = stored.createdAt
+                item.keepPlace(of: stored)
+            }
+            if item.isDone { return nil }
+            if readSet.contains(item.id) || allReadThrough.map({ item.createdAt <= $0 }) == true { item.isRead = true }
+            return item
+        }
+    }
+
+    /// The Feed's newest rows the archive saves: the window's at the top, the head while deep.
+    public var newestRows: [FeedItem] {
+        guard newerOnDisk > 0, !head.isEmpty, headShownIDs.isEmpty else { return items }
+        let kept = items.filter { keepsOutsideWindow($0) }
+        let ids = Set(kept.map(\.id))
+        return (currentHead().filter { !ids.contains($0.id) } + kept).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// A jump to the top from deep: the head goes into the window above it now, in this turn, so the
+    /// list scrolls to the newest as it does at any depth (`FeedListController.scrollToTop`). The
+    /// rest of the return to the newest runs once the jump lands (`restoreWindow`). False with no
+    /// head to show (the list then scrolls to the window's top).
+    @discardableResult
+    public func showHead() -> Bool {
+        guard newerOnDisk > 0, headShownIDs.isEmpty else { return !headShownIDs.isEmpty }
+        let rows = currentHead().filter { itemIndex[$0.id] == nil }
+        guard !rows.isEmpty else { return false }
+        headShownIDs = Set(rows.map(\.id))
+        // The head's arrivals are new; shown at the top, the pill's count clears as the jump lands.
+        windowLimit = max(windowLimit, items.count + rows.count)
+        setItems((rows + items).sorted { $0.createdAt > $1.createdAt }, holdingNewer: false)
+        return true
     }
 
     /// Drops everything newer than the window that waits out of memory (a new spill, a replaced Feed).
@@ -650,6 +754,8 @@ public final class FeedStore {
         awayUpdateOrder = []
         // A return to the newest still running gathers for a Feed that is gone.
         returningIDs = []
+        head = []
+        headShownIDs = []
         wantsNewest = false
         newerGeneration += 1
     }
@@ -682,7 +788,7 @@ public final class FeedStore {
         let window = (try? encoder.encode(items))?.count ?? 0
         let waiting = spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
         let newerWaiting = newerSpill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
-        let arrived = (try? encoder.encode(arrivals + strays + Array(awayUpdates.values)))?.count ?? 0
+        let arrived = (try? encoder.encode(arrivals + strays + head.filter { itemIndex[$0.id] == nil } + Array(awayUpdates.values)))?.count ?? 0
         let ids = spilledIDs.union(removedWhileSpilled).union(readBackIDs).union(newerSpilledIDs).union(arrivalIDs).union(strayIDs)
             .reduce(0) { $0 + $1.utf8.count }
         return window + waiting + newerWaiting + arrived + ids
@@ -710,6 +816,12 @@ public final class FeedStore {
         allReadThrough = nil
     }
 
+    /// Every row this Feed holds in memory: the window, the head's rows not in it, the arrivals and
+    /// strays waiting above it (tests: MEM-CAP's bound).
+    func rowsHeld() -> Int {
+        items.count + head.count(where: { itemIndex[$0.id] == nil && !arrivalIDs.contains($0.id) }) + arrivals.count + strays.count
+    }
+
     /// The events read back from disk since the last call (the "N new" pill never counts them).
     func takeReadBack() -> Set<String> {
         defer { readBackIDs = [] }
@@ -719,7 +831,7 @@ public final class FeedStore {
     /// Whether the next older page fits under the cap without sliding the window (the list may ask
     /// for it while its own rows wait for rest: nothing above the reader leaves).
     public var olderPageFits: Bool {
-        items.count + (spill?.pageSize ?? 100) <= Self.memoryCap
+        items.count + (spill?.pageSize ?? 100) <= Self.slideCap
     }
 
     /// The person reached the end of the Feed: the newest page of spilled events comes back
@@ -746,7 +858,7 @@ public final class FeedStore {
 
     /// Events the window may drop for a page: room under the cap, and the events past `anchor`.
     private func pageRoom(droppable: (FeedItem) -> Bool) -> Int {
-        Self.memoryCap - items.count + items.count(where: { !keepsOutsideWindow($0) && droppable($0) })
+        Self.slideCap - items.count + items.count(where: { !keepsOutsideWindow($0) && droppable($0) })
     }
 
     /// `loadOlder`, returning once the page is in the Feed (tests).
@@ -776,11 +888,8 @@ public final class FeedStore {
             spilledIDs.subtract(page.map(\.id))
             // A newer copy already in memory (the Mac re-reported it) wins; one the source
             // withdrew stays gone; what the person read while it was on disk comes back read.
-            let back = page.filter { itemIndex[$0.id] == nil && !removedWhileSpilled.contains($0.id) }.map { item in
-                var item = item
-                if readSet.contains(item.id) || allReadThrough.map({ item.createdAt <= $0 }) == true { item.isRead = true }
-                return item
-            }
+            // A change the source made while it was on disk (a full reply read) comes back with it.
+            let back = readBack(page, known: { itemIndex[$0] != nil })
             guard !back.isEmpty else { continue }
             // What does not fit above the reader's bound goes back to disk, the page's oldest.
             let (fit, rest) = splitPage(back, room: room, newest: true)
@@ -797,8 +906,8 @@ public final class FeedStore {
             var next = (items + fit).sorted { $0.createdAt > $1.createdAt }
             if slides {
                 // The window slides: past the cap its newest events go to disk, far above the reader.
-                windowLimit = Self.memoryCap
-                next = droppingNewest(next, to: Self.memoryCap, keepingFrom: anchor)
+                windowLimit = Self.slideCap
+                next = droppingNewest(next, to: Self.slideCap, keepingFrom: anchor)
             } else {
                 // A filtered (or short) Feed stops at the cap: the page's oldest rows go back to disk.
                 windowLimit = min(Self.memoryCap, max(windowLimit, next.count))
@@ -936,7 +1045,7 @@ public final class FeedStore {
             // Rows the list showed before they went up, and strays (history): not new.
             readBackIDs.formUnion(back.map(\.id).filter { !arrived.contains($0) })
             // The window's oldest go back to disk below, far under a reader near the top.
-            windowLimit = max(windowLimit, Self.memoryCap)
+            windowLimit = max(windowLimit, Self.slideCap)
             // These are the rows above the window themselves: none waits with the arrivals.
             setItems((back + items).sorted { $0.createdAt > $1.createdAt }, holdingNewer: false)
             return
@@ -956,7 +1065,6 @@ public final class FeedStore {
             isLoadingNewer = false
             returningIDs = []
             wantsNewest = false
-            returnAround = nil
         }
         let directory = spill.directory
         let generation = newerGeneration
@@ -971,8 +1079,9 @@ public final class FeedStore {
                 items.removeAll { ids.contains($0.id) }
             }
         }
-        // The window (but what it keeps in memory anyway) is newer than all of the older spill.
-        let leaving = items.filter { !keepsOutsideWindow($0) }
+        // The window (but what it keeps in memory anyway, and the head a jump showed) is newer than
+        // all of the older spill.
+        let leaving = items.filter { !keepsOutsideWindow($0) && !headShownIDs.contains($0.id) }
         let window = leaving.filter { !$0.isDone }
         let windowIDs = window.map(\.id)
         // Done rows leave as the window drops them: their done flag stays for a re-report.
@@ -980,14 +1089,11 @@ public final class FeedStore {
         spilledIDs.formUnion(windowIDs)
         spill.push(window)
         olderOnDisk += window.count
-        // On disk now: only the rows the reader can see stay shown until the newest replace them, the
-        // window's top, or the rows around the reader's when a jump from deep asked (`returnAround`).
-        let keep = max(0, Self.memoryCap - Self.memoryLimit - pageSize)
-        let from = returnAround.map { at in
-            max(0, min(window.count - keep, (window.firstIndex { $0.createdAt <= at } ?? window.count) - keep / 2))
-        } ?? 0
-        let shown = Set(window.dropFirst(from).prefix(keep).map(\.id))
-        let showing = items.filter { shown.contains($0.id) || keepsOutsideWindow($0) }
+        // On disk now: only the rows a reader at the top can see stay shown until the newest replace
+        // them: the head a jump showed, or else the window's top.
+        let keep = headShownIDs.isEmpty ? max(0, Self.slideCap - Self.memoryLimit - pageSize) : 0
+        let shown = Set(window.prefix(keep).map(\.id))
+        let showing = items.filter { shown.contains($0.id) || headShownIDs.contains($0.id) || keepsOutsideWindow($0) }
         if showing != items { items = showing }
         returnPeakRows = items.count
         var top: [FeedItem] = []
@@ -1028,6 +1134,10 @@ public final class FeedStore {
         windowLimit = Self.memoryLimit
         // These are the Feed's newest: nothing above them waits (and they are no longer held aside).
         returningIDs = []
+        if newerOnDisk == 0 {
+            head = []
+            headShownIDs = []
+        }
         setItems((top + stays).sorted { $0.createdAt > $1.createdAt }, holdingNewer: newerOnDisk > 0)
     }
 
@@ -1049,18 +1159,17 @@ public final class FeedStore {
     }
 
     /// The list left its top before a return to the newest it asked for could start: it does not.
+    /// Once a jump put the head in the window the return always runs (the head and the window are
+    /// not one run of events until it is in).
     public func cancelReturnToNewest() {
+        guard headShownIDs.isEmpty else { return }
         wantsNewest = false
-        returnAround = nil
     }
 
     /// The person is back at the top: the rows brought back for scrolling go back to disk, and
     /// with newer events on disk the Feed returns to its newest (`returnToNewest`).
-    /// `around`: the time of the row a reader deep in the window is on (a jump from there): the return
-    /// keeps the rows around it until the newest are in, so the list does not move before it lands.
-    public func restoreWindow(around anchor: Date? = nil) {
+    public func restoreWindow() {
         if newerOnDisk > 0 {
-            if let anchor { returnAround = anchor }
             wantsNewest = true
             resumeReturnToNewest()
             return
@@ -1382,7 +1491,7 @@ public final class FeedStore {
     /// deleted by the caller); nothing is saved for it any more.
     public func clearForSignOut() {
         onItemsChange = nil
-        onLeavingTop = nil
+        onHeadChange = nil
         actions = nil
         // Signed out: the emptied Feed shows at once, and no frame's pass is left for it.
         derivedScheduler = nil

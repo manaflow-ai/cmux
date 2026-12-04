@@ -1197,11 +1197,10 @@ extension LiveCoordinator {
         Task { @MainActor [weak self] in
             guard let self, !stopped else { return }
             feedSavePending = false
-            // While the reader is deep in history the Feed's rows are old ones (its newest wait on disk,
-            // MEM-CAP): the archive keeps the last save from the top until the Feed is back there.
-            guard feedStore.newerOnDisk == 0 else { return }
             // Encoded and written off the main thread (a save per change dropped frames while scrolling).
-            archive.saveInBackground(feedStore.items)
+            // The Feed's newest, at any depth (`newestRows`: the window's top rows, or the head while
+            // the reader is deep in history), as the archive always kept.
+            archive.saveInBackground(feedStore.newestRows)
         }
     }
 
