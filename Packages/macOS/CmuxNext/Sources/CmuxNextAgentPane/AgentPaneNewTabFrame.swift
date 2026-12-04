@@ -66,17 +66,6 @@ public final class AgentPaneNewTabFrame {
 
     /// The points of a pane of `size` above `page`'s top: the row the pane draws there (the picture shows under it).
     public static func row(over page: NSImage, in size: CGSize) -> CGFloat { max(0, size.height - page.size.height) }
-}
-
-extension AgentPaneView {
-    /// The digest of the theme the page draws with now (``AgentPageEvent/theme(_:surface:)``'s `key`, as its drawn copies
-    /// use it): the same before the page has loaded, so a cold page finds the picture of its own theme.
-    var newTabTheme: String? { performWithTheme { AgentPageEvent.theme(themeTokens, surface: surfaceKind)?.value["key"]?.stringValue } }
-    /// The look a New Tab picture of this page has in a pane of `size` on a screen of `scale` (its window's when nil).
-    public func newTabLook(scale: CGFloat?, in size: CGSize) -> AgentPaneNewTabFrame.Look {
-        let row = size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size)).height
-        return AgentPaneNewTabFrame.Look(scale: scale ?? window?.backingScaleFactor ?? 2, theme: newTabTheme, row: max(0, row))
-    }
 
     /// Keeps `image` (the page's own area, ``fits(_:in:)``) as the frame of a pane of `size` and `appearance`, the newest one.
     func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, theme: String? = nil) {
@@ -195,5 +184,16 @@ extension AgentPageRedraw {
     func paneWired(_ view: AgentPaneView) {
         pictureAskedAt = .zero
         if view.model.newTab != nil, !view.model.hasPainted { view.needsLayout = true }
+    }
+}
+
+extension AgentPaneView {
+    /// The digest of the theme the page draws with now (``AgentPageEvent/theme(_:surface:)``'s `key`, as its drawn copies
+    /// use it): the same before the page has loaded, so a cold page finds the picture of its own theme.
+    var newTabTheme: String? { performWithTheme { AgentPageEvent.theme(themeTokens, surface: surfaceKind)?.value["key"]?.stringValue } }
+    /// The look a New Tab picture of this page has in a pane of `size` on a screen of `scale` (its window's when nil).
+    public func newTabLook(scale: CGFloat?, in size: CGSize) -> AgentPaneNewTabFrame.Look {
+        let row = size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size)).height
+        return AgentPaneNewTabFrame.Look(scale: scale ?? window?.backingScaleFactor ?? 2, theme: newTabTheme, row: max(0, row))
     }
 }
