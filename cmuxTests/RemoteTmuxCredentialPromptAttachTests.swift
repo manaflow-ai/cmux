@@ -124,6 +124,7 @@ struct RemoteTmuxCredentialPromptAttachTests {
         connection.consumeStderr(from: Self.stderrReader(stderr))
 
         connection.ingest(Data("Password: ".utf8))
+        #expect(!connection.isAwaitingCredentials, "a pending stderr check is not a sign-in verdict")
         await connection.credentialPromptCheck?.value
 
         #expect(!connection.isAwaitingCredentials)

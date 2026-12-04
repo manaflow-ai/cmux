@@ -107,6 +107,28 @@ struct SSHControlSocketDirectoryTests {
         }
     }
 
+    @Test("A tagged build disables a saved release path when its own directory is too long")
+    func disablesSavedReleasePathWhenTaggedDirectoryIsTooLong() throws {
+        let home = try TemporaryHome(template: "/tmp/cmux-long-home.XXXXXX")
+        defer { home.remove() }
+        let release = SSHConnectionSharingOptions(
+            home: home.path, userID: userID, build: .init(bundleIdentifier: "com.cmuxterm.app")
+        )
+        let tagged = SSHConnectionSharingOptions(
+            home: home.path, userID: userID, build: .init(bundleIdentifier: "com.cmuxterm.app.debug.test")
+        )
+        let releaseDirectory = try #require(release.controlSocketDirectoryPath)
+        #expect(tagged.controlSocketDirectoryPath == nil)
+
+        let saved = [
+            "ControlMaster=auto", "ControlPersist=600",
+            "ControlPath=\(releaseDirectory)/\(String(repeating: "a", count: 40))",
+            "ProxyJump=bastion",
+        ]
+        #expect(release.mergingDefaults(into: saved) == saved)
+        #expect(tagged.mergingDefaults(into: saved).contains("ControlPath=none"))
+    }
+
     /// The bundled CLI has no bundle identifier of its own, so it must name the app it lives in.
     /// Otherwise a tagged build's app and its CLI would put the same host's master in different
     /// directories.

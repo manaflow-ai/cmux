@@ -82,6 +82,13 @@ struct SSHConnectionSharingOptionsTests {
             "ControlMaster=auto",
             "ControlPath=/Users/alice/.cmux/ssh/custom-%C",
         ])
+        #expect(tagged.mergingDefaults(into: [
+            "ControlMaster=auto",
+            "ControlPath=~/xcmux/ssh/%C",
+        ]) == [
+            "ControlMaster=auto",
+            "ControlPath=~/xcmux/ssh/%C",
+        ])
     }
 
     @Test("Caller-provided control settings remain authoritative")
