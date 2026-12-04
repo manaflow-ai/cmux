@@ -113,10 +113,18 @@ import UIKit
             offset += host.view.bounds.height / 2
         }
         // Row 20 peeks under the bar (most of it above the list's top), so row 21 is the row being read.
+        // Placed until the layout holds still: at the largest text a pass can still size rows above
+        // row 20 (a hosted row's second measurement), which moves it after the offset is set.
         let peek = 20
-        let frame = try #require(host.view.layoutAttributesForItem(at: IndexPath(item: peek, section: 0))?.frame)
-        host.view.contentOffset.y = frame.minY + frame.height * 0.7 - host.view.adjustedContentInset.top
-        host.view.layoutIfNeeded()
+        for _ in 0..<5 {
+            let frame = try #require(host.view.layoutAttributesForItem(at: IndexPath(item: peek, section: 0))?.frame)
+            let wanted = frame.minY + frame.height * 0.7 - host.view.adjustedContentInset.top
+            guard abs(host.view.contentOffset.y - wanted) > 0.25 else { break }
+            host.view.contentOffset.y = wanted
+            host.view.layoutIfNeeded()
+            turn()
+            host.view.layoutIfNeeded()
+        }
         if finger == .resting { host.list.fingerMoves = { _ in true } }
         let anchor = try #require(host.list.readingAnchor()?.ids.first, "no row being read")
         #expect(anchor.id == WorkspacesListModel.rowID("w\(peek + 1)"), "the row being read is \(anchor.id)")
