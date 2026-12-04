@@ -47,6 +47,10 @@ final class KeyboardPinTrace: NSObject {
     /// The field's bottom edge as drawn, per frame: `jumps` counts frames
     /// where it moved without an animation (KeyboardToggleInterruptUITests).
     private var fieldSteps = FieldStepMeter()
+    /// The content at the composer's top edge against that edge, per frame:
+    /// `breaks` counts frames where the composer moved and the content did
+    /// not move with it (`ChatBottomPin`, ChatBottomPinUITests).
+    private var pin = ChatBottomPinMeter()
 
     private override init() {
         let url = Self.traceURL
@@ -100,8 +104,10 @@ final class KeyboardPinTrace: NSObject {
         self.link = link
     }
 
+    /// A failed write (a full disk) drops the line: `write(_:)` of `FileHandle` raises an
+    /// Objective-C exception there and took the app down mid-test.
     private func write(_ line: String) {
-        handle?.write(Data((line + "\n").utf8))
+        try? handle?.write(contentsOf: Data((line + "\n").utf8))
     }
 
     private var keyWindow: UIWindow? {
@@ -147,10 +153,23 @@ final class KeyboardPinTrace: NSObject {
         } else {
             parts.append("field=-")
         }
+        // ChatBottomPin: the composer's top edge and the content's y at it, as drawn.
+        if let found = Self.pinSource(in: window), let composerTop = found.source.chatPinComposerTop(in: window) {
+            let transcript = found.transcript
+            let frame = MobileKeyboardProbe().onScreen(transcript, in: window)
+            let offset = (transcript.layer.presentation() ?? transcript.layer).bounds.minY
+            let contentY = ChatBottomPin.contentY(composerTop: composerTop, scrollTop: frame.minY, offset: offset)
+            pin.add(composerTop: composerTop, contentY: contentY, fingerDriving: transcript.isTracking)
+            parts.append(String(format: "ct=%.2f ca=%.2f ptrk=%d", composerTop, contentY, transcript.isTracking ? 1 : 0))
+        } else {
+            parts.append("ct=-")
+        }
         let line = parts.joined(separator: " ")
         let summary = [
             "fj=\(fieldSteps.jumps)",
             String(format: "fjmax=%.1f", fieldSteps.largestJump),
+            "pb=\(pin.breaks)", "pbf=\(pin.frames)",
+            String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
             "demo=\(demo)",
             "file=" + Self.traceURL.path.replacingOccurrences(of: " ", with: "%20"),
             "fjlog=" + (fieldSteps.log.isEmpty ? "-" : fieldSteps.log.joined(separator: ",")),
@@ -198,6 +217,29 @@ final class KeyboardPinTrace: NSObject {
             view = current.superview
         }
         return nil
+    }
+
+    /// The chat surface on screen (`ChatBottomPinSource`): the one whose
+    /// transcript shows the most of itself in the window (a workspace's tab
+    /// pages keep their neighbours laid out beside the one shown).
+    static func pinSource(in window: UIWindow) -> (source: any ChatBottomPinSource, transcript: UIScrollView)? {
+        var best: (source: any ChatBottomPinSource, transcript: UIScrollView)?
+        var bestArea: CGFloat = 0
+        func walk(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            if let source = view.next as? any ChatBottomPinSource, let transcript = source.chatPinTranscript,
+               transcript.window === window {
+                let visible = MobileKeyboardProbe().onScreen(transcript, in: window).intersection(window.bounds)
+                let area = visible.isNull ? 0 : visible.width * visible.height
+                if area > bestArea {
+                    best = (source, transcript)
+                    bestArea = area
+                }
+            }
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(window)
+        return best
     }
 
     /// The tallest scroll view (not a text view) under the field's column.

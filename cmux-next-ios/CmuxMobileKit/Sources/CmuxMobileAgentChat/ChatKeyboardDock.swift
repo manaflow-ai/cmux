@@ -1025,6 +1025,27 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     #endif
 }
 
+/// What the DEBUG keyboard pin trace measures `ChatBottomPin` by: the transcript and the bottom
+/// stack's top edge as drawn this frame (the stack's height is reported once per drawn frame,
+/// `stackHeightFrame`).
+extension ChatTranscriptController: ChatBottomPinSource {
+    var chatPinTranscript: UIScrollView? { scrollView }
+
+    func chatPinComposerTop(in window: UIWindow) -> CGFloat? {
+        guard view.window === window, !surfaceIsEmpty else { return nil }
+        let probe = MobileKeyboardProbe()
+        if placement == .owned, let dock = dockContainer {
+            return probe.onScreen(dock, in: window).maxY - stackHeight
+        }
+        // The external stack (a workspace tab's TabsKit accessory) rides the keyboard from its
+        // resting place, `dockGap` above the keyboard as drawn.
+        let rest = view.convert(CGPoint(x: 0, y: dockGuide.layoutFrame.maxY), to: window).y
+        let resting = externalRest.map { view.convert(CGPoint(x: 0, y: $0), to: window).y } ?? rest
+        let bottom = probe.drawnTop(in: window).map { min(resting, $0 - Self.dockGap) } ?? resting
+        return bottom - stackHeight
+    }
+}
+
 /// Runs a block at the next display frame (after the current main-queue
 /// turn and whatever it blocks), where SwiftUI starts the animations it was
 /// asked for in that turn.
