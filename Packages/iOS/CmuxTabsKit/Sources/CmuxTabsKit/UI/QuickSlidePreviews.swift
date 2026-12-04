@@ -64,6 +64,7 @@ import SwiftUI
             self.layout = layout
             renderers.removeAll()
             watches.removeAll()
+            blanks.removeAll()
             stale = Set(list.map(\.id))
         }
         let ids = Set(list.map(\.id))
@@ -114,7 +115,7 @@ import SwiftUI
     private func wake() {
         guard link == nil, !held, !stale.isEmpty, make != nil else { return }
         let target = LinkTarget { [weak self] in self?.step() ?? false }
-        let link = CADisplayLink(target: target, selector: #selector(LinkTarget.frame))
+        let link = CADisplayLink(target: target, selector: #selector(LinkTarget.frame(_:)))
         link.add(to: .main, forMode: .common)
         self.target = target
         self.link = link
@@ -220,9 +221,11 @@ import SwiftUI
 }
 
 /// A display link's target that holds no strong reference to its owner.
+/// The link stops itself when its step has nothing to do, so a store that went away (its screen
+/// closed while stills were pending: `self?.step()` is nil) leaves no link firing every frame.
 @MainActor private final class LinkTarget: NSObject {
     let step: @MainActor () -> Bool
     init(step: @escaping @MainActor () -> Bool) { self.step = step }
-    @objc func frame() { _ = step() }
+    @objc func frame(_ link: CADisplayLink) { if !step() { link.invalidate() } }
 }
 #endif
