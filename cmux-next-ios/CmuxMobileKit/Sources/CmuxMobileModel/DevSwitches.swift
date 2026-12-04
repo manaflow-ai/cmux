@@ -57,6 +57,12 @@ public enum DevSwitches {
     /// Adding a switch is one entry here (name, title, default, then value: label pairs);
     /// feature code reads `devswitch.<name>` on its own.
     public static let all: [DevSwitch] = [
+        // Where a workspace's chrome sits around its top bar: one toolbar at the top (the page's
+        // ‹ › dock under Back, the grid's New and Done in its top row) or the bottom thumb row
+        // (CmuxTabsKit `controlsEdge`; WorkspaceScreen reads it). Release builds default to bottom in code.
+        DevSwitch("shell.toolbarPlacement", title: "Toolbar Placement", default: "top", [
+            "top": "Top", "bottom": "Bottom (thumb row)",
+        ]),
         // Where a web tab's page back and forward live (CmuxTabsKit `TabsKitHistoryStyle`; the Thumb Dock ships).
         DevSwitch("tabs.history", title: "Tab History", default: "dock", [
             "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
