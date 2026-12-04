@@ -21,6 +21,7 @@ extension DevSwitches {
         FeedGate.devSwitch,
         .chatGallery,
         .stressMockAgents,
+        .debugLinkOverlay,
         .featuresScreenSharing,
         .featuresClaudeTeams,
         .featuresCodexTeams,

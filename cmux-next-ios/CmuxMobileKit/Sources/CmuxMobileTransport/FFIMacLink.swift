@@ -133,6 +133,8 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         handle.timings().map { ($0.name, $0.millis) }
     }
 
+    var linkReading: LinkReading? { LinkReading(handle.report()) }
+
     func ping() async throws -> UInt32 {
         do { return try await handle.ping() } catch let error as CmuxMobileError { throw error.linkError }
     }
@@ -316,6 +318,54 @@ final class StateObserver: LinkObserver, @unchecked Sendable {
             case .disconnected(let reason):
                 continuation.yield(.disconnected(reason: reason))
             }
+        }
+    }
+}
+
+extension LinkReading {
+    init(_ report: LinkReport) {
+        self.init(
+            transport: report.transport.name, path: report.path.name,
+            localCandidate: report.localCandidate?.name, remoteCandidate: report.remoteCandidate?.name,
+            rttMillis: report.rttMillis, rttP50Millis: report.rttP50Millis,
+            echoMillis: report.echoMillis, echoP50Millis: report.echoP50Millis, echoSamples: report.echoSamples,
+            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond)
+    }
+}
+
+/// The Rust side's stable names (`PathLabel::as_str`, `CandidateKind::as_str`, `transport_name`).
+extension LinkPathLabel {
+    var name: String {
+        switch self {
+        case .directLan: "direct-lan"
+        case .directInternet: "direct-internet"
+        case .directTailnet: "direct-tailnet"
+        case .turn: "turn"
+        case .turnTls: "turn-tls"
+        case .httpsRelay: "https-relay"
+        case .noPath: "none"
+        }
+    }
+}
+
+extension LinkCandidateKind {
+    var name: String {
+        switch self {
+        case .host: "host"
+        case .serverReflexive: "srflx"
+        case .peerReflexive: "prflx"
+        case .relay: "relay"
+        case .tailnet: "tailnet"
+        }
+    }
+}
+
+extension Transport {
+    var name: String {
+        switch self {
+        case .webRtc: "webrtc"
+        case .wireGuard: "wireguard"
+        case .tailnet: "tailnet"
         }
     }
 }
