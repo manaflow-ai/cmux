@@ -48,15 +48,20 @@ struct ToolbarLayout {
         return ToolbarLayout(back: back, capsule: capsule, right: tabs)
     }
 
-    /// The bottom toolbar's ‹ › row (`TabsKitHistoryStyle.dock`): a back | forward capsule the
-    /// bar's control height, at the bar's side inset, so its leading edge lines up with Back.
+    /// The toolbar's ‹ › row (`TabsKitHistoryStyle.dock`): a back | forward capsule the bar's
+    /// control height, at the bar's side inset, so its leading edge lines up with Back.
     /// With a top bar it rests on the bottom edge where Safari's bottom bar sits (above a
-    /// software keyboard); with a bottom bar it sits one row above the bar.
-    static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeBottom: CGFloat, keyboard: CGFloat) -> CGRect {
+    /// software keyboard), or, with the controls at the top too (`controlsEdge`), one row under
+    /// the bar, where the keyboard never reaches; with a bottom bar it sits one row above the bar.
+    static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat = 0, safeBottom: CGFloat,
+                     keyboard: CGFloat) -> CGRect {
         let w = m.control + m.forwardExtra
         let rowY: CGFloat
         let x: CGFloat
-        if m.barEdge == .top {
+        if m.controlsAtTop {
+            x = m.topSideInset
+            rowY = topBarY(metrics: m, safeTop: safeTop) + m.control + m.gap
+        } else if m.barEdge == .top {
             x = m.topSideInset
             rowY = keyboard > 0 ? size.height - keyboard - m.editInset - m.control
                 : size.height - max(safeBottom, 20) - m.control
@@ -229,14 +234,12 @@ struct TabsToolbar: View {
             if showsStrip, let strip {
                 // Its chips fade out at both ends before Back and Tabs.
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
-                let m = theme.metrics
-                let frame = CGRect(x: layout.back.maxX + m.gap / 2, y: layout.capsule.minY,
-                                   width: layout.right.minX - layout.back.maxX - m.gap, height: layout.capsule.height)
+                let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
                                   if features.contains(.addressEditing) { onBeginEditing() } else if features.contains(.pageMenu) { onMenu() }
                               }, newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss)
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
                     .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -258,7 +261,7 @@ struct TabsToolbar: View {
                 .accessibilityHidden(!chrome.editing && sideOpacity == 0)
             if pageControls.dock {
                 dock()
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottomLeading)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: theme.metrics.controlsAtTop ? .topLeading : .bottomLeading)))
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -438,11 +441,12 @@ struct TabsToolbar: View {
         .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: pc)
     }
 
-    /// `dock`: the page's ‹ › as the bottom toolbar's row, in thumb reach. Its frame comes from
-    /// `ToolbarLayout.dock`, so it lines up with the bar's Back and shares its size.
+    /// `dock`: the page's ‹ › as the toolbar's row: in thumb reach at the bottom, or under Back
+    /// with the controls at the top. Its frame comes from `ToolbarLayout.dock`, so it lines up
+    /// with the bar's Back and shares its size.
     @ViewBuilder private func dock() -> some View {
         let m = theme.metrics
-        let r = ToolbarLayout.dock(metrics: m, size: size, safeBottom: safeBottom, keyboard: keyboard)
+        let r = ToolbarLayout.dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard)
         pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
             .glassEffect(.regular.interactive(), in: .capsule)
             .opacity(collapsed ? 0.0 : 1)
@@ -841,6 +845,16 @@ struct ToolbarStrip {
     var restToken: Int
     var onMove: (CGFloat) -> Void
     var onRelease: (Int) -> Void
+    /// The quick slide (`TabsKitQuickSlide`); nil: off.
+    var quick: QuickSlideContext? = nil
+}
+
+extension ToolbarLayout {
+    /// The paged strip's frame: between Back and Tabs, as Conductor's (a chip is gone by the
+    /// side buttons' edge).
+    func stripFrame(metrics m: TabsKitTheme.Metrics) -> CGRect {
+        CGRect(x: back.maxX + m.gap / 2, y: capsule.minY, width: right.minX - back.maxX - m.gap, height: capsule.height)
+    }
 }
 
 /// Glass buttons highlight through the interactive glass itself; the
