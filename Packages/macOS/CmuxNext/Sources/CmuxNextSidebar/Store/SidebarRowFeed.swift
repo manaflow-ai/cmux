@@ -34,6 +34,10 @@ final class SidebarRowWatchCancel {
 /// cancel call; without this every inputs change left one registration per
 /// unchanged row behind.
 ///
+/// A batched row is observed in two parts, its stage and its finish, each by one tracking the row keeps. When only
+/// its finish's observation fired, the next map keeps the stage's, still armed, and the stage's kept facts: the row
+/// is encoded and asked of the rules again only when a value its stage read changed.
+///
 /// A row the pass names no longer (its space is not the one the window shows) is parked while
 /// ``keeps`` says its workspace may list here again: it stays mapped and observed, a change it hears only marks it
 /// for its next map, and the pass that names it again gets it as it is, at no cost. A space switch then maps the
@@ -53,11 +57,22 @@ public final class SidebarRowFeed {
         /// The row's mapping has its observations armed (none fired since it mapped).
         var armed = false
         /// One of its observations fired and another may still be registered (a batched row observes its stage
-        /// and its finish apart): the next `disarm` fires the cancel signal to drop it.
+        /// and its finish apart): the next `disarm` fires the cancel signal to drop it, unless only the finish fired.
         var lingering = false
-        /// The armed observation's generation; a callback of an older one is stale.
+        /// The stage's observation fired since the row mapped (a row with no batch: its one observation).
+        var stageFired = false
+        /// The stage's armed observation was made with the row's current `make` (a pass that names the row hands a
+        /// new one, whose stage may read other values: its next map stages and observes again).
+        var stageCurrent = false
+        /// The generation of its registrations (`disarm` moves it); a callback of an older one is stale.
         var generation: UInt64 = 0
         let cancel = SidebarRowWatchCancel()
+        /// Its stage's and its finish's observations, each armed at most once, kept from map to map: a map after
+        /// only the finish's fired runs the stage under its still armed one (no new registration, no cancel).
+        let stageTracking = SingleArmedTracking(), finishTracking = SingleArmedTracking()
+        /// What its batch kept of its last stage (``Make/staged``): a map after only the finish's fired adds the row
+        /// again from it, with no stage. Nil after a `disarm`.
+        var kept: Any?
         /// Its last map got no row (its batch could not run): nothing it read may tell it to map again.
         var unmapped = false
         /// The pass that last named the row.
@@ -105,6 +120,8 @@ public final class SidebarRowFeed {
     private var parkedCheckScheduled = false
     /// The values every row may read one key of (``sharedInput(_:read:)``), by key.
     private var sharedInputs: [AnyHashable: SidebarRowSharedInput] = [:]
+    /// Observation registrations the row mappings armed (a stage or a finish each), for tests.
+    private(set) var registrations = 0
 
     /// `schedule` defaults to the next main-actor turn. `keeps` defaults to no workspace: a row no pass names is
     /// forgotten at once.
@@ -184,6 +201,7 @@ public final class SidebarRowFeed {
         named.append(id)
         if let entry = entries[id] ?? unparkedEntry(id) {
             entry.make = make
+            entry.stageCurrent = false
             entry.pass = pass
             entry.namedRevision = entry.revision
             return entry.row
@@ -243,41 +261,53 @@ public final class SidebarRowFeed {
     }
 
     /// Maps the rows of `ids` (each once) under observations that mark each dirty on its next change, every batch in
-    /// one call (``Make/rows(_:observing:)``); a row's observations still armed are removed first. A batched row is
-    /// observed twice, its stage and its finish, both under its cancel signal. A row whose batch could not run is not
-    /// in the result: it keeps its last row, its stage stays observed, and the next change it read maps it again
-    /// (or the pass that shows its space again: `unparkedEntry`).
+    /// one call (``Make/rows(_:kept:observing:keep:)``). A batched row is observed twice, its stage and its finish, both
+    /// under its cancel signal. A row whose finish alone heard a change since its make staged it keeps its stage: the
+    /// stage's observation is still armed and covers every value the stage read, none of which changed, so the row
+    /// comes back from its kept stage (or its stage runs untracked) and only its finish is observed again. Any other
+    /// row's observations still armed are removed first. A row whose batch could not run is not in the result: it
+    /// keeps its last row, its stage stays observed, and the next change it read maps it again (or the pass that
+    /// shows its space again: `unparkedEntry`).
     private func map(_ ids: [WorkspaceID]) -> [(Entry, SidebarWorkspace)] {
         for input in sharedInputs.values { input.refresh() } // the rows below read their keys as they are now
-        var seen = Set<WorkspaceID>(), picked: [(id: WorkspaceID, entry: Entry)] = []
+        var seen = Set<WorkspaceID>(), picked: [(id: WorkspaceID, entry: Entry)] = [], kept: [Any?] = []
         for id in ids where seen.insert(id).inserted {
             guard let entry = entries[id] else { continue }
-            disarm(entry)
-            entry.armed = true
+            let keepsStage = entry.stageCurrent && entry.lingering && !entry.armed && !entry.stageFired
+            if !keepsStage { disarm(entry) }
+            kept.append(keepsStage ? entry.kept : nil)
+            (entry.armed, entry.lingering, entry.stageCurrent) = (true, false, true)
             SidebarPerfCounters.add(.rowMaps)
             picked.append((id, entry))
         }
-        let rows = Make.rows(picked.map(\.entry.make)) { index, body in
+        let rows = Make.rows(picked.map(\.entry.make), kept: kept) { index, step, body in
             let (id, entry) = picked[index]
-            let generation = entry.generation
-            let cancel = entry.cancel
-            SingleArmedTracking().track(shape: []) {
+            let generation = entry.generation, cancel = entry.cancel, stage = step == .stage
+            let tracking = stage ? entry.stageTracking : entry.finishTracking, armings = tracking.armings
+            tracking.track(shape: []) {
                 _ = cancel.epoch
-                body()
+                body(tracking.armings != armings) // `track` counts an arming before it runs the step
             } onChange: { [weak self] in
-                MainDelivery().run { self?.markDirty(id, generation: generation) }
+                MainDelivery().run { self?.markDirty(id, generation: generation, stage: stage) }
             }
+            registrations += tracking.armings - armings
+        } keep: { index, facts in
+            let entry = picked[index].entry
+            entry.kept = facts
         }
         return zip(picked, rows).compactMap { pick, row in
             pick.entry.unmapped = row == nil
+            if row == nil { pick.entry.kept = nil }
             return row.map { (pick.entry, $0) }
         }
     }
 
     /// Removes `entry`'s armed observations: the write fires them (the registrar
-    /// drops them) and the new generation makes their callbacks no-ops.
+    /// drops them) and the new generation makes their callbacks no-ops. Its kept stage goes with them.
     private func disarm(_ entry: Entry) {
         entry.generation &+= 1
+        entry.kept = nil
+        defer { (entry.stageFired, entry.stageCurrent) = (false, false) }
         guard entry.armed || entry.lingering else { return }
         entry.armed = false
         entry.lingering = false
@@ -313,9 +343,12 @@ public final class SidebarRowFeed {
         return entry
     }
 
-    private func markDirty(_ id: WorkspaceID, generation: UInt64) {
+    private func markDirty(_ id: WorkspaceID, generation: UInt64, stage: Bool) {
+        guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation else { return }
+        // Its next map stages it again (and observes the finish again, whose reads follow from the stage's reply).
+        if stage { entry.stageFired = true }
         // A batched row's other observation firing on the same change finds it already dirty.
-        guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation, entry.armed else { return }
+        guard entry.armed else { return }
         entry.armed = false
         entry.lingering = true
         SidebarPerfCounters.add(.rowInvalidations)

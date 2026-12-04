@@ -60,7 +60,8 @@ import Testing
             Self.report("200-rows", counts)
             #expect(counts.flushes == 1)
             #expect(counts.maps == 200, "200 lanes' steps mapped \(counts.maps) rows")
-            #expect(counts.calls == counts.flushes, "\(counts.flushes) flush(es) made \(counts.calls) synchronous calls")
+            // At most one: rows whose lane alone changed come back from their kept stage and call nothing.
+            #expect(counts.calls <= counts.flushes, "\(counts.flushes) flush(es) made \(counts.calls) synchronous calls")
             #expect(counts.maxPerFlush <= Self.budget, "one flush of 200 rows made \(counts.maxPerFlush) synchronous main-thread calls")
         }
     }
