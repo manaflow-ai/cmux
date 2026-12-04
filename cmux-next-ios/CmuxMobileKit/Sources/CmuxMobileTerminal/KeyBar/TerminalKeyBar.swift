@@ -16,24 +16,12 @@ struct TerminalKeyBar: View {
     @State private var clipped = KeyBarClippedKeys()
 
     var body: some View {
-        ScrollView(.horizontal) {
-            // Its own view, fed only reference types, so SwiftUI skips the
-            // ~30 glass keys' bodies when the bar's body runs again with the
-            // same inputs.
-            KeyBarScrollerKeys(model: model, clipped: clipped)
-        }
-        .scrollIndicators(.hidden)
-        // Apple's scroll edge effect, not a hand-made mask: keys soften as
-        // they slide under the pinned keys (the scroller's leading bar, so
-        // the system draws the effect behind them) and off the trailing
-        // edge. Soft, the style iOS gives a toolbar over scrolling content
-        // (HIG, Scroll views: "scroll edge effect"). The mask it replaces sat
-        // over the system Paste control, which draws nothing when it judges
-        // itself covered (the blank key between Shift and Tab).
-        .scrollEdgeEffectStyle(.soft, for: .horizontal)
-        // The pinned keys are the scroller's leading bar, as a toolbar is a
-        // scroll view's: the keys scroll under them.
-        .safeAreaBar(edge: .leading, spacing: TerminalDockMetrics.keySpacing) {
+        // The pinned keys sit beside the scroller, not over it: the scroller
+        // starts after them and clips its keys at its own bounds, so no key
+        // is ever drawn under or through the pinned keys' glass (as a
+        // `safeAreaBar` they let keys scroll under their glass and show
+        // through it).
+        HStack(spacing: TerminalDockMetrics.keySpacing) {
             GlassEffectContainer(spacing: 0) {
                 HStack(spacing: 6) {
                     KeyboardToggleKey(model: model)
@@ -43,15 +31,28 @@ struct TerminalKeyBar: View {
                 }
                 .padding(.leading, TerminalDockMetrics.horizontalInset)
             }
-            // The gaps between the pinned keys take their taps too, so none
-            // falls through to a hidden key scrolled under them.
             .contentShape(.rect)
+            ScrollView(.horizontal) {
+                // Its own view, fed only reference types, so SwiftUI skips the
+                // ~30 glass keys' bodies when the bar's body runs again with the
+                // same inputs.
+                KeyBarScrollerKeys(model: model, clipped: clipped)
+            }
+            .scrollIndicators(.hidden)
+            // Apple's scroll edge effect, not a hand-made mask: keys soften at
+            // the scroller's leading edge (where they meet the pinned keys)
+            // and its trailing edge. Soft, the style iOS gives a toolbar over
+            // scrolling content (HIG, Scroll views: "scroll edge effect"). A
+            // mask over the scroller would sit over the system Paste control,
+            // which draws nothing when it judges itself covered (the blank key
+            // between Shift and Tab).
+            .scrollEdgeEffectStyle(.soft, for: .horizontal)
+            // Room above and below the 28 pt row for the glass's touch lift,
+            // which the scroller would otherwise clip.
+            .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
+            .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
         }
-        // Room above and below the 28 pt row for the glass's touch lift,
-        // which the scroller would otherwise clip; the row's layout height
-        // stays 28 pt.
-        .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
-        .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+        // The row's layout height stays 28 pt.
         .padding(.vertical, -KeyRowGlass.liftRoom)
         .tint(.primary)
         .accessibilityElement(children: .contain)
@@ -64,7 +65,7 @@ struct TerminalKeyBar: View {
     }
 }
 
-/// Scroller keys whose center is under the pinned keys or past the edge.
+/// Scroller keys whose center is past either edge of the scroller.
 /// Observable so only readers of `keys` update when a key crosses an edge.
 @Observable @MainActor
 final class KeyBarClippedKeys {
@@ -113,14 +114,13 @@ struct KeyBarScrollerKey: View {
             }
         }
         .onGeometryChange(for: Bool.self) { proxy in
-            // Measured on iOS 26.5: the scroll view's visible bounds already
-            // start after its leading bar (the pinned keys), so a key under
-            // them reads as clipped with no offset here.
+            // The scroll view starts after the pinned keys, so its visible
+            // bounds are exactly where a key can be seen.
             KeyBarClipping().isActivatable(CGRect(origin: .zero, size: proxy.size), in: proxy.bounds(of: .scrollView))
         } action: { visible in
             clipped.set(key, clipped: !visible)
         }
-        // A key under the pinned keys is neither seen, read nor tapped.
+        // A key scrolled past an edge is neither read nor tapped.
         .accessibilityHidden(isClipped)
         .allowsHitTesting(!isClipped)
     }
