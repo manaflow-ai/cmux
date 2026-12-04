@@ -27,6 +27,16 @@ public struct BrowserPlacementDemoRoot: View {
     @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
     /// The developer switch `shell.toolbarPlacement`, as WorkspaceScreen reads it.
     @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacement = CmuxMobilePreferences.defaultToolbarPlacement
+    /// Settings › Appearance, as RootView applies it (a UI test's `-cmuxMobile.settings.appearance dark`:
+    /// the simulator's own appearance does not follow `XCUIDevice.appearance` on macOS 27 hosts).
+    @AppStorage("cmuxMobile.settings.appearance") private var appearance = AppearanceMode.system.rawValue
+    private var colorScheme: ColorScheme? {
+        switch AppearanceMode(rawValue: appearance) {
+        case .dark: .dark
+        case .light: .light
+        case .system, nil: nil
+        }
+    }
 
     private var theme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
@@ -45,6 +55,7 @@ public struct BrowserPlacementDemoRoot: View {
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
             .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
+            .preferredColorScheme(colorScheme)
             .overlay(alignment: .top) { caption }
             .task {
                 do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }

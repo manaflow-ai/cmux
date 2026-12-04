@@ -267,6 +267,8 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", horizontalTabs ? "YES" : "NO",
                                 "-devswitch.shell.toolbarPlacement", placement]
         if let style { app.launchArguments += ["-devswitch.browser.keybar", style] }
+        // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
+        app.launchArguments += ["-cmuxMobile.settings.appearance", XCUIDevice.shared.appearance == .dark ? "dark" : "light"]
         app.launch()
         return app
     }

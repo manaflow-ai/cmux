@@ -26,6 +26,16 @@ public struct BrowserEventsDemoRoot: View {
     /// The developer switch `shell.toolbarPlacement`, as WorkspaceScreen reads it (DEV builds: one
     /// toolbar at the top, where the kit's dock sat under Back before the row took the ‹ ›).
     @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacement = CmuxMobilePreferences.defaultToolbarPlacement
+    /// Settings › Appearance, as RootView applies it (a UI test's `-cmuxMobile.settings.appearance dark`:
+    /// the simulator's own appearance does not follow `XCUIDevice.appearance` on macOS 27 hosts).
+    @AppStorage("cmuxMobile.settings.appearance") private var appearance = AppearanceMode.system.rawValue
+    private var colorScheme: ColorScheme? {
+        switch AppearanceMode(rawValue: appearance) {
+        case .dark: .dark
+        case .light: .light
+        case .system, nil: nil
+        }
+    }
 
     private var theme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
@@ -44,6 +54,7 @@ public struct BrowserEventsDemoRoot: View {
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
             .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
+            .preferredColorScheme(colorScheme)
             .task {
                 // Bounded choreography for the capture harness, cancelled with the view.
                 do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
