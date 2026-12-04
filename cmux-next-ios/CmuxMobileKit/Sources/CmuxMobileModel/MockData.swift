@@ -204,17 +204,16 @@ extension AppStore {
             WorkspaceLayout.Pane(id: 3, tabIDs: ["t-strip-tests", "t-strip-git"], activeTabID: "t-strip-tests"),
         ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1),
                         second: .split(id: 10, axis: .vertical, ratio: 0.5, first: .pane(2), second: .pane(3))))])
-        // CMUX_MOBILE_MOCK_STRIP_TABS=N: the first pane holds N generated tabs instead (the quick
-        // slide's captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab".
+        // CMUX_MOBILE_MOCK_STRIP_TABS=N: one pane of N generated tabs instead (the quick slide's
+        // captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab". One
+        // pane: the strip lists every pane's tabs, and its last tab is the pane's.
         if let n = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_TABS"].flatMap(Int.init), n > 0 {
             let generated = Self.mockStripTabs(count: min(n, 200), folder: folder)
-            let keep = workspace.tabs.filter { ["t-strip-solo", "t-strip-tests", "t-strip-git"].contains($0.id) }
-            workspace.tabs = generated + keep
+            workspace.tabs = generated
             workspace.activeTabID = generated[0].id
-            if var screen = workspace.layout?.screens.first, !screen.panes.isEmpty {
-                screen.panes[0] = WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true)
-                workspace.layout?.screens[0] = screen
-            }
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true),
+            ], root: .pane(1))])
         }
         return workspace
     }
