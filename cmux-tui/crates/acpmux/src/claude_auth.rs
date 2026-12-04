@@ -253,8 +253,13 @@ fn find_sources(env: &BTreeMap<String, String>, cwd: Option<&Path>) -> Found {
                 found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
             }
         },
+        // A file that exists but does not read now (EMFILE, EIO) is kept by its presence, as
+        // before: a passing error must not drop a real sign-in.
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            found.credential_sources_complete = false
+            found.credential_sources_complete = false;
+            if credentials.is_file() {
+                found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+            }
         }
         Err(_) => {}
     }
