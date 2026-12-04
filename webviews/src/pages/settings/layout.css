@@ -1150,6 +1150,12 @@
   min-width: 0;
 }
 
+/* The whole list fits when the pane has the room: a select's usual 420 px cap cut it after a few
+   sections, though the pane below was empty. */
+.ui-menu.ui-select-popup.section-menu-popup {
+  max-height: var(--available-height, 70vh);
+}
+
 .section-menu-button .section-icon {
   color: var(--accent-text);
 }
