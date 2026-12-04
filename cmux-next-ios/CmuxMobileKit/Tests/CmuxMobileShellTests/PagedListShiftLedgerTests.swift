@@ -95,8 +95,10 @@ struct PagedListShiftLedgerTests {
         ledger.corrected(22, item: 10)
         ledger.settle(22)
         #expect(ledger.pending == 0)
-        // The finger's next step, the same way: the person's own.
-        #expect(!ledger.pays(12))
+        // The finger's next step, the same way: the person's own. (`pays` mutates the ledger, so it
+        // runs before the expectation: #expect cannot call a mutating member.)
+        let paidByUIKit = ledger.pays(12)
+        #expect(!paidByUIKit)
     }
 
     @Test func settlingNeverGoesPastWhatIsPendingOrTheOtherWay() {

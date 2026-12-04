@@ -435,6 +435,8 @@ on:
       - scripts/ghostty-zig-version.sh
       - scripts/cmux-next/cef-license/LICENSE.txt
       - scripts/ci/macho_minos.py
+      - scripts/ci/macos-floor/swift-exports-14.bin
+      - scripts/ci/macos-floor/swift-exports-15.bin
       - scripts/ci/cmux_tui_tree_key.py
       - scripts/ci/lib/signing-runtime-guard.sh
       - scripts/ci/swift_incremental_diagnostics.py
@@ -817,6 +819,10 @@ on:
         required: false
         default: false
         type: boolean
+      tip_priority_suites:
+        description: "With tip_swift_suite: suites to run first, comma-separated (test files changed since the last tip verdict)"
+        required: false
+        default: ""
       # Why: note-419
       tip_daemon_suite:
         description: "Run only the live-daemon suites (daemon-test) on the feat-cmux-next tip"
@@ -861,7 +867,6 @@ env:
   # Why: note-357
   CMUX_NEXT_SIDE_ROUTE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'cmux-mac')) }}
   # Why: note-468
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
@@ -1120,6 +1125,7 @@ jobs:
           DEV_DAILY: ${{ inputs.dev_daily || false }}
           DEV_DAILY_SHA: ${{ inputs.dev_daily_sha }}
           TIP_SWIFT_SUITE: ${{ inputs.tip_swift_suite || false }}
+          TIP_PRIORITY_SUITES: ${{ inputs.tip_priority_suites }}
           TIP_DAEMON_SUITE: ${{ inputs.tip_daemon_suite || false }}
           BASE_TIER: ${{ inputs.base_tier || false }}
           # Why: note-95
@@ -1339,6 +1345,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Record the job's deadline for rate-limit waits
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1864,6 +1872,9 @@ jobs:
         run: |
           python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
           python3 -I scripts/cmux-next/check-appkit-init-traps.py --root "$GITHUB_WORKSPACE"
+          # macOS 14.0 sends -addChildWindow:ordered: a nil child; a nonnull Swift override ended the app at launch.
+          python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
+          python3 -I scripts/cmux-next/check-appkit-nil-arguments.py --root "$GITHUB_WORKSPACE"
 
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center
@@ -4348,9 +4359,16 @@ jobs:
         timeout-minutes: 40
         working-directory: Packages/macOS/CmuxNext
         env:
-          CMUX_NEXT_TEST_HANG_SECONDS: "900"
+          CMUX_NEXT_TEST_HANG_SECONDS: "300"
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "1"
+          CMUX_TUI_TREE_WAIT_SECONDS: "0"
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh
+
+      # Why: 2026-12-02-cloud-bring-back-no-verdict.md
+      - name: CloudBringBack cases gave no verdict
+        if: ${{ !cancelled() && env.CLOUD_BRING_BACK_NO_VERDICT != '' && steps.reuse.outputs.hit != 'true' }}
+        timeout-minutes: 1
+        run: echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1
 
       # Why: 2026-11-24-swift-test-10.md, note-233
       - name: Run the commit-boundary audit in its own process
@@ -5033,7 +5051,8 @@ jobs:
     needs: [path_route, push-head-preflight, generated-files-base-red]
     if: ${{ (!cancelled() && format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && needs.generated-files-base-red.outputs.base_red != 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     container:
       image: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -7139,7 +7158,6 @@ jobs:
       contents: read
     steps:
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the handoff token
@@ -7407,7 +7425,6 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token
@@ -7475,7 +7492,6 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token

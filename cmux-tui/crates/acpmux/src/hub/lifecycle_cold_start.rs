@@ -427,10 +427,9 @@ impl Hub {
                     .as_ref()
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
+                    && crate::recovery::start_sign_in(&mut e, &meta.harness)
                 {
-                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
-                        self.record_probe_error(&meta.harness, e.message.clone()).await;
-                    }
+                    self.record_probe_error(&meta.harness, e.message.clone()).await;
                 }
                 return Err(e);
             }
@@ -688,10 +687,9 @@ impl Hub {
                         .is_some_and(|provider| {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
+                        && crate::recovery::start_sign_in(&mut e, &meta.harness)
                     {
-                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
-                            self.record_probe_error(&meta.harness, e.message.clone()).await;
-                        }
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
                     }
                     return Err(e);
                 }
@@ -787,7 +785,7 @@ impl Hub {
             };
             let _synthetic_guard = (wire_standin.is_some()
                 && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-            .then(|| session.begin_synthetic_full_access());
+                .then(|| session.begin_synthetic_full_access());
             let wire = wire_standin.as_deref().unwrap_or(mode);
             if let Err(e) = child
                 .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))

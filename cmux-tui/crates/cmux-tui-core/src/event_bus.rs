@@ -311,6 +311,7 @@ impl SurfaceSessionScope {
             | MuxEvent::FeedViewChanged { .. }
             | MuxEvent::FeedReportsChanged { .. }
             | MuxEvent::GitHubChanged { .. }
+            | MuxEvent::WindowRecordsChanged
             | MuxEvent::SettingsChanged(_)
             | MuxEvent::KeybindingsChanged(_)
             | MuxEvent::AgentSessionShareChanged { .. }

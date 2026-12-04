@@ -1880,7 +1880,7 @@ link"). The limits and close codes the phone sees:
 | `busy` | an `auth` is already running on this link (one at a time), or 32 channels already wait behind it |
 | `rate_limited` | the Mac asked about this iPhone recently: 10 minutes after the person refused one of its keys, or after 3 new identity keys from that device id (6 from all phones) in 10 minutes; the reason names the wait |
 | `unavailable` | the Mac app has not sent its approved list within 10 s (hostd never asks before it has it) |
-| `timeout` | nobody answered the Mac's prompt within 120 s; opening `auth` again on the same link asks again |
+| `timeout` | nobody answered the Mac's prompt within 30 minutes; the phone asks again (`auth` on the same link) only when the person opens that Mac or on a new link, never on a timer |
 | `denied` / `unpaired` | the person refused this key / the signature or pairing failed |
 
 hostd → app, one JSON line on stdout (supervised mode, `control.rs`):

@@ -67,6 +67,8 @@ on:
       - "docs/privacy.md"
       - "docs/network-requirements.md"
       - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
       - "docs/benches/coverage-map.md"
       - "README.md"
       - "README.ja.md"
@@ -480,10 +482,13 @@ jobs:
   # On a pull request this call runs only the submodule forward-only guard and Guard status (about 62 + 13 + 11 s of
   # runner on every head, 661 PR runs in 6 h on 2026-11-22). fast-check-route skips it when the diff touches none of
   # that guard's inputs (scripts/ci/fast-check-inputs.json: gitlinks, .gitmodules, build.zig.zon, the Zig lock and
-  # the guard's scripts); a push runs it as before.
+  # the guard's scripts); a push runs it as before. fast-check-route itself skips a pull request into feat-cmux-next
+  # without full-ci (scripts/ci/affected-jobs.json pull_request_skip), and its empty output read as "run" (#50010),
+  # so this job carries the same skip clause as ci-guard-group and own-change-checks. Such a pull request runs that
+  # guard as pr-pipeline.yml's submodule-forward-only step. A pull request whose fast-check-route failed skips it too.
   nightly-guards:
     needs: [coalesce, fast-check-route, full-carry]
-    if: ${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false')) && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.nightly_guards != 'false' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false')) && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.nightly_guards != 'false' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') }}
     permissions:
       contents: read
       checks: read
@@ -555,7 +560,18 @@ jobs:
         run: |
           # The job ends at 15 minutes; the group gets 13 of them (--deadline: a mini has no GNU timeout), so a stuck
           # step ends in a "timed out" verdict instead of a cancelled job.
-          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
+          # A worker per core of the slot, not of the host: at most one per visible core, per CPU of its cgroup cpu.max
+          # quota and per 256 MiB of its memory.max (a worker here uses 130-200 MiB). A worker per visible thread ran
+          # 96 workers on an elastic slot capped at 8 GiB (job 143801484124) or 2 GiB (job 143704540939), and the group
+          # ran into the 780 s deadline with steps unfinished. 1 GiB a worker would give a 2 GiB slot 2 workers, about
+          # 1,200 s for the group on a pool slot (434-469 s at 8, jobs 143889690407, 143912455421, 143920467017).
+          # The quota term never goes under 8 (--quota-floor): cpu.max can read 1 CPU for a tick before the slot grows
+          # (cmuxterm-hq#47481), and these workers mostly wait, so 8 on a smaller quota cost nothing (96 workers on 8
+          # CPUs took 501 s, 8 took 485 s, run 47023858390). A failed sizing falls back to 8, never to the host's
+          # threads. env -u: the script answers a set CARGO_BUILD_JOBS as is, and that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota --quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=8
+          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
           python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/release-notary.json"
 
   # ci-guards.yml's `ci` group (workflow lints, hook trust, runner and cache policy: scripts/ci/guards-local.sh's
@@ -569,8 +585,9 @@ jobs:
   # on a pull request that reaches its inputs (compared with its base) and on every push (here, and in the release-notary job).
   ci-guard-group:
     name: cmux-next CI guard group
-    # A guard worker per core: the head and the base each run every routed group, on every pull request and push
-    # (175-359 s on 4 vCPU with 8 workers).
+    # A guard worker per core of the slot, not of the host (its cores, its cgroup cpu.max quota and a GiB of its memory
+    # each cap the count): the head and the base each run every routed group, on every pull request and push (175-359 s
+    # on 4 vCPU with 8 workers, when the list was 442 steps).
     # Linux only: the persistent cmux-linux pool, never a mini (on a mini 24 of its steps went red: no python3.9 or
     # node, temp-cwd scripts).
     needs: [coalesce, fast-check-route, full-carry]
@@ -586,6 +603,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Temporary 35 (was 25) until the head pass is short again: green p50 rose from about 15 min to 20-23 min on
     # 11-20 12Z, and a third of runs were cancelled at 25 with no verdict, then re-run (hq docs/ci/ci-cut-ledger.md).
+    # The guard step's deadline is this minus 3 ("Run the ci guard group and the routed groups"): change both together.
     timeout-minutes: 35
     permissions:
       contents: read
@@ -762,14 +780,26 @@ jobs:
           GUARDS_AT_TIP: ${{ steps.changes.outputs.tip }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The job ends at 25 minutes; the base pass gets what the head pass leaves of 22 minutes of the job, so a slow base ends in a
-          # verdict (with unfinished base steps deferred to the merge gate) instead of a cancelled job that land-judge waits on.
-          # The head pass is bound too, to 15 minutes, so a slow head leaves 8 for the base's re-run and the verdict. Unbound,
-          # a head pass still running 23 minutes into the step (442 steps, 4 workers) was cancelled by the job timeout with
-          # no verdict. A cut head is red, never green: its unfinished steps have no result to compare.
+          # Both passes and the verdict end 3 minutes before the job's timeout-minutes (35), counted from the job's start, so a
+          # slow pass ends in a verdict (with unfinished base steps deferred to the merge gate) instead of a cancelled job
+          # that land-judge waits on. Unbound, a head pass still running 23 minutes into the step (442 steps, 4 workers)
+          # was cancelled by the job timeout with no verdict. A cut head is red, never green: its unfinished steps have no
+          # result to compare, and its push run leaves pull requests no base verdicts for them.
           step_started=$(date +%s)
-          # Both passes and the verdict end by minute 22 of the job (3 minutes left for the post steps and the runner's clean-up).
-          job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + 22 * 60 ))
+          # 3 minutes are left for the post steps and the runner's clean-up. This was minute 22 of a 25-minute job; the
+          # timeout went to 35 and the deadline stayed at 22, so 13 minutes of the job went unused while the head was cut.
+          job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + (35 - 3) * 60 ))
+          # A worker per core of the slot, not of the host: at most one per visible core, per CPU of the slot's cgroup
+          # cpu.max quota and per GiB of its memory.max. An elastic cmux-linux slot sees its host's 96 threads under
+          # 8 GiB: 96 workers there cut the head at 900 s with 448 of 730 steps unrun (job 143801484064), and 16 steps
+          # red only from contention (timeouts, a hung-test watchdog; job 143866347887), each green at 8 workers (run
+          # 46999928417). 8 workers peak at about 3 GiB (run 46986938927). On a 4-CPU elastic slot, 4 workers ran with no
+          # contention red where 96 had 11 (run 47021138989). The quota term never goes under 4 (--quota-floor): cpu.max
+          # is set per job and can read 1 CPU for a tick before it grows (cmuxterm-hq#47481, ovh-3-el-w9). A failed sizing
+          # falls back to 8, never to the host's threads. env -u: the script answers a set CARGO_BUILD_JOBS as is, and
+          # that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota --quota-floor 4 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=8
           # The base checkout is untracked in this workspace; the workload profile refuses a dirty checkout.
           echo "/.guard-base/" >> .git/info/exclude
           # The same call on a pull request and a push: a push has no changed-files list, so --feat-routes routes every group.
@@ -780,12 +810,19 @@ jobs:
           if [ -f "$RUNNER_TEMP/changed-files.txt" ] && [ -n "$CMUX_GUARDS_BASE_SHA" ]; then
             affected=(--affected "$CMUX_GUARDS_BASE_SHA")
           fi
-          head_budget=$(( job_deadline - $(date +%s) ))
-          if [ "$head_budget" -gt $(( 15 * 60 )) ]; then head_budget=$(( 15 * 60 )); fi
+          # The head gets the job's time first: its verdicts are the ones every pull request reuses as its base
+          # (guard_base_verdicts.py), and a base step left unfinished is unknown until the merge gate, never red. With a
+          # base checkout it leaves 4 minutes for the base's re-run (only the reds with no recorded verdict) and the
+          # verdict; with none (a push judged at its tip) it runs to the deadline. 730 steps take about 13 minutes on 8
+          # unshared cores (run 46986938927) and an estimated 19-25 on a shared 8-thread slot or VM (jobs 143704541320,
+          # 143777657348, 143789081038), and the old 15-minute bound cut every such run.
+          reserve=0
+          if [ -d .guard-base ]; then reserve=$(( 4 * 60 )); fi
+          head_budget=$(( job_deadline - reserve - $(date +%s) ))
           if [ "$head_budget" -lt 60 ]; then head_budget=60; fi
           head_status=0
           timeout --kill-after=10 "$head_budget" \
-            scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
+            scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
           if [ "$head_status" -eq 124 ] || [ "$head_status" -eq 137 ]; then
             echo "::error title=ci guard group head pass cut::the head pass hit its ${head_budget}s bound (exit ${head_status}); its unfinished steps have no head result"
             scripts/ci/guards-local.sh --list --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" 2>/dev/null \
@@ -820,7 +857,7 @@ jobs:
             budget=$(( job_deadline - $(date +%s) ))
             if [ "$budget" -lt 60 ]; then budget=60; fi
             timeout --kill-after=10 "$budget" \
-              scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${steps[@]}" --root .guard-base \
+              scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${steps[@]}" --root .guard-base \
               --results "$RUNNER_TEMP/guards-base-run.json" > "$RUNNER_TEMP/guards-base.log" 2>&1 \
               || echo "::warning::the base re-run ended early (exit $?, budget ${budget}s); unfinished steps are deferred to the merge gate"
             tail -1 "$RUNNER_TEMP/guards-base.log"
@@ -1320,6 +1357,15 @@ jobs:
           changed="$(git diff --name-only "$BASE_SHA" HEAD)"
           pattern='(^|/)Cargo\.(toml|lock)$|^scripts/cmux-next/remote-browser-host\.pin\.json$|^cmux-tui/build-support/notices/|^scripts/cmux-next/generate-third-party-notices\.sh$|^scripts/cmux-next/notices/|^Packages/macOS/CmuxNext/Package\.resolved$'
           if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+
+      # The generation runs `cargo tree` over cmux-tui (edition 2024, pinned in cmux-tui/rust-toolchain.toml) and
+      # the other Rust workspaces, so it needs the pinned toolchain, not whatever cargo the runner carries. With no
+      # toolchain step it used the runner's: a cmux-linux runner whose PATH has a distro cargo 1.75 and no rustup
+      # cannot parse an edition 2024 manifest (job 143704540853, 2026-12-02: "feature `edition2024` is required").
+      # Set it up as this workflow's other cargo jobs do.
+      - name: Set up pinned cmux-tui Rust
+        if: steps.inputs.outputs.run == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Generate the Rust notices from this tree (as the nightly does)
         if: steps.inputs.outputs.run == 'true'
@@ -2383,6 +2429,7 @@ jobs:
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
           python3 tests/test_ci_check_test_struct_literals.py
+          python3 tests/test_ci_access_levels.py
           python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
@@ -2532,6 +2579,11 @@ jobs:
         id: tt-ios-sim-runtime
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-runtime ')) }}
         run: python3 -I tests/test_ios_sim_runtime.py
+
+      - name: build-xcframework.sh with no DEVELOPER_DIR builds with the xcode-pins.txt Xcode for this macOS (ios_ffi_xcode_default)
+        id: tt-ios-ffi-xcode-default
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-ffi-xcode-default ')) }}
+        run: python3 -I tests/test_ios_ffi_xcode_default.py
 
       - name: Every simulator the iOS simulator step makes goes through sim_create (the fleet worker's slim helper, else simctl create)
         id: tt-ios-sim-create

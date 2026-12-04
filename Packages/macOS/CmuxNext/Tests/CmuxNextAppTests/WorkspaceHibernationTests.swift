@@ -163,4 +163,35 @@ import Testing
         #expect(reads.count == 1, "the pass did not read the level once")
         withExtendedLifetime((events, registration)) {}
     }
+
+    /// A pass that a pressure change starts runs inside that level's delivery, where its reading is handed out only once
+    /// the delivery's round ends (`MemoryPressureEvents` never nests deliveries). The kernel's critical event comes while
+    /// a read finds normal: the pass plans with normal, the newest reading, so the workspace hidden two minutes stays
+    /// awake, and the normal handed out after the round finds it planned. Planning with the critical that started the
+    /// pass would have hibernated it (2026-12-02 review).
+    @Test func aPassInsideADeliveryPlansWithTheNewestReading() {
+        let host = Host(["a", "b"])
+        let clock = Clock()
+        let source = ManualMemoryPressureSource()
+        let events = MemoryPressureEvents(source: source)
+        let hibernation = WorkspaceHibernation(host: host, keepAwake: WorkspaceKeepAwakeStore(defaults: UserDefaults(testSuiteName: UUID().uuidString)!),
+                                               deadline: Deadline(), memoryPressure: events, now: { clock.now })
+        let reads = Reads()
+        // What the App's subscriber does: each level reaches the workspace hibernation.
+        let registration = events.observe { level in
+            reads.count += 1
+            hibernation.pressureDidChange(level)
+        }
+        host.shown = ["a", "b"]
+        hibernation.noteShown(["a", "b"])
+        host.shown = ["b"]
+        hibernation.noteShown(["b"])
+        clock.advance(minutes: 2)
+        source.level = .normal // what a read finds by the time the pass reads
+        source.send(.critical)
+        #expect(host.hibernatedCalls.isEmpty, "the pass planned with the critical level that a normal reading replaced")
+        #expect(hibernation.pressure == .normal && events.level == .normal, "the hibernation kept an older level")
+        #expect(reads.count == 2, "the subscriber did not get critical, then normal once (\(reads.count) levels)")
+        withExtendedLifetime((events, registration)) {}
+    }
 }
