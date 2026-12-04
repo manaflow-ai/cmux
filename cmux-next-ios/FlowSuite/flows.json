@@ -547,6 +547,20 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
+    },
+    {
+      "id": "coming-soon-pause",
+      "title": "The App Store pause shows Coming Soon only with its flag on, never to the review demo account, and an offline launch keeps the last answer",
+      "source": ["pr:73954"],
+      "kit": ["CmuxMobileLiveTests/ComingSoonGateTests"],
+      "ui": ["ComingSoonUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ComingSoonGate.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/ComingSoon.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/coming_soon.rs",
+        "cmux-next-ios/UITests/ComingSoonUITests.swift"
+      ]
     }
   ]
 }
