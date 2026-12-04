@@ -1837,13 +1837,17 @@ final class RemoteTmuxControlConnection {
                 // it arrives up to a second later (tmux coalesces subscription
                 // evaluation), so the option can change between the rects fetch and
                 // the push, and treating it as a baseline would swallow exactly the
-                // change this subscription exists to catch. A published window's
-                // placement came from its own rects reply, so it is the truth to
-                // compare the first push against. With no published tree yet the
-                // in-flight rects fetch still carries the truth, so the push is a
-                // baseline for real.
+                // change this subscription exists to catch. Once a rects reply has
+                // landed for the window, published or staged in the initial batch,
+                // its placement is the truth to compare the first push against; a
+                // staged window counts too, because a later window list skips its
+                // unchanged layout. Before any reply lands, the in-flight rects
+                // fetch is at least as new as the push, so the push is a baseline
+                // for real.
+                let replyLanded = windowsByID[windowId] != nil
+                    || initialBatchStaged[windowId] != nil
                 let baseline: String? = previous
-                    ?? (windowsByID[windowId] != nil
+                    ?? (replyLanded
                         ? (windowTitleRowPlacements[windowId]?.rawValue ?? "off")
                         : nil)
                 if let baseline, baseline != status {
