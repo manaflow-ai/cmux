@@ -67,9 +67,6 @@ env:
 
 jobs:
   store-declarations:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Store declarations match App Store Connect
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main'
     permissions:
@@ -113,7 +110,6 @@ jobs:
     # no verdict. 360 is the job ceiling.
     timeout-minutes: 360
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The job token shares the repository's per-hour Actions budget with every
@@ -337,7 +333,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 20
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
       ASC_VERSION: ${{ needs.plan.outputs.version }}
     steps:

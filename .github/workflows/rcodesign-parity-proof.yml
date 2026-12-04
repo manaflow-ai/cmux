@@ -62,9 +62,6 @@ env:
 
 jobs:
   prep:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Prepare the unsigned app
     if: github.ref == 'refs/heads/main'
     # The Sparkle key's public half goes into the Info.plist before signing.
@@ -225,9 +222,6 @@ jobs:
           retention-days: 1
 
   sign-codesign:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Sign with Apple codesign (today's nightly path)
     needs: prep
     environment: release
@@ -341,9 +335,6 @@ jobs:
           retention-days: 1
 
   sign-rcodesign:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Sign with our rcodesign
     needs: [prep, rcodesign]
     environment: release
@@ -486,9 +477,6 @@ jobs:
         run: grep -qx 'rc=0' out/rc
 
   notarize-app:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Notarize and staple the rcodesign app
     needs: [sign-rcodesign, rcodesign]
     environment: release
@@ -598,9 +586,6 @@ jobs:
           retention-days: 1
 
   notarize-dmg:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Sign, notarize and staple the DMG on Linux; Linux appcast
     needs: [notarize-app, dmg, rcodesign]
     environment: release
@@ -804,9 +789,6 @@ jobs:
           "$GITHUB_WORKSPACE/scripts/ci/quarantined-launch.sh" dmg/cmux-nightly-next-parity.dmg 'Quarantined launch (codesign reference)'
 
   sparkle:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Sparkle's tools on the Linux EdDSA signature and a delta
     needs: [notarize-app, notarize-dmg]
     # sign_update reads the private key to verify; nothing here runs the app.

@@ -53,9 +53,6 @@ concurrency:
 
 jobs:
   analyze:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Analyze
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && contains(fromJSON('[".github/workflows/seed-derived-data.yml",".github/workflows/main-compile-probe.yml"]'), github.event.workflow_run.path)) }}
     # Analysis only reads trusted main history and the Actions/PR APIs, but it
@@ -198,9 +195,6 @@ jobs:
         run: python3 scripts/ci/app_spend_mark.py end ci-compile-attribution/analyze
 
   report:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # The headline is the job name, so the webhook feed carries the culprit.
     name: ${{ needs.analyze.outputs.headline || 'report' }}
     needs: analyze
@@ -299,9 +293,6 @@ jobs:
         run: python3 scripts/ci/app_spend_mark.py end ci-compile-attribution/report
 
   fix:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Fix forward or revert
     needs: [analyze, report]
     if: ${{ needs.analyze.outputs.state == 'red' && needs.analyze.outputs.fix == 'true' && !inputs.dry_run && !inputs.head }}

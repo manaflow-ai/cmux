@@ -120,9 +120,6 @@ jobs:
           echo "Branch $BRANCH at $SHA; CEF $version (sha256 $sha256); crate tree $tree" >> "$GITHUB_STEP_SUMMARY"
 
   cef:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Fetch the pinned CEF
     needs: resolve
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
@@ -254,9 +251,6 @@ jobs:
           retention-days: 14
 
   publish:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Publish the host and write its pin
     needs: [resolve, build]
     # Holds no concurrency group: an environment wait never times out.

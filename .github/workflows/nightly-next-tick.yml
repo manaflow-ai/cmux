@@ -61,9 +61,6 @@ env:
 
 jobs:
   request:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # A workflow_run counts only for this repository's own push runs: feat-cmux-next
     # landings and nightly-next builds. cmux-next and cmux-tui artifacts runs on nightly-next
     # (a promotion's push, about 7 an hour on 2026-11-04) make no feat-cmux-next commit
@@ -569,9 +566,6 @@ jobs:
   # the job's GITHUB_TOKEN for its writes and the cmux-bot App token for its reads; it never cancels a
   # nightly (nightly_next_stuck_run.py).
   unstick:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
     # The linux_2 pool's members (.github/runners.json), named here, because this job holds an App key:
     # no variable may put it on a machine this line does not name (tests/test_ci_fork_runner_routing.py).

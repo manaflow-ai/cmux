@@ -35,7 +35,6 @@ jobs:
     # Room for one full wait through github.token's hour (below) when the App token cannot be minted.
     timeout-minutes: 70
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh). An hour:
       # the 11-25 dispatch was refused with the reset 1610 s away, past the old 900 s, and no nightly ran.
       GH_BUDGET_WAIT_MAX_SECONDS: "3600"

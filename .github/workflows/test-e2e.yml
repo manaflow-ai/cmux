@@ -79,9 +79,6 @@ jobs:
       ref: ${{ inputs.ref }}
 
   runner:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # The macOS pool build and test run on. `auto` follows MACOS_RUNNER_TESTS.
     # On the 6vcpu macOS 26 default an E2E run takes a pool by pull request
     # CI's rule (pr_runner_pool.py) over CI_PR_POOL_ORDER limited to 6vcpu and

@@ -92,7 +92,6 @@ jobs:
       run:
         working-directory: web
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CLOUD_VM_ENV_SOURCE: process
       CMUX_DB_DRIVER: url
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -139,7 +138,6 @@ jobs:
       run:
         working-directory: web
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CLOUD_VM_ENV_SOURCE: process
       CMUX_DB_DRIVER: url
       DATABASE_URL: ${{ secrets.DATABASE_URL }}

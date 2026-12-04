@@ -53,9 +53,6 @@ env:
 
 jobs:
   reconcile:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Reconcile required checks with GitHub
     # The cmux-bot mint below holds an App key, so no variable may move this job to a reused machine
     # (RUNNER_POOLS could): LINUX_RUNNER moves it only among Blacksmith sizes.

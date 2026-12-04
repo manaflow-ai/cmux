@@ -39,9 +39,6 @@ env:
 
 jobs:
   watch:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     if: github.repository_owner == 'manaflow-ai'
     # It mints the cmux bot App token (below), so no variable picks its machine: the nightly JIT VM, then
     # Blacksmith Linux, both literals (#50923). CI_CONTROL_RUNNER may name a reused machine, and a job

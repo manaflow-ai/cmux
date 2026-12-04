@@ -54,9 +54,6 @@ concurrency:
 
 jobs:
   analyze:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     name: Analyze
     # A CI run of a pull request into feat-cmux-next has no fast-guard verdict: that branch's
     # ci.yml skips `fast-guards` for its pull requests (cmux-next has its own lanes), so its
@@ -239,9 +236,6 @@ jobs:
         run: python3 scripts/ci/app_spend_mark.py end ci-guard-attribution/analyze
 
   report:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # The headline is the job name, so the webhook feed carries the culprit.
     name: ${{ needs.analyze.outputs.headline || 'report' }}
     needs: analyze

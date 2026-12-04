@@ -284,7 +284,6 @@ jobs:
       # a different run_attempt, so the download must not re-derive it.
       notes_artifact_name: testflight-notes-${{ github.run_id }}-${{ github.run_attempt }}
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       ASC_APP_ID: ${{ vars.IOS_CLASSIC_ASC_APP_ID }}
       IOS_CLASSIC_BUNDLE_ID: dev.cmux.app.classic
       ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
@@ -716,9 +715,6 @@ jobs:
           security delete-keychain ios-appstore.keychain >/dev/null 2>&1 || true
 
   set-testflight-notes:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: main, tags v*).
     environment: release
@@ -767,7 +763,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 40
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
       ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}

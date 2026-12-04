@@ -54,9 +54,6 @@ jobs:
       ref: ${{ inputs.ref }}
 
   runner:
-    env:
-      # The gh shim's read spill (scripts/ci/api_call_log/gh); only in a job that already holds a secret.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     # Offers the Tailscale version-skew job to the owned Macs. It runs
     # e2e_runner_pool.py, test-e2e.yml's picker: an owned pool on the lane's
     # Xcode pin while CI_PR_POOL_OWNED is 1 and a machine is free now (no
@@ -257,7 +254,6 @@ jobs:
     if: ${{ needs.resolve-ref.outputs.sha == github.sha }}
     needs: resolve-ref
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       # The app gates compile optimized Swift for both endpoints. Xcode 26's
       # AArch64 GlobalISel path is not reliable for that exact build shape, so
       # use the same supported workaround as tagged cloud reloads and streamed
