@@ -20,12 +20,12 @@ public nonisolated struct RowScroll {
         slots.first { $0.value == slot }?.key
     }
 
-    /// The rows of `column` as a strip on the vertical axis: x and y
-    /// swapped and measured from the column's top. Assigns slots to new rows
-    /// and drops those of rows that left, but for a renamed row (``slotPanes``).
     /// The panes of the column at the last strip.
     var panes: Set<PaneID> { slotPanes.values.reduce(into: []) { $0.formUnion($1) } }
 
+    /// The rows of `column` as a strip on the vertical axis: x and y
+    /// swapped and measured from the column's top. Assigns slots to new rows
+    /// and drops those of rows that left, but for a renamed row (``slotPanes``).
     public mutating func strip(rows stack: RowStackGeometry, column: LayoutColumn, panes: [PaneID: CGRect]) -> ColumnStrip {
         let live = Set(column.rows.map(\.id))
         var left = slots.filter { !live.contains($0.key) }

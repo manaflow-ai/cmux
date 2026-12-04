@@ -22,7 +22,11 @@ final class ScreenContentView: NSView {
     /// hit testing, drops, focus and the strip scroll read.
     var geometry: ScreenGeometry
     internal(set) var paneFrames: [PaneID: AnimatedFrame] = [:]
-    var dividerViews: [DividerHandleView.Kind: DividerHandleView] = [:]
+    private(set) var dividerViews: [DividerHandleView.Kind: DividerHandleView] = [:]
+    /// The view of `old` takes the kind `kind` (a divider renamed in place, ``renameDividers(to:)``).
+    func rekeyDivider(_ old: DividerHandleView.Kind, to kind: DividerHandleView.Kind) -> DividerHandleView? {
+        dividerViews.removeValue(forKey: old).map { view in dividerViews[kind] = view; return view }
+    }
     /// The screen's splits whose divider draws no line (``LayoutScreen/hiddenDividers``); set by the root before each update.
     var hiddenDividers: Set<SplitID> = [] {
         didSet { if hiddenDividers != oldValue { hiddenDividersDidChange(from: oldValue) } }

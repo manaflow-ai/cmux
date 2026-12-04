@@ -157,10 +157,13 @@ import Testing
             content.layoutModel.newColumnWidthModeOverride = .matchCurrent
             content.layoutModel.rowsEnabledOverride = true
             if shape.renamesALine {
-                // A line between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say.
+                // A line between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say. The
+                // strip's column gap is the product's for dividers (`Metrics.stripColumnGap`: none): with a gap, a screen
+                // of splits that becomes one column loses it on each side, a style the app never builds for dividers.
                 content.layoutModel.followsDesignMetrics = false
                 content.layoutModel.baseStyle.showsPaneBorder = false
                 content.layoutModel.baseStyle.paneSeparation = .dividers
+                content.layoutModel.baseStyle.columnGap = 0
             }
             content.applyCurrent()
             content.contentView.layoutSubtreeIfNeeded()

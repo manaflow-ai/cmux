@@ -13,12 +13,11 @@ extension ScreenContentView {
                 Self.sameCase(old, kind) && dividerFrames[old].map { Self.sameRect($0.targetRect, target.rect) } == true
             }) else { continue }
             let old = departed.remove(at: index)
-            guard let view = dividerViews.removeValue(forKey: old) else { continue }
+            guard let view = rekeyDivider(old, to: kind) else { continue }
             // A drag of the old kind ends, as when its view goes.
             if activeDrag?.kind == old { endDrag() }
             view.rename(to: kind)
             wire(view)
-            dividerViews[kind] = view
             dividerFrames[kind] = dividerFrames.removeValue(forKey: old)
         }
     }
