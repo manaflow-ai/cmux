@@ -111,7 +111,7 @@ import Testing
         card.layoutSubtreeIfNeeded()
         let petRow = try #require(card.appearanceRows.arrangedSubviews.first as? NSStackView)
         let pet = try #require(petRow.arrangedSubviews.last as? NSSwitch)
-        let title = try #require(petRow.arrangedSubviews.first as? NSTextField)
+        let title = try #require(petRow.arrangedSubviews.first as? ThemedLabel)
         let controls: [(String, NSView)] = [("Model", card.model), ("Effort", card.effort), ("Can Wake", card.reactionRows.canWake)]
         let column = card.model.convert(card.model.alignmentRect(forFrame: card.model.bounds), to: card).minX
         #expect(column > HomeChiefSettingsView.inset + 40, "the label column is left of the controls")
