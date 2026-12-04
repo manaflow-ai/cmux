@@ -73,8 +73,8 @@ extension BrowserPageService {
                 throw ControlError(code: "not_found", message: ControlStrings.text("control.error.rightNoHome", "No Home workspace"))
             }
             let topology = call.snapshot.topology
-            func answer(_ tab: String, created: Bool, navigated: Bool, shared: Bool = false) -> JSONValue {
-                let now = router.snapshots.current.topology
+            func answer(_ tab: String, created: Bool, navigated: Bool, shared: Bool = false) async -> JSONValue {
+                let now = await router.snapshots.fresh().topology
                 let place = Self.place(of: tab, in: now) ?? Self.place(of: tab, in: topology)
                 return ["tab": .string(tab), "pane": .optional(place?.pane ?? column.pane?.id),
                         "workspace": .string(place?.workspace ?? column.workspace.publicID),
@@ -89,19 +89,19 @@ extension BrowserPageService {
             let usable = Set(candidates.filter { Self.isAgentProfile($0.browserProfileID) }.map(\.id))
             if let own = await leases.openedTab(of: agent, among: usable) {
                 if let holder = await leases.acquire(own, for: agent) { throw held(holder, own) }
-                return answer(own, created: false, navigated: false)
+                return await answer(own, created: false, navigated: false)
             }
             // A tab it already drives stays its own, even once another tab is shown.
             if url == nil, let kept = await leases.heldTab(of: agent, among: candidates.map(\.id)) {
                 _ = await leases.acquire(kept, for: agent)
-                return answer(kept, created: false, navigated: false)
+                return await answer(kept, created: false, navigated: false)
             }
             if url == nil, column.pane != nil, let shown = column.shownBrowserTab {
                 if take {
                     if let holder = await leases.acquire(shown.id, for: agent) { throw held(holder, shown.id) }
-                    return answer(shown.id, created: false, navigated: false)
+                    return await answer(shown.id, created: false, navigated: false)
                 }
-                if reads { return answer(shown.id, created: false, navigated: false, shared: true) }
+                if reads { return await answer(shown.id, created: false, navigated: false, shared: true) }
                 throw ControlError(code: "user_tab",
                                    message: ControlStrings.text("control.error.rightUserTab",
                                                                 "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
@@ -110,7 +110,7 @@ extension BrowserPageService {
             let own = await leases.ownTab(of: agent, among: candidates.map(\.id))
             let opened = try await Self.openRightTab(Self.openPlace(column: column, topology: topology, own: own), url: url, call: call, router: router)
             if let holder = await leases.acquire(opened, for: agent, opened: true) { throw held(holder, opened) }
-            return answer(opened, created: true, navigated: url != nil)
+            return await answer(opened, created: true, navigated: url != nil)
         }.claimingProgress().withLimit { _, _ in Self.rightOpenLimit }
     }
 
@@ -164,13 +164,15 @@ extension BrowserPageService {
     /// Closes `tab` through `closeTab` (the path `cmux browser right close` runs) when it is still an
     /// app browser tab of the agent profile; returns the tabs closed. Never a tab of the person's profile.
     static func closeOwnTab(_ tab: String?, call: ControlCall, router: ControlRouter) async throws -> [String] {
-        guard let tab, let info = allBrowserTabs(in: router.snapshots.current.topology).first(where: { $0.id == tab }),
+        guard let tab else { return [] }
+        let snapshot = await router.snapshots.fresh()
+        guard let info = allBrowserTabs(in: snapshot.topology).first(where: { $0.id == tab }),
               isAgentProfile(info.browserProfileID) else { return [] }
         var params: [String: JSONValue] = ["action": "closeTab", "wait": true, "target": .string("tab:" + tab)]
         if let origin = call.request.params["origin"] { params["origin"] = origin }
         if let key = call.request.params["idempotency_key"]?.stringValue { params["idempotency_key"] = .string(key + ".close") }
         let request = ControlRequest(id: call.request.id, method: call.method, params: params)
-        _ = try await router.runAction(ControlCall(request: request, snapshot: router.snapshots.current, connection: call.connection,
+        _ = try await router.runAction(ControlCall(request: request, snapshot: snapshot, connection: call.connection,
                                                    deadline: call.deadline, progress: call.progress, engineStartMark: call.engineStartMark))
         return [tab]
     }
@@ -197,7 +199,7 @@ extension BrowserPageService {
         let request = ControlRequest(id: call.request.id, method: call.method, params: params)
         let run = try await router.runAction(ControlCall(request: request, snapshot: call.snapshot, connection: call.connection,
                                                          deadline: call.deadline, progress: call.progress, engineStartMark: call.engineStartMark))
-        let browsers = Set(allBrowserTabs(in: router.snapshots.current.topology).map(\.id))
+        let browsers = Set(allBrowserTabs(in: await router.snapshots.fresh().topology).map(\.id))
         let created = run["created"]?.arrayValue?.compactMap(\.stringValue) ?? []
         if let tab = created.first(where: { browsers.contains($0) }) ?? browsers.subtracting(before).sorted().first {
             return tab

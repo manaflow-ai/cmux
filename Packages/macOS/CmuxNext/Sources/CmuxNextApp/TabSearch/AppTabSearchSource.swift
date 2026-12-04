@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextCompat
+import CmuxNextControl
 import CmuxNextPalette
 import CoreGraphics
 import Foundation
@@ -9,7 +10,8 @@ import Observation
 /// open tab on every connected machine, in every window, workspace, screen
 /// and pane; recency from the location trail; closed tabs from the
 /// closed-items log. The rows come from the same mapping `tabs.search`
-/// uses (`TabSearchEntries`), over a topology built now. Reads only; every
+/// uses (`TabSearchEntries`), over the control snapshot built now for what changed since its last build (its
+/// caches: not every workspace again on each open). Reads only; every
 /// change goes through the owner's existing path (Close Tab, Reopen, the
 /// closed-items log).
 final class AppTabSearchSource: TabSearchSource {
@@ -25,7 +27,17 @@ final class AppTabSearchSource: TabSearchSource {
     }
 
     func tabSearchEntries() -> [TabSearchEntry] {
-        TabSearchEntries.entries(ControlSnapshotPublisher.topology(services), TabSearchFactsBuilder.facts(services))
+        guard let snapshot = services.apps.controlRouter?.snapshots.freshOnMain() else {
+            return TabSearchEntries.entries(ControlSnapshotPublisher.topology(services), TabSearchFactsBuilder.facts(services))
+        }
+        var facts = snapshot.tabSearch // recency and closing tabs read now: the trail is no Observation source
+        (facts.lastActive, facts.closing) = (TabSearchFactsBuilder.lastActive(services), TabSearchFactsBuilder.closing(services))
+        return TabSearchEntries.entries(snapshot.topology, facts)
+    }
+
+    /// The topology as of now: the control snapshot's, built first when stale; without a started publisher, built whole.
+    static func topology(_ services: AppServices) -> ControlTopology {
+        services.apps.controlRouter?.snapshots.freshOnMain()?.topology ?? ControlSnapshotPublisher.topology(services)
     }
 
     func focusTab(id: String) {

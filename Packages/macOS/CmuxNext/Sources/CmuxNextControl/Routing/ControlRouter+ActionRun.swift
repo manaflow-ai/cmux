@@ -240,6 +240,7 @@ extension ControlRouter {
             var immediate = reply
             if let target = request.target { immediate["resolved"] = resolvedJSON(target, in: call.snapshot.topology) }
             immediate["created"] = []
+            // The last published sequence, with no build: never below a sequence an earlier reply gave (a lazy snapshot).
             immediate["sequence"] = JSONValue.number(Double(snapshots.current.topology.daemonSequence))
             return mapReply(.object(immediate))
         }
@@ -294,8 +295,8 @@ extension ControlRouter {
         // No daemon command: the work queue's frame already published the
         // app-local change (selection, focus, settings).
         let barriers = scope.snapshotBarriers()
-        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: snapshots.current, replyBy: replyBy())) }
-        guard let snapshot = await snapshots.snapshot(reflecting: Self.sequenceBarrier(barriers, in: snapshots.current.topology),
+        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: await snapshots.fresh(), replyBy: replyBy())) }
+        guard let snapshot = await snapshots.snapshot(reflecting: Self.sequenceBarrier(barriers, in: await snapshots.fresh().topology),
                                                       deadline: deadline) else {
             return .failure(Self.stillRunning(method, action: action))
         }

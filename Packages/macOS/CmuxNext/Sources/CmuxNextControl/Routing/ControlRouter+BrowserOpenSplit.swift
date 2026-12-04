@@ -74,7 +74,7 @@ struct BrowserOpenSplitRun {
         }
         if let key = request.idempotencyKey { params["idempotency_key"] = .string(key) }
         let opened = try await router.runAction(forwarding(call, method: "action.run", params))
-        let topology = router.snapshots.current.topology
+        let topology = await router.snapshots.fresh().topology
         let created = opened["created"]?.arrayValue?.compactMap(\.stringValue) ?? []
         guard let tabID = created.first(where: { topology.tab(id: $0) != nil }) ?? created.first(where: { $0.hasPrefix("tab_") }) else {
             throw ControlError(code: "operation_failed",
@@ -102,7 +102,7 @@ struct BrowserOpenSplitRun {
         if let key = request.idempotencyKey { reveal["idempotency_key"] = .string(key + ".reveal") }
         do {
             // Against the snapshot that shows the new tab, or its target would not resolve.
-            _ = try await router.runAction(forwarding(call, method: "action.run", reveal, snapshot: router.snapshots.current))
+            _ = try await router.runAction(forwarding(call, method: "action.run", reveal, snapshot: await router.snapshots.fresh()))
             reply["revealed"] = true
         } catch let error as ControlError {
             reply["revealed"] = false
