@@ -90,7 +90,6 @@ import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
-import { useCloudLastPick } from "../cloudLastPick";
 import { useChipPick } from "../lastPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
@@ -1152,19 +1151,7 @@ export function NewTabScreen(props: Props) {
   // Chip picks start no chat in a folder New project has not made yet.
   const chipFolder = newProject ? undefined : chatFolder;
   // The folder's own last pick until the person picks here: a folder pick never swaps the chips (cmux#47677).
-  // A New Tab opened inside a Cloud workspace (ownerCloud) reads Cloud's remembered pick, not This Mac's.
-  const localRemembered = useChipPick(chatFolder);
-  const cloudWorkspaceRemembered = useCloudLastPick();
-  const onOwnerCloud = snapshot.origin === "remote" && snapshot.ownerCloud === true;
-  const remembered = onOwnerCloud
-    ? cloudWorkspaceRemembered
-      ? {
-          harness: cloudWorkspaceRemembered.harness,
-          model: cloudWorkspaceRemembered.model ?? "default",
-          ...(cloudWorkspaceRemembered.effort ? { effort: cloudWorkspaceRemembered.effort } : {}),
-        }
-      : undefined
-    : localRemembered;
+  const remembered = useChipPick(chatFolder);
   const harnessesListed = useHarnessesListed();
   const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,

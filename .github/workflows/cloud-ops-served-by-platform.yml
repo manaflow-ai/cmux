@@ -8,7 +8,9 @@ name: Cloud ops served by cmux-platform
 # there. The CMUX_PR_AUTOFIX app is not installed on cmux-platform: every run from #71316 failed minting it
 # ("Not Found ... get-a-repository-installation", run 46647779398). A pull request into
 # feat-cmux-next reaches it through pr-router.yml (scripts/ci/pr_router.json); a push to feat-cmux-next runs
-# it at the tip. No schedule: a schedule runs main's copy, and this file lives on feat-cmux-next.
+# it at the tip. No dispatch: its job holds the cmux-bot app key, and a dispatchable job with a key needs an
+# environment (tests/test_supplychain_security.py), whose branch policy a pull request run would not pass; re-run
+# a push run instead. No schedule: a schedule runs main's copy, and this file lives on feat-cmux-next.
 on:
   workflow_call:
     # pr-router.yml passes this one by name (never `secrets: inherit`, which would carry the R2 write credentials);
@@ -25,14 +27,17 @@ on:
       - "scripts/ci/cloud_ops_served_by_platform.py"
       - "tests/test_cloud_ops_served_by_platform.py"
       - ".github/workflows/cloud-ops-served-by-platform.yml"
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-ops-served-by-platform-${{ github.event.pull_request.number || github.ref }}
+  group: cloud-ops-served-by-platform-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   compare:

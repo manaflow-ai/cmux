@@ -1032,7 +1032,7 @@ impl Hub {
                 // (`acp.trust.set` is refused for it too, `remote_guard.rs`).
                 if control == Control::Web
                     && !is_reject
-                    && super::questions::trust_cwd(&p.request).is_some()
+                    && super::questions::person_card(&p.request)
                 {
                     return Err(RpcError::invalid_params(
                         "trust.web_cannot_answer: trust the folder in the app or the CLI",
@@ -1083,7 +1083,7 @@ impl Hub {
                     && answered_by.is_some()
                     && answers.is_some()
                     && p.ancestor_may_answer
-                    && super::questions::trust_cwd(&p.request).is_none()
+                    && !super::questions::person_card(&p.request)
                     && option_id.as_deref().is_some_and(|o| {
                         option_kind(p.request["options"].as_array().map_or(&[], Vec::as_slice), o)
                             == Some("allow_once")

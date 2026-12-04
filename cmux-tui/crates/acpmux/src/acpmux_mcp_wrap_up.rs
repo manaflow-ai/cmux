@@ -1,10 +1,10 @@
 //! The `acpmux` MCP server's `wrap_up` tool: the agent's own end-of-turn box. The agent calls it
-//! as the last step of a turn with a two- or three-sentence `recap` of what changed and where
-//! things stand and, when the turn leaves the person a decision, one short `ask` with one or two
-//! `actions` (the answers, drawn as buttons). The call reaches the chat's transcript as an
-//! ordinary ACP tool call with its typed input, and the cmux NEXT agent pane draws it as the
-//! next-step box under the answer (webviews `conversation/wrapUp.ts`); a click sends that answer
-//! as the person's next prompt. The tool itself only checks the input and says so: nothing is
+//! as the last step of a turn that leaves the person a decision, with one short `ask` and one or
+//! two `actions` (the answers, drawn as buttons), or after a correction with `learned` facts. Its
+//! `recap` is a one-line summary that the pane does not draw: the recap goes in the agent's answer.
+//! The call reaches the chat's transcript as an ordinary ACP tool call with its typed input, and
+//! the cmux NEXT agent pane draws its question as the next-step box under the answer (webviews
+//! `conversation/wrapUp.ts`); a click sends that answer as the person's next prompt. The tool itself only checks the input and says so: nothing is
 //! sent and no daemon request is made, so it works the same on every harness and host.
 //! Leo, 2026-11-03, watching Claude Code Desktop's next-step box: "yo wtf i want this kind of
 //! feature in cmux-next too".
@@ -17,10 +17,10 @@ pub(crate) mod ask_gate;
 
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
-pub(super) const STEER: &str = "When a turn did work, call wrap_up as your last step: a two or \
-three sentence recap with what is not done or verified; ask and actions only when a decision \
-waits on the person; learned only after a correction or a failed then working command. Then end \
-the turn; do not repeat the recap.";
+pub(super) const STEER: &str = "When a turn did work, end your answer with a 2-3 sentence \
+recap of what is not done or verified. Call wrap_up as your last step only when a \
+decision waits on the person (ask and actions) or after a correction or a failed then working \
+command (learned); its recap is one line and is not shown. Then end the turn.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
@@ -41,11 +41,11 @@ pub(crate) const MAX_FACT: usize = 200;
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Finish with a recap below your answer. An answer button sends the person's next message; a {label, run} answer runs cmux customize try, keep, revert or go.",
+        "description": "Ask the person one decision under your answer. An answer button sends the person's next message; a {label, run} answer runs cmux customize try, keep, revert or go.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "recap": {"type": "string", "description": format!("Two or three sentences: changes, verification, unfinished work; at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
+                "recap": {"type": "string", "description": format!("One line on the turn, not shown: the recap goes in your answer; at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
                 "ask": {"type": "string", "description": format!("Only a decision the person must make, at most {MAX_ASK} characters. Never ask them to click or switch tabs: focus or capture it yourself. An unanswered one still waits: do not ask it again.")},
                 "actions": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"label": {"type": "string"}, "run": {"type": "object", "properties": {"customize": {"type": "string", "enum": ["try", "keep", "revert", "go"]}, "target": {"type": "string", "description": "pr:N, branch:B, sha:S, dir:PATH or a profile; go: the pr:N tried on."}, "minutes": {"type": "integer", "description": "How long it stays on, 1 to 240."}}, "required": ["customize"]}}, "required": ["run"]}]}, "description": format!("With ask, up to {MAX_ACTIONS} buttons of at most {MAX_ACTION} characters, preferred first (default Yes, Not now). After a customization, {{customize: \"try\", target: \"pr:123\", minutes: 15}} tries it on (the card then offers Keep and Revert, and Go for a pr:N: merge-ready at the head seen); or customize keep or revert.")},
                 "learned": {"type": "array", "items": {"type": "string"}, "description": format!("After a correction or a failed then working command: up to {MAX_LEARNED} one-line project facts to accept, at most {MAX_FACT} characters each.")}
@@ -297,7 +297,7 @@ pub(super) fn call(args: &Value) -> Value {
             let text = if shown.get("ask").is_some_and(Value::is_string) {
                 "Shown to the person under your answer, with the question. End your turn now; their answer comes as their next message."
             } else {
-                "Shown to the person under your answer. End your turn now."
+                "Recorded. With no question the chat draws nothing, so your answer must hold the recap. End your turn now."
             };
             let text = if notes.is_empty() {
                 text.to_owned()
