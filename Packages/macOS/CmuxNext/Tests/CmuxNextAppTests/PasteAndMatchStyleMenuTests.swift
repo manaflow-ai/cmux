@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextCompat
 @testable import CmuxNextApp
+import CmuxNextFocus
 import CmuxNextTestSupport
 import Testing
 
@@ -108,6 +109,41 @@ import Testing
         let action = try #require(plain.action)
         let target = try #require(router.pasteTarget(for: action, found: nil, in: window))
         #expect((target as? any NSMenuItemValidation)?.validateMenuItem(plain) == false)
+    }
+
+    /// Lawrence 2026-12-03: "cmd shift v and cmd option shift V should both be paste as normal text,
+    /// make sure this is true in our composer and in the chat page thing". Both are this one Edit item
+    /// (⌥⇧⌘V its alternate), and no app action takes either key first: in the chat composer, Home's
+    /// box, a page's field and a sidebar field the key goes on to the field, then the menu.
+    @Test func bothKeysAreTheMenuItemAndNoActionTakesThem() throws {
+        let menu = try editMenu()
+        let shift = try #require(item(in: menu, key: "v", modifiers: [.command, .shift]))
+        let option = try #require(item(in: menu, key: "v", modifiers: [.command, .shift, .option]))
+        #expect(option.isAlternate && option.action == shift.action && option.title == shift.title)
+        #expect(menu.index(of: option) == menu.index(of: shift) + 1)
+        let registry = ActionRegistry.standard()
+        let router = KeyRouter(registry: registry) // the router holds its registry unowned
+        defer { withExtendedLifetime(registry) {} }
+        let surfaces: [(FocusState.Resolved, editing: Bool)] = [
+            (.agentPage(pane: "pane_agent", tab: "tab_agent"), true),
+            (.conversation(pane: "pane_home", tab: "tab_home"), true),
+            (.page(pane: "pane_page", tab: "tab_page"), true),
+            (.sidebarField, false),
+        ]
+        // With Option the V key types "◊" (U.S. layout); unmodified it is still V.
+        for (flags, characters): (NSEvent.ModifierFlags, String) in [([.command, .shift], "V"), ([.command, .shift, .option], "◊")] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1,
+                                                      windowNumber: 0, context: nil, characters: characters,
+                                                      charactersIgnoringModifiers: "V", isARepeat: false, keyCode: 9))
+            for (resolved, editing) in surfaces {
+                var focus = FocusState()
+                focus.resolved = resolved
+                var facts = KeyFacts()
+                facts.pageEditableFocused = editing
+                let decision = router.decide(event, focus: focus, keyWindow: .content, facts: facts)
+                #expect(decision == .deliver, "\(characters) on \(resolved): \(decision)")
+            }
+        }
     }
 
     @Test func pasteAndMatchStyleSitsRightBelowPaste() throws {
