@@ -290,7 +290,11 @@ extension WindowController: WindowDockFrame {
         if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
         var spawn = WorkspaceSpawn(cwd: cwd, name: RefusalStrings.dockWorkspaceName)
         if let first = DockSidebarSeed.firstTerminal(plan.panes) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
-        guard let id = try? await services.windows.createWorkspace(spawn, on: daemon, into: state.id) else { return nil }
+        let id: String
+        do { id = try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } catch {
+            daemon.logger.error("create dock workspace failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
         let engine: BrowserEngine = if case .open(let choice) = services.cache.browserTabs.resolve(requested: nil) { choice.engine } else { .webkit }
         if plan.panes.count > 1 || plan.panes.first.map({ if case .browser = $0.kind { true } else { false } }) == true {
             registry.track(DockSidebarSeed.fill(plan.panes, workspace: id, daemon: daemon, engine: engine))

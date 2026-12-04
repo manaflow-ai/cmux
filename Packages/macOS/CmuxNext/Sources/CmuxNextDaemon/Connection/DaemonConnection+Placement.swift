@@ -107,6 +107,10 @@ extension DaemonConnection {
     /// Returns the terminal's tab and the pane it lands in.
     public func newCommandPane(below pane: PaneID, in key: WorkspaceKey, command: String, cwd: String?,
                                env: [String: String]) async throws -> (surface: SurfaceID, pane: PaneID?) {
+        // `terminal-env-v1` carries the command (the startup line reads it from the environment).
+        guard identity?.supports(DaemonCapability.terminalEnv.rawValue) == true else {
+            throw DaemonError.malformedResponse("this daemon cannot start a Dock control (no terminal-env-v1)")
+        }
         let terminal = TerminalID.generate()
         var environment = await terminalEnvironment(nil) ?? [:]
         environment.merge(env) { _, own in own }

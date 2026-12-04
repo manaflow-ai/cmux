@@ -246,8 +246,10 @@ the shortcut to open the right sidebar (with just the dock)".
 - Classic's Dock was a right-sidebar tab holding a split area of terminals and pages, seeded from
   `~/.config/cmux/dock.json`, and ⌥⌘B was classic's Toggle Right Sidebar. NEXT's right sidebar is gone; the right
   window dock is its place: a workspace at the window's right edge, 30% wide, that stays when the stage switches.
-- `window.toggleDockRight` (Toggle Right Dock) takes ⌥⌘B by default and sits in the View menu after Toggle Left
-  Sidebar (⌘B). It shows and hides the right dock as before.
+- `window.toggleDockRight` (Toggle Right Dock) takes ⌥⌘B by default (the Rust action catalog). It shows and hides
+  the right dock as before. Step A of an app FFI change (docs/ci/app-ffi-release.md): the app reads the key from the
+  pinned FFI, so ⌥⌘B works from the first re-pin after the merge; step B then puts the row in the View menu after
+  Toggle Left Sidebar (⌘B) and deletes the awaiting-repin markers.
 - On a window with no right dock, its new workspace is the Dock: named Dock, seeded from `dock.json` beside the
   settings file (`BuildStatePaths.configDirectory`: `~/.config/cmux-next/dock.json`, a DEV build's own folder) in
   classic's format (`DockConfig`): one pane per control, top to bottom, a terminal running the control's command (then

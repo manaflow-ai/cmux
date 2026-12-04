@@ -81,7 +81,7 @@ enum MainMenu {
         ],
         .view: [
             "splitRight", "splitDown", "browserBack", "browserForward", "browserReload", "browserStop", "browserHardReload",
-            "browserZoomIn", "browserZoomOut", "browserZoomReset", "toggleSidebar", "window.toggleDockRight",
+            "browserZoomIn", "browserZoomOut", "browserZoomReset", "toggleSidebar",
             "appearance.customize",
         ],
         .server: ["server.addServer", "server.showPanel"],
