@@ -30,14 +30,14 @@ final class CloudMoveAsks {
     }
 
     /// One chat's ask, by its tab.
-    private struct Ask {
+    struct Ask {
         var folder: String
         var always: Bool
         /// Account and Cloud destination selected when the ask began; the machine the agent named (`cmux vm move VM_ID`).
         var scope: CloudMoveAlwaysGrants.Scope?, machine: ActionValue?
     }
 
-    private var asks: [String: Ask] = [:]
+    var asks: [String: Ask] = [:]
     private(set) var unfinishedOffer: Task<Void, Never>?
     /// Tabs whose card is the launch offer of an unfinished move: their Dismiss is remembered.
     private var offered: Set<String> = []
