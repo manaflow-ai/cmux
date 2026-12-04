@@ -6,9 +6,9 @@ import XCTest
 /// items wait on this run's disk and come back a page at a time as the reader scrolls up; without it
 /// every item is in memory. The stills are named `uistate~~subagent-window~~<state>~~<look>`.
 ///
-/// `testReadingBackKeepsTheReader` scrolls up from the end in held drags and measures, at every
-/// step, the row being read: how far the drag moved it, and whether it moved again while the list
-/// was at rest (a page landing above it). Its numbers go in the `subagent-window-readback` note.
+/// This suite is the UX parity gate's (`shots ux-parity=SubagentWindowCaptureUITests`): stills only,
+/// so a base-and-head run fits one fleet step. The reader's shift while older pages come back is
+/// measured in SubagentWindowReadBackUITests.
 final class SubagentWindowCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     static let group = "subagent-window"
@@ -126,82 +126,5 @@ final class SubagentWindowCaptureUITests: UIStateCaptureCase {
                 C.steps([{ Self.opened(app) }, { Self.toEnd(app) }, { Self.readBack(app, count: 20) }])
             },
         ])
-    }
-
-    /// The same read-back while the subagent still runs (a token every 20 ms, a call every 500 ms): the
-    /// reader away from the end holds the window, and the stream lands below them.
-    @MainActor
-    func testReadingBackWhileRunningKeepsTheReader() {
-        readBack(env: Self.rig(streams: true), args: [], label: "running", drags: 60)
-    }
-
-    /// The read-back at the largest text size.
-    @MainActor
-    func testReadingBackAtLargestTextKeepsTheReader() {
-        readBack(env: Self.rig(), args: Self.largestText, label: "largest-text", drags: 80)
-    }
-
-    /// From the end, held drags of 400 pt toward the start. At each step: the row read before the
-    /// drag, where the drag left it (its move), and where it is 1.5 s later at rest (a page that
-    /// landed above it in the meantime would move it). Stops at the parent pill or after 160 drags.
-    @MainActor
-    func testReadingBackKeepsTheReader() {
-        readBack(env: Self.rig(), args: [], label: "finished", drags: 160)
-    }
-
-    @MainActor
-    private func readBack(env: [String: String], args: [String], label: String, drags: Int) {
-        continueAfterFailure = true
-        XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        for (key, value) in env { app.launchEnvironment[key] = value }
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"] + args
-        app.launch()
-        defer { app.terminate() }
-        XCTAssertNil(Self.opened(app))
-        XCTAssertNil(Self.toEnd(app))
-        let root = app.windows.firstMatch
-        var lines: [String] = ["step\treader\tdrag_move\trest_drift\tlowest_step_seen"]
-        var moves: [CGFloat] = []
-        var worstDrift: CGFloat = 0
-        var lowest = Int.max
-        var steps = 0
-        for step in 0..<drags {
-            if Self.onScreen(app, Self.pill(app)) { break }
-            let before = Self.settledSteps(app)
-            guard let reader = RowFrames.reader(before, in: root), let from = before[reader] else {
-                RowFrames.drag(root, by: 400)
-                lines.append("\(step)\t-\t-\t-\t\(lowest)")
-                continue
-            }
-            RowFrames.drag(root, by: 400)
-            let moved = Self.settledSteps(app)
-            C.pause(1.5)
-            let rested = Self.settledSteps(app)
-            for label in rested.keys { if let n = Self.number(label) { lowest = min(lowest, n) } }
-            steps += 1
-            guard let at = moved[reader] else {
-                // The drag took the row off screen (a row shorter than the drag): its next read wins.
-                lines.append("\(step)\t\(reader.prefix(9))\toff\t-\t\(lowest)")
-                continue
-            }
-            let move = at.minY - from.minY
-            moves.append(move)
-            let drift = rested[reader].map { abs($0.minY - at.minY) } ?? .infinity
-            worstDrift = max(worstDrift, drift)
-            lines.append(String(format: "%d\t%@\t%.1f\t%.1f\t%d", step, String(reader.prefix(9)), move, drift, lowest))
-        }
-        let sorted = moves.sorted()
-        let median = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
-        let worstMove = moves.map { abs($0 - median) }.max() ?? 0
-        let summary = String(format: "SUBAGENT-WINDOW-READBACK case=%@ steps=%d measured=%d median_move=%.1f worst_move_off_median=%.1f worst_rest_drift=%.1f lowest_step_seen=%d pill=%@",
-                             label, steps, moves.count, median, worstMove, worstDrift, lowest, Self.onScreen(app, Self.pill(app)) ? "yes" : "no")
-        print(summary)
-        let note = XCTAttachment(string: ([summary] + lines).joined(separator: "\n"))
-        note.name = "subagent-window-readback-\(label)"
-        note.lifetime = .keepAlways
-        add(note)
-        XCTAssertLessThanOrEqual(worstDrift, 1, "the row being read moved at rest (a page landed under it)")
     }
 }
