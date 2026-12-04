@@ -127,6 +127,27 @@ impl Hub {
         }
     }
 
+    /// Whether `prompt_id` matches `compact_first`'s `{root}~compact-{attempt}` naming.
+    pub(in crate::hub) fn is_compaction_prompt_id(prompt_id: &str) -> bool {
+        prompt_id
+            .rsplit_once(SUFFIX)
+            .is_some_and(|(root, attempt)| !root.is_empty() && attempt.parse::<usize>().is_ok())
+    }
+
+    /// Whether `turn_id` / `prompt_id` is `compact_first`'s own pre-continuation `/compact` turn.
+    /// Used by `finish_turn` so a `/compact` succeeding while the continuation is still
+    /// rate-limited does not clear `rate_hold` strikes.
+    pub(in crate::hub) fn is_compaction_turn(
+        session: &Session,
+        turn_id: &str,
+        prompt_id: &str,
+    ) -> bool {
+        let step = session.auto_resume.compacting.lock().unwrap_or_else(|e| e.into_inner());
+        step.as_ref()
+            .is_some_and(|s| s.turn.as_deref() == Some(turn_id) || s.prompt_id == prompt_id)
+            || Self::is_compaction_prompt_id(prompt_id)
+    }
+
     /// The compaction whose turn `turn_id` is, taken (`schedule_auto_resume`, before the mark).
     pub(super) fn take_compaction(session: &Session, turn_id: &str) -> Option<Compaction> {
         let mut step = session.auto_resume.compacting.lock().unwrap_or_else(|e| e.into_inner());
