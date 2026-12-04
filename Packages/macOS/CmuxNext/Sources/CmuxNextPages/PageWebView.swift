@@ -103,8 +103,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The last theme script sent (its payload inside), so a redraw that changes nothing sends nothing.
     private var appliedTheme: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
-    /// shown after a change paints its first frame in the new colors (cx-8w027.12).
-    private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
+    /// shown after a change paints its first frame in the new colors (cx-8w027.12); in no window, when it joins one.
+    private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.shownPushes.pushTheme() }
     /// The wallpaper still the page's glass lenses (`cmuxTheme.backdrop`), pushed after each theme.
     private lazy var glassFeed = GlassBackdropFeed(host: self, zoom: { [weak self] in self?.pageZoom ?? 1 }) { [weak self] in self?.evaluateInPage($0) }
     /// The interface scale and the status look wait while the page is hidden (``PageShownPushes``, PATTERNS.md P10).
@@ -113,6 +113,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     let themeScripts = WebThemeScriptMemo()
     /// The theme script installed at document start (``refreshDocumentStartTheme(script:)``).
     var documentStartTheme: String?
+    /// Its superview changes in this move: ``viewDidMoveToSuperview()`` applies the theme, once, after the window move.
+    private var superviewMoves = false
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
     public var onZoomChange: (() -> Void)?
@@ -741,7 +743,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
-        applyTheme()
+        if !superviewMoves { applyTheme() } // else viewDidMoveToSuperview applies it: one theme build per move
         windowDidChangeChrome()
         if shouldFocusOnAttach, window != nil {
             shouldFocusOnAttach = false
@@ -781,8 +783,14 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         applyTheme()
     }
 
+    public override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        superviewMoves = true
+    }
+
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
+        superviewMoves = false
         shownPushes.noteVisibility()
         themeFollower.rebind(); if superview != nil { applyTheme() }
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway

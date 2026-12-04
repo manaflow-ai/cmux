@@ -9,14 +9,16 @@
 public final class WebThemeScriptMemo {
     private var theme: WebTheme?
     private var script = ""
-    /// How many times this owner's theme was encoded (tests read it).
+    /// How many times this owner's theme was encoded, and built and passed here (tests read them).
     public private(set) var encodes = 0
+    public private(set) var builds = 0
 
     public init() {}
 
     /// `theme`'s apply script: the one already made when `theme` equals the last theme, else encoded now. The
     /// same string comes back while the theme stays the same, so a caller's compare of two of them is cheap.
     public func applyScript(_ theme: WebTheme) -> String {
+        builds += 1
         guard theme != self.theme else { return script }
         self.theme = theme
         script = theme.applyScript

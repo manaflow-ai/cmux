@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextPages
+import CmuxNextPagesTestSupport
 import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
@@ -10,7 +11,8 @@ import Testing
 /// page, hidden ones too, and the router sent every whole-state event to every page. Now a hidden page (in no
 /// window, or hidden) gets none of the held pushes: when it shows, it gets each one once, with the newest value,
 /// before it tells its owner that it shows. A push that is not whole state (a command) still goes at once.
-/// And a page that leaves and joins a window again with nothing changed builds and scans no theme again.
+/// And a page that leaves and joins a window again with nothing changed sends, encodes and scans no theme again,
+/// builds it once per return, and tells Chromium only the real change of its visibility.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct PageHiddenPushesTests {
     private let descriptor = PageDescriptor(id: "test.hidden-pushes", resource: "hidden-pushes", namespaces: [])
@@ -68,6 +70,20 @@ struct PageHiddenPushesTests {
         return page
     }
 
+    /// Lets main-actor work posted for later turns run.
+    private func turns() async {
+        for _ in 0..<100 { await Task.yield() }
+    }
+
+    /// The values in `told` after index `start` that differ from the one before them.
+    private func changes(_ told: [Bool], from start: Int) -> [Bool] {
+        var last = start > 0 ? told[start - 1] : nil
+        return told.dropFirst(start).filter { value in
+            defer { last = value }
+            return value != last
+        }
+    }
+
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless,
                               backing: .buffered, defer: true)
@@ -99,7 +115,7 @@ struct PageHiddenPushesTests {
         // Each page holds the connection's first event and owes its scale and status look.
         #expect(await settles {
             zip(pages, connectionSubs).allSatisfy { page, sub in
-                page.router.heldSubscriptions == [sub] && Set(page.shownPushes.owedNames) == ["uiScale", "statusLook"]
+                page.router.heldSubscriptions == [sub] && Set(page.shownPushes.owedNames) == ["uiScale", "theme"]
             }
         }, "held \(pages[0].router.heldSubscriptions), owed \(pages[0].shownPushes.owedNames)")
 
@@ -139,7 +155,7 @@ struct PageHiddenPushesTests {
         #expect(documents.dropFirst().map { $0.messages.count } == [1] + Array(repeating: 0, count: 8))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aPageThatJoinsAWindowAgainUnchangedBuildsNoThemeAgain() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPageThatJoinsAWindowAgainUnchangedSendsAndEncodesNoThemeAgain() async throws {
         _ = NSApplication.shared
         let document = Document()
         let page = makePage(document)
@@ -147,7 +163,7 @@ struct PageHiddenPushesTests {
         let window = makeWindow()
         defer { window.closeAfterTest() }
         let content = try #require(window.contentView)
-        #expect(await settles { Set(page.shownPushes.owedNames) == ["uiScale", "statusLook"] })
+        #expect(await settles { Set(page.shownPushes.owedNames) == ["uiScale", "theme"] })
         content.addSubview(page)
         #expect(!page.shownPushes.hidden && page.shownPushes.owedNames.isEmpty)
         let encodes = page.themeScripts.encodes
@@ -156,15 +172,76 @@ struct PageHiddenPushesTests {
         let userScripts = page.webView.configuration.userContentController.userScripts.map(\.source)
 
         for _ in 0..<2 {
+            let builds = page.themeScripts.builds
             page.removeFromSuperview()
             #expect(page.shownPushes.hidden && page.router.holdsPushes)
+            #expect(page.themeScripts.builds == builds, "a page leaving its window built its theme")
             content.addSubview(page)
             #expect(!page.shownPushes.hidden && !page.router.holdsPushes)
+            // Once, where the move ran it twice (the window move and the superview move); an appearance change may add one.
+            #expect(page.themeScripts.builds - builds <= 1, "one move built the theme \(page.themeScripts.builds - builds) times")
         }
         #expect(page.themeScripts.encodes == encodes, "the theme was encoded again with nothing changed")
         #expect(document.themeScripts().count == themes, "the theme went to the page again")
         #expect(document.scaleScripts().count == scales, "the scale went to the page again")
         #expect(document.envelopes().count == envelopes)
         #expect(page.webView.configuration.userContentController.userScripts.map(\.source) == userScripts)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aThemeChangeWhileThePageWasOutGoesOnceOnTheWayBack() async throws {
+        _ = NSApplication.shared
+        let document = Document()
+        let page = makePage(document)
+        defer { page.close() }
+        let window = makeWindow()
+        defer { window.closeAfterTest() }
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let workspace = ThemeScope(level: .workspace)
+        workspace.root(host)
+        try #require(window.contentView).addSubview(host)
+        host.addSubview(page)
+        #expect(!page.shownPushes.hidden)
+        let themes = document.themeScripts().count
+        #expect(themes > 0)
+
+        page.removeFromSuperview()
+        workspace.setOverride(ThemeSpec("hidden-pushes-custom"),
+                              input: ThemeInput(background: ThemeRGB(hex: 0x1A2B3C), foreground: ThemeRGB(hex: 0xEEEEEE)))
+        await turns() // the scope tells its responders after its repaint hooks
+        #expect(document.themeScripts().count == themes, "a page in no window got a theme")
+        host.addSubview(page)
+        #expect(await settles { document.themeScripts().count > themes })
+        await turns()
+        #expect(document.themeScripts().count == themes + 1, "the changed theme went \(document.themeScripts().count - themes) times")
+        #expect(document.themeScripts().last == page.currentTheme().applyScript, "the page did not get the scope's new theme")
+    }
+
+    /// Chromium hears each real change of the page's visibility once: a page that leaves its window is told it is
+    /// hidden, and that it shows when it comes back. A repeat of the same value is a placement sync that the
+    /// Chromium tab needs (a parked page taken back) and turns into no change; this test reads the changes.
+    @Test(.timeLimit(.minutes(1))) func chromiumIsToldOnlyTheRealVisibilityChanges() async throws {
+        _ = NSApplication.shared
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("<!doctype html><title>Page</title>".utf8).write(to: root.appendingPathComponent("index.html"))
+        let hosting = FakeChromiumHosting()
+        let view = try #require(PageWebView(descriptor: descriptor, root: root, routes: [], chromium: hosting))
+        defer { view.close() }
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let chromium = try #require(hosting.made.first)
+        let window = makeWindow()
+        defer { window.closeAfterTest() }
+        let content = try #require(window.contentView)
+        view.frame = content.bounds
+        content.addSubview(view)
+        #expect(chromium.visibility.last == true)
+        for _ in 0..<2 {
+            let told = chromium.visibility.count
+            view.removeFromSuperview()
+            #expect(changes(chromium.visibility, from: told) == [false])
+            content.addSubview(view)
+            #expect(changes(chromium.visibility, from: told) == [false, true])
+        }
     }
 }

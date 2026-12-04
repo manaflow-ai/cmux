@@ -16,9 +16,10 @@ import CmuxNextDesign
 /// drawn away keep drawing so that they show their last frame at once, and no window watch is added per page.
 ///
 /// Held here: the interface scale (`app.uiScale`, the type and density scales, Agent Chat Zoom for a page that
-/// follows it) and the static status look in the theme (the setting, the sidebar cards, Reduce Motion, motion).
-/// Everything else the page gets goes at once; the theme of a color change too (``PageWebView`` `themeFollower`,
-/// cx-8w027.12), which a hidden page takes so that its first frame after a theme change has the new colors.
+/// follows it), the static status look in the theme (the setting, the sidebar cards, Reduce Motion, motion), and
+/// a color change of the theme while the page is in no window (``pushTheme()``). Everything else the page gets goes
+/// at once; a color change in a window too (``PageWebView`` `themeFollower`, cx-8w027.12), which a hidden page
+/// takes so that its first frame after a theme change has the new colors.
 @MainActor
 final class PageShownPushes {
     private weak var page: PageWebView?
@@ -85,7 +86,16 @@ final class PageShownPushes {
     /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar cards' sizes
     /// (`--cmux-sidebar-card-*`): a change of either, of Reduce Motion or of the motion switches pushes it again.
     private func pushStatusLook() {
-        push("statusLook") { $0.applyTheme() }
+        push("theme") { $0.applyTheme() }
+    }
+
+    /// A color change of the page's scope: at once while the page is in a window, hidden or not (cx-8w027.12). A
+    /// page in no window resolves no scope of its own (its theme would be the app's): its theme waits until it
+    /// joins a window, and goes then before it shows.
+    func pushTheme() {
+        guard let page else { return }
+        guard page.window == nil, hidden else { return page.applyTheme() }
+        push("theme") { $0.applyTheme() }
     }
 
     /// Runs `send` now while the page shows; else owes it in place of an older push of the same name.
