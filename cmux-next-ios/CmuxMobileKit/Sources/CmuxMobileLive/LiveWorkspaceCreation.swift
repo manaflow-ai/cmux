@@ -20,6 +20,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// The capabilities each Mac's `version` service reported (nil: not known yet).
     public var capabilities: @MainActor (String) -> Set<String>? = { _ in nil }
+    /// How long one `workspace.agent_start.get` may take (``macStartFolder(of:)``); tests shorten it.
+    var startFolderDeadline: Duration = .seconds(10)
     /// Reads the person made, sent until the Mac answers (LiveWorkspaceArrangement.swift).
     var reads = StickyRead()
     /// New Task's chats by the workspace `create` made, until `sendTask` sends the task.
@@ -506,17 +508,31 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// chosen folder, else a terminal tab's project folder, else the workspace's own private
     /// folder, which acpmux makes for the chat (I17). The phone never decides it. Nil when the
     /// Mac gives no answer (an older daemon or phone link).
+    ///
+    /// Only the Mac's own refusal (an older lane says the operation is not for a phone) means an
+    /// older Mac. A question the link lost or that went unanswered in time is asked once more
+    /// (I17: a slow Mac's timeout read as an old one, and the new chat was refused).
     func macStartFolder(of workspace: Workspace) async -> String? {
-        guard let resource = workspace.resourceID, let client = sync.daemon else { return nil }
-        do {
-            let line = try await client.resourceRequest("workspace.agent_start.get", params: ["workspace": resource],
-                                                        deadline: .seconds(10))
-            return Self.startFolder(answer: try WorkspaceSync.checkResource(line))
-        } catch {
-            creationLog.error("workspace.agent_start.get: \(String(describing: error), privacy: .public)")
-            return nil
+        guard let resource = workspace.resourceID else { return nil }
+        for attempt in 1...Self.startFolderAttempts {
+            guard let client = sync.daemon else { return nil }
+            do {
+                let line = try await client.resourceRequest("workspace.agent_start.get", params: ["workspace": resource],
+                                                            deadline: startFolderDeadline)
+                return Self.startFolder(answer: try WorkspaceSync.checkResource(line))
+            } catch let refusal as DaemonReplyError {
+                creationLog.error("workspace.agent_start.get refused: \(String(describing: refusal), privacy: .public)")
+                return nil
+            } catch {
+                creationLog.error("workspace.agent_start.get try \(attempt): \(String(describing: error), privacy: .public)")
+                if Task.isCancelled { return nil }
+            }
         }
+        return nil
     }
+
+    /// How many times the folder question is asked when the link loses it or it goes unanswered.
+    nonisolated static let startFolderAttempts = 2
 
     /// An older Mac gives no folder to a workspace without one (its daemon or phone link predates
     /// `workspace.agent_start.get` on the phone's lane).
