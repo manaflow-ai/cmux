@@ -30,7 +30,7 @@
 #           the VM hosts and clone them per run, not a 34.7 GB, 13.5 min download per version per night). A cached
 #           image is fetched again only when its pin changes; when a fetch would cross the floor, the least recently
 #           used other images go first, then the host's reclaimer runs. The floor never moves.
-# The largest image is fetched first, while the job waits for the DMG. Tart comes from NIGHTLY_MATRIX_TART_BIN, or the
+# The largest image is fetched first, by the host preflight before the DMG wait. Tart comes from NIGHTLY_MATRIX_TART_BIN, or the
 # images.json release unpacked to NIGHTLY_MATRIX_ROOT/tools/tart-<version>/ (downloaded and sha256-checked once).
 #
 # The pool (2026-12-04, docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont
@@ -215,13 +215,9 @@ make_space_from_cache() {
     evict "$m"
   done
 }
-prefetch_pid=""
 cleanup() {
-  [ -n "$prefetch_pid" ] && kill -TERM -- "-$prefetch_pid" 2>/dev/null
-  [ -n "$prefetch_pid" ] && wait "$prefetch_pid" 2>/dev/null
-  prefetch_pid=""
   local slot
-  # Every slot this gate holds (the prefetch takes the fetch slot in a subshell, under this gate's pid).
+  # Every slot this gate holds.
   for slot in "$root/slots"/*; do release_slot "$slot"; done
   local home m
   # Cached images stay for the next run; clones and any home without a finished pull of its pin go, unless another
@@ -395,11 +391,17 @@ nobody_waits() {
 }
 nobody_waits "before the first fetch"
 
-# The largest image comes down while the DMG is still being built and signed.
-set -m
-fetch "${list[0]}" "$pull_s" > "$dir/fetch-${list[0]}.txt" 2>&1 &
-prefetch_pid=$!
-set +m
+# Host preflight, before the DMG wait: Tart answers on this host, and the largest image is on it (cached, or fetched
+# now while the DMG is still being built and signed). A host that cannot hold it says noroom here, about an hour before
+# the DMG would arrive, so its verdict (and the fallback leg, or "gate skipped: infra") comes before the build is done,
+# not after it. Why (2026-12-03, runs 47187656696..47231628853): the host's room was judged only after the DMG came, and
+# every nightly waited out its build and its matrix to learn that the host was short of disk.
+# Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-host-preflight.md
+TART_HOME="$cache/${list[0]}" bounded 60 "$tart" list --quiet > /dev/null 2>&1 \
+  || cannot_run "host preflight: Tart at $tart did not answer \`tart list\` in 60 s"
+fetch "${list[0]}" "$pull_s" > "$dir/fetch-${list[0]}.txt" 2>&1; prefetched=$?
+cat "$dir/fetch-${list[0]}.txt"
+[ "$prefetched" -ne 2 ] || noroom "host preflight: macOS ${list[0]}: $(tail -1 "$dir/fetch-${list[0]}.txt")"
 
 if [ -n "$artifact" ]; then
   names=()
@@ -475,9 +477,8 @@ for i in "${!list[@]}"; do
   nobody_waits "before macOS $major" || true
   left=$(( deadline - $(date +%s) )); [ "$left" -lt "$pull_s" ] || left="$pull_s"
   if [ "$i" -eq 0 ]; then
-    wait "$prefetch_pid"; fetched=$?; prefetch_pid=""
-    cat "$dir/fetch-$major.txt"
-    # A prefetch that failed (the disk was low then, or the network dropped) gets one more try now.
+    fetched="$prefetched"
+    # A preflight fetch that failed for another reason than room (the network dropped) gets one more try now.
     if [ "$fetched" -ne 0 ]; then
       fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
       cat "$dir/fetch-$major.txt"
