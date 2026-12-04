@@ -938,6 +938,14 @@ async fn send(sender: &ChannelSender, value: Value) {
 mod tests {
     use super::*;
 
+    /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
+    /// like (its prompt never expires), so the phone is not asked again every couple of minutes
+    /// (2026-12-03), and a channel behind `auth` waits that long too.
+    #[test]
+    fn an_unanswered_ask_is_held_half_an_hour() {
+        assert!(APPROVAL_WAIT >= Duration::from_secs(30 * 60));
+    }
+
     #[test]
     fn a_bundle_id_is_forwarded_only_in_its_plain_shape() {
         assert!(is_bundle_id("dev.cmux.mobile.my-tag-v2"));
