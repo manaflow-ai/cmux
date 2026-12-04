@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -209,6 +210,21 @@ def mac_order(daemon, ids, groups, local):
     return out, section, top
 
 
+def axe_on_path():
+    """Puts AXe on PATH (scripts/install-axe-ci.sh: the pinned, checksummed archive, signed ad hoc), the way the
+    scanner capture's runner jobs do. A fleet host need not have it installed: aws-m4pro-8 had none (step
+    fd96cfc7, 2026-12-04), and every `axe` call then raised FileNotFoundError before the first check."""
+    if shutil.which("axe"):
+        return
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install-axe-ci.sh")
+    done = subprocess.run(["bash", script], capture_output=True, text=True, timeout=300)
+    home = done.stdout.strip().splitlines()[-1] if done.returncode == 0 and done.stdout.strip() else ""
+    if not home or not os.path.exists(os.path.join(home, "axe")):
+        raise LegError(f"AXe could not be installed (install-axe-ci.sh exit {done.returncode}: "
+                       f"{(done.stderr or done.stdout).strip()[-200:]})")
+    os.environ["PATH"] = home + os.pathsep + os.environ.get("PATH", "")
+
+
 class Phone:
     """The paired phone, driven with AXe."""
 
@@ -321,6 +337,7 @@ def side_by_side_tool(work):
 
 def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, mac_app, sock, home, screens, out,
                   work, note):
+    axe_on_path()
     phone = Phone(simctl, udid, bundle_id, phone_env, phone_log)
     record = {"captures": [], "checks": {}}
     sbs = side_by_side_tool(work)
