@@ -5,7 +5,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// What a native row's views do with the person's input (links, copy and share of the
-/// whole message, showing a long code card in full).
+/// whole message, showing a long code card in full). A hold on a row's text selects it in place;
+/// no transcript row has a long-press menu (Aziz, 2026-12-03).
 @MainActor
 struct ChatNativeActions {
     var openLink: (URL) -> Void = { _ in }
@@ -14,9 +15,11 @@ struct ChatNativeActions {
     var showAll: () -> Void = {}
     /// A tap region's action (disclosures, diffs, the action row).
     var hit: (ChatNativeLayout.Hit) -> Void = { _ in }
-    /// The row's long-press menu (nil: none), given the file id of the edit card pressed (a
-    /// multi-file snippet), and the action row's "More" menu.
-    var menu: ((_ pressedFile: String?) -> UIMenu?)?
+    /// The rows the edit menu shows after Copy, Look Up and Share when a hold selects the row's
+    /// text (a prompt's Edit and Resend, a tool's files), given the file id of the edit card held
+    /// (a multi-file snippet).
+    var selectionMenu: ((_ pressedFile: String?) -> [UIMenuElement])?
+    /// The action row's "More" menu.
     var moreMenu: (() -> UIMenu)?
     /// The files the edited-files card shows as viewed (by index).
     var viewed: Set<Int> = []
@@ -25,7 +28,7 @@ struct ChatNativeActions {
 /// A transcript row drawn by UIKit from a `ChatNativeLayout` laid out off the main thread:
 /// it never sizes itself (its height came with the layout) and reuses its views.
 @MainActor
-final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDelegate {
+final class ChatNativeRowCell: UICollectionViewCell {
     private var layout: ChatNativeLayout?
     /// The row's revision and disclosures this cell draws (set when configured): what its
     /// measurements are of, as a SwiftUI row's (`ChatRowCell.shown`). Without it the layout kept
@@ -46,10 +49,38 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
     private var hits: [ChatNativeLayout.HitArea] = []
     private var moreButton: UIButton?
     private var copiedReset: Task<Void, Never>?
+    /// The copy glyph a running copy morph goes back to.
+    private var copiedGlyph: UIImage?
     private let rule = UIView()
     private var codeCard: ChatCodeCardView?
     private var table: ChatTableView?
     private let margin: CGFloat = 20
+    /// The text the cell draws (a live selection ends when it changes) and where the last hold began.
+    private var drawnText: [String] = []
+    private var drawnHeight: CGFloat = 0
+    private var heldPoint: CGPoint?
+    /// The accessibility lists a live selection changed, to put back when it ends.
+    private var savedAccessibility: [(container: NSObject, elements: [Any]?)] = []
+    /// A hold on the row's text selects it in place: the word under the finger with handles, the
+    /// loupe while held, then the edit menu's Copy, Look Up and Share, and the row's own rows
+    /// (`selectionRows`). Never a lifted row and a menu (Aziz, 2026-12-03: "long-press must do
+    /// text selection"); the row's actions are the answer's copy, share, retry and more buttons.
+    private lazy var selection: InPlaceTextSelection = {
+        let selection = InPlaceTextSelection(host: contentView) { [weak self] in self?.selectableLabels ?? [] }
+        selection.shouldBegin = { [weak self] point in
+            self?.heldPoint = point
+            return true
+        }
+        selection.extraMenu = { [weak self] _ in self?.selectionRows() ?? [] }
+        // The transcript does not scroll under the finger while it drags the selection out.
+        selection.onChange = { [weak self] selecting in
+            self?.exposeSelection(selecting)
+            guard selecting, let list = self?.enclosingCollectionView() else { return }
+            list.panGestureRecognizer.isEnabled = false
+            list.panGestureRecognizer.isEnabled = true
+        }
+        return selection
+    }()
     #if DEBUG
     var costKind = "native"
     #endif
@@ -63,7 +94,7 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: ChatNativeRowCell, _: UITraitCollection) in
             cell.updateBorderColors()
         }
-        contentView.addInteraction(UIContextMenuInteraction(delegate: self))
+        _ = selection
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.cancelsTouchesInView = false
         contentView.addGestureRecognizer(tap)
@@ -72,11 +103,29 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        selection.end()
+    }
+
     func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions) {
+        // Another row, or this row's text changed or moved: a live selection would be of text not drawn.
+        let text: [String] = switch layout.content {
+        case .drawn(let drawn): drawn.texts.map(\.text.string)
+        case .code(let code): [code.code]
+        case .table(let table): [table.plainText]
+        }
+        if text != drawnText || layout.height != drawnHeight { selection.end() }
+        // The lists are set again below; a selection that lives on is put back in them after.
+        savedAccessibility = []
+        drawnText = text
+        drawnHeight = layout.height
         self.layout = layout
         self.actions = actions
         var usedLabels = 0, usedSymbols = 0, usedBars = 0, usedBoxes = 0, usedSeparators = 0, usedScrollers = 0
         copiedReset?.cancel()
+        copiedReset = nil
+        copiedGlyph = nil
         hits = []
         moreButton?.isHidden = true
         isAccessibilityElement = false
@@ -201,6 +250,7 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
         // no button (fleet simulator step 6e3909152bd42115b3975c3c). The cell keeps the list too,
         // for its readers (`setFindMarked`).
         contentView.accessibilityElements = accessibilityElements
+        if selection.isSelecting { exposeSelection(true) }
     }
 
     override func layoutSubviews() {
@@ -270,6 +320,8 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        // A tap while text is selected only clears the selection (`InPlaceTextSelection`).
+        guard !selection.isSelecting else { return }
         let location = tap.location(in: contentView)
         if let match = hits.last(where: { $0.frame.contains(location) }) {
             perform(match.hit)
@@ -291,16 +343,14 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
     /// A tap region's action, from a tap or an assistive technology's activation.
     func perform(_ hit: ChatNativeLayout.Hit) {
         if case .copyAnswer(let index) = hit, index < symbols.count {
+            // The copy glyph morphs to a checkmark and back, with a light tap, as `AnswerActionRow`'s does.
             let view = symbols[index]
-            let original = view.image
-            view.image = UIImage(systemName: "checkmark", withConfiguration: view.image?.symbolConfiguration)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
-            UIAccessibility.post(notification: .announcement, argument: "Copied")
+            let original = copiedReset == nil ? view.image : (copiedGlyph ?? view.image)
             copiedReset?.cancel()
-            copiedReset = Task { @MainActor [weak view] in
-                try? await Task.sleep(for: .seconds(1.5))
-                guard !Task.isCancelled else { return }
-                view?.image = original
+            copiedGlyph = original
+            copiedReset = CopyMorph.copied(view, restoring: original) { [weak self] in
+                self?.copiedReset = nil
+                self?.copiedGlyph = nil
             }
         }
         actions.hit(hit)
@@ -410,48 +460,71 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
     }
     #endif
 
-    // MARK: Menu
+    // MARK: Selection
 
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let layout else { return nil }
-        // A long-press on a link leads with Open Link and Copy Link (Leo, 2026-11-09: "feel like this
-        // should have a copy link button"), above the block's or message's own rows.
-        let linkRows = link(at: location).map { url in Self.linkMenu(url) { [weak self] in self?.actions.openLink($0) } } ?? []
-        var items: [UIMenuElement] = []
-        switch layout.content {
-        case .code(let code):
-            items = [
-                UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = code.code },
-                UIAction(title: "Copy as Markdown", image: UIImage(systemName: "text.document")) { _ in
-                    UIPasteboard.general.string = "```\(code.language ?? "")\n\(code.code)\n```"
-                },
-                UIAction(title: "Select Text", image: UIImage(systemName: "selection.pin.in.out")) { _ in ChatSelectText.present(code.code) },
-                UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in ChatShare.present(code.code) },
-            ]
-        case .table(let table):
-            items = [UIAction(title: "Copy Table", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = table.plainText }]
-        case .drawn:
-            if let menu = actions.menu {
-                let built = menu(pressedFile(at: location))
-                if built == nil && linkRows.isEmpty { return nil }
-                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in Self.leading(linkRows, in: built) }
-            }
-            guard let message = actions.message else { return nil }
-            items = Self.messageMenu(message)
+    /// The labels a hold selects from: the row's text runs, a code card's code and a table's cells.
+    private var selectableLabels: [UILabel] {
+        var all = labels.filter { !$0.isHidden }
+        if let codeCard, !codeCard.isHidden { all.append(codeCard.codeLabel) }
+        if let table, !table.isHidden { all += table.cellLabels }
+        return all
+    }
+
+    /// The rows the edit menu shows after the system's for the held text: a link's Open Link and
+    /// Copy Link, then the row's own (`ChatNativeActions.selectionMenu`).
+    private func selectionRows() -> [UIMenuElement] {
+        let point = heldPoint ?? .zero
+        var rows: [UIMenuElement] = []
+        if let url = link(at: point) { rows += Self.linkMenu(url) { [weak self] in self?.actions.openLink($0) } }
+        if let own = actions.selectionMenu?(pressedFile(at: point)) { rows += own }
+        return rows
+    }
+
+    /// While a selection lives, its stand-in text view takes the held label's place in the
+    /// accessibility tree, and the row's own lists come back when it ends. The row lists its
+    /// elements itself, so without this VoiceOver (and UI tests) could not reach the selection.
+    private func exposeSelection(_ selecting: Bool) {
+        for saved in savedAccessibility { saved.container.accessibilityElements = saved.elements }
+        savedAccessibility = []
+        guard selecting, let standIn = Self.standIn(in: contentView) else { return }
+        var containers: [NSObject] = [contentView]
+        if let codeCard, !codeCard.isHidden { containers.append(codeCard) }
+        if let table, !table.isHidden { containers.append(table) }
+        var placed = false
+        for container in containers {
+            guard let elements = container.accessibilityElements,
+                  let index = elements.firstIndex(where: { element in
+                      guard let label = element as? UILabel else { return false }
+                      return label.superview === standIn.superview && label.frame == standIn.frame
+                  }) else { continue }
+            savedAccessibility.append((container, elements))
+            var swapped = elements
+            swapped[index] = standIn
+            container.accessibilityElements = swapped
+            placed = true
+            break
         }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in Self.leading(linkRows, in: UIMenu(children: items)) }
+        if !placed {
+            // The held label was not read on its own (under a tap region): the selection leads the row.
+            savedAccessibility.append((contentView, contentView.accessibilityElements))
+            contentView.accessibilityElements = [standIn] + (contentView.accessibilityElements ?? [])
+        }
+        UIAccessibility.post(notification: .layoutChanged, argument: standIn)
     }
 
-    /// `menu` with `linkRows` as its first group: the menu's own rows stay at its top level, never
-    /// folded into a submenu. `menu` itself when there are no link rows.
-    static func leading(_ linkRows: [UIMenuElement], in menu: UIMenu?) -> UIMenu {
-        guard !linkRows.isEmpty else { return menu ?? UIMenu(children: []) }
-        let links = UIMenu(options: .displayInline, children: linkRows)
-        guard let menu else { return UIMenu(children: [links]) }
-        return menu.replacingChildren([links] + menu.children)
+    private static func standIn(in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == InPlaceTextSelection.identifier { return view }
+        for sub in view.subviews { if let found = standIn(in: sub) { return found } }
+        return nil
     }
 
-    /// A link's long-press rows: Open Link, then Copy Link, which copies its address.
+    private func enclosingCollectionView() -> UICollectionView? {
+        var view = superview
+        while let current = view, !(current is UICollectionView) { view = current.superview }
+        return view as? UICollectionView
+    }
+
+    /// A held link's rows: Open Link, then Copy Link, which copies its address.
     static func linkMenu(_ url: URL, open: @escaping (URL) -> Void) -> [UIMenuElement] {
         [
             UIAction(title: String(localized: "mobile.agentChat.menu.openLink", defaultValue: "Open Link", bundle: .module),
@@ -465,16 +538,6 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
     static func copyLink(_ url: URL, to pasteboard: UIPasteboard = .general) {
         pasteboard.items = [[UTType.url.identifier: url, UTType.plainText.identifier: url.absoluteString]]
     }
-
-    /// An answer block's long-press menu: the whole message, copied, selected from or shared
-    /// (the SwiftUI blocks' text selection becomes Select Text, as on a prompt).
-    static func messageMenu(_ message: @escaping () -> String) -> [UIMenuElement] {
-        [
-            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = message() },
-            UIAction(title: "Select Text", image: UIImage(systemName: "selection.pin.in.out")) { _ in ChatSelectText.present(message()) },
-            UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in ChatShare.present(message()) },
-        ]
-    }
 }
 
 /// `CodeCard` in UIKit: the code background, a 0.5 pt border and 20 pt continuous corners, a
@@ -485,6 +548,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     private let glyph = UIImageView()
     private let title = UILabel()
     private let copy = UIButton(type: .system)
+    /// The copy button's glyph, its own view so it can morph to a checkmark and back.
+    private let copyGlyph = UIImageView()
     private let scroll = UIScrollView()
     private let body = UILabel()
     private let fade = CAGradientLayer()
@@ -507,6 +572,10 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         glyph.contentMode = .center
         title.lineBreakMode = .byTruncatingMiddle
         copy.tintColor = .secondaryLabel
+        copyGlyph.tintColor = .secondaryLabel
+        copyGlyph.contentMode = .center
+        copyGlyph.isUserInteractionEnabled = false
+        copy.addSubview(copyGlyph)
         copy.addTarget(self, action: #selector(copyCode), for: .touchUpInside)
         copy.accessibilityLabel = "Copy code"
         scroll.showsHorizontalScrollIndicator = false
@@ -567,6 +636,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         let titleWidth = min(title.intrinsicContentSize.width, width - 16 - 22 - 44)
         title.frame = CGRect(x: 16 + 16 + 6, y: (40 - titleHeight) / 2, width: max(titleWidth, 0), height: titleHeight)
         copy.frame = CGRect(x: width - 8 - 38, y: -2, width: 44, height: 44)
+        copyGlyph.frame = copy.bounds
         scroll.frame = CGRect(x: 0, y: 40, width: width, height: bounds.height - 40)
         if !capped, scroll.contentSize.width <= width { scroll.contentSize.width = width }
         capView.frame = CGRect(x: 0, y: bounds.height - 88, width: width, height: 88)
@@ -596,21 +666,27 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         showAll.backgroundColor = background
     }
 
+    private static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
+
+    /// The code a hold selects from (`ChatNativeRowCell.selectableLabels`).
+    var codeLabel: UILabel { body }
+
+    /// The copy glyph at rest (a reused card drops a running morph).
     private func setCopied(_ copied: Bool) {
-        let image = UIImage(systemName: copied ? "checkmark" : "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
-        copy.setImage(image, for: .normal)
-        copy.accessibilityLabel = copied ? "Copied" : "Copy code"
+        copiedReset?.cancel()
+        copiedReset = nil
+        copyGlyph.image = Self.copyImage
+        copy.accessibilityLabel = "Copy code"
     }
 
+    /// Copies the code: the glyph morphs to a checkmark and back, with a light tap (`CodeCard`'s).
     @objc private func copyCode() {
         UIPasteboard.general.string = code
-        setCopied(true)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
         copiedReset?.cancel()
-        copiedReset = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.setCopied(false)
+        copy.accessibilityLabel = "Copied"
+        copiedReset = CopyMorph.copied(copyGlyph, restoring: Self.copyImage) { [weak self] in
+            self?.copy.accessibilityLabel = "Copy code"
+            self?.copiedReset = nil
         }
     }
 
@@ -623,6 +699,9 @@ final class ChatTableView: UIScrollView, UIScrollViewDelegate {
     private var labels: [UILabel] = []
     private var rules: [UIView] = []
     private let fade = CAGradientLayer()
+
+    /// The shown cells' text, which a hold selects from (`ChatNativeRowCell.selectableLabels`).
+    var cellLabels: [UILabel] { labels.filter { !$0.isHidden } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
