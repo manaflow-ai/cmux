@@ -36,7 +36,7 @@ struct TerminalComposer: View {
                 // page keeps its last frame meanwhile (no pill over it).
                 HStack(spacing: 6) {
                     if model.connectionState.isReaching {
-                        CmuxSpinner(.inline, role: .connecting)
+                        TerminalReachingSpinner()
                     }
                     Text(verbatim: line)
                     if let retry = model.reconnect {
@@ -202,7 +202,7 @@ struct TerminalComposer: View {
         } label: {
             ZStack {
                 if model.isUploading {
-                    CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button).controlSize(.small)
+                    CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.small)
                 } else {
                     Image(systemName: failed ? "exclamationmark" : "arrow.up")
                         .font(.system(size: 15, weight: .bold))
