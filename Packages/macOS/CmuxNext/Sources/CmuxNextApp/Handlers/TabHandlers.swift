@@ -288,9 +288,9 @@ enum TabHandlers {
             guard invocation.target?.kind == .tab, let id = invocation.target?.id else { return false }
             return id.hasPrefix(LocalBrowserTab.prefix) || id.hasPrefix(LocalPageTab.prefix)
         }
-        // The tab menu reads Pin Tab or Unpin Tab for the right-clicked tab.
-        ActionTargetTitles.set("palette.toggleTabPin", in: registry) { invocation in
-            guard let id = invocation.target?.id, let (tab, _) = ctx.targetTab(id, invocation) else { return nil }
+        // The tab menu reads Pin Tab or Unpin Tab for the right-clicked tab, the palette for the focused pane's tab (never refusing).
+        ActionTargetTitles.setToggle("palette.toggleTabPin", in: registry) { invocation in
+            guard let id = invocation.target?.id ?? ctx.services.windows.active?.focusedPane?.stripModel.selectedID?.rawValue, let (tab, _) = ctx.targetTab(id, invocation) else { return nil }
             return tab.pinned ? PinStrings.unpinTab : PinStrings.pinTab
         }
         PinnedPage.bind(registry, ctx: ctx)

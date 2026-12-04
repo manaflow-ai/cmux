@@ -7,8 +7,8 @@ import Foundation
 import Testing
 
 /// Lawrence 2026-12-03, of Cmd-Shift-P listing "Add Workspace to Top/Remove from Top": "how can we make this more
-/// intuitive?" A toggle's palette row named both of its changes ("Pin/Unpin Workspace", "Archive/Unarchive
-/// Workspace") while its right-click row named the one it makes. The palette row now reads the change it makes on the
+/// intuitive?" A toggle's palette row named both of its changes ("Pin/Unpin Workspace", "Pin/Unpin Tab") while
+/// its right-click row named the one it makes. The palette row now reads the change it makes on the
 /// focused workspace, as the menu row does on the clicked one; Keyboard Shortcuts, the CLI and MCP keep the catalog's
 /// title, since they have no workspace to read. The row runs through the real registry against a same-tree cmux-tui.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
@@ -25,7 +25,7 @@ struct PaletteToggleTitlesTests {
             let pins = PinCommands(context: AppActionContext(services: services))
             #expect(!pins.isWorkspacePinned(workspace), "a fresh workspace is pinned")
             #expect(try Self.row(services, "palette.toggleWorkspacePin") == "Pin Workspace")
-            #expect(try Self.row(services, "workspace.toggleArchive") == "Archive Workspace")
+            #expect(try Self.row(services, "palette.toggleTabPin") == "Pin Tab", "the focused pane's tab")
 
             #expect(services.registry.perform("palette.toggleWorkspacePin", invocation: ActionInvocation()), "the palette's Pin Workspace did not run")
             try await PinnedPageTests.until({ pins.isWorkspacePinned(workspace) }, report: { "Pin Workspace left \(workspace.id) unpinned" })

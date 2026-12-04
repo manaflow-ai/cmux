@@ -69,11 +69,11 @@ public final class SidebarArchiveActions {
                 return (target.id, [target.id])
             }
         })
-        ActionTargetTitles.set("workspace.toggleArchive", in: registry) { [self] invocation in
+        ActionTargetTitles.setToggle("workspace.toggleArchive", in: registry) { [self] invocation in
             let item = (try? self.host.archiveWorkspace(invocation)).flatMap { self.host.archiveItem(workspace: $0) }
             return self.title(item, ArchiveStrings.archiveWorkspace, ArchiveStrings.unarchiveWorkspace)
         }
-        ActionTargetTitles.set("workspaceGroup.toggleArchive", in: registry) { [self] invocation in
+        ActionTargetTitles.setToggle("workspaceGroup.toggleArchive", in: registry) { [self] invocation in
             let id = try? self.host.archiveGroupID(invocation)
             return self.title(id.map { self.groupItem($0) }, ArchiveStrings.archiveGroup, ArchiveStrings.unarchiveGroup)
         }

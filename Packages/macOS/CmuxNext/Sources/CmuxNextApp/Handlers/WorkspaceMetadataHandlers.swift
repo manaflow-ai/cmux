@@ -37,8 +37,8 @@ enum WorkspaceMetadataHandlers {
             let pinned = try invocation["pinned"]?.boolValue ?? !commands.isWorkspacePinned(context.workspace(invocation).model)
             try commands.setWorkspacesPinned(WindowMembershipHandlers.rowTargets(invocation, context).map(\.id), pinned: pinned, origin: invocation.origin)
         })
-        // The workspace menu reads Pin Workspace or Unpin Workspace for the right-clicked row.
-        ActionTargetTitles.set("palette.toggleWorkspacePin", in: registry) { invocation in
+        // The workspace menu reads Pin Workspace or Unpin Workspace for the right-clicked row, the palette for the focused one.
+        ActionTargetTitles.setToggle("palette.toggleWorkspacePin", in: registry) { invocation in
             guard let workspace = try? context.workspace(invocation).model else { return nil }
             return PinCommands(context: context).isWorkspacePinned(workspace) ? PinStrings.unpinWorkspace : PinStrings.pinWorkspace
         }
