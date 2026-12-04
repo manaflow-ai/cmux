@@ -56,9 +56,13 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # An ephemeral Blacksmith VM, never LINUX_RUNNER (which may name a persistent host): this job holds the
-    # stack pair.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # An ephemeral VM, never LINUX_RUNNER (which may name a persistent host): this job holds the stack pair.
+    # The nightly's one-job on-demand JIT label, a whole VM, not a cmux-linux pool slot (as cmux-tui-artifacts.yml's
+    # daemon tests): "Build cmux-tui" compiles the acpmux lib in the dev profile, and that one rustc peaks at 11-14 GiB
+    # (11.3 GiB without line tables, 12.2 GiB with them, at one job on 8 cores, cargo-giant-lock.sh keeping the
+    # jobserver; 14.4 GiB in runs 46714424160 and 47015709724, in 31G and 25G slots). A pool slot can be 8 GiB: run 47235511266 (2026-12-04)
+    # got memory_max=8G and the kernel SIGKILLed that rustc at 7684 MiB, so the job never reached the gateway.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 60
     steps:
       - name: Refuse any ref but feat-cmux-next
