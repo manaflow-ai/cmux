@@ -257,22 +257,11 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
               env: signedOut, signedIn: false, settle: 4, hold: 3) { app in
             steps([{ wait(app.textFields["Code"].firstMatch, "code field") }, { app.textFields["Code"].firstMatch.tap(); app.typeText("424242"); return nil }])
         },
-        // FeedRowCell.swift:129, Allow on a Feed permission row (2 s with the slow approval).
-        Place(id: "feed-permission-sending", args: ["-cmux-mobile-tab", "feed", "-cmuxMobile.dev.slowApproval", "YES"], hold: 1.5) { app in
-            let row = app.tables["feed.list"].cells["feed.row.f-permission"]
-            let allow = row.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch
-            return steps([
-                { wait(row, "permission row") },
-                // The question card above fills the screen: bring the row up first, so its spinner is in the film.
-                {
-                    for _ in 0..<6 where !allow.isHittable {
-                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-                            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-                    }
-                    return allow.isHittable ? nil : "Allow not on screen"
-                },
-                { pause(1); return tapUntil(allow, "Allow once", shows: any(app, "feed.permission.pending")) },
-            ])
+        // FeedRowCell.swift:129, a Feed permission row's Allow on its way (2 s with the slow approval). The parity
+        // demo's scripted swipe allows it (the row's own Allow button takes no synthesized tap on mock data).
+        Place(id: "feed-permission-sending", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "swipe",
+                                                    "-cmuxMobile.dev.slowApproval", "YES"], settle: 1, hold: 1.2) { app in
+            wait(any(app, "feed.permission.pending"), "the row's Sending…", timeout: 15)
         },
     ] }
 
