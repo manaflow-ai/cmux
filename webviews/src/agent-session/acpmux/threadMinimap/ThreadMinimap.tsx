@@ -109,6 +109,10 @@ import { watchPress, type PressEnd } from "../../../ui/pressRelease";
 
 /// How long a step's scroll counts as under way, so repeats keep stepping.
 const STEP_PENDING_MS = STEP_MS + 150;
+/// How long a card waits on a pending tick's prompt before it shows an error and Retry instead of its
+/// blank line (PreviewCard `onRetry`). The whole prompt index of a long chat is tens of bounded reads, so
+/// this is past that; words that arrive later still replace the error.
+export const PENDING_CARD_MS = 10_000;
 /// A pointer that moves this far after pressing a row scrubs instead of clicking.
 const SCRUB_SLOP = 3;
 /// A fling, for the rail's list: FLING_MOVES band moves in a row while the wheel drives the chat
@@ -968,7 +972,11 @@ function ThreadMinimapView({
     if (!read) return undefined;
     const session = live.current.sessionId;
     const asked = indexAsk.current;
-    if (asked && asked.sessionId === session && asked.named !== false) return asked.read;
+    // Shared while in flight only. A settled answer was kept for the chat before, so a true from the open's
+    // one-page read (or an older generation's) stood for every later ask and ticks past that page never
+    // loaded (Leo, 2026-12-04: "i mean previews past the first page"). The client answers a whole index
+    // from memory, so asking again costs nothing.
+    if (asked && asked.sessionId === session && asked.named === undefined) return asked.read;
     const ask: { sessionId?: string; read: Promise<boolean>; named?: boolean } = {
       sessionId: session,
       read: read().then(
@@ -1270,10 +1278,27 @@ function ThreadMinimapView({
   }, [fallbackSeq, fallbackKey]);
   const cardReply =
     cardTurn && cardTurn.reply.length === 0 && fallback?.key === cardTurn.key ? fallback.reply : cardTurn?.reply;
+  // A card on a pending tick never waits for good: past PENDING_CARD_MS it shows an error and Retry
+  // (Leo, 2026-12-04: "THESE NEVER LOAD IN THE SCROLL RAIL WHY THEY NEED TO BE ABLE TO LOAD"). Retry
+  // asks for the index again and restarts the wait.
+  const pendingCardKey = cardPending ? `${sessionId ?? ""}:${cardRow}` : undefined;
+  const [stuckCard, setStuckCard] = useState<string | undefined>(undefined);
+  const [cardRetries, setCardRetries] = useState(0);
+  if (stuckCard !== undefined && stuckCard !== pendingCardKey) setStuckCard(undefined);
+  useEffect(() => {
+    if (pendingCardKey === undefined) return;
+    const timer = setTimeout(() => setStuckCard(pendingCardKey), PENDING_CARD_MS);
+    return () => clearTimeout(timer);
+  }, [pendingCardKey, cardRetries]);
+  const cardFailed = pendingCardKey !== undefined && stuckCard === pendingCardKey;
+  const retryCard = useCallback(() => {
+    setStuckCard(undefined);
+    setCardRetries((count) => count + 1);
+  }, []);
   useEffect(() => {
     if (!cardPending) return;
     return retryIndexWhileOpen(askPromptIndex);
-  }, [cardPending, sessionId, askPromptIndex]);
+  }, [cardPending, sessionId, askPromptIndex, cardRetries]);
   /// Focus is inside the card (its bookmark button): Escape there closes it, as on a row.
   // A card closed with focus in it (Escape, a click elsewhere) takes no blur: it starts unfocused.
   if (!showCard && cardFocus) setCardFocus(false);
@@ -1923,6 +1948,7 @@ function ThreadMinimapView({
           scroller={scroller.current}
           prompt={cardTurn.members ? foldedTitle(t, cardTurn.members.length) : cardTurn.prompt}
           pending={cardTurn.pending === true}
+          onRetry={cardFailed ? retryCard : undefined}
           row={cardRow}
           from={cardTurn.from}
           reply={cardReply ?? cardTurn.reply}

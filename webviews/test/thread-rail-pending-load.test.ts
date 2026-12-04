@@ -69,7 +69,10 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
       row(`user-${index + 1}`, "user", `Question number ${index + 1} about the rail.`),
     );
 
-  async function open(): Promise<Page> {
+  /// `indexPage`: the fake index reads as direct.ts's did before the fix's client half: the first ask names only
+  /// the newest `indexPage` prompts and answers true (the open's one page), each later ask names the rest.
+  /// `neverNames`: the index answers true and names none (a prompt it lacks), so the tick stays pending.
+  async function open({ indexPage, neverNames }: { indexPage?: number; neverNames?: boolean } = {}): Promise<Page> {
     const { port } = vite!.httpServer!.address() as { port: number };
     const page = await browser!.newPage({ viewport: { width: 1280, height: 820 } });
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -81,7 +84,7 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
     // every prompt from it on (counted in `__loads`). Both answers reach the transcript in a later
     // task, as a snapshot does.
     await page.evaluate(
-      ({ all, index, total, held }) => {
+      ({ all, index, total, held, indexPage, neverNames }) => {
         const state = window as unknown as {
           __indexReads: number;
           __loads: number[];
@@ -100,8 +103,11 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
           return new Promise<boolean>((done) =>
             // fixed-wait: the fake client's index read takes a moment, as acpmux's does, so the card opens pending first.
             setTimeout(() => {
-              state.__extra = { earlier: index };
-              state.__showRows(state.__rows, state.__extra);
+              if (!neverNames) {
+                const first = state.__indexReads === 1 && indexPage !== undefined;
+                state.__extra = first ? { earlier: index.slice(-indexPage), promptCount: total } : { earlier: index };
+                state.__showRows(state.__rows, state.__extra);
+              }
               done(true);
             }, 60),
           );
@@ -120,7 +126,7 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
         });
         state.__showRows(state.__rows, state.__extra);
       },
-      { all: heldRows(TOTAL), index: indexRows(HELD), total: TOTAL, held: HELD },
+      { all: heldRows(TOTAL), index: indexRows(HELD), total: TOTAL, held: HELD, indexPage, neverNames },
     );
     await page.waitForSelector("[data-tick]");
     await settle(page);
@@ -179,6 +185,71 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
       await page.close();
     }
   });
+
+  // Leo, 2026-12-04: "THESE NEVER LOAD IN THE SCROLL RAIL WHY THEY NEED TO BE ABLE TO LOAD" / "i mean previews
+  // past the first page". The pointer reaching the rail asked once; that ask answered true after the index's
+  // newest page, the rail kept it for the chat, and every tick past that page stayed a skeleton card.
+  test("hovering a tick several index pages back shows its words after the first page answered", async () => {
+    const page = await open({ indexPage: 10 });
+    try {
+      await page.evaluate(() =>
+        document
+          .querySelector(".acpmux-minimap__list")!
+          .dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })),
+      );
+      await page.waitForFunction(() => (window as unknown as { __indexReads: number }).__indexReads === 1);
+      // The first page named prompts 39 to 48; prompt 3 is four such pages back.
+      await page.waitForFunction(() => document.querySelector('[data-tick="40"]') !== null);
+      await showOldest(page);
+      const at = await tickAt(page, 2);
+      await page.mouse.move(at.x, at.y);
+      await page.waitForSelector(".acpmux-minimap__card");
+      await page
+        .waitForFunction(
+          () =>
+            document
+              .querySelector(".acpmux-minimap__card .acpmux-minimap__prompt")
+              ?.textContent?.includes("Question number 3 ") === true,
+          undefined,
+          { timeout: 5_000 },
+        )
+        .catch(async (error: unknown) => {
+          const reads = await page.evaluate(() => (window as unknown as { __indexReads: number }).__indexReads);
+          throw new Error(`${String(error)}; index reads ${reads}; card ${await cardText(page)}`);
+        });
+      expect(
+        await page.evaluate(() => document.querySelector(".acpmux-minimap__card")!.hasAttribute("data-pending")),
+      ).toBe(false);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("a far tick the index never names shows an error and Retry, never a skeleton for good", async () => {
+    const page = await open({ neverNames: true });
+    try {
+      await showOldest(page);
+      const at = await tickAt(page, 2);
+      await page.mouse.move(at.x, at.y);
+      await page.waitForSelector(".acpmux-minimap__card[data-pending]");
+      // PENDING_CARD_MS (10 s) and a little.
+      await page.waitForSelector(".acpmux-minimap__card[data-failed] .acpmux-minimap__retry", { timeout: 14_000 });
+      expect(
+        await page.evaluate(() => document.querySelector(".acpmux-minimap__card")!.getAttribute("aria-busy")),
+      ).toBe(null);
+      const reads = await page.evaluate(() => (window as unknown as { __indexReads: number }).__indexReads);
+      await page.click(".acpmux-minimap__retry");
+      // Retry asks again and the card waits again.
+      await page.waitForFunction((was) => (window as unknown as { __indexReads: number }).__indexReads > was, reads, {
+        timeout: 5_000,
+      });
+      expect(await page.evaluate(() => document.querySelector(".acpmux-minimap__card[data-failed]") === null)).toBe(
+        true,
+      );
+    } finally {
+      await page.close();
+    }
+  }, 40_000);
 
   test("clicking a far pending tick lands on its prompt in one read, and no tick moves", async () => {
     const page = await open();

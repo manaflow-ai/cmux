@@ -17180,17 +17180,32 @@ export class AcpmuxDirectClient {
   /// `loadPromptIndex`): resolves true once the index names the chat's earlier prompts, false when
   /// it cannot. One read at a time per chat, answer kept; a failed read retries past its back-off,
   /// so a sweep over a hundred ticks asks at most once.
+  ///
+  /// True means the whole index, never only the open's newest page: the open's read (or a new
+  /// generation's) settles after one page, and an ask that joined it and answered true there left every
+  /// tick past that page pending under a skeleton card for good (Leo, 2026-12-04: "THESE NEVER LOAD IN
+  /// THE SCROLL RAIL WHY THEY NEED TO BE ABLE TO LOAD" / "i mean previews past the first page"). So an
+  /// ask that lands on a one-page read asks again once it settles, which reads the rest.
   loadPromptIndex(): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return Promise.resolve(false);
     const index = this.promptIndex;
     if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration)
-      return this.readPromptIndex(sessionId, this.firstSeq);
-    if (index.read) return index.read;
+      return this.thenRestOfIndex(this.readPromptIndex(sessionId, this.firstSeq));
+    if (index.read) return this.thenRestOfIndex(index.read);
     if (!index.failed && index.olderCursor === undefined) return Promise.resolve(index.heads !== undefined);
     if (Date.now() < index.retryAt) return Promise.resolve(false);
     if (!index.failed && index.olderCursor !== undefined) return this.readPromptIndexRest(index);
     return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
+  }
+
+  /// READ (a one-page read of the index), then the rest of the index when it named some and left older
+  /// pages: `loadPromptIndex` again, which reads them (`readPromptIndexRest`) or answers from what is
+  /// held. Ends: each pass either reads to the index's end, fails (false), or finds the read replaced.
+  private thenRestOfIndex(read: Promise<boolean>): Promise<boolean> {
+    return read.then((named) =>
+      named && this.promptIndex?.olderCursor !== undefined ? this.loadPromptIndex() : named,
+    );
   }
 
   /// The open's read of the prompt index: its newest page only. A 12,500-turn chat's whole index was 25-50 reads
