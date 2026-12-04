@@ -118,8 +118,9 @@ final class TerminalLeaveHangUITests: XCTestCase {
             if tabs.waitForExistence(timeout: 5) { tabs.tap() }
             pause(1.0)
         }
-        let zsh = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] 'zsh'")).firstMatch
-        if zsh.waitForExistence(timeout: 5), zsh.isHittable { zsh.tap() }
+        // The grid's card ("zsh, tab"); a bare "zsh" is the strip's chip, hidden under the grid.
+        let card = app.buttons.matching(NSPredicate(format: "label ==[c] 'zsh, tab'")).firstMatch
+        if card.waitForExistence(timeout: 5) { card.tap() }
     }
 
     /// An interactive back swipe from the left edge.
