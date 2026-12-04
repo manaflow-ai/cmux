@@ -41,7 +41,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
-      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\")).frame(height: 120)",
+      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\"), role: .connecting).frame(height: 120)",
       "reason": "design gallery"
     },
     {
@@ -126,7 +126,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift",
-      "text": "CmuxSpinner(label: Text(\"Connecting to \\(machine) through \\(mac)…\"))",
+      "text": "CmuxSpinner(label: Text(\"Connecting to \\(machine) through \\(mac)…\"), role: .connecting)",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {

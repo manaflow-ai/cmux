@@ -54,8 +54,19 @@ public final class TerminalModel {
     /// showing its last frame meanwhile), then what is going on. Retry sits
     /// beside it (``reconnect``).
     public var connectionLine: String? {
-        quietStatus.isShown ? connectionState.quietLine : nil
+        if shellEnded { return Self.processExitedLine }
+        return quietStatus.isShown ? connectionState.quietLine : nil
     }
+    /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
+    /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
+    public var shellEnded = false
+    /// The Mac's Restart Shell Here beside that line (nil: this phone cannot edit tabs).
+    /// Not observed: it changes with ``shellEnded``, which redraws the line.
+    @ObservationIgnored public var restartShell: (@MainActor () async -> Void)?
+    /// The Mac's status line for a shell that ended (`terminal.link.exited`).
+    public static let processExitedLine = "Process exited"
+    /// The Mac's restart button title (`terminal.restart.button`).
+    public static let restartShellTitle = "Restart Shell Here"
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -541,7 +552,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page (the grid is about to show it).
     public func captureSnapshot() {
-        if let image = controller?.snapshot() {
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows rows.
+        if let image = controller?.snapshot(), snapshot == nil || !TerminalFrameKeep.isBlank(image) {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -563,7 +575,15 @@ public final class TerminalModel {
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()
         Task { @MainActor [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { capture.render() }.value
+            let hasCard = self?.snapshot != nil
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let image = capture.render()
+                // A blank frame (a page whose surface drew nothing yet: a live neighbour not
+                // streaming) never replaces a card that shows something: the dock's preview
+                // and the grid's card went empty (Aziz, 2026-12-03).
+                if hasCard, let image, TerminalFrameKeep.isBlank(image) { return nil }
+                return image
+            }.value
             // A newer card (another refresh, the grid opening) wins.
             guard let self, let image, serial == self.cardRenders else { return }
             self.snapshot = image
@@ -765,6 +785,15 @@ public final class TerminalModel {
             addAttachment(ComposerAttachment(kind: .image, name: "Photo \(index + 1).png", thumbnail: image, data: image.pngData()))
         }
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
+    }
+
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload to no Mac, each taking `seconds`, so captures see the send button while it sends.
+    public func demoSlowUploads(seconds: Double) {
+        uploader = { _, name in
+            try await Task.sleep(for: .seconds(seconds))
+            return "/tmp/cmux-demo/\(name)"
+        }
     }
 
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
