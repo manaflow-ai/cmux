@@ -252,6 +252,21 @@ import Testing
         #expect(CloudPlaceFlows(defaults: defaults).mode(of: "s") == "auto")
     }
 
+    /// AutoCloud is gated behind `labs.autoCloud` until launch: with it off, a kept Auto pick reads as where the chat
+    /// runs, and no new Auto pick is recorded.
+    @Test func autoReadsAsWhereTheChatRunsWhileAutoCloudIsGated() {
+        let defaults = UserDefaults(suiteName: "CloudPlaceFlowsTests.\(UUID().uuidString)")!
+        CloudPlaceFlows(defaults: defaults).setMode("auto", of: "s")
+        let gated = CloudPlaceFlows(defaults: defaults)
+        gated.autoAllowed = { false }
+        #expect(gated.mode(of: "s") == "local")
+        #expect(gated.mode(of: "s", onCloud: true) == "cloud")
+        gated.setMode("auto", of: "t")
+        #expect(gated.modes["t"] == nil)
+        gated.autoAllowed = { true }
+        #expect(gated.mode(of: "s") == "auto")
+    }
+
     @Test func dirtyCountSkipsARenamesSourcePath() {
         let out = Data(" M a.txt\0R  new.txt\0old.txt\0?? b.txt\0".utf8)
         #expect(CloudPlaceFlows.dirtyCount(porcelainZ: out) == 3)

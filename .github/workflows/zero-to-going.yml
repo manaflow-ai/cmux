@@ -14,11 +14,12 @@ name: Zero to going (staging)
 # Secrets: the staging agent test account, CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD in cmux-next-vm-image-dev, the pair
 # cloud-journey-pr.yml reads on pull requests. (vm-hassle.yml's cmux-next-cloud-journey pair reaches no lane pull
 # request: its run 44956448419 wrote the documented path only.) Same-repo pull requests only. Without the pair the
-# script writes the counted steps and passes. The second path (--model stub) reads no model secret: a made-up Claude
+# script writes the counted steps and passes. The timed path (--model stub) reads no model secret: a made-up Claude
 # login goes to the agent as its launch credential, the shared model stub on the machine answers
 # (tests/fixtures/model-stub), and the run fails unless the stub's log shows every chat turn carrying that login
 # (SHA-256). Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle
-# on what kinds of tools and folders they expect at this point".
+# on what kinds of tools and folders they expect at this point". The newcomer path (--model none: no login, so the
+# first reply came through the team gateway, a real model) is gone: no LLM is called in CI/CD (Lawrence, 2026-12-03).
 
 on:
   pull_request:
@@ -84,15 +85,15 @@ jobs:
           set -o pipefail
           out="$RUNNER_TEMP/zero-to-going"
           status=0
-          # Two paths, each its own machine and its own rows: the newcomer with no Claude login, then the person
-          # who signs in to Claude on the machine: a made-up login as the launch credential, the model stub answers.
-          bun scripts/cmux-next/zero-to-going.ts --backend staging --model none --tag "${ZG_TAG}a" --out "$out/newcomer" </dev/null || status=$?
-          cat "$out/newcomer/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "(newcomer: no summary written)" >> "$GITHUB_STEP_SUMMARY"
+          # One path, its own machine and its own rows: the person who signs in to Claude on the machine, a made-up
+          # login as the launch credential, the model stub answers.
           if [ -n "${CMUX_DOGFOOD_STACK_EMAIL:-}" ]; then
             bun scripts/cmux-next/zero-to-going.ts --backend staging --model stub --tag "${ZG_TAG}b" --out "$out/claude-login" </dev/null || status=$?
             cat "$out/claude-login/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "(Claude login: no summary written)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "The Claude login path did not run: this run has no agent test account." >> "$GITHUB_STEP_SUMMARY"
+            bun scripts/cmux-next/zero-to-going.ts --documented --out "$out/documented" </dev/null || status=$?
+            cat "$out/documented/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+            echo "The timed path did not run: this run has no agent test account." >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
       - name: Delete what a cut-off run left
@@ -104,9 +105,7 @@ jobs:
         run: |
           if [ -z "${CMUX_DOGFOOD_STACK_EMAIL:-}" ] || [ -z "$ZG_TAG" ]; then exit 0; fi
           status=0
-          for t in "${ZG_TAG}a" "${ZG_TAG}b"; do
-            bun scripts/cmux-next/zero-to-going.ts --backend staging --cleanup-tag "$t" </dev/null || status=$?
-          done
+          bun scripts/cmux-next/zero-to-going.ts --backend staging --cleanup-tag "${ZG_TAG}b" </dev/null || status=$?
           exit "$status"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
