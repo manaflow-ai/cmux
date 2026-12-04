@@ -308,6 +308,18 @@ import Testing
         #expect(plan.changes([working], now: 50).count == 1, "a refused publish is sent again")
     }
 
+    @Test func thePublishPlanSendsAtMostItsLimitAndKeepsTheRestForLater() {
+        var plan = CloudTeamPublishPlan()
+        let chats = (1...10).map {
+            CloudTeamPublishInput(ref: Self.ref("s\($0)"), title: "t", workspace: nil, harness: "claude", machineState: "running", activity: "idle")
+        }
+        #expect(plan.changes(chats, now: 10, limit: 4).map { $0.0.ref.key } == chats.prefix(4).map(\.ref.key))
+        // The machine parked and came back before the rest were sent: what is unsent goes as it is now, once.
+        #expect(plan.changes(chats, now: 20, limit: 4).map { $0.0.ref.key } == chats[4..<8].map(\.ref.key))
+        #expect(plan.changes(chats, now: 30, limit: 4).count == 2)
+        #expect(plan.changes(chats, now: 40, limit: 4).isEmpty, "everything was sent")
+    }
+
     @Test func activityAndMachineStateMapToTeamDOValues() {
         #expect(CloudTeamPublishInput.activity(agentState: "working", attention: false) == "working")
         #expect(CloudTeamPublishInput.activity(agentState: "blocked", attention: false) == "needs_attention")

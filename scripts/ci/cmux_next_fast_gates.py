@@ -49,6 +49,10 @@ The gates, each the same invocation as its push-time job:
   test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
                   the PR adds names every field of a struct from another file only with `..Default::default()` or a
                   `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
+  access levels   scripts/ci/access_levels.py check --base BASE --head MERGE: a Rust path or re-export, or a Swift
+                  type or member reference, in a changed file (or a file naming what the change narrowed) that its
+                  access level does not allow (E0603, E0364, "inaccessible due to 'internal' protection level"), in
+                  seconds instead of after the compile; a finding BASE shares is a note
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -115,6 +119,12 @@ DEEPEN_FALLBACK_FILTER = "--filter=blob:none"
 # but not in a promisor pack; objects borrowed from an alternate store (the VM's git mirror) count, and pack-objects
 # aborts on them. Both filters take that path, so blob:none failed the same way 3 s later. Without the alternate for
 # that one fetch nothing borrowed is linked; the alternate goes back right after (the gates read through it).
+# Why pack-objects aborts (bisected 2026-12-03): git 2.56's d43b9acb05 ("setup: unify setup of shallow file") turns the
+# --shallow-file a deepen passes index-pack into GIT_SHALLOW_FILE, so the local-links pack-objects child inherits the
+# fetch's shallow lock, walks past this checkout's cut into parents that are only in the pack still being indexed, and
+# aborts. A checkout with no alternate store (a plain actions/checkout) failed both filters (2026-12-03, job
+# 144300068943). index-pack skips a link to an object in a promisor pack, so the retry there packs the loose objects
+# and marks every local pack a promisor pack (promise_local_objects).
 LOCAL_REPACK_ABORT = "repack local links"
 
 
@@ -293,10 +303,24 @@ def fetch_without_alternates(repo: Path, remote: str, filt: str, how: str, wants
         aside.replace(alternates)
 
 
+def promise_local_objects(repo: Path) -> bool:
+    """Pack the loose objects and mark every local pack a promisor pack, so `index-pack --promisor` links to none of
+    them (LOCAL_REPACK_ABORT). The objects stay; git only takes an object they name and lack as the remote's to
+    fetch, which a filtered checkout already does. False when the repack fails."""
+    if git(repo, "repack", "-q", "-d", check=False).returncode != 0:
+        return False
+    packs = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack").stdout.strip())
+    for pack in packs.glob("pack-*.pack"):
+        marker = pack.with_suffix(".promisor")
+        if not marker.exists():
+            marker.write_text("")
+    return True
+
+
 def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     """One deepen fetch, commits only. When pack-objects aborts on it: this runner's local-links repack
-    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store; any other abort the same fetch with
-    blob:none."""
+    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store, or, with none, after promise_local_objects;
+    any other abort the same fetch with blob:none."""
     result = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
     if result.returncode == 0:
         return
@@ -305,7 +329,13 @@ def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     if LOCAL_REPACK_ABORT in result.stderr:
         log(f"fast-gates: {DEEPEN_FILTER} {how} aborted in this runner's local-links repack; again without the alternate store")
         retried = fetch_without_alternates(repo, remote, DEEPEN_FILTER, how, wants)
-        if retried is not None:
+        if retried is None and promise_local_objects(repo):
+            log("fast-gates: no alternate store; again with the local objects in promisor packs")
+            retried = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
+            if retried.returncode == 0:
+                return
+            result = retried
+        elif retried is not None:
             if retried.returncode == 0:
                 return
             raise SystemExit(f"fast-gates: git fetch {DEEPEN_FILTER} {how} without the alternate store failed: "
@@ -538,6 +568,12 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
         ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
                                   "--base", base, "--head", merge]),
+        # Every pull request, source text only: Leo, 2026-12-01: "shouldn't we have faster static analysis tools that
+        # can flag private/public breaks earlier?" A Rust path or re-export, or a Swift type or member reference, that
+        # its access level does not allow, named in seconds; the compile named #71869, #72035, #67401, #70826 and
+        # #62417 only after they landed. A finding the base shares is a note.
+        ("access levels", [py, "-I", "scripts/ci/access_levels.py", "check", "--base", base, "--head", merge,
+                           "--repo", str(repo)]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).

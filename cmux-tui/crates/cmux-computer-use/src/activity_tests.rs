@@ -195,10 +195,7 @@ fn activity_cursor_forwards_target_window_to_inner_sink() {
 
     let rig = rig();
     let inner = Arc::new(TargetRecorder::default());
-    let sink = super::ActivityCursor {
-        reporter: Arc::new(rig.reporter),
-        inner: inner.clone(),
-    };
+    let sink = super::ActivityCursor { reporter: Arc::new(rig.reporter), inner: inner.clone() };
     sink.set_target_window("s1", Some("42"));
     sink.set_target_window("s1", None);
     assert_eq!(

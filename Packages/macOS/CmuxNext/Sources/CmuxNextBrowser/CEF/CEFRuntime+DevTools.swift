@@ -56,18 +56,60 @@ extension CEFRuntime {
         return try await result(of: sent, method: method, timeout: timeout)
     }
 
+    /// Calls `declaration` with `texts` as its one array argument in `browser`'s main frame, as a process message to
+    /// its renderer (`cmux_shim_page_call`), in the browser's call order. The texts go as bytes: Chromium parses no
+    /// DevTools envelope on the main thread for them, as `Runtime.callFunctionOn` made it do (RFD 0226).
+    ///
+    /// - Returns: False when the shim has no page calls or the browser or its main frame is gone (the caller sends
+    ///   it over DevTools instead). Throws `timedOut` when the renderer does not answer within `timeout`, and a
+    ///   JavaScript error when it could not run the function.
+    func pageCall(_ browser: Int32, declaration: String, texts: [String], timeout: Duration = CEFRuntime.devToolsTimeout) async throws -> Bool {
+        guard let shim, let pageCall = shim.pageCall else { return false }
+        let packed = Self.packedPageCallTexts(texts)
+        let send = { () -> Int32 in
+            packed.withUnsafeBytes { bytes in declaration.withCString { pageCall(browser, $0, bytes.baseAddress, bytes.count) } }
+        }
+        let id: Int32
+        if devToolsOrder.isIdle(browser) {
+            id = send()
+        } else {
+            let ticket = devToolsOrder.take(browser)
+            await devToolsOrder.turn(ticket, of: browser)
+            id = send()
+            devToolsOrder.leave(ticket, of: browser)
+        }
+        guard id != 0 else { return false }
+        _ = try await result(of: CEFDevToolsSend(key: CEFDevToolsKey(browser: browser, message: id), answered: nil),
+                             method: "page call", timeout: timeout)
+        return true
+    }
+
+    /// `texts` as `cmux_shim_page_call` takes them: each a 32-bit little-endian byte length, then its UTF-8 bytes.
+    nonisolated static func packedPageCallTexts(_ texts: [String]) -> Data {
+        var data = Data(capacity: texts.reduce(0) { $0 + 4 + $1.utf8.count })
+        for text in texts {
+            withUnsafeBytes(of: UInt32(text.utf8.count).littleEndian) { data.append(contentsOf: $0) }
+            data.append(contentsOf: text.utf8)
+        }
+        return data
+    }
+
     /// Sends a DevTools method in the caller's turn when no call of `browser` waits, else at its turn in the
     /// browser's call order; either way only while `allowed()` still holds at the send (a page picture: its page
     /// still lives and quit did not begin). For cmux's own small parameters (encoded in the caller's turn).
     ///
+    /// - Parameter sentNow: Called in the caller's turn when the call was sent then, with false when Chromium
+    ///   refused it (the page is gone); never called for a call that waits its turn.
     /// - Returns: Awaits the JSON result. Throws `snapshotUnavailable` when `allowed()` was false at the send,
     ///   `closed` when the browser was gone, closes or quit begins first, and `timedOut` after `timeout`.
     func startDevTools(_ browser: Int32, method: String, params: [String: Any], timeout: Duration = CEFRuntime.devToolsTimeout,
+                       sentNow: ((Bool) -> Void)? = nil,
                        while allowed: @escaping @MainActor @Sendable () -> Bool) -> @MainActor @Sendable () async throws -> String {
         let text = CEFDevToolsResult.params(params)
         if devToolsOrder.isIdle(browser) {
             guard allowed() else { return { throw BrowserTabError.snapshotUnavailable } }
             let sent = sendDevTools(browser, method: method, encodedParams: text)
+            sentNow?(sent != nil)
             // The caller awaits from a later turn: an answer that comes first is kept for it.
             if let sent, sent.answered == nil { unawaitedDevTools[sent.key] = .some(nil) }
             return { [weak self] in
@@ -89,7 +131,7 @@ extension CEFRuntime {
         return { try await call.value }
     }
 
-    /// ``startDevTools(_:method:params:timeout:while:)`` for parameters that may be large (a page's document scripts):
+    /// ``startDevTools(_:method:params:timeout:sentNow:while:)`` for parameters that may be large (a page's document scripts):
     /// small ones go as there; a large one takes its place in the browser's call order in the caller's turn and is
     /// encoded off the main actor, as ``devTools(_:method:payload:timeout:)`` does. Calls started one after another in
     /// one turn reach Chromium in that order, and their answers can be awaited together, in about one round trip.
@@ -112,7 +154,7 @@ extension CEFRuntime {
         return { try await call.value }
     }
 
-    /// ``result(of:method:timeout:)`` of a call ``startDevTools(_:method:params:timeout:while:)`` sent in an earlier
+    /// ``result(of:method:timeout:)`` of a call ``startDevTools(_:method:params:timeout:sentNow:while:)`` sent in an earlier
     /// turn: its answer if it came meanwhile, `closed` when its browser closed or quit began meanwhile.
     private func awaitedResult(of sent: CEFDevToolsSend?, method: String, timeout: Duration) async throws -> String {
         guard let sent, sent.answered == nil else { return try await result(of: sent, method: method, timeout: timeout) }

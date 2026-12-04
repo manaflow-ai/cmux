@@ -117,6 +117,29 @@ impl Failure {
     }
 }
 
+/// Classify a failed `OpenedMuxControl::open` on a newly dialed session.
+/// `mux_control.role_unavailable` means the VM's session daemon was momentarily
+/// busy or restarting when the role stamp ran, so retrying within the dial
+/// deadline recovers instead of wedging the machine in `stage: failed`.
+/// `mux_control.role_not_taken` and grant refusals stay fatal.
+pub(super) fn mux_open_failure(error: &cmux_remote::bridge::BridgeError, gone: bool) -> Failure {
+    let detail = format!("the daemon did not open its mux control stream: {error}");
+    if gone {
+        return Failure::session_gone(Step::Handshake, detail);
+    }
+    let role_unavailable = match error {
+        cmux_remote::bridge::BridgeError::Rejected(why) => {
+            why.starts_with("mux_control.role_unavailable")
+        }
+        _ => false,
+    };
+    if role_unavailable {
+        Failure::retry(Step::Handshake, detail)
+    } else {
+        Failure::fatal(Step::Handshake, detail)
+    }
+}
+
 /// The person's role on the machine, as the carrier grant's `vmk` claim
 /// says it: `owner` for the machine's creator, `team` for a teammate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

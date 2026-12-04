@@ -4,10 +4,11 @@
 // pane's bundle had loaded and run, about 340 ms after the document started. The page's first classic script
 // now asks both (chatSnapshot/earlyOpen.ts), and the bundle takes those answers once instead of asking again.
 import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
-import { BridgeSocket } from "../src/agent-session/acpmux/bridgeSocket";
+import { BridgeSocket, receiveTransportEvent } from "../src/agent-session/acpmux/bridgeSocket";
 import { postNative } from "../src/agent-session/acpmux/native";
 import { resetPageHostClientForTests } from "../src/agent-session/acpmux/pageHost";
 import {
+  EARLY_INBOX_PUSHES,
   EARLY_OPEN_FRESH_MS,
   EARLY_OPEN_GLOBAL,
   EARLY_RPC_ID,
@@ -334,4 +335,57 @@ test("once the bundle took the socket the boot sends nothing more", async () => 
   expect(heard).toEqual([reply(1, INIT)]);
   expect(host.sent).toHaveLength(1);
   socket.close();
+});
+
+// A chat loaded forever (2026-12-03, "lets remove the github page": a spinner for good). The Chromium page
+// host sends a push as a host event (pageHost.ts `transport` -> `receiveTransportEvent`), never through
+// `window.cmuxAcpmuxTransport`, so the boot's receiver does not hear it. The answer to the boot's
+// `initialize` that came after the bundle subscribed to the host's events and before its socket took the
+// open found no socket and was dropped: the bundle's `initialize` took the boot's request and waited for
+// an answer that was gone, while its later requests on the same socket were answered.
+test("a push by the host's events before the bundle's socket took the open is kept for that socket", async () => {
+  const host = pageHost();
+  askEarlyOpen();
+  await settle();
+  expect(host.sent.map((frame) => JSON.parse(frame).method)).toEqual(["initialize"]);
+  await postNative("ready", {});
+  // The bundle runs and hears the host's events; its socket is not made yet.
+  receiveTransportEvent({ connection: 7, frames: [JSON.stringify(reply(EARLY_RPC_ID, INIT))], seq: 55 });
+  const socket = new BridgeSocket();
+  const heard: Record<string, unknown>[] = [];
+  socket.onmessage = ({ data }) => heard.push(JSON.parse(data));
+  await new Promise<void>((resolve) => (socket.onopen = () => resolve()));
+  await settle();
+  expect(heard).toEqual([]);
+  socket.send(request(1, "initialize", initializeParams()));
+  await settle();
+  expect(heard).toEqual([reply(1, INIT)]);
+  // Asked once: the boot's request was the bundle's.
+  expect(host.sent).toHaveLength(1);
+  // Once the socket took the open a push is its own, in order.
+  receiveTransportEvent({ connection: 7, frames: [JSON.stringify(event("chat", 9))], seq: 56 });
+  expect(heard).toEqual([reply(1, INIT), event("chat", 9)]);
+  socket.close();
+  // A push after the socket closed has no reader: it is not kept.
+  receiveTransportEvent({ connection: 7, frames: [JSON.stringify(event("chat", 10))], seq: 57 });
+  expect((scope[EARLY_OPEN_GLOBAL] as { wire?: { inbox: unknown[] } }).wire?.inbox ?? []).toHaveLength(0);
+});
+
+test("a push for another connection, past the most kept, or past the time of the take, is not kept", async () => {
+  jest.useFakeTimers();
+  let at = 0;
+  pageHost();
+  askEarlyOpen(() => at);
+  await settle();
+  const wire = () => (scope[EARLY_OPEN_GLOBAL] as { wire?: { inbox: unknown[] } }).wire;
+  receiveTransportEvent({ connection: 8, frames: ["{}"] });
+  expect(wire()?.inbox).toHaveLength(0);
+  for (let push = 0; push <= EARLY_INBOX_PUSHES; push += 1) receiveTransportEvent({ connection: 7, frames: ["{}"] });
+  expect(wire()?.inbox).toHaveLength(EARLY_INBOX_PUSHES);
+  // The open nobody took is closed at the end of its time: its kept pushes go, and none is kept after.
+  at = EARLY_OPEN_FRESH_MS + 1;
+  jest.advanceTimersByTime(EARLY_OPEN_FRESH_MS + 1);
+  expect(wire()?.inbox).toHaveLength(0);
+  receiveTransportEvent({ connection: 7, frames: ["{}"] });
+  expect(wire()?.inbox).toHaveLength(0);
 });

@@ -19,7 +19,7 @@ fn restart_tab(harness: &RecoveryHarness, tab: serde_json::Value) -> serde_json:
 #[test]
 fn a_manual_restart_brings_back_a_terminal_the_supervisor_gave_up_on() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("restart-after-exhausted");
+    let mut harness = respawn_harness_unstarted("restart-after-exhausted");
     let mut command = harness.daemon_command();
     command.env("CMUX_TUI_TEST_RESPAWN_BACKOFF_MS", "0,0");
     harness.child = Some(command.spawn().expect("spawn the daemon"));
@@ -75,7 +75,7 @@ fn a_manual_restart_brings_back_a_terminal_the_supervisor_gave_up_on() {
 #[test]
 fn a_manual_restart_brings_back_a_kept_process_exit() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("restart-kept-exit");
+    let harness = respawn_harness("restart-kept-exit");
     let workspace = &create_empty_workspace(&harness.socket, "restart-kept", "Restart kept");
     let run = resource_request(
         &harness.socket,
@@ -133,7 +133,7 @@ fn a_manual_restart_brings_back_a_kept_process_exit() {
 #[test]
 fn a_manual_restart_brings_back_a_terminal_whose_respawn_launch_failed() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("restart-after-failed-respawn");
+    let mut harness = respawn_harness_unstarted("restart-after-failed-respawn");
     let mut command = harness.daemon_command();
     command.env("CMUX_TUI_TEST_RESPAWN_LAUNCH_FAILURES", "1");
     harness.child = Some(command.spawn().expect("spawn the daemon"));
@@ -181,7 +181,7 @@ fn a_manual_restart_brings_back_a_terminal_whose_respawn_launch_failed() {
 #[test]
 fn a_restart_of_a_running_tab_is_a_typed_reject() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("restart-live");
+    let harness = respawn_harness("restart-live");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "live");
     let refused = restart_tab(&harness, serde_json::json!(surface));
     assert_eq!(refused["ok"], false, "{refused}");
@@ -205,7 +205,7 @@ fn a_restart_of_a_running_tab_is_a_typed_reject() {
 #[test]
 fn a_manual_restart_waits_for_the_old_host_of_a_kept_process_exit() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("restart-held-host");
+    let mut harness = respawn_harness_unstarted("restart-held-host");
     let gate_path = harness.dir.join("host-exit-gate");
     let mut command = harness.daemon_command();
     command.env("CMUX_TUI_TEST_HOST_EXIT_GATE", &gate_path);
@@ -318,7 +318,7 @@ fn a_manual_restart_waits_for_the_old_host_of_a_kept_process_exit() {
 #[test]
 fn a_manual_restart_of_a_kept_layout_tab_starts_in_its_directory_and_ends_the_keep() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("restart-kept-layout");
+    let mut harness = respawn_harness("restart-kept-layout");
     let (terminal_id, _, surface) = start_default_shell(&harness, "kept-layout");
     let kept_dir = harness.dir.join("keptdir");
     fs::create_dir_all(&kept_dir).unwrap();
@@ -404,7 +404,7 @@ fn a_manual_restart_of_a_kept_layout_tab_starts_in_its_directory_and_ends_the_ke
 #[test]
 fn on_exit_shell_drops_the_tab_into_a_shell_after_the_command() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("on-exit-shell");
+    let harness = respawn_harness("on-exit-shell");
     let workspace = &create_empty_workspace(&harness.socket, "on-exit-shell", "On exit shell");
     let run = Command::new(bin())
         .args(["--json", "--session", &harness.session, "workspace", workspace, "run"])

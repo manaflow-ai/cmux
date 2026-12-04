@@ -4,6 +4,8 @@ import { SessionMark } from "../../shared/AgentMark";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { useT } from "../i18n";
 import { activityTime, listed, sessionTitle, type AcpmuxSessionEntry } from "../sessionList";
+import { signOutBrowserDevice } from "../browserDevice";
+import { Button } from "../../../ui/Button";
 import { linkedSessions, matchingWorkspaces, type BrowserWorkspaceChat, type BrowserWorkspaces } from "./workspaces";
 
 export const BrowserSidebar = memo(function BrowserSidebar({
@@ -37,6 +39,9 @@ export const BrowserSidebar = memo(function BrowserSidebar({
             {t("permission.refresh")}
           </button>
         )}
+        <Button variant="ghost" size="sm" onClick={signOutBrowserDevice}>
+          {t("browserSignIn.signOut")}
+        </Button>
       </div>
       <input
         type="search"
@@ -136,7 +141,7 @@ const SidebarRows = memo(function SidebarRows({
                         if (chat.local && chat.sessionId) onSelect(chat.sessionId);
                       }}
                     >
-                      <SessionMark icon={session?.icon} agent={session?.harness ?? chat.harness} size={16} tint />
+                      <SessionMark icon={session?.icon} agent={session?.harness ?? chat.harness} size={16} />
                       <span>{title}</span>
                     </button>
                   )}
@@ -161,7 +166,7 @@ const SidebarRows = memo(function SidebarRows({
               aria-current={row.sessionId === selected ? "page" : undefined}
               onClick={() => onSelect(row.sessionId)}
             >
-              <SessionMark icon={row.icon} agent={row.harness} size={16} tint />
+              <SessionMark icon={row.icon} agent={row.harness} size={16} />
               <span>{sessionTitle(row, t)}</span>
             </button>
           )}

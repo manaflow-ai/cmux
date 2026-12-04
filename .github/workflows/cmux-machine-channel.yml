@@ -187,6 +187,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          # QUOTA_FALLBACK (scripts/ci/cmux_machine_channel_lane.py): the lane and twin reads, never the 25-min
+          # PR head poll, ask once more on the run token when the App's quota is spent.
+          RUN_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
           CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
@@ -253,7 +256,7 @@ jobs:
           fi
           if [[ "$build" == true ]]; then
             # TWIN_BUILD (see the header): an earlier push with this tree key already builds it.
-            twin_run="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 120 python3 -I scripts/ci/cmux_machine_channel_twin.py find "$GITHUB_SHA")" || twin_run=""
+            twin_run="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 120 python3 -I scripts/ci/cmux_machine_channel_twin.py find "$GITHUB_SHA")" || twin_run=""
             if [[ "$twin_run" =~ ^[0-9]+$ ]]; then
               echo "::notice title=machine channel takes an earlier push's build::run $twin_run builds this tree key"
               echo "twin_run=$twin_run" >> "$GITHUB_OUTPUT"
@@ -272,7 +275,7 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           # FREE_LANE (see the header): a free build lane, else the one that frees first; run_number % 3 when
           # the read fails.
-          lane="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
+          lane="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
           [[ "$lane" =~ ^[0-2]$ ]] || lane=$(( GITHUB_RUN_NUMBER % 3 ))
           echo "lane=$lane" >> "$GITHUB_OUTPUT"
 
@@ -378,6 +381,9 @@ jobs:
     # checked out in 13 s and downloaded both 315 MB and 321 MB artifacts in 7 s.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 10
+    outputs:
+      # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); request-image-roll rolls it.
+      commit: ${{ steps.point.outputs.commit }}
     permissions:
       contents: read
       # Another run's artifacts (the merged PR head's build, PR_HEAD_FAST_LANE).
@@ -576,10 +582,14 @@ jobs:
   # (bound 180) though this workflow had pointed the channel at e066eab5 by 11:32Z. The roll pins such a commit
   # from its machine/ files (images/cmux-vm/pin-cmux-tui.ts MACHINE_BUILD), drops a request whose binaries match
   # the pin, and keeps one pending roll (a newer request replaces it), so a request per point costs nothing extra.
+  # IMAGE_ROLL_ON_X86_64 (cmuxterm-hq handbook an-image-roll-waits-on-legs-it-does-not-consume): the image lock
+  # pins only the x86_64 musl programs (images/cmux-vm/pin-cmux-tui.ts TARGET), so the request waits on
+  # point-x86_64 alone, never on build-aarch64 or point-linux: an aarch64 leg that is slow, cancelled or red no
+  # longer holds the roll, and so no longer holds image-roll-settle's verdict on it.
   request-image-roll:
     name: request the Cloud VM image roll for this machine build
-    needs: [point-linux]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-linux.result == 'success' }}
+    needs: [point-x86_64]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-x86_64.result == 'success' }}
     runs-on: cmux-linux
     # 65: the dispatch waits for the hourly reset only when every pool below has refused it (an hour at most).
     timeout-minutes: 65
@@ -621,7 +631,7 @@ jobs:
           # when every one has refused does it wait, up to the reset, instead of dropping the build's roll.
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
-          COMMIT: ${{ needs.point-linux.outputs.commit || github.sha }}
+          COMMIT: ${{ needs.point-x86_64.outputs.commit || github.sha }}
         run: bash scripts/ci/gh_budget_wait.sh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$COMMIT"
 
   # The Cloud machine channel's journey verdict, minutes after point-x86_64 moves it, and its rollback to the

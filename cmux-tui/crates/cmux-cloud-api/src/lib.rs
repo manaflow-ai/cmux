@@ -28,6 +28,10 @@
 //! `owner.acpmux_keyed_start` takes the person key as raw bytes beside the request (exactly
 //! `args.key_length` of them), so the key is never part of a JSON value here.
 //!
+//! `machine.chat_secrets` takes a chat's secrets the same way (exactly `args.body_length` bytes of
+//! cmux-platform's `/v1/machines/{id}/chat-secrets` body), so a value is never part of a JSON value
+//! here ([`chat_secrets`]); a `stack` call is refused before any request.
+//!
 //! `machine.fork` is cmux-platform's `POST /v1/machines/{id}/fork`: a running copy of a Cloud
 //! machine, memory and disk, that a new session or sub-agent is placed on ([`machine_fork`]).
 //!
@@ -76,6 +80,7 @@ mod artifacts;
 pub mod auto_sessions;
 pub mod background;
 mod chat;
+mod chat_secrets;
 pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
@@ -172,6 +177,10 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
             Err(not_on_this_cloud(call))
         }
         call if chat::CALLS.contains(&call) => chat::run(request, call, args).await,
+        chat_secrets::CALL if request.auth == Auth::Stack => {
+            Err(not_on_this_cloud(chat_secrets::CALL))
+        }
+        chat_secrets::CALL => chat_secrets::run(request, args, tail).await,
         "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
         "artifacts.read" => artifacts::read(&http, args).await,
         "vm.networks" => network::networks(&http, request.auth).await,
@@ -230,7 +239,7 @@ pub fn answer_line(result: &Result<Value, Failure>) -> String {
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 53] = [
+pub const CALLS: [&str; 54] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -279,6 +288,7 @@ pub const CALLS: [&str; 53] = [
     "machine.io",
     "machine.chat_access",
     "machine.share_chat",
+    "machine.chat_secrets",
     "machine.chief_start",
     "machine.chief_resize",
     "machine.setup_desktop",

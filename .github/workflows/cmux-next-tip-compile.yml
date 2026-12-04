@@ -1,0 +1,262 @@
+name: cmux-next tip compile
+
+# Compiles the whole cmux-tui workspace at the feat-cmux-next tip after each landing, and on a red names the first
+# merge that does not compile and tells its pull request (scripts/ci/tip_compile_watch.py).
+#
+# Why: nothing said the merged head does not compile. A pull request's Rust compile runs at the land tier only
+# (ready-to-land or full-ci; cmux-next-fast-gates.yml compile-rust), so a merge made without the label lands with
+# that compile skipped, and a compile that did run judged the pull request merged with the base it saw, not with what
+# landed since. cmux-tui-clippy-seed.yml compiles the tip too, but its compile step never fails the run (it seeds what
+# compiled and records the red members for pull requests to skip), and fixit-handoff.yml's cargo check starts only
+# after a cmux-tui artifacts build has failed (its 14:26Z run on 2026-12-01 took 70 min and named nothing). That day
+# the workspace was red on the base from 13:01Z to 16:03Z (cmux#71869, cmux#72029, cmux#72025, cmux#72047, each
+# merged with `compile (changed cmux-tui crates)` skipped, one red over the other), each found by a later pull
+# request's own compile, and the one-line fix pull requests each stayed red on another's error until cmux#72198.
+# Leo, 2026-12-01: "why dont we run fast compile checks in PARALLEL to compiles?"
+#
+# It reports and holds nothing: no pull request waits on it and no status is posted on one. One run at a time per
+# branch, and the pushes that land while it runs collapse into one pending run on the newest tip (GitHub cancels
+# the older pending ones). A running compile is not cancelled for a newer push: at one landing every two minutes a
+# cancelled run would never reach a verdict.
+#
+# The compile is cmux-tui-clippy-changed.py's whole-workspace run, the command the clippy base seed is built with,
+# in a target restored from that seed: every lint is capped to a warning, so only a compile error is red, and only
+# the crates that changed since the seed, and their dependents, are checked again. A green tip is recorded under
+# the git ref refs/cmux-ci/tip-compile/BRANCH (the `record` job, the only one that may write; a one-file commit, as
+# cmux-next-base-linux.yml records its tips). A red tip bisects the first-parent merges since that tip which touch
+# a Rust input, each probe the same compile in the same target, and records the culprit beside it, so the reds
+# after it on the same culprit are not bisected or told again. vars.TIP_COMPILE_WATCH=0 turns the workflow off.
+#
+# A push to a lane/tip-compile-drill-* branch runs it there (the drill): it tells no pull request.
+on:
+  push:
+    branches:
+      - feat-cmux-next
+      - lane/tip-compile-drill-*
+    paths:
+      - cmux-tui/**
+      - Native/**
+      - ghostty-next
+      - "**/*.rs"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - .cargo/**
+      - scripts/ci/tip_compile_watch.py
+      - .github/scripts/cmux-tui-clippy-changed.py
+      - .github/workflows/cmux-next-tip-compile.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/apt-ensure.sh
+      - scripts/ci/clippy-base-seed.sh
+      - scripts/ci/init-submodule.sh
+      - scripts/install-zig-ci.sh
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-tip-compile-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  compile:
+    name: tip compile (cmux-tui workspace)
+    if: ${{ github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
+    # (64 suspects), each incremental in the same target.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_GHOSTTY_SRC: ""
+      CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.build/cmux-tui-clippy-target
+      # The clippy seed's fixed build stamps (cmux-tui-clippy-seed.yml), so its units are fresh here.
+      ACPMUX_BUILD_OVERRIDE: clippy-seed
+      CMUX_TUI_BUILD_COMMIT: clippy-seed
+      CMUX_TUI_BUILD_TIME: "0"
+    outputs:
+      verdict: ${{ steps.watch.outputs.verdict }}
+      culprit: ${{ steps.watch.outputs.culprit }}
+      good: ${{ steps.watch.outputs.good }}
+      pr: ${{ steps.watch.outputs.pr }}
+    steps:
+      - name: Checkout the tip and the merges before it
+        timeout-minutes: 8
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The range a bisect walks: the first-parent merges since the last green tip.
+          fetch-depth: 300
+
+      - name: Read the last green tip and the culprit already named
+        id: state
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          # In a repository of its own, never a fetch in the workspace: the pool's git shim answers a workspace fetch
+          # that fails (the ref does not exist before the first green tip) by resetting the checkout to an empty
+          # commit, and the submodule init after it then found no ghostty-next gitlink (runs 46689252883, 46690277481).
+          good=""; culprit=""; state="$RUNNER_TEMP/tip-compile-state"
+          rm -rf "$state" && git init --quiet "$state"
+          if timeout 60 git --git-dir="$state/.git" fetch --quiet --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/cmux-ci/tip-compile/$GITHUB_REF_NAME" 2>/dev/null; then
+            good="$(git --git-dir="$state/.git" show FETCH_HEAD:green 2>/dev/null | head -c 40 || true)"
+            culprit="$(git --git-dir="$state/.git" show FETCH_HEAD:culprit 2>/dev/null | head -c 40 || true)"
+          fi
+          echo "last green tip: ${good:-none recorded}; culprit already named: ${culprit:-none}"
+          { echo "good=$good"; echo "culprit=$culprit"; } >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build dependencies
+        timeout-minutes: 5
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+
+      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        timeout-minutes: 5
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        timeout-minutes: 5
+        run: ./scripts/install-zig-ci.sh
+
+      - name: Set up pinned Rust
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # As cmux-tui-clippy-seed.yml: clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself.
+      - name: Cap cargo jobs at this runner's memory
+        timeout-minutes: 1
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      # Cargo fingerprints a registry crate by its absolute source path, so the seed's units are fresh only under
+      # the seed's CARGO_HOME (cmux-next-fast-gates.yml's compile job does the same).
+      - name: Build under the clippy seed's CARGO_HOME
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          have="${CARGO_HOME:-$HOME/.cargo}"
+          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
+          for name in config.toml config credentials.toml; do
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+          done
+          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$want (was $have)"
+
+      - name: Seed the target from the base's clippy build
+        timeout-minutes: 8
+        continue-on-error: true
+        run: bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compile the tip, and on a red find the first red merge
+        id: watch
+        env:
+          GOOD: ${{ steps.state.outputs.good }}
+          KNOWN_CULPRIT: ${{ steps.state.outputs.culprit }}
+          TIP_COMPILE_COMMAND: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base ""
+        run: |
+          # The tip's copy, kept outside the tree: a bisect probe checks an older commit out in place.
+          cp scripts/ci/tip_compile_watch.py "$RUNNER_TEMP/tip_compile_watch.py"
+          python3 -I "$RUNNER_TEMP/tip_compile_watch.py" watch --repo "$GITHUB_WORKSPACE" --good "$GOOD" \
+            --known-culprit "$KNOWN_CULPRIT" --out "$RUNNER_TEMP/tip-compile-result.json"
+
+      - name: Keep the result for the jobs after
+        if: ${{ !cancelled() && steps.watch.outputs.verdict != '' }}
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tip-compile-result
+          path: ${{ runner.temp }}/tip-compile-result.json
+          retention-days: 1  # retention-class: handoff
+
+      - name: Red when the tip does not compile
+        if: ${{ steps.watch.outputs.verdict != 'green' }}
+        env:
+          VERDICT: ${{ steps.watch.outputs.verdict }}
+        run: |
+          echo "::error title=tip compile::the feat-cmux-next tip $GITHUB_SHA: ${VERDICT:-no verdict} (the run's summary names the first red merge)"
+          exit 1
+
+  record:
+    name: record the tip compile verdict
+    # The compile job holds no write token while it runs the base's code. This job runs none of it: it writes one
+    # ref outside refs/heads, which starts no workflow. When it fails, the next run bisects from the older green tip.
+    needs: compile
+    if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && (needs.compile.outputs.verdict == 'green' || (needs.compile.outputs.verdict == 'red' && needs.compile.outputs.culprit != '')) }}
+    continue-on-error: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Write the green tip, or the culprit beside the last green tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT: ${{ needs.compile.outputs.verdict }}
+          CULPRIT: ${{ needs.compile.outputs.culprit }}
+          GOOD: ${{ needs.compile.outputs.good }}
+        run: |
+          set -euo pipefail
+          rm -rf state && git init --quiet state
+          if [[ "$VERDICT" == green ]]; then
+            printf '%s\n' "$GITHUB_SHA" > state/green
+            what="green tip $GITHUB_SHA"
+          else
+            printf '%s\n' "$GOOD" > state/green
+            printf '%s\n' "$CULPRIT" > state/culprit
+            what="first red merge $CULPRIT after green tip $GOOD"
+          fi
+          git -C state add -A
+          git -C state -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com commit --quiet -m "tip compile of $GITHUB_REF_NAME: $what"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          timeout 120 git -C state -c http.extraheader="$auth" push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/cmux-ci/tip-compile/$GITHUB_REF_NAME"
+          echo "::notice::Recorded the $what for $GITHUB_REF_NAME."
+
+  tell:
+    name: tell the first red merge's pull request
+    # Runs none of the base's code beyond the tip's own script: one comment on the culprit's pull request, once
+    # (a marker comment), then the existing revert path: fixit-handoff.yml's cargo check opens the culprit's revert
+    # pull request, or pushes a machine fix, when its own check (cmux-tui-lib) is red too.
+    needs: compile
+    if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && github.ref_name == 'feat-cmux-next' && needs.compile.outputs.verdict == 'red' && needs.compile.outputs.pr != '' }}
+    continue-on-error: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 8
+    permissions:
+      actions: write
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/tip_compile_watch.py
+            .gitmodules
+            scripts/ci/gh_pages.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: tip-compile-result
+          path: ${{ runner.temp }}/tip-compile
+      - name: Comment on the culprit's pull request, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I scripts/ci/tip_compile_watch.py comment --result "$RUNNER_TEMP/tip-compile/tip-compile-result.json" --repo "$GITHUB_REPOSITORY" --run-url "$RUN_URL"
+      - name: Start the revert hand-off
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh workflow run fixit-handoff.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f sha="$GITHUB_SHA" -f check=cargo -f origin="$RUN_URL"

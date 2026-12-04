@@ -65,12 +65,6 @@
   "cmux_mobile_link::api": {
    "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::api_bearer_rides_only_in_authorization"
   },
-  "cmux_mobile_link::dial::relay": {
-   "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::relay_join_sends_the_token_only_in_authorization"
-  },
-  "cmux_mobile_link::hub": {
-   "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::hub_join_sends_the_token_only_in_authorization_and_the_secret_nowhere"
-  },
   "cmux_mobile_link::signaling": {
    "test": "cmux-next-ios/rust/crates/cmux-mobile-link/tests/seeded_secret.rs::signaling_upgrade_sends_the_token_only_in_authorization"
   },
@@ -85,6 +79,9 @@
   },
   "cmux_projection::s3": {
    "test": "cmux-tui/crates/cmux-projection/tests/seeded_secret.rs::the_s3_secret_key_never_leaves_only_its_signature_does"
+  },
+  "cmux_relay::wake": {
+   "none": "one signed POST of the slot name, the issuer and the client's already-verified Connect ticket to the operator-named CMUX_RELAY_WAKE_URL (cmux_egress::allow_named): the ticket is the payload by design, signed with the relay's own ticket key (only the HMAC rides, in x-cmux-relay-signature, never the key); no cookie, authorization or bearer header, prompt or person text"
   },
   "cmux_server::cloud_http_transport": {
    "test": "cmux-tui/crates/cmux-server/tests/seeded_secret.rs::the_poster_sends_its_bearer_only_in_authorization"
@@ -109,6 +106,9 @@
   },
   "cmux_tui::carrier::answer": {
    "test": "cmux-tui/crates/cmux-tui/src/carrier/tunnel_tests.rs::the_carrier_source_sends_its_bearer_and_team_only_in_their_headers"
+  },
+  "cmux_tui::carrier::git_login": {
+   "test": "cmux-tui/crates/cmux-tui/src/carrier/git_login_tests.rs::the_git_token_rides_only_in_authorization_to_github"
   },
   "cmux_tui::carrier::tunnel": {
    "test": "cmux-tui/crates/cmux-tui/src/carrier/tunnel_tests.rs::the_tunnel_read_carries_only_its_signed_proof"
@@ -238,6 +238,9 @@
   },
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"
+  },
+  "cmux_relay::wake": {
+   "none": "one signed POST of the slot name and the client's already-verified Connect ticket to the operator-named CMUX_RELAY_WAKE_URL (cmux_egress::allow_named): the ticket is the payload by design, signed with the relay's own ticket key; no cookie, token, prompt or person text"
   },
   "cmux_weft::client::relay_pool": {
    "test": "cmux-tui/crates/cmux-weft/src/client/relay_pool_seeded_tests.rs::the_ticket_never_rides_in_the_upgrade"

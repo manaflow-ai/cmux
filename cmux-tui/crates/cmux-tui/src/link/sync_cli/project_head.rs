@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use super::super::{base, local};
 use super::{
     CarryFiles, GIVE_UP_AFTER, Listed, Offer, Rules, base_of_listing, code, dial, elapsed_ms,
-    from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
-    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, stamp_ready,
+    fitted, from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
+    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
+    stamp_ready, supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,
@@ -35,7 +36,7 @@ pub(super) fn list_full(
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
     let carry = projection_carry(folder);
     let (set, _) = local::listed(folder, Rules::Copy, None)?;
-    let listed = from_set(folder, set, dirs, carry.as_ref())?;
+    let listed = fitted(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
 }
 
@@ -111,11 +112,54 @@ pub(super) fn serve_head(
     });
     drop(close_head);
     drop(head);
-    let (full, _carry, encoded, stream) =
-        prepared.map_err(|error| error.context(AfterHeadReady(at.to_owned())))?;
+    let (full, _carry, encoded, stream) = prepared.map_err(|error| {
+        // The whole folder will not come: the machine goes on with the head and tells the agent
+        // why, instead of holding the folder's sync for good (`projection-head-only-v1`).
+        end_at_head(socket, name, &head_only_reason(&error));
+        error.context(AfterHeadReady(at.to_owned()))
+    })?;
     serve_full(socket, name, at, folder, &encoded, &full, (stream, packed));
     Ok(Value::Null)
 }
+
+/// The most characters of a [`head_only_line`]'s reason: the agent reads it in a notice.
+const REASON_CHARS: usize = 300;
+
+/// Why the whole folder will not come, for the agent: the error's chain on one line, cut at
+/// [`REASON_CHARS`].
+pub(super) fn head_only_reason(error: &anyhow::Error) -> String {
+    let text = format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.char_indices().nth(REASON_CHARS) {
+        Some((cut, _)) => format!("{}...", text.get(..cut).unwrap_or(&text)),
+        None => text,
+    }
+}
+
+/// The `projection.head_only` dial's line for projection `name`.
+pub(super) fn head_only_line(name: &str, reason: &str) -> Value {
+    json!({"cmd": cmux_tui_core::projection::HEAD_ONLY, "name": name, "reason": reason})
+}
+
+/// Tells the machine that the head mount `name` will get no extend, when it serves
+/// `projection-head-only-v1`: one short dial, best effort (a machine that is away ends the head
+/// on its own once no dial comes back). A machine from before it keeps the head until an extend.
+fn end_at_head(socket: &Path, name: &str, reason: &str) {
+    use cmux_tui_core::projection::PROJECTION_HEAD_ONLY_CAPABILITY;
+    if !serving_identity(socket).is_some_and(|id| supports(&id, PROJECTION_HEAD_ONLY_CAPABILITY)) {
+        return;
+    }
+    let line = head_only_line(name, reason);
+    match super::super::project_back::dial_answer_within(socket, &line, HEAD_ONLY_WAIT) {
+        Ok(Ok(_)) => eprintln!("cmux link project: the machine goes on with the head: {reason}"),
+        Ok(Err(answer)) => eprintln!("cmux link project: the machine refused head_only: {answer}"),
+        Err(error) => {
+            eprintln!("cmux link project: head_only did not reach the machine: {error:#}")
+        }
+    }
+}
+
+/// How long [`end_at_head`]'s dial waits for its answer.
+const HEAD_ONLY_WAIT: Duration = Duration::from_secs(10);
 
 /// Retry the same full offer if the answer was lost. A machine that restarted has no
 /// mount to extend; a folder that changed kind while being listed needs a fresh mount.

@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextCloud
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextRemoteView
 import CmuxNextTabs
 import Foundation
@@ -12,8 +13,8 @@ import Testing
 /// A Cloud chat's Terminal and Browser open on its Cloud machine, never on this Mac (cmux#55413).
 @MainActor @Suite(.serialized)
 struct CloudChatToolsTests {
-    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): its Browser and Terminal go to its machine (here one
-    /// with no desktop, which says so) and never fall back to a tab on this Mac; this Mac's chats keep the local route.
+    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): neither its Terminal nor its Browser falls back to
+    /// this Mac (with no pane listing the Mac tab both refuse and return true); this Mac's chats keep the local route.
     @Test func theHeaderToolsOfACloudChatTargetTheCloudMachine() {
         let services = MachineIconTests.services()
         AppActions.bind(services)
@@ -22,13 +23,10 @@ struct CloudChatToolsTests {
         services.agentTabs.frontedChats.front(AgentTabKey(machine: local, key: "mac-1"),
                                               with: CloudFrontedChats.Front(machine: session.machineID, key: chat.key, workspace: "ws-chat"))
         var browser: Bool?, terminal: Bool?
-        let refusal = services.registry.capturingRefusal {
-            browser = CloudFrontedChats.openTool(.browser, chat: chat, cwd: nil, services: services)
-        }
-        #expect(browser == true)
-        #expect(refusal == CloudStrings.desktopUnavailable(session.machine.title))
-        _ = services.registry.capturingRefusal { terminal = CloudFrontedChats.openTool(.terminal, chat: chat, cwd: "/root/app", services: services) }
-        #expect(terminal == true, "the terminal opens on the machine, not as a split of this Mac's tab")
+        let browserRefusal = services.registry.capturingRefusal { browser = CloudFrontedChats.openTool(.browser, chat: chat, cwd: nil, services: services) }
+        let terminalRefusal = services.registry.capturingRefusal { terminal = CloudFrontedChats.openTool(.terminal, chat: chat, cwd: "/root/app", services: services) }
+        #expect(browser == true && browserRefusal == WorkspaceVerbStrings.machineNotConnected, "the browser keeps the Cloud route and refuses instead of falling back to this Mac")
+        #expect(terminal == true && terminalRefusal == WorkspaceVerbStrings.machineNotConnected, "the terminal opens on the machine, not as a split of this Mac's tab")
         #expect(CloudFrontedChats.openTool(.browser, chat: AgentTabKey(machine: local, key: "chat-2"), cwd: nil, services: services) == nil)
         #expect(CloudFrontedChats.openTool(.terminal, chat: AgentTabKey(machine: local, key: "chat-2"), cwd: "/tmp", services: services) == nil)
     }
@@ -74,7 +72,9 @@ struct CloudChatToolsTests {
         mine.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: services.agentTabs.localHost ?? "", session: "s-local", harness: "claude"))
         var peer = TabSnapshot(surface: SurfaceID(rawValue: 2), tabResourceID: "peer-chat", kind: .conversation, cwd: "/home/peer/app")
         peer.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "install:a-peer", session: "s-peer", harness: "claude"))
-        let here = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [mine, peer])])
+        var chief = TabSnapshot(surface: SurfaceID(rawValue: 3), tabResourceID: "chief-chat", kind: .conversation, cwd: "/Users/me/chief")
+        chief.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "chief:files-fixture", session: "s-chief", harness: "claude"))
+        let here = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [mine, peer, chief])])
         services.machines.local.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-here", name: "Here", screens: [here])]))
         services.agentTabs.gitLinkScoped = { [services] _ in services.agentGit.local } // the guard holds even where the link says local
         let localID = services.machines.local.machineID
@@ -82,6 +82,9 @@ struct CloudChatToolsTests {
         #expect(local.link === services.agentGit.local && local.machine == nil && local.beside == "local-chat")
         #expect(CloudFrontedChats.filesPlace(AgentTabKey(machine: localID, key: "peer-chat"), services: services) == nil,
                 "a peer's folder is never read from this Mac's tree")
+        let chiefFiles = try #require(CloudFrontedChats.filesPlace(AgentTabKey(machine: localID, key: "chief-chat"), services: services),
+                                      "a Chief subagent's chat runs on this Mac: its Files keeps this Mac's tree")
+        #expect(chiefFiles.link === services.agentGit.local && chiefFiles.machine == nil)
         // The same tab id on another machine is not this chat: no tree of the wrong machine.
         #expect(CloudFrontedChats.filesPlace(AgentTabKey(machine: "vm-other", key: "chat-files"), services: services) == nil)
         services.agentTabs.gitLinkScoped = { _ in nil }
@@ -104,9 +107,9 @@ struct CloudChatToolsTests {
         #expect(asked.count == 2, "a chat that is not fronted asks, then keeps its own split")
     }
 
-    /// The desktop a Cloud chat's Browser opens is the machine's own `cmux-rd` desktop over its carrier, which every
-    /// build connects to (``RemoteViewTabPolicy``), the record Open Desktop opens.
-    @Test func theBrowserOpensTheMachinesCarrierDesktop() throws {
+    /// The desktop Open Desktop opens is the machine's own `cmux-rd` desktop over its carrier, which every build
+    /// connects to (``RemoteViewTabPolicy``). A chat's Browser is a cmux browser instead (cmux#57249).
+    @Test func openDesktopOpensTheMachinesCarrierDesktop() throws {
         let services = MachineIconTests.services()
         var machine = CloudMachine(id: "VM-Desk1", capabilities: CloudMachine.Capabilities(exec: true, desktop: true))
         machine.provider = "cmux-next"

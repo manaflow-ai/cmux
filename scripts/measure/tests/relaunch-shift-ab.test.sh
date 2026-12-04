@@ -14,10 +14,10 @@ fail() { echo "relaunch-shift-ab: $*" >&2; exit 1; }
 # shellcheck source=scripts/measure/relaunch-shift-ab.sh
 source "$here/relaunch-shift-ab.sh"
 plan="$(ab_plan --merge=lane/a,lane/b --rounds=3 --frames)" || fail "a good plan was refused"
-grep -qx "merge=lane/a lane/b" <<<"$plan" || fail "merge list: $plan"
-grep -qx "bench=--rounds=3 --frames" <<<"$plan" || fail "bench args: $plan"
-grep -qx "before=" <<<"$plan" || fail "before default: $plan"
-grep -qx "before=abc123" <<<"$(ab_plan --before=abc123 --merge=x)" || fail "--before not kept"
+grep -qx "merge=lane/a lane/b" < <(printf '%s\n' "$plan") || fail "merge list: $plan"
+grep -qx "bench=--rounds=3 --frames" < <(printf '%s\n' "$plan") || fail "bench args: $plan"
+grep -qx "before=" < <(printf '%s\n' "$plan") || fail "before default: $plan"
+grep -qx "before=abc123" < <(printf '%s\n' "$(ab_plan --before=abc123 --merge=x)") || fail "--before not kept"
 if ab_plan --rounds=3 2>/dev/null; then fail "no --merge was accepted"; fi
 if ab_plan --merge=x --bogus 2>/dev/null; then fail "an unknown argument was accepted"; fi
 if ab_plan '--merge=a;rm' 2>/dev/null; then fail "a bad branch name was accepted"; fi
@@ -65,7 +65,7 @@ git -C "$repo" checkout -q --detach "$base"
 if ab_make_tree "$repo" "$tmp/conflict" "$base" lane/clash lane/other >/dev/null 2>&1; then fail "a conflicting merge was measured"; fi
 # A long fetch keeps the step log alive: the heartbeat prints while the command runs, and the command's status returns.
 beats="$(AB_HEARTBEAT_S=1 ab_heartbeat "slow" bash -c 'sleep 2.5; exit 3' 2>&1)" && fail "heartbeat lost the command's status"
-grep -q "slow: still running" <<<"$beats" || fail "no heartbeat while the command ran: $beats"
+grep -q "slow: still running" < <(printf '%s\n' "$beats") || fail "no heartbeat while the command ran: $beats"
 AB_HEARTBEAT_S=1 ab_heartbeat "fast" true || fail "heartbeat failed a passing command"
 
 # The branch fetches are bounded to a window before BEFORE's commit date (a shallow fleet source fetched whole history).
