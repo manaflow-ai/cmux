@@ -91,7 +91,7 @@ check_release_build_runner_disk_capacity() {
   # paid-overflow gate appearing here, which does not belong: MACOS_RUNNER_26
   # is the free macOS 26 pool and is read ungated everywhere. See
   # docs/ci-runners.md for why the gate must not grow to cover it.
-  if ! awk -v release_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'cmux-mac' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26)) }}" '
+  if ! awk -v release_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26)) }}" '
     /^  release-build:/ { in_job=1; next }
     in_job && /^  [^[:space:]#][^:]*:[[:space:]]*(#.*)?$/ { in_job=0 }
     in_job && index($0, release_runner) { saw_release_runner=1 }
@@ -594,7 +594,7 @@ check_dmg_signing_uses_build_keychain() {
   for needle in \
     'CODESIGN_TOOL="${CMUX_CODESIGN_TOOL:-/usr/bin/codesign}"' \
     '"$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"' \
-    '"$CODESIGN_TOOL" --force --timestamp --keychain build.keychain' \
+    '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' \
     '--sign "$APPLE_SIGNING_IDENTITY"' \
     '"$CODESIGN_TOOL" --verify --verbose=2 "$out"' \
     'package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"' \
@@ -614,7 +614,7 @@ check_dmg_signing_uses_build_keychain() {
   if ! awk '
     /create-dmg[[:space:]]*\\/ { in_dmg=1; next }
     in_dmg && /--no-code-sign[[:space:]]*\\/ { saw_no_code_sign=1 }
-    in_dmg && /\/usr\/bin\/codesign --force --timestamp --keychain build\.keychain/ { saw_keychain=1 }
+    in_dmg && /\.\/scripts\/codesign-retry\.sh --force --timestamp --keychain build\.keychain/ { saw_keychain=1 }
     in_dmg && /--sign "\$APPLE_SIGNING_IDENTITY"/ { saw_identity=1 }
     in_dmg && /\/usr\/bin\/codesign --verify --verbose=2 "\$(DMG_RELEASE|dmg_release)"/ { saw_verify=1 }
     in_dmg && /xcrun notarytool submit "\$(DMG_RELEASE|dmg_release)"/ { saw_notary=1 }
@@ -1297,7 +1297,8 @@ check_no_self_hosted_fleet_runners() {
   # named directly with no picker or variable route.
   local owned='glaeda-(aws-)?(xl|std|light)-xcode-[0-9]+([.][0-9]+)*'
   # glaeda-trusted-next-signing: the signer's label (glaeda runner.trustedNextSigning, a trusted-only mini whose hook
-  # admits no pull request job), the one route nightly.yml's signing jobs fall back to after their picker.
+  # admits no pull request job), the one route nightly.yml's signing jobs fall back to after their picker, or take
+  # with no picker at all (strip_signer_tail below).
   local owned_pool="'(glaeda-((root|side|gui|session|nightly|dev|fast)-)?(aws-)?(xl|std|light)-xcode-[0-9]+([.][0-9]+)*|glaeda-trusted-next-(signing|compile-guest))'"
   # startsWith(vars.X, 'glaeda-side-') checks a variable's shape; it names no runner.
   # startsWith(needs.X.outputs.pin, '["glaeda-trusted-next-signing",') checks a pick's JSON pin the same way.
@@ -1535,6 +1536,35 @@ PYTHON
     fi
   done
 
+  # The signer label is the whole owned route of nightly.yml's signing jobs that take any signer Mac (#70590
+  # sign-live-code-variant, #70704 nightly-next-one and nightly-next-deltas; Leo, 2026-11-30: no single-host
+  # bottleneck): no picker or variable stands in front of it. It is a pool label that every trusted signer mini
+  # carries, never one host. Like the nightly-only tail above, it is removed only as the last operand of a
+  # nightly.yml line; bare, elsewhere on the line, or in another workflow it stays refused.
+  local signer_tail="|| 'glaeda-trusted-next-signing' }}"
+  strip_signer_tail() {
+    local workflow="$1" text="$2"
+    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$signer_tail" ]]; then
+      text="${text%"$signer_tail"}}}"
+    fi
+    printf '%s\n' "$text"
+  }
+  local signer_probe="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}"
+  if printf '%s\n' "$(strip_owned_pool_selection "$(strip_signer_tail "$ROOT_DIR/.github/workflows/nightly.yml" "$signer_probe")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+    echo "FAIL: fleet-runner guard self-test refused nightly.yml's signer-label tail: $signer_probe"
+    exit 1
+  fi
+  for probe in "$ROOT_DIR/.github/workflows/release.yml|$signer_probe" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: glaeda-trusted-next-signing" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ 'glaeda-trusted-next-signing' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-std-xcode-26.6' || 'glaeda-trusted-next-signing' }}"; do
+    if ! printf '%s\n' "$(strip_owned_pool_selection "$(strip_signer_tail "${probe%%|*}" "${probe#*|}")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+      echo "FAIL: fleet-runner guard self-test let the signer label through outside nightly.yml's exact tail: $probe"
+      exit 1
+    fi
+  done
+
   # This capability label proves the opt-in NEXT hook wrapper was installed.
   # Permit only its complete trusted-pool/runner tuple, only in nightly.yml;
   # the bare capability, generic fleet labels and main selector stay guarded.
@@ -1568,6 +1598,7 @@ PYTHON
       content="$(printf '%s\n' "$content" | sed -E "s/$nightly_hosted//g")"
     fi
     content="$(strip_nightly_only_tail "${line%%:*}" "$content")"
+    content="$(strip_signer_tail "${line%%:*}" "$content")"
     if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
       content="${content/"$nightly_only_selector"/}"
       content="${content/"$nightly_only_bootstrap"/}"
@@ -2073,8 +2104,10 @@ import yaml
 
 # Compile admission may take the pinned labels of admission-placement (this
 # attempt's) or pr_admission_runner (attempt 1's), a JSON array; the env
-# restates the first, the root label.
-WARM_RUNS_ON = ("fromJSON(needs.admission-placement.outputs.runner)", "fromJSON(inputs.pr_admission_runner)")
+# restates the first, the root label. The side lane's capability array
+# (CI_SIDE_LANE_LABELS) restates its first too, the side pool label.
+WARM_RUNS_ON = ("fromJSON(needs.admission-placement.outputs.runner)", "fromJSON(inputs.pr_admission_runner)",
+                "fromJSON(vars.CI_SIDE_LANE_LABELS)")
 
 
 def restated(value):

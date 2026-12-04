@@ -8,7 +8,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, fire, renderPage, settle } = await import("./testing");
+const { changeValue, fire, markedTexts, renderPage, settle } = await import("./testing");
 const { CHIEF_PET_MASCOTS } = await import("./components/ChiefPetCard");
 
 // The Look card's page is Chief, the home of its rows (Personalization, which drew it for a while,
@@ -82,7 +82,8 @@ test("search renders Bubble Style in the Look card", async () => {
   const result = page.container.querySelector<HTMLElement>('[data-search-results] [data-card="chief-pet"]');
   expect(result).not.toBeNull();
   expect(result?.querySelector('[data-row-key="home.chiefBubbleStyle"]')).not.toBeNull();
-  expect(result?.querySelector('[data-row-key="home.chiefBubbleStyle"] mark')?.textContent).toBe("Bubble");
+  const title = result!.querySelector('[data-row-key="home.chiefBubbleStyle"] .row-title')!;
+  expect(markedTexts(title).map((one) => one.toLowerCase())).toEqual(["bubble", "style"]);
   // The unset bubble colors read "Bubble Style" (their default label), so they match too, under it.
   const rows = [...result!.querySelectorAll("[data-row-key]")].map((row) => row.getAttribute("data-row-key"));
   expect(rows).toEqual(["home.chiefBubbleStyle", ...BUBBLE_COLORS]);

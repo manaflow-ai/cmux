@@ -2,6 +2,7 @@ import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErr
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
+import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
@@ -1179,15 +1180,20 @@ export function defaultModel(
   profiles: HarnessProfiles = harnessProfiles,
   folder?: string,
   newTab = false,
+  rememberedModel?: string | null,
 ): string | undefined {
   const profile = profiles.get(harness);
   const started = catalog.find((entry) => entry.id === harness)?.start;
   const start = newTab && started?.newTab ? started.newTab : started;
   // A saved default or the profile's own model wins over this page's last pick: acpmux starts the chat on it.
   const decided = start?.modelSource === "saved" || start?.modelSource === "profile" ? start.model : undefined;
+  const picked =
+    rememberedModel !== undefined
+      ? offeredModel(harness, catalog, rememberedModel ?? undefined)
+      : lastOfferedModel(harness, catalog, folder);
   return (
     decided ??
-    lastOfferedModel(harness, catalog, folder) ??
+    picked ??
     start?.model ??
     profile?.startModel ??
     profile?.model ??
@@ -1195,11 +1201,15 @@ export function defaultModel(
   );
 }
 
+function offeredModel(harness: string, catalog: Catalog, picked: string | undefined): string | undefined {
+  if (!picked || isDefaultChoice({ id: picked })) return undefined;
+  const models = catalog.find((entry) => entry.id === harness)?.models ?? [];
+  return models.length === 0 || models.some((model) => model.id === picked) ? picked : undefined;
+}
+
 /// The model last picked on `harness` in `folder` (lastPick.ts), if the harness still offers it.
 export function lastOfferedModel(harness: string, catalog: Catalog, folder?: string): string | undefined {
-  const picked = lastModel(harness, folder);
-  const models = catalog.find((entry) => entry.id === harness)?.models ?? [];
-  return picked && (models.length === 0 || models.some((model) => model.id === picked)) ? picked : undefined;
+  return offeredModel(harness, catalog, lastModel(harness, folder));
 }
 
 /// `raw` with a finished switch's picks and handed-off prompts drawn until the session reports them (`Settling`).

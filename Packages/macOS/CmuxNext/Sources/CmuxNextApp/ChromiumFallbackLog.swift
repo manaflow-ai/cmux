@@ -55,6 +55,7 @@ final class ChromiumFallbackLog {
         case .downloading: BrowserEngineStrings.fallbackDownloading
         case .downloadFailed: BrowserEngineStrings.fallbackDownloadFailed
         case .startFailed, .shutDown: BrowserEngineStrings.fallbackStartFailed
+        case .profileInUse: CEFUnavailableReason.profileInUseMessage
         }
     }
 
@@ -65,6 +66,7 @@ final class ChromiumFallbackLog {
         switch reason {
         case .downloading(let fraction): BrowserEngineStrings.downloading(fraction)
         case .downloadFailed: BrowserEngineStrings.downloadFailed
+        case .profileInUse: CEFUnavailableReason.profileInUseMessage
         case .notBundled, .startFailed, .shutDown: nil
         }
     }
@@ -93,10 +95,5 @@ enum BrowserEngineStrings {
     }
     static var fallbackStartFailed: String {
         String(localized: "browser.engine.fallback.startFailed", defaultValue: "Chromium couldn’t start, so this tab uses WebKit.", bundle: .module.inAppLanguage)
-    }
-    /// A restored Chromium tab whose Chromium failed to start (`CEFUnavailableReason.keepsChromiumTabsOutOfWebKit`).
-    static var chromiumUnavailableRestoredTab: String {
-        String(localized: "browser.engine.unavailable.restoredTab",
-               defaultValue: "Chromium unavailable: this tab isn’t loaded, because WebKit would open it signed out. Quit and reopen cmux to load it.", bundle: .module.inAppLanguage)
     }
 }

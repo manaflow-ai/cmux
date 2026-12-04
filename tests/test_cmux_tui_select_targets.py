@@ -71,20 +71,21 @@ class SelectTargets(unittest.TestCase):
                     for nightly in ("true", "false"):
                         for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-gcp-highmem-jit-x64"), ("fat", "x")):
                             linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
-                            fat = (label or "cmux-gcp-build-jit-x64") if owner == "manaflow-ai" and (
+                            fat = (label or "cmux-owned-build-x64") if owner == "manaflow-ai" and (
                                 nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
                             got = sel.linux_runners(dict(REPO_OWNER=owner, EVENT_NAME=event, FORK_PR=fork, GIT_REF=ref, NIGHTLY_RUNNER=nightly, LTO=lto,
                                                          LINUX_FAT_RUNNER_LABEL=label))
                             self.assertEqual(got, (linux, fat), (owner, event, fork, ref, nightly, lto, label))
 
-    def test_the_channel_legs_take_the_build_jit_vm(self):
+    def test_the_channel_legs_take_the_owned_build_slot(self):
+        # #71130: the tree legs take cmux-owned-build-x64 (a 24G+ slot on our own boxes), not the build JIT VMs.
         for arch in ("x86_64", "aarch64"):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
-            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-gcp-build-jit-x64")])
+            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
 
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
-        # runner plan-build would have (the highmem VM), not the build JIT default.
+        # runner plan-build would have (the highmem VM), not the owned build slot default.
         text = CHANNEL.read_text()
         given = re.search(r"\n      linux_fat_runner: (.*)\n", text).group(1)
         self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
