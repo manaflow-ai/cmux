@@ -90,9 +90,10 @@ final class PageShownPushes {
         push("theme") { $0.applyTheme() }
     }
 
-    /// A color change of the page's scope: at once while the page is in a window, hidden or not (cx-8w027.12). A
-    /// page in no window resolves no scope of its own (its theme would be the app's): its theme waits until it
-    /// joins a window, and goes then before it shows.
+    /// A color change of the page's scope: at once while the page is in a window, hidden or not (cx-8w027.12), or
+    /// while it shows. A hidden page in no window owes it: the move that places the page next builds its theme in
+    /// the scope it resolves there, window or not (``PageWebView/applyThemeAfterMove(caller:)``: a page in a scoped
+    /// superview with no window resolves that scope), and the owed push goes when the page shows.
     func pushTheme() {
         guard let page else { return }
         guard page.window == nil, hidden else { return page.applyTheme() }
