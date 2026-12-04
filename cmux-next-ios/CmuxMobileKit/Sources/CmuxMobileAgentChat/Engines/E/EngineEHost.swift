@@ -45,7 +45,10 @@ final class EngineEWebHost: NSObject {
     private var flushQueued = false
     /// The page's `__cmuxPhoneHost` seed, kept current, so a page that reloads starts from it.
     private var seed: EngineEJSON
-    private let seedScript: WKUserScript
+    /// The page asked for its chat (`ready`): its host hooks are in, so a seed change reaches it at once.
+    /// Before that a script evaluated now lands in the blank document the load replaces, and the page
+    /// starts from its document-start script, which is kept current instead.
+    private var pageReady = false
 
     var onPlace: ((EngineEPlace) -> Void)?
     var onRows: ((EngineEDrawnRows) -> Void)?
@@ -66,8 +69,7 @@ final class EngineEWebHost: NSObject {
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         let controller = WKUserContentController()
         configuration.userContentController = controller
-        seedScript = WKUserScript(source: Self.seedSource(seed), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
-        controller.addUserScript(seedScript)
+        controller.addUserScript(Self.seedScript(seed))
         // The last chat's size (or a phone-sized placeholder before the first) until the chat's view places it,
         // so a prewarmed page lays out once at about its size.
         let size = Self.lastSize ?? CGSize(width: 402, height: 874) // width-allow: a placeholder frame replaced at layout
@@ -123,6 +125,11 @@ final class EngineEWebHost: NSObject {
     /// Sets the page's theme, insets, text scale or bench flag (any subset): kept for a reload and sent now.
     func updateSeed(_ changes: EngineEJSON) {
         for (key, value) in changes { seed[key] = value }
+        if pageReady { apply(changes) } else { replaceSeedScript() }
+    }
+
+    /// Hands `changes` to the loaded page's host hooks (phoneHost.ts `cmuxPhoneHost`).
+    private func apply(_ changes: EngineEJSON) {
         let json = EngineEBridge.frame(changes)
         evaluate("""
         (function (c) {
@@ -165,6 +172,10 @@ final class EngineEWebHost: NSObject {
     fileprivate func handle(method: String, params: [String: Any], reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         switch method {
         case "ready":
+            // The page's hooks are in: it gets the whole seed now, whatever it started from (a spare's
+            // placeholder insets, or changes made while it loaded).
+            pageReady = true
+            apply(seed)
             if let handshake { reply(Self.success(handshake), nil) } else { waitingReady.append(reply) }
         case "transport.open":
             connection += 1
@@ -239,6 +250,17 @@ final class EngineEWebHost: NSObject {
 
     /// The document-start script: marks the page as the phone's (phoneHost.ts, phoneHost.css) with its first
     /// theme and insets, and holds the page at its own scale (no pinch, no double-tap zoom).
+    static func seedScript(_ seed: EngineEJSON) -> WKUserScript {
+        WKUserScript(source: seedSource(seed), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
+    }
+
+    /// The document-start script holds the current seed, for a page still loading or about to load again.
+    private func replaceSeedScript() {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(Self.seedScript(seed))
+    }
+
     static func seedSource(_ seed: EngineEJSON) -> String {
         """
         document.documentElement.dataset.cmuxHost = "phone";
@@ -291,9 +313,8 @@ extension EngineEWebHost: WKNavigationDelegate, WKUIDelegate {
             restored.send = { [weak self] frames in self?.push(frames) }
             bridge = restored
         }
-        webView.configuration.userContentController.removeAllUserScripts()
-        webView.configuration.userContentController.addUserScript(
-            WKUserScript(source: Self.seedSource(seed), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        pageReady = false
+        replaceSeedScript()
         webView.reload()
     }
 }
