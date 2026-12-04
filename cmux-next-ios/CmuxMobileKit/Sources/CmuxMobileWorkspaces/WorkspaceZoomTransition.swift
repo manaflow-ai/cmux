@@ -159,14 +159,17 @@ private struct WorkspaceZoomGate: UIViewControllerRepresentable {
             install()
         }
 
-        /// The page: the child of the navigation controller this view sits in.
+        /// The page: the child of the navigation controller this view sits in, or, before the
+        /// push, the page's controller on its own (so its zoom, and the dismissal rule the zoom
+        /// installs its gestures with, is set when the push reads it). Never a window's root.
         private var page: UIViewController? {
-            var current: UIViewController? = self
-            while let controller = current {
-                if controller.parent is UINavigationController { return controller }
-                current = controller.parent
+            var current: UIViewController = self
+            while let parent = current.parent {
+                if parent is UINavigationController { return current }
+                current = parent
             }
-            return nil
+            guard current !== self, current.view.window?.rootViewController !== current else { return nil }
+            return current
         }
 
         func install() {
