@@ -339,6 +339,7 @@ import {
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
+  HELD_IN_VIEW,
   HELD_RECORDS,
   HELD_RETRY,
   type HeldSplit,
@@ -7999,13 +8000,13 @@ export class AcpmuxDirectClient {
       });
     cut = unspanned(cut);
     // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
-    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_KEPT`
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_IN_VIEW`
     // extra records; else the count cuts. keepAt: held index of the view row's oldest record; rows with no id
-    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_KEPT`.
+    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_IN_VIEW`.
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
     if (keepAt !== undefined && cut > 0 && keepAt < cut) {
       const kept = unspanned(keepAt);
-      if (cut - kept <= HELD_KEPT) cut = kept;
+      if (cut - kept <= HELD_IN_VIEW) cut = kept;
     }
     // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
