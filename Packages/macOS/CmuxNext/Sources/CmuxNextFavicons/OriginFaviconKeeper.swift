@@ -2,6 +2,7 @@ import AppKit
 public import CmuxNextBrowser
 import CmuxNextCompat
 public import CmuxNextTabs
+public import CoreGraphics
 import CryptoKit
 public import Foundation
 import ImageIO
