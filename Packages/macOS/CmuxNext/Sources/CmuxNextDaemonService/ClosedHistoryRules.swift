@@ -3,7 +3,8 @@ import CmuxNextWindowRules
 import Foundation
 
 /// Pure closed-history list & id helpers shared by History, Search Tabs, and `DaemonClosedHistory`.
-public enum ClosedHistoryRules {
+public struct ClosedHistoryRules {
+    public init() {}
     /// The id a history list gives a daemon-recorded item (`HistoryService`).
     public nonisolated static func historyID(_ id: String) -> String { "daemon:" + id }
 
