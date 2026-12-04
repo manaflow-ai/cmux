@@ -503,10 +503,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         } else {
             BenchSpans.measure("switch.view") { _ = view.show(content?.view, tab: key) }
         }
-        // Strip + content: one transaction (L4). After the show, from the hold it took (its band released, its install's facts known): content that
-        // keeps what showed until it paints keeps the new cell out too, until the hold's end (`beginPaintHold`).
-        if view.stripView.window != nil { let held = (content?.view).map(view.paintHold.waits(for:)) == true; if held { view.stripView.holdUntilContentShows() }; BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: !held) } }
-        DebugTabSwitch.mark(self, "stripSync")
+        if view.stripView.window != nil { let held = (content?.view).map(view.paintHold.waits(for:)) == true; if held { view.stripView.holdUntilContentShows() }; BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: !held) } }; DebugTabSwitch.mark(self, "stripSync") // strip + content: one transaction (L4); after the show, from the hold it took (`beginPaintHold`)
         morph?.run(in: view); showTerminalHistoryLink(in: content) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()
