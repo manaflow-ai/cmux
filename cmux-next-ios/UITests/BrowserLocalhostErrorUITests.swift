@@ -13,7 +13,7 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
     func testARestoredTabStaysMirrored() {
         for look in ["light", "dark"] {
             let app = launch("localhost-restored", choice: "automatic", look: look)
-            XCTAssertTrue(app.otherElements["browser.placement.caption"].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.descendants(matching: .any)["browser.placement.caption"].waitForExistence(timeout: 20))
             pause(4)
             attach(app, "restored-\(look)")
             app.terminate()
@@ -25,7 +25,7 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
     func testANewTabWhosePageCantLoadGoesBackToTheMirror() {
         for look in ["light", "dark"] {
             let app = launch("localhost-down", choice: "automatic", look: look)
-            XCTAssertTrue(app.otherElements["browser.placement.caption"].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.descendants(matching: .any)["browser.placement.caption"].waitForExistence(timeout: 20))
             pause(5)
             attach(app, "new-automatic-\(look)")
             app.terminate()
