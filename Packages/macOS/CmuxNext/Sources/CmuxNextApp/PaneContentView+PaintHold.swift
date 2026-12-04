@@ -3,6 +3,7 @@ public import CmuxNextAgentPane
 import CmuxNextCloudUI
 import CmuxNextDesign
 import CmuxNextPages
+import CmuxNextTabs
 import CmuxNextWakeups
 
 /// One that painted and is shown again waits for its frame at the size it
@@ -41,30 +42,30 @@ extension PaneContentView {
         PageWebView.syncChromiumVisibility(in: content)
     }
 
-    /// `incoming` stays invisible until it paints; `outgoing` stays shown until then.
-    /// A strip that hides with this swap stays, and `outgoing` keeps its place under it: the pane changes in
-    /// one frame, when the swap shows (cx-f6i7).
-    func beginPaintHold(outgoing: NSView, incoming: NSView) {
+    var keptView: NSView? { paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil } } // what a hold keeps on screen here
+    /// Whether ``show(_:)`` of `view` keeps what shows until it paints; the strip's cell then waits for the hold's end too.
+    func holdsForPaint(_ view: NSView?) -> Bool { !isBandActive && PanePaintHold.holds(view, replacing: keptView ?? content.flatMap { $0.superview === contentHost ? $0 : nil }) }
+    /// `incoming` stays invisible until it paints; `outgoing` and the strip's cells stay shown until then (cx-f6i7), the cells synced at the end only while the strip selects `tab` (`incoming`'s).
+    func beginPaintHold(outgoing: NSView, incoming: NSView, tab: String? = nil) {
         if hidesStrip, !stripView.isHidden, !isBandActive, outgoing.frame.height > 0 {
             holdKeepsStrip = true
             // The host is not flipped: a fixed height on the strip's far side.
             outgoing.autoresizingMask = barPosition == .top ? [.width, .maxYMargin] : [.width, .minYMargin]
         }
-        paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, release: { [weak self] outgoing in
+        paintHoldTab = tab.map { TabID($0) }; let owns = { [weak self] in self.map { $0.paintHoldTab == nil || $0.stripView.model.selectedID == $0.paintHoldTab } ?? true }; paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, release: { [weak self] outgoing in
             guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
             retire(outgoing)
             (outgoing as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
         }, ended: { [weak self] in
-            // The strip, ring and corners change with the swap, in its transaction.
+            // The strip (its cell for the shown tab too), ring and corners change with the swap, in its transaction.
             guard let self else { return }
-            let keptStrip = holdKeepsStrip
-            holdKeepsStrip = false
-            refreshContentFrame()
-            refreshNativeToolOwner()
+            if stripView.window != nil { stripView.syncFromModel(withContent: owns()) }; BenchSpans.mark((content as? AgentPaneView)?.model.hasPainted == false ? "pane.holdEnd.unpainted" : "pane.holdEnd.painted")
+            let keptStrip = holdKeepsStrip; holdKeepsStrip = false
+            refreshContentFrame(); refreshNativeToolOwner()
             guard keptStrip else { return }
             needsLayout = true
             layoutSubtreeIfNeeded()
-        })
+        }, defersEnd: { !owns() }) // another selected tab: its show ends or hands off this hold, not this page's paint
     }
 
     /// The strip's drawn height: while a hold keeps it after it hid, its
