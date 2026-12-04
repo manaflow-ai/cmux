@@ -21,6 +21,13 @@ extension DevSwitches {
         FeedGate.devSwitch,
         .chatGallery,
         .workspacesLiveStructure,
+        .debugLinkOverlay,
+        .uiSpinner,
+        .uiSpinnerPage,
+        .uiSpinnerInline,
+        .uiSpinnerButton,
+        .uiSpinnerThinking,
+        .uiSpinnerConnecting,
         .stressMockAgents,
         .featuresScreenSharing,
         .featuresClaudeTeams,
@@ -30,6 +37,7 @@ extension DevSwitches {
         .featuresMatchMacTheme,
         .featuresLongPressMenus,
         .tabsQuickSlideLanding,
+        .featuresVoice,
         .browserKeybar,
     ]
 }

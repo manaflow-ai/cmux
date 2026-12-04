@@ -243,7 +243,7 @@ async fn hold_standby(
                 return StandbyEnd::Paired(circuit, Box::new(link));
             }
             Ok(Ok(RelayControl::Pong { nonce: answered })) if answered == nonce => pong_by = None,
-            Ok(Ok(RelayControl::Ping { nonce })) => {
+            Ok(Ok(RelayControl::Ping { nonce, .. })) => {
                 if send_control(&mut socket, &RelayControl::Pong { nonce }).await.is_err() {
                     return StandbyEnd::Failed;
                 }
@@ -261,7 +261,10 @@ async fn hold_standby(
                 }
                 if pong_by.is_none() {
                     nonce = nonce.wrapping_add(1);
-                    if send_control(&mut socket, &RelayControl::Ping { nonce }).await.is_err() {
+                    if send_control(&mut socket, &RelayControl::Ping { nonce, pausing: false })
+                        .await
+                        .is_err()
+                    {
                         return StandbyEnd::Failed;
                     }
                     pong_by = Some(now + STANDBY_PONG_WAIT);
