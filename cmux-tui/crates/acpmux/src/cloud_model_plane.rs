@@ -366,23 +366,52 @@ pub fn route_arrives() -> bool {
     arrives_within(&hosts, wait, resolves, std::thread::sleep, || began.elapsed())
 }
 
-/// Whether an explicit Claude team start's origin `host` resolves, waiting for it on a young
-/// machine as a failed turn does ([`route_arrives`]): the same machine-wide wait, fresh lookups.
-/// A single lookup refused the start of a machine made a moment ago, before the provider's edge
-/// rule for it came, and the start deleted the machine (`claude.team.host_unresolved`: production
-/// replies probe runs 46263726369 and 46318143325, 2026-11-29, `chat-78b7d832b08e45d9`), while the
-/// team and primed rows' older machines resolved the same origin in the same run.
-///
-/// A start waits whatever the machine's uptime: a claimed spare has been up for well over
-/// [`YOUNG_MACHINE`] but gets its edge rule when it is claimed, not when it boots, so a start
-/// gated on uptime made one lookup, missed, and was refused with `claude.cloud.no_route`
-/// (production primed replies probe, 2026-12-01 from 07:39Z, `base_url_source: missing` with
-/// `model_plane.state: ok`). The wait is machine-wide ([`missing_since`]), paid once per machine.
+/// Whether a harness start's model-plane `host` resolves (a Codex team origin; any harness but a
+/// Cloud Claude), waiting for it only on a young machine ([`route_wait_for`]), as a failed turn
+/// does ([`route_arrives`]): the same machine-wide wait, fresh lookups. Every such start has its own
+/// way on without the plane (Codex its own sign-in, `codex_cloud_auth::own_reason`; a joined
+/// machine's Claude its own), so a lookup that misses on an older machine costs nothing and a wait
+/// there would only hold the start.
 pub async fn start_host_resolves(host: String) -> bool {
+    host_resolves_within(host, StartRoute::AnyHarness).await
+}
+
+/// Whether a Cloud Claude team start's origin `host` resolves: the start waits whatever the
+/// machine's uptime ([`start_wait`]). A single lookup refused the start of a machine made a moment
+/// ago, before the provider's edge rule for it came, and the start deleted the machine
+/// (`claude.team.host_unresolved`: production replies probe runs 46263726369 and 46318143325,
+/// 2026-11-29, `chat-78b7d832b08e45d9`); a claimed spare has been up for well over
+/// [`YOUNG_MACHINE`] but gets its edge rule when it is claimed, not when it boots, so a start gated
+/// on uptime made one lookup, missed, and was refused with `claude.cloud.no_route` (production
+/// primed replies probe, 2026-12-01 from 07:39Z, `base_url_source: missing` with
+/// `model_plane.state: ok`). The wait is machine-wide ([`missing_since`]), paid once per machine.
+pub async fn claude_start_host_resolves(host: String) -> bool {
+    host_resolves_within(host, StartRoute::CloudClaude).await
+}
+
+/// Which start asks for its route ([`start_wait`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartRoute {
+    /// A Cloud Claude team start: it has no route but the plane's.
+    CloudClaude,
+    /// Every other start (Codex, a joined machine's Claude, any harness added later).
+    AnyHarness,
+}
+
+/// How long a start may wait for its route on a machine up `uptime`: [`ROUTE_WAIT`] for a Cloud
+/// Claude whatever the uptime, else only while the machine is young ([`route_wait_for`]).
+pub fn start_wait(route: StartRoute, uptime: Option<Duration>) -> Duration {
+    match route {
+        StartRoute::CloudClaude => ROUTE_WAIT,
+        StartRoute::AnyHarness => route_wait_for(uptime),
+    }
+}
+
+async fn host_resolves_within(host: String, route: StartRoute) -> bool {
     tokio::task::spawn_blocking(move || {
         let began = Instant::now();
         let since = *missing_since().get_or_insert(began);
-        let wait = wait_left(Some(since), began, ROUTE_WAIT);
+        let wait = wait_left(Some(since), began, start_wait(route, machine_uptime()));
         arrives_within(&[host], wait, lookup_now, std::thread::sleep, || began.elapsed())
     })
     .await

@@ -152,6 +152,19 @@ fn only_a_young_machine_waits_for_its_route() {
     assert_eq!(route_wait_for(None), Duration::ZERO);
 }
 
+/// A Cloud Claude start waits for its route whatever the machine's uptime (a claimed spare gets its
+/// edge rule at the claim); Codex and every other harness keep the young-machine rule, since each has
+/// its own way on without the plane and an older machine's miss is final.
+#[test]
+fn only_a_cloud_claude_start_waits_on_an_older_machine() {
+    let old = Some(Duration::from_secs(3600));
+    assert_eq!(start_wait(StartRoute::CloudClaude, old), ROUTE_WAIT);
+    assert_eq!(start_wait(StartRoute::CloudClaude, None), ROUTE_WAIT);
+    assert_eq!(start_wait(StartRoute::AnyHarness, old), Duration::ZERO);
+    assert_eq!(start_wait(StartRoute::AnyHarness, None), Duration::ZERO);
+    assert_eq!(start_wait(StartRoute::AnyHarness, Some(Duration::from_secs(30))), ROUTE_WAIT);
+}
+
 /// A route that resolves on the third round, inside the wait, arrives; one that never does is
 /// given up on once the wait is spent; a machine with no route never waits.
 #[test]

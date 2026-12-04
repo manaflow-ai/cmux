@@ -715,7 +715,7 @@ impl Hub {
             let pair = match &flag {
                 Ok(_) if requires_claude_team => crate::claude_cloud_auth::required_team_pair(
                     &inputs,
-                    crate::cloud_model_plane::start_host_resolves,
+                    crate::cloud_model_plane::claude_start_host_resolves,
                 )
                 .await
                 .map_err(|gate| team_gate = gate)
@@ -726,7 +726,7 @@ impl Hub {
                         &env,
                         flag.as_ref(),
                         cwd,
-                        crate::cloud_model_plane::start_host_resolves,
+                        crate::cloud_model_plane::claude_start_host_resolves,
                     )
                     .await
                 }
