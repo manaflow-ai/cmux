@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 900,
+  "count": 902,
   "sections": [
     {
       "id": "general",
@@ -2765,6 +2765,14 @@
           "help": "A font family or a comma list of them. When set, it replaces the Chat Interface Font.",
           "kind": "font_family",
           "default": null,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.display.framesPreview",
+          "title": "Floating Turn Preview",
+          "help": "A floating window over the chat with a live picture of what the agent's turn changes.",
+          "kind": "toggle",
+          "default": false,
           "group": "Agent Chat"
         },
         {
@@ -9371,6 +9379,14 @@
           "key": "labs.appStore",
           "title": "Show App Store",
           "help": "Browse, install and update apps for cmux. Still being shaped.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
+          "key": "labs.autoCloud",
+          "title": "AutoCloud",
+          "help": "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"
