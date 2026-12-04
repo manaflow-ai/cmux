@@ -172,7 +172,7 @@ async fn the_person_an_agent_and_a_script_each_record_who_created_the_session() 
 /// may serve it, where a lane the agent starts is `agent_starter` and `not_person`. The workspace
 /// it carries as `CMUX_WORKSPACE_ID` is no part of the pool's shape. Its creator stays the agent.
 #[tokio::test]
-async fn a_chat_an_agent_opens_for_the_person_starts_as_theirs() {
+async fn a_chat_an_agent_opened_for_the_person_starts_as_theirs() {
     let hub = hub();
     let mut app = Client::app(&hub);
     let chief = app.new_session(json!({"name": "chief", "workspaceId": WORKSPACE})).await;
