@@ -3231,8 +3231,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [shell, setShell] = useState<HTMLElement | null>(null);
   /// The chat's bottom stack (bottomStack.css): the transcript runs under it, its end kept above.
   const [dock, setDock] = useState<HTMLElement | null>(null);
-  // Toasts lift above this stack, never move it (toastAvoidance.ts).
-  useEffect(() => (dock ? reportToastAvoidance(dock) : undefined), [dock]);
   // A focused composer lifts every part of the stack's edge (composerStates.css) via the dock's
   // `data-focused`, set when the composer reports focus-visible while its prompt isn't the shell's
   // (Composer.tsx `onFocusEdge`); not a `.acpmux-dock:has(... :focus-visible)` rechecked per inserted
@@ -9483,6 +9481,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A parked view's tools are unseen, so they take no room in the tab row (header/tabRow.ts `useTabRowTools`).
   const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools, parked);
   const parkStyle = parked ? PARKED_STYLE : undefined;
+  // Toasts lift above the chat's bottom stack only while the chat view is shown, never while parked
+  // under a New Tab page (`visibility: hidden`, `inert`; toastAvoidance.ts).
+  useEffect(() => (dock && showsChatView ? reportToastAvoidance(dock) : undefined), [dock, showsChatView]);
   if (newTab !== undefined && !handshaken && hostError !== undefined) composerStoodIn.current = true;
   /// The one-time Cloud hint shows on a new chat this Mac starts while Cloud is offered and not its
   /// mode (cloudChatHintModel.ts); never in a quick chat or on another machine. At most once per
