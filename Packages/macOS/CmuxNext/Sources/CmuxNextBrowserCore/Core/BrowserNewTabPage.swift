@@ -1,5 +1,4 @@
 public import Foundation
-import os
 
 /// The New Tab page. A new Chromium tab opens
 /// `chrome://newtab/`: an extension that overrides the New Tab page
@@ -25,22 +24,11 @@ public nonisolated enum BrowserNewTabPage {
         return isNewTabPage(url.absoluteString)
     }
 
-    /// The rule is Rust's (cmux-browser-rules `link_routes.rs`, over BrowserLinkRulesFFI). Its answer depends on `text`
-    /// alone, so each address asks once: the sidebar asks per row on every pass (one JSON encode, FFI call and JSON
-    /// decode each: 1.7% of a busy main thread in a 1,200-workspace session).
+    /// The rule is Rust's (cmux-browser-rules `link_routes.rs`, over BrowserLinkRulesFFI), asked without Foundation's
+    /// JSON objects (``BrowserLinkRulesFFI/callBool(_:text:)``): the sidebar asks per row on every pass.
     public static func isNewTabPage(_ text: String) -> Bool {
-        if let known = answers.withLock({ $0[text] }) { return known }
-        let answer = isNewTabPage(text, answer: BrowserLinkRulesFFI.call("is_new_tab_page", ["text": text]))
-        answers.withLock { known in
-            if known.count >= answersLimit { known.removeAll(keepingCapacity: true) }
-            known[text] = answer
-        }
-        return answer
+        isNewTabPage(text, answer: BrowserLinkRulesFFI.callBool("is_new_tab_page", text: text))
     }
-
-    /// The library's answers by address; emptied when full (a session shows a few hundred addresses at once).
-    private static let answers = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
-    private static let answersLimit = 1_024
 
     /// `answer` is the library's reply. With none (an app FFI release pinned
     /// before the op existed: nightly 4620776893401 showed `chrome://newtab/`

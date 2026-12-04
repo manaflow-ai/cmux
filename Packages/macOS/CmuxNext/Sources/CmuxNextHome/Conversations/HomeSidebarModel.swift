@@ -139,9 +139,10 @@ public struct HomeSidebarModel: Hashable, Sendable {
         if let main = leading, let at = pinnedRows.firstIndex(where: { $0.id == main }) {
             pinnedRows.insert(pinnedRows.remove(at: at), at: 0)
         }
+        let times = HomeListTimes(calendar: calendar, locale: locale)
         let item = { (row: InboxRow, pinned: Bool) in
             var item = HomeSidebarItem(row: row, pinned: pinned, markedUnread: unreadMarks.contains(row.id), me: me, now: now,
-                                       calendar: calendar, locale: locale)
+                                       times: times)
             if item.isChief {
                 let chief = row.summary.participants.first(where: \.isChief)?.id.rawValue
                 item.chiefAvatar = chief.flatMap { chiefAvatars[$0] } ?? defaultChiefAvatar
@@ -201,13 +202,12 @@ extension HomeSidebarModel {
 }
 
 extension HomeSidebarItem {
-    init(row: InboxRow, pinned: Bool, markedUnread: Bool = false, me: ParticipantID?, now: Date, calendar: Calendar,
-         locale: Locale) {
+    init(row: InboxRow, pinned: Bool, markedUnread: Bool = false, me: ParticipantID?, now: Date, times: HomeListTimes) {
         let others = row.summary.participants.filter { $0.id != me }
         // The sender's DM with someone not on it yet says who it waits for (DESIGN 2.5).
         let waiting = row.kind == .direct ? row.summary.homeInviteWaiting(me: me) : nil
         let preview = waiting.map { HomeRowPreview(text: $0, isReply: false) } ?? row.homePreview(me: me)
-        let time = row.timestamp.homeListTime(now: now, calendar: calendar, locale: locale)
+        let time = row.timestamp.homeListTime(now: now, times: times)
         let title = row.title.isEmpty ? HomeConversationStrings.untitled : row.title
         let unread = max(row.unread, markedUnread ? 1 : 0)
         self.init(

@@ -101,6 +101,28 @@ impl Hub {
     }
 }
 
+impl Hub {
+    /// The chat in memory whose id `key` is ([`by_id`]), read before `resolve_here` walks the
+    /// evicted chats' keys (`evict.rs` `rehydrate_named`): most chats of a daemon with a thousand
+    /// are evicted, and nearly every resolve (each request, each row a watcher is sent, each
+    /// activity push per connection) names a live chat by its id.
+    pub(super) fn resident_by_id(&self, key: &str) -> Option<Arc<Session>> {
+        by_id(&self.sessions.lock().unwrap_or_else(|e| e.into_inner()), key).cloned()
+    }
+}
+
+/// The session of `sessions` whose id `key` is: qualified with this host first (a qualified id
+/// is authoritative for new routing), then bare. Name and prefix forms are `resolve_here`'s.
+pub(super) fn by_id<'a>(
+    sessions: &'a HashMap<String, Arc<Session>>,
+    key: &str,
+) -> Option<&'a Arc<Session>> {
+    SessionReceipt::split_qualified_id(key)
+        .filter(|(host, _)| *host == LOCAL_HOST_ID)
+        .and_then(|(_, id)| sessions.get(id))
+        .or_else(|| sessions.get(key))
+}
+
 /// Whether `host` is this machine's name as its peers know it (`pairing::machine_name`, the
 /// host name's first label; any case, as `Air-Blue` for `air-blue`). The fallback `host` (a host
 /// name that is no session name) is no one's name.

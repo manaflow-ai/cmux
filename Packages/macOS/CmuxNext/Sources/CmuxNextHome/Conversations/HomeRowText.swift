@@ -5,44 +5,39 @@ import Foundation
 extension Date {
     /// Messages' list time: the time today, "Yesterday", the weekday within
     /// the last week, else the short date (the locale's own words and order).
-    func homeListTime(now: Date, calendar: Calendar, locale: Locale) -> String {
+    func homeListTime(now: Date, times: HomeListTimes) -> String {
         guard self > .distantPast else { return "" }
-        if calendar.isDate(self, inSameDayAs: now) {
-            return Self.homeListFormatter(.time, calendar: calendar, locale: locale).string(from: self)
-        }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: self), to: calendar.startOfDay(for: now)).day ?? 0
+        if times.calendar.isDate(self, inSameDayAs: now) { return times.time.string(from: self) }
+        let days = times.calendar.dateComponents([.day], from: times.calendar.startOfDay(for: self), to: times.calendar.startOfDay(for: now)).day ?? 0
         // Foundation's relative formatting compares with the real clock, not `now`.
         if days == 1 { return HomeConversationStrings.yesterday }
-        if (2...6).contains(days) {
-            return Self.homeListFormatter(.weekday, calendar: calendar, locale: locale).string(from: self)
-        }
-        return Self.homeListFormatter(.date, calendar: calendar, locale: locale).string(from: self)
+        if (2...6).contains(days) { return times.weekday.string(from: self) }
+        return times.date.string(from: self)
+    }
+}
+
+/// The list's three time looks (``Foundation/Date/homeListTime(now:times:)``), made once per build of the list
+/// (``HomeSidebarModel``) and only when a row needs one: each row made and set up its own `DateFormatter`, on every
+/// build (a rows change of any conversation).
+final class HomeListTimes {
+    let calendar: Calendar
+    private let locale: Locale
+
+    init(calendar: Calendar, locale: Locale) {
+        self.calendar = calendar
+        self.locale = locale
     }
 
-    /// The list's three time looks (``homeListTime(now:calendar:locale:)``).
-    private enum HomeListTimeStyle: Hashable { case time, weekday, date }
+    private(set) lazy var time = formatter { $0.dateStyle = .none; $0.timeStyle = .short }
+    private(set) lazy var weekday = formatter { $0.setLocalizedDateFormatFromTemplate("EEEE") }
+    private(set) lazy var date = formatter { $0.dateStyle = .short; $0.timeStyle = .none }
 
-    /// One formatter per look, kept while the calendar and locale stay: every row of the Home list read the time on
-    /// each build of the list (a rows change of any conversation), and each read made and set up a `DateFormatter`.
-    @MainActor private static var homeListFormatters: [HomeListTimeStyle: (calendar: Calendar, locale: Locale, formatter: DateFormatter)] = [:]
-
-    @MainActor private static func homeListFormatter(_ style: HomeListTimeStyle, calendar: Calendar, locale: Locale) -> DateFormatter {
-        if let kept = homeListFormatters[style], kept.calendar == calendar, kept.locale == locale { return kept.formatter }
+    private func formatter(_ look: (DateFormatter) -> Void) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = locale
-        switch style {
-        case .time:
-            formatter.dateStyle = .none
-            formatter.timeStyle = .short
-        case .weekday:
-            formatter.setLocalizedDateFormatFromTemplate("EEEE")
-        case .date:
-            formatter.dateStyle = .short
-            formatter.timeStyle = .none
-        }
-        homeListFormatters[style] = (calendar, locale, formatter)
+        look(formatter)
         return formatter
     }
 }

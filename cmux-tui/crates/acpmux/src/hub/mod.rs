@@ -2853,25 +2853,14 @@ impl Hub {
     /// (`Hub::unknown_session` adds the close names where a caller is told). A key with a `/`
     /// never matches by short name here: `HOST/NAME` stays a host's (`own_host.rs`).
     pub(super) fn resolve_here(&self, key: &str) -> Result<Arc<Session>, RpcError> {
-        // An id in memory answers at once, as it does below after the rehydrate: that walks
-        // every evicted chat's keys (most of a thousand-chat daemon), and nearly every resolve
-        // (each request, each row a watcher is sent, each activity push per connection) names
-        // a live chat by its id.
+        // An id in memory answers before the walk of the evicted chats' keys (`own_host.rs`).
         if let Some(s) = self.resident_by_id(key) {
             return Ok(s);
         }
         // The chats `key` may name that left memory come back first (`evict.rs`).
         self.rehydrate_named(key);
         let sessions = self.sessions.lock().unwrap();
-        // A qualified id is authoritative for new routing. The old bare id,
-        // name and prefix forms below remain compatible.
-        if let Some((host, mux_id)) = SessionReceipt::split_qualified_id(key)
-            && host == LOCAL_HOST_ID
-            && let Some(s) = sessions.get(mux_id)
-        {
-            return Ok(s.clone());
-        }
-        if let Some(s) = sessions.get(key) {
+        if let Some(s) = own_host::by_id(&sessions, key) {
             return Ok(s.clone());
         }
         // Names are read under each session's meta lock, never cloned: a
@@ -2969,17 +2958,6 @@ impl Hub {
             0 => Err(crate::session_name::not_found(key, &[])),
             _ => Err(tied(named(&by_prefix))),
         }
-    }
-
-    /// The chat in memory whose id `key` is, bare or qualified with this host, as
-    /// [`Self::resolve_here`] looks first: the qualified id, then the bare one.
-    fn resident_by_id(&self, key: &str) -> Option<Arc<Session>> {
-        let sessions = self.sessions.lock_or_recover();
-        SessionReceipt::split_qualified_id(key)
-            .filter(|(host, _)| *host == LOCAL_HOST_ID)
-            .and_then(|(_, id)| sessions.get(id))
-            .or_else(|| sessions.get(key))
-            .cloned()
     }
 
     /// This daemon's own sessions `key` names: [by id, name or a prefix of either; by short name

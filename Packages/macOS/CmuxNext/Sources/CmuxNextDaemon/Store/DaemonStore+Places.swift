@@ -22,20 +22,17 @@ extension DaemonStore {
             ?? agentSession.flatMap { self.tab(agentSession: $0) }
     }
 
-    /// The chat tab that shows ACP session `session`, on `host` when one is given: from the index's tabs of that session
-    /// (``tabs(agentSession:)``, O(those tabs), normally one), not a walk of every tab of every workspace. It reads
-    /// `tabListRevision`, so a tracked caller still hears a tab come or go.
+    /// The chat tab that shows ACP session `session`, on `host` when one is given, from the index in O(that session's
+    /// tabs); it reads `tabListRevision`, so a tracked caller still hears a tab come or go.
     public func tab(agentSession session: String, host: String? = nil) -> TabModel? {
         _ = tabListRevision
-        return index.tabs(agentSession: session)
-            .first { $0.agentSession?.session == session && (host == nil || $0.agentSession?.host == host) }
+        return index.tabs(agentSession: session).first { $0.agentSession?.session == session && (host == nil || $0.agentSession?.host == host) }
     }
 
     /// Whether tab `id` is a chat of `host`'s acpmux bound to `session` (or to none yet): a tab of
     /// another machine or chat never stands for it (a Cloud chat's uploads, CloudUploads).
     public func holdsChat(tab id: String, host: String, session: String) -> Bool {
-        guard let record = index.tabsByID[id]?.agentSession,
-              record.host == host else { return false }
+        guard let record = index.tabsByID[id]?.agentSession, record.host == host else { return false }
         return (record.session ?? session) == session
     }
 }

@@ -26,11 +26,11 @@ public final class SubagentTabTitles {
     // counter (a sparse `ObservedMap`) woke every untitled tab's title when any subagent pane got its first name, and
     // read a generic class's key path on every title (NIGHTLY a4a8e83: 152 ms in addAccess; 2026-12-03: 0.7% of a
     // live session's main thread in `title(ofTab:)`, mostly key path instantiation).
-    @ObservationIgnored private var cells: [String: SubagentTabCell] = [:]
-    @ObservationIgnored private let arrivalBuckets: [SubagentTabArrivals]
+    @ObservationIgnored private var cells: [String: Cell] = [:]
+    @ObservationIgnored private let arrivalBuckets: [Arrivals]
 
     public init() {
-        arrivalBuckets = (0..<Self.bucketCount).map { _ in SubagentTabArrivals() }
+        arrivalBuckets = (0..<Self.bucketCount).map { _ in Arrivals() }
     }
 
     /// How many arrival buckets the tabs without a cell are spread over: a tab's first value wakes about this
@@ -106,7 +106,7 @@ public final class SubagentTabTitles {
     }
 
     /// `tab`'s cell for a reader, observing it; for a tab with none, nil, observing the tab's arrival bucket.
-    private func readCell(_ tab: String) -> SubagentTabCell? {
+    private func readCell(_ tab: String) -> Cell? {
         if let cell = cells[tab] { return cell }
         _ = bucket(of: tab).revision
         return nil
@@ -114,16 +114,16 @@ public final class SubagentTabTitles {
 
     /// `tab`'s cell for a write: its own, or when `adding` (a value arrives) a new one, which tells the readers that
     /// found none (its bucket's); nil when the tab has none and nothing arrives (a removal makes no cell).
-    private func writableCell(_ tab: String, adding: Bool) -> SubagentTabCell? {
+    private func writableCell(_ tab: String, adding: Bool) -> Cell? {
         if let cell = cells[tab] { return cell }
         guard adding else { return nil }
-        let cell = SubagentTabCell()
+        let cell = Cell()
         cells[tab] = cell
         bucket(of: tab).revision &+= 1
         return cell
     }
 
-    private func bucket(of tab: String) -> SubagentTabArrivals {
+    private func bucket(of tab: String) -> Arrivals {
         arrivalBuckets[Int(UInt(bitPattern: tab.hashValue) % UInt(arrivalBuckets.count))]
     }
 
@@ -148,19 +148,21 @@ public final class SubagentTabTitles {
     private static func key(_ session: String, _ agent: String) -> String { "\(session)\u{1F}\(agent)" }
 }
 
-/// One subagent pane's tab in ``SubagentTabTitles``: what its title, ink, mark and state read, observed per tab.
-@MainActor @Observable
-final class SubagentTabCell {
-    var title: String?
-    var tone: Int?
-    var mark: String?
-    var facts: SubagentTabFacts?
-}
+extension SubagentTabTitles {
+    /// One subagent pane's tab: what its title, ink, mark and state read, observed per tab.
+    @MainActor @Observable
+    final class Cell {
+        var title: String?
+        var tone: Int?
+        var mark: String?
+        var facts: SubagentTabFacts?
+    }
 
-/// Told when a tab of its bucket gets its first ``SubagentTabCell`` (``SubagentTabTitles``).
-@MainActor @Observable
-final class SubagentTabArrivals {
-    var revision: UInt64 = 0
+    /// Told when a tab of its bucket gets its first ``Cell``.
+    @MainActor @Observable
+    final class Arrivals {
+        var revision: UInt64 = 0
+    }
 }
 
 /// The icon a subagent pane's tab draws (``SubagentTabTitles/icon(ofTab:)``).

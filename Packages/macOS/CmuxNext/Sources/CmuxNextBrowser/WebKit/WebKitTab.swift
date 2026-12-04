@@ -16,8 +16,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public let engineKind: BrowserEngineKind = .webkit
     public let presentation: BrowserPresentation = .inView
 
-    /// `machine`'s state, written only when it changed (an `apply` that changes nothing wakes no reader of it).
-    public private(set) var state = BrowserTabStateMachine().state
+    public private(set) var state = BrowserTabStateMachine().state // `machine`'s, written only when it changed
     public private(set) var favicon: NSImage?
     public private(set) var pendingPrompts: [BrowserPrompt] = []
 

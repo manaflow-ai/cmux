@@ -125,34 +125,25 @@ impl Events {
         &self.router
     }
 
-    /// Marks `session`'s row changed with no notice a watcher hears (a streamed chunk's preview,
-    /// an attach): it is stamped and told before the next list position is read
-    /// ([`Self::tell_untold`]).
+    /// Marks `session`'s row changed with no notice a watcher hears (a chunk's preview, an attach):
+    /// stamped and told before the next list read ([`Self::tell_untold`]); a held id is not copied.
     fn stamp_own(&self, session: &str) {
         let mut untold = self.untold.lock().unwrap_or_else(|e| e.into_inner());
-        // The id is copied only when it is not held yet: a streaming chat is marked on every
-        // record, under this hub-wide lock.
-        if !untold.contains(session) {
-            untold.insert(session.to_owned());
-        }
+        let _ = untold.contains(session) || untold.insert(session.to_owned());
     }
 
-    /// Marks `session`'s row changed by its agent's stream alone (a chunk's preview, a tool
-    /// call's `turn.doing`): told at a read, at most once per [`STREAM_TELL_EVERY`].
+    /// `session`'s row changed by its agent's stream alone (a chunk, a tool call's `turn.doing`):
+    /// told at a read, at most once per [`STREAM_TELL_EVERY`]; a held id is not copied again.
     fn stamp_streamed(&self, session: &str) {
         let mut streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
-        // Per chunk of every streaming chat: no copy of an id the set already holds.
-        if !streamed.waiting.contains(session) {
-            streamed.waiting.insert(session.to_owned());
-        }
+        let _ = streamed.waiting.contains(session) || streamed.waiting.insert(session.to_owned());
     }
 
     /// The rows waiting to be told for their agent's stream: their `updatedAt` may have moved
     /// with no list position yet, so the kept list order (`list_order.rs`) places them again at
     /// each read. As many as the chats streaming now.
     pub(super) fn stream_waiting(&self) -> Vec<String> {
-        let streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
-        streamed.waiting.iter().cloned().collect()
+        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).waiting.iter().cloned().collect()
     }
 
     /// Tells a streamed row at most once per `every` (a test's short window).
