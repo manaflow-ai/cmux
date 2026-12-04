@@ -63,8 +63,10 @@ class Route(unittest.TestCase):
 
     def test_an_ios_change_starts_it_at_land(self) -> None:
         ev = event("labeled", labels=("ready-to-land",), added="ready-to-land")
-        ok, why = self.starts(ev, [FIXTURE], ("full", "land handoff"))
-        self.assertTrue(ok, why)
+        for decided in (("full", "land handoff"), ("cheap", f"{pr_router.head_tier.LAND_AFFECTED_REASON}: land asks")):
+            with self.subTest(decided=decided):
+                ok, why = self.starts(ev, [FIXTURE], decided)
+                self.assertTrue(ok, why)
 
     def test_a_change_outside_the_iphone_app_skips_it(self) -> None:
         for files in (["webviews/src/main.ts"], ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"],
@@ -89,6 +91,13 @@ class Advisory(unittest.TestCase):
         doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         names = [job["name"] for job in doc["jobs"].values()]
         self.assertTrue(names and all(re.search(r"\badvisory\)\s*$", n) for n in names), names)
+
+    def test_a_red_job_fails_no_run(self) -> None:
+        # A failed callee job fails pr-router.yml's whole run, and land-judge refuses a red run its rollup does not
+        # list: the job's own continue-on-error keeps the run green while its check shows red.
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        for job_id, job in doc["jobs"].items():
+            self.assertIs(job.get("continue-on-error"), True, job_id)
 
     def test_the_caller_does_not_wait_for_fast_gates_or_feed_them(self) -> None:
         router = yaml.safe_load(pr_router.ENTRY.read_text(encoding="utf-8"))

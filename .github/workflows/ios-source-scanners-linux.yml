@@ -17,8 +17,9 @@ name: iPhone source scanners on Linux
 # where they are, not as copies. A new pure scanner joins by adding its file name to SCANNERS below.
 #
 # Advisory for now (Aziz, iOS app owner, 2026-12-04): no required-checks list, ruleset, land-judge rule or fast-gates
-# verdict reads it, and its job name ends "(advisory)", which land-judge and head fail-fast read as gating nothing. A
-# red here says the merge would turn the kit's post-merge tests red; drop "(advisory)" from the name to make it count.
+# verdict reads it; its job name ends "(advisory)", which land-judge and head fail-fast read as gating nothing, and its
+# continue-on-error keeps a red job from failing the run. A red here says the merge would turn the kit's post-merge
+# tests red; drop both "(advisory)" and continue-on-error to make it count.
 
 on:
   # A feat-cmux-next pull request starts this only through pr-router.yml (scripts/ci/pr_router.json: cmux-next-ios/**
@@ -48,6 +49,10 @@ jobs:
     # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 10
+    # Advisory: a red here shows on its own check but fails no run. Without this a red job failed pr-router.yml's whole
+    # run, and land-judge refuses a red run its rollup does not list (rules/ci_required.py), so the scanners blocked a
+    # land; the failed run also broke head_tier's every-run-green carry rules. Drop it with "(advisory)" to gate.
+    continue-on-error: true
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
       run:
