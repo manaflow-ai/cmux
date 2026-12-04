@@ -59,16 +59,6 @@ public nonisolated struct CloudListFreshness {
     }
 }
 
-/// Answers every redirect with "do not follow" (completion-handler form).
-public nonisolated final class CloudRefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    override public init() {}
-
-    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                           newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 extension Duration {
     /// Whole milliseconds, rounded down.
     public nonisolated var wholeMilliseconds: Int64 {

@@ -167,9 +167,4 @@ extension SidebarView {
     /// `debug.sidebar_perf`: the sidebar work counters (`SidebarPerfCounters`).
     public static func perfCounters(reset: Bool) -> [String: Int] { SidebarPerfCounters.report(reset: reset) }
 
-    /// The App rebuilt a window's sidebar rows from its stores (a structural change).
-    public static func countRebuild() { SidebarPerfCounters.add(.rebuilds) }
-
-    /// Runs the App's sidebar work `body`, adding its main-thread time to the counters.
-    public static func timedPerf<T>(_ body: () throws -> T) rethrows -> T { try SidebarPerfCounters.timed(body) }
 }

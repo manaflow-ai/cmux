@@ -79,12 +79,6 @@ public nonisolated struct LinkRouting: Sendable, Hashable {
         return reply["target"]?.stringValue.flatMap(Target.init(rawValue:)) ?? .system
     }
 
-    /// Whether one of the classic external-URL `rules` matches `url` (Rust `link_rules.external_matches`).
-    public static func externalRulesMatch(_ rules: [String], _ url: URL) -> Bool {
-        let request: JSONValue = ["patterns": .array(rules.map(JSONValue.string)), "url": .string(url.absoluteString)]
-        return SettingsRust.answer("link_rules.external_matches", request)["matches"]?.boolValue ?? false
-    }
-
     /// True when this http(s) link opens in a cmux browser tab, false when it
     /// goes to the default browser: the cmux browser is off, an external rule matches, the host is
     /// unusable, or, for a link that is not a sign-in page kept in cmux (``keepsSignInPageInCmux(_:)``),

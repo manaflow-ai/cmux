@@ -38,10 +38,6 @@ extension ChiefPetNotice {
                   title: notice.title, detail: notice.detail, kind: kind, reply: reply)
     }
 
-    /// A terminal notice the pet may type an answer into: an agent's, or one posted with `--reply`.
-    public static func takesTypedReply(_ notification: DaemonNotification) -> Bool {
-        notification.reply || notification.source == "agent"
-    }
 }
 
 // The pet notice op's wire shapes (cmux-home-rules `welcome/pet.rs`).
