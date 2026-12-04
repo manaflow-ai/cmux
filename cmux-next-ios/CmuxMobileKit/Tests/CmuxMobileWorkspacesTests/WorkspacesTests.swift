@@ -123,6 +123,9 @@ import SwiftUI
     @Test func aPendingThenRefusedNewTabLeavesTheGridUntouched() async {
         let refusing = MockWorkspaceCreationBackend(latency: .milliseconds(50))
         let (_, source) = make(backend: refusing)
+        // The waiting path (Horizontal Tabs or `tabs.newTabNow` off); the default opens the tab at
+        // once (NewTabNowSourceTests).
+        source.newTabNowOn = { false }
         refusing.failNext = "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder"
         let before = source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] }
         let option = source.newTabOptions.first { $0.id == "agent" }!
@@ -153,6 +156,9 @@ import SwiftUI
 
     @Test func newAgentChatWithOpensTheChooser() async throws {
         let (_, source) = make()
+        // The waiting path (Horizontal Tabs or `tabs.newTabNow` off); the default opens the tab at
+        // once (NewTabNowSourceTests).
+        source.newTabNowOn = { false }
         let count = source.tabs.count
         _ = await source.createTab(try #require(source.newTabOptions.first { $0.title == "New Agent Chat With…" }))
         #expect(source.choosingAgent)
@@ -626,6 +632,9 @@ import SwiftUI
 
     @Test func aConfirmedNewTabOpensOnceTheMacListsIt() async {
         let (_, source) = make(backend: MockWorkspaceCreationBackend(latency: .milliseconds(50)))
+        // The waiting path (Horizontal Tabs or `tabs.newTabNow` off); the default opens the tab at
+        // once (NewTabNowSourceTests).
+        source.newTabNowOn = { false }
         let count = source.tabs.count
         _ = await source.createTab(source.newTabOptions.first { $0.id == "terminal" }!)
         #expect(source.tabs.count == count)
