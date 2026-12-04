@@ -19,7 +19,8 @@ import UIKit
 /// - `lastShownMs`, `shortestShownMs`: how long the last refresh, and the shortest one, ran, from its
 ///   start to its end (the wheel shown turning; -1 before the first).
 @MainActor
-public enum RefreshLedger {
+public struct RefreshLedger {
+    public init() {}
     /// Turns the readout on (once; a no-op outside DEBUG or without the launch setting).
     public static func activate() {
         #if DEBUG
@@ -124,7 +125,8 @@ public enum RefreshLedger {
 /// are counted too, each only where its type encoding matches the counting method's; an impact that
 /// passes through several of them counts once (`depth`).
 @MainActor
-enum ImpactCounter {
+struct ImpactCounter {
+    package init() {}
     static var count = 0
     private static var depth = 0
 
@@ -193,7 +195,8 @@ extension UIImpactFeedbackGenerator {
 #else
 /// Platforms without UIKit have no readout.
 @MainActor
-public enum RefreshLedger {
+public struct RefreshLedger {
+    public init() {}
     public static func activate() {}
     public static func armed() {}
     static func began() {}
