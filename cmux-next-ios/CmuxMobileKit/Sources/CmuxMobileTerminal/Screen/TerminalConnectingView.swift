@@ -127,16 +127,23 @@ struct TerminalPageCover: View {
         // restore shows its last frame at once; once attached the frame stays until the live
         // rows are drawn, then goes in one frame: a cut, never a fade over live rows at other
         // positions (R3-4).
-        switch Self.shown(model.connectionState, hasFrame: model.coldFrame != nil) {
-        case .frame, .skeleton:
-            TerminalConnectingView(topInset: layout.topInset, lastFrame: model.coldFrame,
-                                   showsPlaceholder: !model.connectionState.keepsWarmFrame)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .ignoresSafeArea()
-                .transition(.identity)
-        case .nothing:
-            Color.clear
+        // A held frame goes in one frame; the skeleton, which stands for no rows, fades out on
+        // the app's 120 ms step as the live rows come (I24, `TerminalTabPage.coverFades`).
+        let fades = TerminalTabPage.coverFades(heldFrame: model.coldFrame != nil)
+        ZStack {
+            switch Self.shown(model.connectionState, hasFrame: model.coldFrame != nil) {
+            case .frame, .skeleton:
+                TerminalConnectingView(topInset: layout.topInset, lastFrame: model.coldFrame,
+                                       showsPlaceholder: !model.connectionState.keepsWarmFrame)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea()
+                    .transition(fades ? .opacity : .identity)
+                    .cmuxFrameProbeMarker("terminal.cover")
+            case .nothing:
+                Color.clear
+            }
         }
+        .animation(fades ? .easeOut(duration: 0.12) : nil, value: model.connectionState.isAttached)
     }
 }
 #endif

@@ -366,6 +366,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             }
         }
         model.setAppActive(appActive)
+        CmuxFrameProbeEvent.note("host-\(live != nil ? "live" : "placeholder"):\(tab.id):\(model.probeTag):frame=\(frame != nil)")
         let host = TerminalTabHost(model: model)
         // A cooled tab's reader goes back to their rows (a live host only: a
         // placeholder never draws them and keeps the place for the live one).
@@ -389,6 +390,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
         guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
+        CmuxFrameProbeEvent.note("rebind:\(provisionalID)->\(id):\(host.model.probeTag)")
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
         if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
