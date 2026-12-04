@@ -283,7 +283,11 @@ export class Control {
       if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
       this.nudgedAt.set(m.id, now);
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
-      await this.o.driver.resume(m.providerId, await this.boot(m)).catch((e) => this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`));
+      await this.o.driver.resume(m.providerId, await this.boot(m)).catch(async (e) => {
+        this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
+        // The provider no longer has the VM: a spare is replaced now, not after five more minutes.
+        if (m.pooled && (e as { status?: number }).status === 404) await this.deleteMachine(m.id).catch(() => {});
+      });
     }
   }
   /**
@@ -381,7 +385,11 @@ export class Control {
 
   private claimPooled(size: MachineSize, teamId: string | null): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
-    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted");
+    // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
+    // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
+    const now = Date.now();
+    const booting = (m: Machine) => now - Math.max(m.createdAt, this.unlinkedSince.get(m.id) ?? 0) < 60_000;
+    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && (this.links.has(m.id) || booting(m)));
     cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
     const m = cands[0];
     if (!m) return null;
