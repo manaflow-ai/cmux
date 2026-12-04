@@ -28,7 +28,8 @@ import UIKit
     enum Change: String, CustomStringConvertible, CaseIterable {
         /// New workspaces arrive at the top of the list (a busy Mac starting agents).
         case arrivals
-        /// Workspaces come, go and move among the rows above the one being read.
+        /// Workspaces come, go and move among the rows above the one being read (two come for each
+        /// one that goes, so the rows above it grow).
         case churn
         var description: String { rawValue }
     }
@@ -119,6 +120,7 @@ import UIKit
                 // Well above the screen: the rows on screen (and the one peeking above w300) stay put.
                 let limit = UInt64(try #require(ids.firstIndex(of: "w300")) - 20)
                 ids.insert("new\(step)", at: Int(rng.next() % limit))
+                ids.insert("more\(step)", at: Int(rng.next() % limit))
                 ids.remove(at: Int(rng.next() % (limit - 1)))
                 let from = Int(rng.next() % (limit - 1)), to = Int(rng.next() % (limit - 1))
                 ids.insert(ids.remove(at: from), at: to)
