@@ -20,6 +20,7 @@ import { GroupHeader } from "./GroupHeader";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
+import { ModelPlacesSection } from "./ModelPlacesSection";
 import { ModelProviderPicker } from "./ModelProviderPicker";
 import { MembersSection, OrganizationSection, sharedModelKeyName } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
@@ -602,6 +603,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               </div>
             </div>
           </section>
+          {available && models?.moves?.length ? (
+            <ModelPlacesSection rows={models.moves} connections={models.personal.connections} />
+          ) : null}
           {models && (
             <OrganizationSection key={models.organization.team?.id} models={models} busy={locked} run={rowRun} />
           )}

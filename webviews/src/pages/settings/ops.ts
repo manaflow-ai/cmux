@@ -873,6 +873,20 @@ export type ModelConnection = {
   canReplaceKey?: boolean;
 };
 
+/** Why a chat on this family cannot move there and keep working (acpmux `server/connections/moves.rs`). */
+export type ModelMoveReason = "none" | "mac_only" | "cloud_off" | "signed_out" | "off" | "plan_stays" | "no_mac_login";
+
+/** One Local | Cloud row: the connections serving the family on each side (ids, route order) and both moves. */
+export type ModelMoveRow = {
+  family: string;
+  /** An endpoint profile's own name. */
+  label?: string;
+  local: string[];
+  cloud: string[];
+  toCloud: { ok: boolean; reason?: ModelMoveReason };
+  toLocal: { ok: boolean; reason?: ModelMoveReason };
+};
+
 export type ClaudeLogin = {
   environment?: string | null;
   phase: "idle" | "preparing" | "approving" | "code" | "cancelling" | "connected" | "disabled" | "failed";
@@ -898,6 +912,8 @@ export type ModelsState = {
   cloudClaudeApprovalBusy?: boolean;
   /** `available`: false when this Mac's daemon does not list connections. */
   personal: { connections: ModelConnection[]; spread: boolean; available: boolean };
+  /** acpmux's Local | Cloud table (`connections.moves`): one row per agent family its connections serve. Older hosts omit it. */
+  moves?: ModelMoveRow[];
   organization: {
     team: { id: string; name: string } | null;
     canEdit: boolean;

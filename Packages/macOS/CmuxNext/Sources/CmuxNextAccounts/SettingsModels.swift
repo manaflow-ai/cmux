@@ -38,6 +38,9 @@ public final class SettingsModels {
     /// Whether acpmux answered `_acpmux/connections` at the last read.
     private(set) var available = false
     private var claudeCodeAvailable: Bool?
+    /// acpmux's Local | Cloud table (`connections.moves`), kept from the last reply that carried it:
+    /// a change's reply lists no native sign-ins and so carries none.
+    private(set) var moves: JSONValue = .array([])
     private(set) var read = false
     private(set) var chatgptAttempt: String?
     private(set) var chatgptError: String?
@@ -177,6 +180,7 @@ public final class SettingsModels {
             "cloudEndpointRunnersPending": .bool(endpoints?.pending ?? false),
             "cloudSubscriptionRunnersPending": .bool(subscriptions?.pending ?? false),
             "personal": ["connections": .array(connections), "spread": .bool(spread), "available": .bool(available)],
+            "moves": moves,
             "organization": [
                 "team": active.map { team -> JSONValue in ["id": .string(team.id), "name": .string(team.name)] } ?? .null,
                 "canEdit": .bool(active != nil && agentKeys?.canManage == true),
@@ -257,6 +261,7 @@ public final class SettingsModels {
         }
         connections = updated
         if let installed = reply["claude_code_available"]?.boolValue { claudeCodeAvailable = installed }
+        if let rows = reply["moves"], rows.arrayValue != nil { moves = rows }
         if let on = reply["spread"]?.boolValue { daemonSpread = on }
         available = true
         onConnections?()

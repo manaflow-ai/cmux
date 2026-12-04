@@ -2031,3 +2031,41 @@ test("two Cloud ChatGPT rows name their account, the default, and Make Default",
     ids: ["chatgpt", "chatgpt-2", "claude-token"],
   });
 });
+
+/// Settings > Models' Local | Cloud table draws acpmux's rows (`connections.moves`): what serves each agent on
+/// this Mac and on Cloud, by connection name, and whether its chats move each way, with the reason.
+test("the Local | Cloud table shows each agent's connections and whether its chats move", async () => {
+  const rendered = await render(mockModels.places);
+  const table = rendered.container.querySelector<HTMLElement>("[data-models-places]")!;
+  const place = (family: string) => table.querySelector<HTMLElement>(`[data-models-place="${family}"]`)!;
+  const side = (family: string, which: "mac" | "cloud") =>
+    place(family).querySelector(`[data-models-place-side="${which}"]`)?.textContent;
+  const move = (family: string, to: "toCloud" | "toMac") =>
+    place(family).querySelector<HTMLElement>(`[data-models-move="${to}"]`)!;
+  expect([...table.querySelectorAll<HTMLElement>("[data-models-place]")].map((row) => row.dataset.modelsPlace)).toEqual(
+    ["codex", "claude", "grok", "gemini", "antigravity"],
+  );
+  expect(place("codex").querySelector("th")?.textContent).toBe("Codex");
+  // The app calls gemini "Antigravity" too: two rows of one name read apart by their id.
+  expect(place("gemini").querySelector("th")?.textContent).toBe("Gemini");
+  expect(place("antigravity").querySelector("th")?.textContent).toBe("Antigravity");
+  expect(side("claude", "mac")).toBe("Claude Code loginClaude Code token");
+  expect(side("claude", "cloud")).toBe("Claude Code token");
+  expect(move("claude", "toCloud").textContent).toBe("To Cloud · Keeps working");
+  expect(move("codex", "toCloud").textContent).toBe("To Cloud · Its ChatGPT plan stays on this Mac");
+  expect(move("codex", "toCloud").dataset.ok).toBeUndefined();
+  expect(move("codex", "toMac").dataset.ok).toBe("");
+  expect(side("grok", "cloud")).toBe("Not set up");
+  expect(move("grok", "toCloud").textContent).toBe("To Cloud · Its sign-in works on this Mac only");
+  expect(side("antigravity", "mac")).toBe("Not set up");
+  expect(side("antigravity", "cloud")).toBe("Google AI API key");
+  expect(move("antigravity", "toMac").textContent).toBe("To this Mac · Nothing connected");
+});
+
+test("the Local | Cloud table is absent on an older host and on the Cloud page", async () => {
+  const older = await render(mockModels.macLogins);
+  expect(older.container.querySelector("[data-models-places]")).toBeNull();
+  older.unmount();
+  const onCloud = await render(mockModels.places, "/settings/cloud");
+  expect(onCloud.container.querySelector("[data-models-places]")).toBeNull();
+});

@@ -1,7 +1,7 @@
 // l10n-allow-file: fixture data (sample addresses, machine and team names), not shipped UI.
 // Fixture states of Settings > Models (ModelsCard.tsx) as the app's `cmux.settings.models.state`
 // answers them (cmux-tui/docs/model-connections.md), and the mock host's answer to the card's gestures.
-import type { ModelConnection, ModelsRun, ModelsState } from "./ops";
+import type { ModelConnection, ModelMoveRow, ModelsRun, ModelsState } from "./ops";
 
 const codexLogin: ModelConnection = {
   id: "codex-login",
@@ -87,6 +87,63 @@ const empty: ModelsState = {
   chatgpt: { attempt: null, error: null },
 };
 
+const grokLogin: ModelConnection = {
+  id: "grok-cli",
+  kind: "native-login",
+  provider: "xai",
+  families: ["grok"],
+  label: "Grok CLI",
+  email: null,
+  plan: null,
+  signedIn: true,
+  enabled: true,
+  defaultFor: [],
+  servesCloud: false,
+};
+
+const googleKey: ModelConnection = {
+  id: "google-key",
+  credentialInstance: "fixture-google",
+  kind: "api-key",
+  provider: "google",
+  families: ["gemini"],
+  cloudFamilies: ["gemini", "antigravity"],
+  label: "Google AI API key",
+  email: null,
+  plan: null,
+  signedIn: true,
+  enabled: true,
+  defaultFor: [],
+  servesCloud: true,
+};
+
+/** acpmux's Local | Cloud rows (`server/connections/moves.rs`) for `places`' connections, in its order. */
+const placesRows: ModelMoveRow[] = [
+  {
+    family: "codex",
+    local: ["chatgpt"],
+    cloud: ["chatgpt"],
+    toCloud: { ok: false, reason: "plan_stays" },
+    toLocal: { ok: true },
+  },
+  {
+    family: "claude",
+    local: ["claude-login", "claude-token"],
+    cloud: ["claude-token"],
+    toCloud: { ok: true },
+    toLocal: { ok: true },
+  },
+  { family: "grok", local: ["grok-cli"], cloud: [], toCloud: { ok: false, reason: "mac_only" }, toLocal: { ok: true } },
+  { family: "gemini", local: ["google-key"], cloud: ["google-key"], toCloud: { ok: true }, toLocal: { ok: true } },
+  {
+    family: "antigravity",
+    local: [],
+    cloud: ["google-key"],
+    toCloud: { ok: true },
+    toLocal: { ok: false, reason: "none" },
+  },
+];
+
 const macLogins: ModelsState = {
   connectionTools: true,
   personal: {
@@ -160,6 +217,16 @@ export const chatgptDeviceError = (error: string): ModelsState => ({
 export const mockModels = {
   empty,
   macLogins,
+  /** The Local | Cloud table: a Codex chat on its ChatGPT plan, Claude both ways, a Mac-only Grok CLI, a Google key
+   * serving Gemini both ways and Antigravity on Cloud only (rows as acpmux's `moves.rs` builds them). */
+  places: {
+    ...macLogins,
+    personal: {
+      ...macLogins.personal,
+      connections: [chatgptPlan, claudeLogin, claudeToken, grokLogin, googleKey],
+    },
+    moves: placesRows,
+  } satisfies ModelsState,
   macOnly,
   signedOut: personalOnly([codexLogin, claudeLogin].map((c) => ({ ...c, signedIn: false }))),
   claudeTokenOnly: personalOnly([claudeToken]),

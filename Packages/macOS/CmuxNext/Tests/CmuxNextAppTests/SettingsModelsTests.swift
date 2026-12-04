@@ -244,6 +244,19 @@ import Testing
         #expect(models.state["claudeLogin"]?["phase"] == "idle")
     }
 
+    /// The Local | Cloud table is acpmux's: the page gets its rows as sent, and a reply without them (a change's
+    /// reply) keeps the last ones instead of emptying the table.
+    @Test func theLocalCloudTablePassesThroughAndSurvivesAReplyWithoutIt() {
+        let models = make(daemon: Daemon())
+        let row: JSONValue = ["family": "codex", "local": ["chatgpt"], "cloud": ["chatgpt"],
+                              "toCloud": ["ok": false, "reason": "plan_stays"], "toLocal": ["ok": true]]
+        #expect(models.state["moves"] == .array([]))
+        models.apply(["connections": [["id": "chatgpt", "kind": "chatgpt-plan"]], "moves": [row]])
+        #expect(models.state["moves"] == [row])
+        models.apply(["connections": [["id": "chatgpt", "kind": "chatgpt-plan"]]])
+        #expect(models.state["moves"] == [row])
+    }
+
     @Test func disconnectRequiresAndForwardsTheCapturedConnectionInstance() async throws {
         let daemon = Daemon()
         let models = make(daemon: daemon)

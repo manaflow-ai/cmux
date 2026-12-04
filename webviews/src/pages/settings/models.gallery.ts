@@ -195,6 +195,11 @@ export default settingsPageEntry({
       models: mockModels.macLogins,
       steps: [click('[data-menu="connection-claude-login"]'), click('[data-value="signInAgain"]')],
     },
+    places: variant(
+      mockModels.places,
+      "Local | Cloud: what runs each agent here and on Cloud, and whether its chats move",
+      [wait("[data-models-places]")],
+    ),
     "cloud-empty": cloud,
     "cloud-connections": { ...cloud, models: mockModels.macLogins },
     "cloud-mac-only": { ...cloud, models: mockModels.macOnly },

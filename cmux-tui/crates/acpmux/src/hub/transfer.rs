@@ -598,7 +598,10 @@ impl Hub {
             .map_err(|_| unavailable())?;
             (profile, config.defaults_for(&meta.harness))
         };
-        if crate::config::derive_family(&meta.harness, &profile) != "claude" {
+        if !crate::agent_credentials::runs_on_the_target_s_login(&crate::config::derive_family(
+            &meta.harness,
+            &profile,
+        )) {
             return Err(unavailable());
         }
         meta.credential_connection = None;
