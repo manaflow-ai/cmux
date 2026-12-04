@@ -158,15 +158,24 @@ public enum WorkspaceNavMorphCurve: Equatable, Sendable {
 }
 
 extension WorkspaceNavMorphMath {
+    /// How far ahead of the push the list's bar fades: two 60 Hz frames. The fade showed a frame
+    /// or two behind the page (run3, 20261204T170543Z-94788, the warm push: at p 0.31 the bar
+    /// showed 0.46, its opacity at p 0.15, and at p 0.52 still 0.06), so it stayed up over the
+    /// morph's solid glass. Two frames ahead it is gone as the glass arrives, with a frame of
+    /// slack; on a 350 ms push that starts its fade 33 ms early, which nobody sees.
+    public static let listBarLead: Double = 2.0 / 60
+
     /// The list's bar across a push, as key frames on the transition's own curve: `samples` + 1
     /// evenly spaced times (0 to 1 of `duration`) with the bar's opacity at each, the same
-    /// `listBarOpacity` the morph's glass fades in against.
+    /// `listBarOpacity` the morph's glass fades in against, taken `lead` seconds ahead. The
+    /// first key frame stays fully up: the bar is all there when the push starts.
     public static func listBarFade(curve: WorkspaceNavMorphCurve, duration: Double, reduceMotion: Bool,
-                                   samples: Int = 40) -> [(time: Double, opacity: CGFloat)] {
+                                   samples: Int = 40, lead: Double = listBarLead) -> [(time: Double, opacity: CGFloat)] {
         let count = max(samples, 2)
         return (0...count).map { step in
             let time = Double(step) / Double(count)
-            let progress = curve.progress(at: time * duration, duration: duration)
+            guard step > 0 else { return (time, listBarOpacity(at: 0, reduceMotion: reduceMotion)) }
+            let progress = curve.progress(at: time * duration + max(lead, 0), duration: duration)
             return (time, listBarOpacity(at: CGFloat(progress), reduceMotion: reduceMotion))
         }
     }

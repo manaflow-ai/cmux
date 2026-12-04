@@ -199,6 +199,25 @@ import Testing
                 if progress >= 0.4 { #expect(frame.opacity < 0.05, "\(curve) at \(frame.time)") }
             }
         }
+        // The fade leads the push by two frames (it showed a frame or two behind: run3's warm push
+        // had the bar at 0.46 at p 0.31 and 0.06 at p 0.52): each key frame after the first is the
+        // bar at the curve's progress two frames later. Drawn a frame late, it is still gone on
+        // every frame the morph's glass is solid.
+        let frame60 = 1.0 / 60
+        let ease = WorkspaceNavMorphCurve.bezier(c1: CGPoint(x: 0.25, y: 0.1), c2: CGPoint(x: 0.25, y: 1))
+        let lead = WorkspaceNavMorphMath.listBarLead
+        #expect(abs(lead - 2 * frame60) < 0.0001)
+        let led = WorkspaceNavMorphMath.listBarFade(curve: ease, duration: 0.35, reduceMotion: false)
+        #expect(led.first?.opacity == 1)
+        for key in led.dropFirst() {
+            let at = key.time * 0.35
+            let ahead = ease.progress(at: at + lead, duration: 0.35)
+            #expect(abs(key.opacity - WorkspaceNavMorphMath.listBarOpacity(at: CGFloat(ahead), reduceMotion: false)) < 0.0001)
+            #expect(key.opacity <= WorkspaceNavMorphMath.listBarOpacity(at: CGFloat(ease.progress(at: at, duration: 0.35)), reduceMotion: false) + 0.0001)
+            let glassLate = WorkspaceNavMorphMath(from: group, to: tabs, reduceMotion: false)
+                .shape(at: CGFloat(ease.progress(at: at + frame60, duration: 0.35))).glass
+            if glassLate >= 0.999 { #expect(key.opacity < 0.001, "drawn a frame late at \(key.time): bar \(key.opacity) over solid glass") }
+        }
         // A critically damped spring at its own time constant: 1 - 2/e.
         let critical = WorkspaceNavMorphCurve.spring(mass: 1, stiffness: 100, damping: 20, initialVelocity: 0)
         #expect(abs(critical.progress(at: 0.1, duration: 1) - (1 - 2 / M_E)) < 0.0001)
