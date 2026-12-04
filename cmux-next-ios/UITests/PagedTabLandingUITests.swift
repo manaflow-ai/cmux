@@ -37,7 +37,8 @@ final class PagedTabLandingUITests: XCTestCase {
     /// chat existed is sent to it (`CMUX_NEWTAB_NOW_BUFFER`).
     @MainActor
     private func newTabNow(appearance a: String) throws {
-        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "\(Int(Self.createDelay))"])
+        // DIAG: the chat's per-frame keyboard trace.
+        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "\(Int(Self.createDelay))", "-cmux-mobile-kbd-trace"])
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         pause(1.5)
@@ -90,6 +91,7 @@ final class PagedTabLandingUITests: XCTestCase {
                 return "\(frame.ms):\(String(format: "%.3f", d))"
             }
             let f = { (v: Double?) in v.map { String(format: "%.0f", $0) } ?? "-" }
+            record("DIAG tapWall=\(String(format: "%.3f", tapped.timeIntervalSince1970)) option=\(option) bindWallApprox=\(String(format: "%.3f", tapped.timeIntervalSince1970 + (boundMs ?? 0) / 1000))")
             record("CMUX_NEWTAB_NOW appearance=\(a) option=\(option) local=\(local ?? "none") activeMs=\(f(activeMs)) pageMs=\(f(mountedMs)) keyboard=\(typing) real=\(real ?? "none") boundMs=\(f(boundMs)) pageRebuilt=\(rebuilt.map { "\($0)" } ?? "-") movedAtBind=\(String(format: "%.3f", moved)) frames=\(frames.count) around=\(around.joined(separator: ","))")
             if let firstShot {
                 let shotA = XCTAttachment(image: firstShot)
@@ -113,6 +115,7 @@ final class PagedTabLandingUITests: XCTestCase {
             dismissKeyboard(app)
         }
 
+        attachKeyboardTrace("after-picks")
         // A chat prompt sent before the Mac's chat existed goes to it.
         guard rollToMenu(app, center: center, menu: menu) else { return XCTFail("menu for the buffered prompt") }
         let picks = probePicks(app).count
@@ -496,6 +499,37 @@ final class PagedTabLandingUITests: XCTestCase {
     private func activeID(_ app: XCUIApplication) -> String? {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
             .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+    }
+
+    /// DIAG: the app's `Documents/kbd-trace.txt` (`-cmux-mobile-kbd-trace`), found in the booted simulator's data containers.
+    private func attachKeyboardTrace(_ name: String) {
+        guard let root = ProcessInfo.processInfo.environment["SIMULATOR_SHARED_RESOURCES_DIRECTORY"] else {
+            record("DIAG no SIMULATOR_SHARED_RESOURCES_DIRECTORY")
+            return
+        }
+        let candidates = ["Containers/Data/Application", "data/Containers/Data/Application"]
+            .map { URL(fileURLWithPath: root).appendingPathComponent($0) }
+        guard let base = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+              let apps = try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) else {
+            record("DIAG no containers under \(root)")
+            return
+        }
+        let files = apps.map { $0.appendingPathComponent("Documents/kbd-trace.txt") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        let newest = files.max { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+        guard let newest, let data = try? Data(contentsOf: newest) else {
+            record("DIAG no kbd-trace.txt among \(files.count) files")
+            return
+        }
+        record("DIAG kbd-trace \(newest.path) bytes=\(data.count)")
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.plain-text")
+        attachment.name = "kbd-trace-\(name).txt"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// The measurements, kept as a text attachment too (the fleet step exports attachments, not

@@ -89,6 +89,9 @@ extension WorkspaceTabsSource {
             source.onPrompt = { [weak self] text, attachments in self?.newTabsNow[id]?.prompts.append((text, attachments)) }
             sessions.adopt(AgentChatStore(source: source), id: id, macID: workspace.macID)
             surface(id).composerFocused = true
+            #if DEBUG
+            ChatTraceDiag.event("DIAG open-local \(id)")
+            #endif
         case .browser:
             openLocalBrowser(id)
             addressEditingRequest = id
@@ -134,6 +137,10 @@ extension WorkspaceTabsSource {
         newTabsNowOrder.removeAll { $0 == id }
         newTabNowFailures[id] = nil
         let real = tab.id
+        #if DEBUG
+        ChatTraceDiag.event("DIAG bind-begin \(id) -> \(real) kind=\(tab.kind) focused=\(surfaces[id]?.composerFocused.description ?? "none")")
+        defer { ChatTraceDiag.event("DIAG bind-end \(id) -> \(real) focused=\(self.surfaces[real]?.composerFocused.description ?? "none")") }
+        #endif
         newTabViewIDs[real] = id
         if let from = pending.from { newTabPanes[real] = from }
         removedHere.insert(id)

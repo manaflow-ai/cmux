@@ -156,7 +156,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if let dock {
             dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in }
         }
+        #if DEBUG
+        ChatKeyboardTrace.event("DIAG init ctl=\(diagID) placement=\(placement) stalls=\(Self.layoutGuideStalls) store=\(String(UInt(bitPattern: ObjectIdentifier(store).hashValue) & 0xFFFFF, radix: 16))")
+        #endif
     }
+
+    #if DEBUG
+    var diagID: String { String(UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xFFFFF, radix: 16) }
+    #endif
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -193,6 +200,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func update(store: AgentChatStore, empty: AnyView, dock: AnyView?, jump: AnyView?) {
         let identity = ObjectIdentifier(store)
         if let shown = shownIdentity, shown != identity {
+            #if DEBUG
+            ChatKeyboardTrace.event("DIAG update-store ctl=\(diagID) new=\(String(UInt(bitPattern: identity.hashValue) & 0xFFFFF, radix: 16)) focused=\(surface.composerFocused) exRest=\(externalRest.map { "\($0)" } ?? "nil") stalls=\(Self.layoutGuideStalls) nkt=\(notifiedKeyboardTop?.constant ?? -1) pin=\(keyboardPin?.isActive ?? false) fb=\(fallbackPin?.isActive ?? false)")
+            #endif
             endFoldHold(force: true)
             list.show(store: store)
             emptyHost.rootView = empty
@@ -385,8 +395,31 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external { externalMetricsChanged() }
         #if DEBUG
         if ChatKeyboardTrace.isEnabled { trace = ChatKeyboardTrace(owner: self) }
+        ChatKeyboardTrace.event("DIAG viewDidLoad ctl=\(diagID) stalls=\(Self.layoutGuideStalls) pin=\(keyboardPin?.isActive ?? false) fb=\(fallbackPin?.isActive ?? false) nkt=\(notifiedKeyboardTop?.constant ?? -1) exRest=\(externalRest.map { "\($0)" } ?? "nil") focused=\(surface.composerFocused)")
         #endif
     }
+
+    #if DEBUG
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        ChatKeyboardTrace.event("DIAG viewWillAppear ctl=\(diagID) window=\(view.window != nil)")
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        ChatKeyboardTrace.event("DIAG viewWillDisappear ctl=\(diagID)")
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        ChatKeyboardTrace.event("DIAG viewDidDisappear ctl=\(diagID)")
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        ChatKeyboardTrace.event("DIAG didMoveToParent ctl=\(diagID) parent=\(parent.map { String(describing: type(of: $0)) } ?? "nil")")
+    }
+    #endif
 
     /// A keyboard frame worth following: as wide as the view and touching
     /// its bottom (a docked software keyboard, or the guide at rest).
@@ -397,6 +430,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        #if DEBUG
+        ChatKeyboardTrace.event("DIAG viewDidAppear ctl=\(diagID)")
+        #endif
         // The push has landed: warm the rows' first draws now, not under the push animation.
         list.allowWarmUp()
     }
@@ -405,6 +441,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.viewDidLayoutSubviews()
         list.boundsMayHaveChanged()
         if let pin = keyboardPin, !Self.layoutGuideStalls, pin.isActive != keyboardPinApplies {
+            #if DEBUG
+            ChatKeyboardTrace.event("DIAG pin-toggle ctl=\(diagID) to=\(keyboardPinApplies) kbFrame=\(view.keyboardLayoutGuide.layoutFrame) bounds=\(view.bounds)")
+            #endif
             pin.isActive = keyboardPinApplies
             view.setNeedsLayout()
             view.layoutIfNeeded()
@@ -682,6 +721,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // window point from when the page was last shown) converted into the scaled page lands
         // far below it: 1,485 for 776 on an iPhone 17 Pro, which dropped the newest turn 146 pt
         // under the card's place until the zoom landed and the page measured again (cmux#45442).
+        #if DEBUG
+        ChatKeyboardTrace.event("DIAG extMetrics ctl=\(diagID) maxY=\(surface.stackMaxY.map { "\($0)" } ?? "nil") focused=\(surface.composerFocused) own=\(isDrawnAtOwnSize) exRest=\(externalRest.map { "\($0)" } ?? "nil") stackH=\(surface.stackHeight.map { "\($0)" } ?? "nil") place=\(surface.placementStack)", dedupe: "ext-\(diagID)")
+        #endif
         if let maxY = surface.stackMaxY, !surface.composerFocused, isDrawnAtOwnSize {
             let rest = view.convert(CGPoint(x: 0, y: maxY), from: nil).y
             if externalRest != rest {
@@ -722,6 +764,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // the animation; laying out now rides the keyboard's remaining curve
         // instead of jumping.
         let top = notifiedTop(note)
+        #if DEBUG
+        let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .null
+        ChatKeyboardTrace.event("DIAG kbNote ctl=\(diagID) end=\(endFrame) top=\(top) boundsMaxY=\(view.bounds.maxY) window=\(view.window != nil) stalls=\(Self.layoutGuideStalls) guideMinY=\(view.keyboardLayoutGuide.layoutFrame.minY) remaining=\(UIView.inheritedAnimationDuration)")
+        #endif
         notifiedKeyboardTop?.constant = top - view.bounds.maxY
         view.setNeedsLayout()
         let remaining = UIView.inheritedAnimationDuration
@@ -732,6 +778,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if !Self.layoutGuideStalls, top < self.view.bounds.maxY - 40,
                self.view.keyboardLayoutGuide.layoutFrame.minY > top + 40 {
                 Self.layoutGuideStalls = true
+                #if DEBUG
+                ChatKeyboardTrace.event("DIAG stalls-flip ctl=\(self.diagID) top=\(top) guideMinY=\(self.view.keyboardLayoutGuide.layoutFrame.minY)")
+                #endif
                 self.keyboardPin?.isActive = false
                 self.fallbackPin?.isActive = true
                 self.view.setNeedsLayout()
@@ -1062,6 +1111,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             "jumpFrame=\(f(jumpFrame?.minX)),\(f(jumpFrame?.minY)),\(f(jumpFrame?.width)),\(f(jumpFrame?.height))",
             "minOffset=\(f(-scrollView.contentInset.top))", "maxOffset=\(f(bottomOffset.y))",
             "kbdrag=\(keyboardDragging ? 1 : 0)",
+            // DIAG (chat bind centre)
+            "ctl=\(diagID)",
+            "stalls=\(Self.layoutGuideStalls ? 1 : 0)", "pin=\((keyboardPin?.isActive ?? false) ? 1 : 0)", "fb=\((fallbackPin?.isActive ?? false) ? 1 : 0)",
+            "nkt=\(f(notifiedKeyboardTop?.constant))", "exRest=\(f(externalRest))", "restC=\(f(externalRestBottom?.constant))",
+            "openTop=\(f(window.map { view.convert(openArea.layoutFrame, to: $0).minY }))",
+            "openBottom=\(f(window.map { view.convert(openArea.layoutFrame, to: $0).maxY }))",
+            "emptyModelMid=\(f(window.map { emptyHost.view.convert(emptyHost.view.bounds, to: $0).midY }))",
+            "emptyA=\(f(emptyHost.view.alpha))", "isEmpty=\(isEmpty ? 1 : 0)",
+            "focused=\(surface.composerFocused ? 1 : 0)", "maxY=\(f(surface.stackMaxY))",
+            "viewY=\(f(window.map { view.convert(view.bounds, to: $0).minY }))", "viewH=\(f(view.bounds.height))",
+            "store=\(shownIdentity.map { String(UInt(bitPattern: $0.hashValue) & 0xFFFFF, radix: 16) } ?? "-")",
         ].joined(separator: " ")
     }
     #endif
@@ -1183,6 +1243,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
 }
 
 #if DEBUG
+/// DIAG (chat bind centre): an event line in the keyboard trace from another module.
+@MainActor
+public enum ChatTraceDiag {
+    public static func event(_ line: String) { ChatKeyboardTrace.event(line) }
+}
+
 /// `-cmux-mobile-kbd-trace`: one line per display frame to
 /// `Documents/kbd-trace.txt` (verify/keyboard.md).
 @MainActor
@@ -1190,15 +1256,36 @@ final class ChatKeyboardTrace {
     static var isEnabled: Bool { CommandLine.arguments.contains("-cmux-mobile-kbd-trace") }
     private weak var owner: ChatTranscriptController?
     private var link: CADisplayLink?
-    private let handle: FileHandle?
     private let start = CACurrentMediaTime()
+    private var lastLine = ""
+
+    /// One handle for every controller's trace (DIAG): each write goes to the end.
+    private static let sharedHandle: FileHandle? = {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("kbd-trace.txt")
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        return try? FileHandle(forWritingTo: url)
+    }()
+
+    private static var lastEvents: [String: String] = [:]
+
+    static func write(_ line: String) {
+        guard isEnabled, let handle = sharedHandle else { return }
+        _ = try? handle.seekToEnd()
+        handle.write(Data((String(format: "wall=%.3f ", Date().timeIntervalSince1970) + line + "\n").utf8))
+    }
+
+    /// A DIAG event line; with `dedupe`, written only when it differs from that key's last line.
+    static func event(_ line: String, dedupe key: String? = nil) {
+        guard isEnabled else { return }
+        if let key {
+            guard lastEvents[key] != line else { return }
+            lastEvents[key] = line
+        }
+        write(line)
+    }
 
     init(owner: ChatTranscriptController) {
         self.owner = owner
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("kbd-trace.txt")
-        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
-        handle = try? FileHandle(forWritingTo: url)
-        _ = try? handle?.seekToEnd()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -1210,8 +1297,11 @@ final class ChatKeyboardTrace {
             return
         }
         guard owner.view.window != nil else { return }
-        let line = String(format: "t=%.4f ", link.targetTimestamp - start) + "mode=\(owner.placement == .owned ? "pushed" : "tab") " + owner.traceLine() + "\n"
-        handle?.write(Data(line.utf8))
+        let line = "mode=\(owner.placement == .owned ? "pushed" : "tab") " + owner.traceLine()
+        // Only frames where something changed.
+        guard line != lastLine else { return }
+        lastLine = line
+        Self.write(String(format: "t=%.4f ", link.targetTimestamp - start) + line)
     }
 
     static func keyboardTop(in window: UIWindow?) -> CGFloat? {
