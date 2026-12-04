@@ -41,8 +41,8 @@ impl Hub {
     }
 
     /// The person's agent start (`Session::person`) has no deadline: a loaded host may take
-    /// minutes, and Leo: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED" / "I SHOULD BE
-    /// ALWAYS ABLE TO SATRT NEW FUCKGN CHATS". It ends as the start does: answered, or failed
+    /// minutes, and Leo: "I tshouldn't matter if my computer is loaded" / "I should be
+    /// always able to satrt new chats". It ends as the start does: answered, or failed
     /// because its harness exited, its spawn failed or a stop ended it; or when its harness did
     /// no work at all for `START_HUNG` (`StartWatch`, no-hangs 2026-11-24: a harness waiting on
     /// input or a lock held the person's new chat "starting" forever, and Linux read no harness
