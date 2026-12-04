@@ -277,7 +277,7 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
 
-    public init() {}
+    public init() { keepHeldWaitCells() }
 
     // MARK: Lookup (O(1))
 

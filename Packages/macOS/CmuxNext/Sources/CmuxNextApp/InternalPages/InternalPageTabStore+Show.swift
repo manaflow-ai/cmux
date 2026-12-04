@@ -95,6 +95,13 @@ extension AppServices {
         !pages.keys(of: page).isEmpty || windows.controllers.contains { $0.topPages.key(for: .page(page)) != nil }
     }
 
+    /// Page tab `key`'s provider shows another thing under it (a diff's repository or patch, a file, a folder, a
+    /// device's name): its strip and every tracked reader of its title (a sidebar row, Search Tabs) show the new title.
+    func retitlePageTab(_ key: String) {
+        pages.storeKeys.titleChanged(key)
+        if let pane = paneController(showingTab: key) { pane.apply(pane.snapshot()) }
+    }
+
     /// The pane controller whose strip lists the page tab `key` (its
     /// provider key, or a store page tab's id).
     func paneController(showingTab key: String) -> PaneController? {

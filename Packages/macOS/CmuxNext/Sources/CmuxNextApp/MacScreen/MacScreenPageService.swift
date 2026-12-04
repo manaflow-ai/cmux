@@ -38,10 +38,7 @@ final class MacScreenPageService: InternalPageProvider {
         self.services = services
         pages = services.macScreenPages
         var events = MacScreenTabEvents()
-        events.titleChanged = { [weak self] key in
-            guard let pane = self?.services?.paneController(showingTab: key) else { return }
-            pane.apply(pane.snapshot())
-        }
+        events.titleChanged = { [weak self] key in self?.services?.retitlePageTab(key) }
         events.openInNewTab = { [weak self] record, key in
             guard let self, let services = self.services,
                   let pane = services.paneController(showingTab: key) ?? services.windows.active?.focusedPane else { return }
