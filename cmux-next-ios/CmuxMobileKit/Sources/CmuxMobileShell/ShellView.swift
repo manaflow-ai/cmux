@@ -193,8 +193,12 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
-        .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
-            shell.attach(live: live)
+        // `initial`: on a cold launch RootView can build this view again after its coordinator arrived,
+        // with the kept model still attached to none (KeptModel builds it once, at the first creation);
+        // a change-only `onChange` never fired for the new view, so the shell stayed offline: no Agent
+        // Chats, terminals "Still connecting" (pair 1 over a real link, 2026-12-03).
+        .onChange(of: live.map(ObjectIdentifier.init), initial: true) { _, _ in
+            shell.follow(live: live)
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.
             if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
         }
