@@ -6,15 +6,18 @@ import CmuxNextDesign
 extension PaneCommitMotion {
     /// Where a pane that comes into `rect` starts: always with no room on one edge of `rect`, so every pane that
     /// comes grows in and none pops.
-    /// - A pane that took its room from a pane (the one of `staying` that had the most of `rect`) starts on the edge
-    ///   of `rect` that is away from that pane. The edge between the two then goes with that pane's edge.
+    /// - A pane that took its room from a pane (of `staying` that got smaller, the one that had the most of `rect`)
+    ///   starts on the edge of `rect` that is away from that pane. The edge between the two then goes with that pane's edge.
     /// - A pane that took no pane's room (a new column at the strip's end, a new row under a column's rows that
     ///   overflow) starts on the edge of `rect` that it shares with the pane beside it, and grows away from it.
     /// - A pane with no pane beside it grows from its leading edge.
     static func start(of rect: CGRect, among staying: [Change]) -> CGRect {
         var giver: Change?
         var most: CGFloat = 0
-        for change in staying {
+        // Only a pane that got smaller gave room. A camera that moves in the same pass shifts every pane, so a pane that
+        // only moved can overlap `rect` with its old frame (a new row under the last row: the row above, before the
+        // reveal) without giving it any room.
+        for change in staying where change.new.width < change.old.width - 0.5 || change.new.height < change.old.height - 0.5 {
             let shared = change.old.intersection(rect)
             let area = shared.isNull ? 0 : shared.width * shared.height
             if area > most { (giver, most) = (change, area) }
@@ -105,12 +108,15 @@ extension PaneCommitMotion {
     }
 
     /// `screen`'s change to `layout` only renames: the daemon's echo of a key's New Column or New Row gives the stand-in
-    /// column or row the daemon's id, and every pane stays in its slot (``ScreenLayout/keepsPaneSlots(of:)``). Nothing
-    /// moves, so a motion in flight goes on, and no act waits for a frame.
+    /// column or row the daemon's id, and every pane stays in its slot (``ScreenLayout/keepsPaneSlots(of:)``) at its
+    /// size. Nothing moves, so a motion in flight goes on, and no act waits for a frame. A rename that also changes a
+    /// size is a change of its own: the moves in flight are relative to the sizes before it.
     func renamesOnly(on screen: ScreenContentView, to layout: ScreenLayout, zoomed: Bool) -> Bool {
         guard screen.zoomed == zoomed, screen.layout != layout, screen.layout.keepsPaneSlots(of: layout) else { return false }
-        if inFlight { MotionTrace.note("layout.commit: ids renamed with each pane in its slot, the motion goes on (remaining: \(remaining))") }
-        return true
+        let change = layout.sizeChange(from: screen.layout), same = change <= ScreenLayout.sameSize
+        MotionTrace.note("layout.commit: ids renamed with each pane in its slot, sizes equal: \(same) (size change: \(change)), "
+            + (same ? "the motion goes on (remaining: \(remaining))" : "a change of its own"))
+        return same
     }
 
     /// A split's panes moved on their own spring: a camera that starts in a later pass of the same turn (the focus
