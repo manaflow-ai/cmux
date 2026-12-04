@@ -5,8 +5,7 @@ import Testing
 /// A slow link (a TURN relay on cellular, 2026-12-02): the Mac answered a 1.3 MB
 /// `list-workspaces` in 30 ms, but the reply took longer than the fixed 15 s deadline to arrive,
 /// every retry queued another 1.3 MB behind it, and the list never went live. A reply still
-/// arriving is progress (`requestReceiving`), and a setup's first answers do not wait behind its
-/// large last ones (`requestsOrdered(head:)`).
+/// arriving is progress (`requestReceiving`).
 @Suite struct DaemonClientSlowReplyTests {
     @Test(.timeLimit(.minutes(1))) func aLargeReplyStillArrivingOutlivesTheStall() async throws {
         let channel = ManualDaemonChannel()
@@ -39,29 +38,6 @@ import Testing
             #expect(error.code == DaemonClient.replyTimeout)
         }
         #expect(ContinuousClock.now - started < .seconds(10))
-        await client.close()
-    }
-
-    @Test(.timeLimit(.minutes(1))) func aSplitBatchReturnsItsHeadBeforeTheRest() async throws {
-        let channel = ManualDaemonChannel()
-        let client = DaemonClient(channel: channel, orderedEvents: true)
-        let split = Task {
-            await client.requestsOrdered([("identify", [:]), ("list-workspaces", [:]), ("list-personal", [:])],
-                                         resources: [], deadline: .seconds(20), head: 2)
-        }
-        let identify = try await channel.waitForRequest("identify")
-        let list = try await channel.waitForRequest("list-workspaces")
-        let personal = try await channel.waitForRequest("list-personal")
-        channel.push(Data((#"{"id":"\#(identify)","ok":true}"# + "\n").utf8))
-        channel.push(Data((#"{"id":"\#(list)","ok":true}"# + "\n").utf8))
-        // `list-personal` is not answered: the head comes back anyway.
-        let (head, rest) = await split.value
-        #expect(head.count == 2)
-        #expect(head.allSatisfy { (try? $0.get()) != nil })
-        channel.push(Data((#"{"id":"\#(personal)","ok":true}"# + "\n").utf8))
-        let tail = await rest.value
-        #expect(tail.count == 1)
-        #expect((try? tail[0].get()) != nil)
         await client.close()
     }
 }

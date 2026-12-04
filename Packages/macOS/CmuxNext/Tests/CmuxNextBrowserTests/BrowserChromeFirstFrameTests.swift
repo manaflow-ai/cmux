@@ -66,19 +66,15 @@ import Testing
         let bar = bars.first
         #expect(bar?.isHidden == false)
         let page = chrome.contentContainer.convert(chrome.contentContainer.bounds, to: nil)
-        let omnibox = chrome.addressBar.pill.convert(chrome.addressBar.pill.bounds, to: nil)
-        let find = bar.map { $0.convert($0.bounds, to: nil) } ?? .zero
-        // Chrome 156's place: hanging from the omnibox's bottom edge, 3 pt past its right end, over the page.
-        #expect(find.width > 0 && find.intersects(page), "the find bar shows over the page: \(find) in \(page)")
-        #expect(abs(find.maxY - omnibox.minY) < 0.5, "its top on the omnibox's bottom edge: \(find) under \(omnibox)")
-        #expect(abs(find.maxX - min(omnibox.maxX + FindBarView.Chrome.trailingOutset, page.maxX)) < 0.5,
-                "its right edge past the omnibox's: \(find) beside \(omnibox)")
+        let pill = bar.map { $0.convert($0.bounds, to: nil) } ?? .zero
+        #expect(pill.width > 0 && page.contains(pill), "the find pill sits on the page: \(pill) in \(page)")
+        #expect(pill.maxX < page.maxX && pill.maxY < page.maxY, "at the page's top trailing corner, inset")
         chrome.hideFindBar()
         chrome.perform(.findInPage)
         #expect(Self.descendants(of: chrome).compactMap { $0 as? FindBarView }.count == 1, "a second show reuses it")
     }
 
-    /// Review of #32967: the find bar made on its first show still gets its hole in a child-window page in
+    /// Review of #32967: the find pill made on its first show still gets its hole in a child-window page in
     /// the same layout pass. Its glass is two levels down, so the chrome's layout read a zero glass frame and
     /// the page window drew over the pill until something else updated the holes.
     @Test func theFirstFindPillGetsItsHoleInThePageInOneLayoutPass() throws {
@@ -91,11 +87,9 @@ import Testing
         }
         chrome.perform(.findInPage)
         chrome.layoutSubtreeIfNeeded()
-        let hole = try #require(tab.roundedOcclusions.first, "the shown find bar left no hole in the page")
-        #expect(hole.rect.width > 0 && hole.rect.height > 0, "the hole is the find bar, not an empty rect: \(hole.rect)")
-        // The bar hangs over the toolbar's bottom edge (Chrome), so its hole starts above the page.
-        #expect(tab.contentView.bounds.intersects(hole.rect), "over the page: \(hole.rect)")
-        #expect(hole.radius == FindBarView.Chrome.cornerRadius, "Chrome's corner, so the page shows around it")
+        let hole = try #require(tab.roundedOcclusions.first, "the shown find pill left no hole in the page")
+        #expect(hole.rect.width > 0 && hole.rect.height > 0, "the hole is the pill's glass, not an empty rect: \(hole.rect)")
+        #expect(tab.contentView.bounds.contains(hole.rect), "inside the page: \(hole.rect)")
     }
 
     @Test func aLoadErrorShowsTheErrorPage() async throws {
