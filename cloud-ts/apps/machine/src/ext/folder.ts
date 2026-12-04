@@ -1,11 +1,14 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
 import type { FolderManifest, MachineFolderRestoreRequest, MachineFolderRestoreResponse } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_NS } from "@cloud-ts/protocol/ext/folder";
 import type { BlobRef } from "@cloud-ts/protocol/ext/move";
-import { type BlobIO, applySnapshot, git, sha256 } from "../../../../packages/client/src/move-git.ts";
+import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-git.ts";
+
+/** Where a move keeps the state both sides agree on (move-git.ts). */
+const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
@@ -63,13 +66,24 @@ export async function restoreFolder(m: FolderManifest, dest: string, io: BlobIO)
   if (m.kind === "files") return pipeChunks(io, m.payload, ["tar", "-xzf", "-", "--no-same-owner"], dest);
   const g = m.git;
   if (!g) throw new Error("the folder's manifest has no git state");
-  await git(dest, ["init", "-q"]);
+  const hex = /^[0-9a-f]{40,64}$/;
+  if (![g.head, g.index, g.worktree, ...g.shallow].every((x) => hex.test(x))) throw new Error("bad commit id in the folder's manifest");
+  if (g.branch !== null && (await git(dest, ["check-ref-format", "--branch", g.branch], { ok: true })).code !== 0) throw new Error(`bad branch name ${g.branch}`);
+  await git(dest, ["init", "-q", ...(g.branch ? [`--initial-branch=${g.branch}`] : [])]);
   await pipeChunks(io, m.payload, ["git", "index-pack", "--stdin"], dest);
+  const dotGit = join(dest, ".git");
   // The parents of these commits did not travel.
-  if (g.shallow.length) writeFileSync(join(dest, ".git", "shallow"), `${g.shallow.join("\n")}\n`);
-  if (g.remote) await git(dest, ["remote", "add", "origin", g.remote]);
-  // The same branch, staged index and files on disk as on the person's computer.
-  await applySnapshot(dest, { branch: g.branch, head: g.head, index: g.index, worktree: g.worktree, tree: g.tree, bundle: null, skipped: [] }, null, { force: true });
+  if (g.shallow.length) writeFileSync(join(dotGit, "shallow"), `${g.shallow.join("\n")}\n`);
+  if (g.remote && !/[\n"\\]/.test(g.remote))
+    appendFileSync(join(dotGit, "config"), `[remote "origin"]\n\turl = ${g.remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  // The same branch (or detached commit), staged index and files on disk as on the person's
+  // computer; the refs a later Bring Back builds on (move-git.ts `markSynced`).
+  const refs = [g.branch ? `update refs/heads/${g.branch} ${g.head}` : null, `update ${MOVE_REF}/head ${g.head}`, `update ${MOVE_REF}/index ${g.index}`, `update ${MOVE_REF}/worktree ${g.worktree}`];
+  await git(dest, ["update-ref", "--stdin"], { input: `${refs.filter(Boolean).join("\n")}\n` });
+  if (!g.branch) writeFileSync(join(dotGit, "HEAD"), `${g.head}\n`);
+  await git(dest, ["read-tree", "--reset", "-u", g.worktree]);
+  await git(dest, ["read-tree", g.index]);
+  await git(dest, ["update-index", "-q", "--refresh"], { ok: true });
 }
 
 async function restore(b: MachineFolderRestoreRequest, api: MachineApi): Promise<MachineFolderRestoreResponse> {

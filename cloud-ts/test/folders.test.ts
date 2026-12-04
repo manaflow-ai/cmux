@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { FOLDER_MAX_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
@@ -168,6 +168,27 @@ test("a folder below a repository's top comes alone, with the same name and its 
   expect(existsSync(join(dest, "api.ts"))).toBe(false);
   expect(git(dest, "log", "--format=%s")).toBe("monorepo start");
   expect(git(dest, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+});
+
+test("a detached HEAD stays detached; links and executable bits survive, at the top and below it", async () => {
+  const repo = join(dir, "detached");
+  mkdirSync(join(repo, "tools"), { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, "tools", "run.sh"), "#!/bin/sh\necho run\n", { mode: 0o755 });
+  symlinkSync("run.sh", join(repo, "tools", "go"));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "tools");
+  git(repo, "checkout", "-q", "--detach");
+  writeFileSync(join(repo, "tools", "more.sh"), "#!/bin/sh\n", { mode: 0o755 });
+  for (const [cwd, name] of [[repo, "detached"], [join(repo, "tools"), "tools"]] as const) {
+    const dest = join(dir, "machine5", name);
+    await roundTrip(cwd, dest);
+    expect(Bun.spawnSync(["git", "symbolic-ref", "-q", "HEAD"], { cwd: dest }).exitCode).toBe(1);
+    const sub = name === "tools" ? "" : "tools/";
+    expect(readlinkSync(join(dest, sub, "go"))).toBe("run.sh");
+    expect(statSync(join(dest, sub, "run.sh")).mode & 0o111).toBeGreaterThan(0);
+    expect(status(dest)).toBe(`?? ${sub}more.sh`);
+  }
 });
 
 test("a folder that is no repository comes as its files, minus junk, .gitignore'd files and secrets; nested repositories by their own rules", async () => {
