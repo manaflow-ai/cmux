@@ -123,7 +123,7 @@
     {
       "id": "terminal-composer-bar",
       "title": "The composer's keys (Paste included) are visible and keep their glass",
-      "source": ["regression:8", "regression:30"],
+      "source": ["regression:8", "pr:74001"],
       "kit": [],
       "ui": ["TerminalPasteKeyUITests"],
       "build_for_testing": true,
