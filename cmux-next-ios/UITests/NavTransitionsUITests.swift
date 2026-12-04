@@ -36,6 +36,16 @@ final class NavTransitionsUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         flow("ws-back-swipe-cancel") { self.edgeSwipe(app, to: 0.25, back: true) }
         XCTAssertTrue(page.exists, "a short swipe that comes back leaves the workspace up")
+        // A drag down scrolls the terminal or the agent's TUI: it never closes the page (a zoom
+        // transition's default dismissal would).
+        flow("ws-drag-down-stays") {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)),
+                       withVelocity: 900, thenHoldForDuration: 0.05)
+        }
+        XCTAssertTrue(page.exists, "a drag down leaves the workspace up")
+        XCTAssertFalse(row.isHittable, "a drag down does not show the list")
         flow("ws-back-swipe-slow") { self.edgeSwipe(app, to: 0.85, velocity: 180) }
         XCTAssertTrue(row.waitForExistence(timeout: 10))
     }
@@ -47,6 +57,22 @@ final class NavTransitionsUITests: XCTestCase {
         let app = launch(tab: nil, extra: ["-cmux-mobile-demo", "workspaces-reopen"])
         flow("ws-open-code", settle: 9.0) {}
         _ = app
+    }
+
+    /// New Task: the floating button's composer, opened and cancelled.
+    @MainActor
+    func testNewTask() {
+        let app = launch(tab: "workspaces")
+        let button = app.buttons["workspaces.newTask"].firstMatch
+        guard button.waitForExistence(timeout: 30) else {
+            print("NAVT flow=new-task-open unsupported reason=no New Task button")
+            return
+        }
+        flow("new-task-open") { button.tap() }
+        let cancel = app.buttons["taskComposer.cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), "the composer opens")
+        flow("new-task-cancel") { cancel.tap() }
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "Cancel returns to the list")
     }
 
     // MARK: Workspace grid and tabs

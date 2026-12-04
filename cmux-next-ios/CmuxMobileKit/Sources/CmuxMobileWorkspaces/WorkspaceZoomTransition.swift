@@ -8,11 +8,12 @@ import UIKit
 /// the workspace's top bar, and Back, the edge swipe and the back swipe shrink the page into
 /// the row it came from. The list stays put underneath, scroll position and all.
 ///
-/// The push is SwiftUI's zoom (`.navigationTransition(.zoom)`, the row a matched source). The
-/// page then gives its own controller UIKit's zoom (`preferredTransition`), which says where the
-/// row lands and which drags may close the page: rightward ones only. A zoom's default dismissal
-/// also starts on a drag down or a pinch anywhere on the page, and a workspace's terminals and
-/// agent TUIs scroll with vertical drags. Reduce Motion keeps the plain push.
+/// The push is SwiftUI's zoom (`.navigationTransition(.zoom)`, its source a clear view over the
+/// pressed row: `WorkspacesList.zoomSourceAnchor`). The page then gives its own controller
+/// UIKit's zoom (`preferredTransition`) from the row's cell, which says where the row lands and
+/// which drags may close the page: rightward ones only. A zoom's default dismissal also starts on
+/// a drag down or a pinch anywhere on the page, and a workspace's terminals and agent TUIs
+/// scroll with vertical drags. Reduce Motion keeps the plain push.
 public struct WorkspaceZoom {
     public let namespace: Namespace.ID
     public let sources: WorkspaceZoomSources
@@ -68,18 +69,6 @@ public enum WorkspaceZoomDismissal {
 }
 
 extension View {
-    /// A workspace list row: the source of its workspace's zoom.
-    @ViewBuilder
-    func workspaceZoomSource(_ zoom: WorkspaceZoom?, id: String) -> some View {
-        if let zoom {
-            matchedTransitionSource(id: id, in: zoom.namespace) { source in
-                source.background(CmuxMobileTheme.standard.colors.bg.color)
-            }
-        } else {
-            self
-        }
-    }
-
     /// A workspace page pushed from the list: zooms out of its row (plain push under Reduce Motion).
     public func workspaceZoomTransition(_ zoom: WorkspaceZoom?, id: String) -> some View {
         modifier(WorkspaceZoomTransitionModifier(zoom: zoom, id: id))

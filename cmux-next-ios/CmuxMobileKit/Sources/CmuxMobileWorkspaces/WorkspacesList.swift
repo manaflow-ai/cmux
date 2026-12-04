@@ -98,6 +98,13 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// The row a workspace page zooms out of, where it is on the list (`zoomSourceAnchor`).
+    @State private var zoomFrom: ZoomFrom?
+
+    struct ZoomFrom: Equatable {
+        var id: String
+        var frame: CGRect
+    }
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -366,7 +373,15 @@ public struct WorkspacesList: View {
         store.markSeen(ws.id)
         // Its tabs come from its Mac: opening a workspace links that Mac.
         if let id = MacScope.macToLink(opening: ws, in: macs) { linking?.link(id) }
+        markZoomSource(ws)
         open(ws)
+    }
+
+    /// Puts the zoom's source over `ws`'s row (on the press, so it is in place before the tap).
+    func markZoomSource(_ ws: Workspace) {
+        guard zoom != nil, let frame = rowFrames.frame(of: ws.id) else { return }
+        let from = ZoomFrom(id: ws.id, frame: frame)
+        if zoomFrom != from { zoomFrom = from }
     }
 
     /// A row's press began (the finger is down and the list did not take it as a scroll):
@@ -374,7 +389,9 @@ public struct WorkspacesList: View {
     /// the lift shows the Mac's screen in its first frames. A press that becomes a scroll lets
     /// it go (`listScrollBegan`); one never lifted is let go after its grace.
     func rowPressBegan(_ ws: Workspace, status: WorkspaceStatus) {
-        guard status != .offline, let terminal else { return }
+        guard status != .offline else { return }
+        markZoomSource(ws)
+        guard let terminal else { return }
         let tab = (status == .needsYou ? ws.agentTab(for: .needsYou) : nil) ?? store.openingTab(for: ws)
         guard let tab, tab.kind == .terminal else { return }
         terminal.attachAhead(for: tab, in: ws)
@@ -856,7 +873,25 @@ public struct WorkspacesList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { FrameProbe(id: "anchor") { rowFrames.anchor = $0 } }
             .overlay(alignment: .topLeading) { anchor }
+            .overlay(alignment: .topLeading) { zoomSourceAnchor }
             .allowsHitTesting(false)
+    }
+
+    /// The workspace zoom's source: a clear view at the pressed row's place. Here, not on the
+    /// row: a row is drawn in its own UIKit cell host, where the navigation stack does not find a
+    /// SwiftUI source. The way back shrinks into the row's cell itself (`WorkspaceZoomSources`),
+    /// wherever the list moved it meanwhile.
+    @ViewBuilder
+    private var zoomSourceAnchor: some View {
+        if let zoom, let from = zoomFrom {
+            Color.clear
+                .frame(width: max(from.frame.width, 1), height: max(from.frame.height, 1))
+                .matchedTransitionSource(id: from.id, in: zoom.namespace)
+                .padding(.leading, max(from.frame.minX, 0))
+                .padding(.top, max(from.frame.minY, 0))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var anchor: some View {
@@ -1255,8 +1290,6 @@ struct WorkspaceListRow: View, Equatable {
         // Last-known rows (live mode), dimmed until the Mac answers on this link.
         .opacity(model.isStale ? 0.55 : 1)
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.isStale)
-        // The workspace page zooms out of this row and back into it.
-        .workspaceZoomSource(host.zoom, id: ws.id)
         .onAppear {
             #if DEBUG
             // The list rig's seeded rows, not the mock ones shown before it seeds (LaunchTTIUITests).
