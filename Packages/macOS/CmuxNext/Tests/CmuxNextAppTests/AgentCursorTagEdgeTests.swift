@@ -30,7 +30,7 @@ struct AgentCursorTagEdgeTests {
     ]
 
     private func stage(zoom: Double) -> (AgentCursorOverlayModel, AgentCursorLayerHost) {
-        let host = AgentCursorLayerHost(hostLayer: CALayer(), color: { _ in CGColor(gray: 1, alpha: 1) },
+        let host = AgentCursorLayerHost(hostLayer: CALayer(),
                                         label: { _ in Self.name })
         let model = AgentCursorOverlayModel(resolver: Page(zoom: zoom), host: host, animatesMovement: { false })
         return (model, host)
@@ -52,7 +52,7 @@ struct AgentCursorTagEdgeTests {
             let tag = try #require(host.tagSpots().first?.frame)
             #expect(Page.clip.contains(tag), "tag \(tag) leaves the page at \(spot), zoom \(zoom)")
             let cursor = try #require(host.cursorLayer(for: "s"))
-            let caption = cursor.caption.frame.offsetBy(dx: cursor.root.position.x, dy: cursor.root.position.y)
+            let caption = try #require(cursor.chipFrame, "typing shows in the chip").offsetBy(dx: cursor.tip.x, dy: cursor.tip.y)
             #expect(Page.clip.contains(caption), "caption \(caption) leaves the page at \(spot), zoom \(zoom)")
             #expect(!tag.intersects(caption), "the caption never covers the tag at \(spot)")
         }
@@ -61,7 +61,7 @@ struct AgentCursorTagEdgeTests {
     @Test func theTagRestsBelowRightAwayFromTheEdges() throws {
         let (model, host) = stage(zoom: 1)
         click(model, fx: 0.3, fy: 0.3, zoom: 1, seq: 0)
-        let tip = try #require(host.cursorLayer(for: "s")).root.position
+        let tip = try #require(host.cursorLayer(for: "s")).tip
         let tag = try #require(host.tagSpots().first?.frame)
         #expect(tag.minX > tip.x && tag.minY > tip.y, "below-right of the tip, off the point acted on")
     }
@@ -70,14 +70,14 @@ struct AgentCursorTagEdgeTests {
         let (model, host) = stage(zoom: 1)
         click(model, fx: 0.99, fy: 0.3, zoom: 1, seq: 0)
         func tagIsLeftOfTip() throws -> Bool {
-            let tip = try #require(host.cursorLayer(for: "s")).root.position
+            let tip = try #require(host.cursorLayer(for: "s")).tip
             return try #require(host.tagSpots().first?.frame).maxX <= tip.x
         }
         #expect(try tagIsLeftOfTip(), "flipped left of the tip at the right edge")
         // A few points back from the edge: not enough room yet; the tag stays put.
         let tagWidth = try #require(host.tagSpots().first?.frame.width)
-        // The tip where a below-right tag would just fit (a 4 pt edge margin, the tag 7 pt right of the tip).
-        let justFits = (Page.clip.width - 4 - 7 - tagWidth) / Page.clip.width
+        // The tip where a below-right tag would just fit (a 4 pt edge margin, the tag's resting offset right of the tip).
+        let justFits = (Page.clip.width - 4 - AgentCursorTagLayout.restingOffset.x - tagWidth) / Page.clip.width
         click(model, fx: justFits - 2 / Page.clip.width, fy: 0.3, zoom: 1, seq: 1)
         #expect(try tagIsLeftOfTip(), "no flip back without room to spare")
         click(model, fx: 0.99, fy: 0.3, zoom: 1, seq: 2)
@@ -89,7 +89,7 @@ struct AgentCursorTagEdgeTests {
     @Test func nearTheBottomEdgeTheTagFlipsAbove() throws {
         let (model, host) = stage(zoom: 1)
         click(model, fx: 0.3, fy: 1, zoom: 1, seq: 0)
-        let tip = try #require(host.cursorLayer(for: "s")).root.position
+        let tip = try #require(host.cursorLayer(for: "s")).tip
         let tag = try #require(host.tagSpots().first?.frame)
         #expect(tag.maxY <= tip.y, "above the tip at the bottom edge")
     }
@@ -102,7 +102,7 @@ struct AgentCursorTagEdgeTests {
             }
         }
         let resolver = Shrinking()
-        let host = AgentCursorLayerHost(hostLayer: CALayer(), color: { _ in CGColor(gray: 1, alpha: 1) },
+        let host = AgentCursorLayerHost(hostLayer: CALayer(),
                                         label: { _ in Self.name })
         let model = AgentCursorOverlayModel(resolver: resolver, host: host, animatesMovement: { false })
         model.render(AutomationInputEvent(sessionID: "s", targetID: "T", seq: 0, kind: .click, space: .viewport,

@@ -119,6 +119,12 @@ export function searchKeys(model: QueryModel, harnessName: string): SearchKeys {
   };
 }
 
+/// The model words a match's strength is read from (modelRank.ts `matchStrength`): the query's words
+/// less those at its end still being typed toward an effort or "fast", which no name need hold.
+export function settledWords(query: ParsedQuery): string[] {
+  return query.typing ? query.words.slice(0, query.words.length - query.typing.length) : query.words;
+}
+
 /// A query's words compacted, once per query rather than once per model.
 export function queryFlatWords(query: ParsedQuery): string[] {
   return query.words.map(compact);

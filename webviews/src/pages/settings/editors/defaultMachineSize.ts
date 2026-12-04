@@ -8,8 +8,8 @@ export type CloudMachineSizeSpec = {
   readonly label: string;
   readonly cpu: number;
   readonly memoryMb: number;
-  /** The smallest cmux NEXT plan that makes it; null when none does (2XL: NEXT Max stops at 16 vCPU / 64 GB). */
-  readonly minPlan: "Plus" | "Pro" | "Max" | null;
+  /** The smallest cmux NEXT plan that makes it. */
+  readonly minPlan: "Plus" | "Pro" | "Max";
 };
 
 export const CLOUD_MACHINE_SIZE_SPECS: readonly CloudMachineSizeSpec[] = [
@@ -18,7 +18,7 @@ export const CLOUD_MACHINE_SIZE_SPECS: readonly CloudMachineSizeSpec[] = [
   { value: "md", label: "Medium (4 vCPU · 8 GB)", cpu: 4, memoryMb: 8192, minPlan: "Plus" },
   { value: "lg", label: "Large (8 vCPU · 16 GB)", cpu: 8, memoryMb: 16384, minPlan: "Pro" },
   { value: "xl", label: "XL (16 vCPU · 32 GB)", cpu: 16, memoryMb: 32768, minPlan: "Max" },
-  { value: "2xl", label: "2XL (32 vCPU · 64 GB)", cpu: 32, memoryMb: 65536, minPlan: null },
+  { value: "2xl", label: "2XL (32 vCPU · 64 GB)", cpu: 32, memoryMb: 65536, minPlan: "Max" },
 ];
 
 export type DefaultMachineSizeOption = {
@@ -42,9 +42,7 @@ function planMaxCpu(planId: string | null | undefined): number | null {
     case "team":
     case "founders":
       return 8;
-    // cmux-platform PAID_PLAN_LIMITS: NEXT Max is 16 vCPU / 64 GiB (XL); classic Max keeps 32 vCPU (2XL).
     case "next_max":
-      return 16;
     case "max":
     case "stub_default":
     case "company":
@@ -81,8 +79,6 @@ export function defaultMachineSizeOptions(
   selected: string;
   options: DefaultMachineSizeOption[];
   selectedLockedPlan?: "Plus" | "Pro" | "Max";
-  /** The picked size is locked and no cmux NEXT plan makes it (2XL), so there is no plan to name. */
-  selectedUnavailable?: true;
   /** No Cloud plan at all (`none` / `free`): Cloud itself is locked until cmux NEXT Plus. */
   cloudLocked: boolean;
 } {
@@ -95,9 +91,9 @@ export function defaultMachineSizeOptions(
     const locked = isSizeLocked(spec, plan);
     return {
       value: spec.value,
-      label: locked ? `${spec.label} — ${spec.minPlan ?? "Unavailable"}` : spec.label,
+      label: locked ? `${spec.label} — ${spec.minPlan}` : spec.label,
       locked,
-      ...(locked && spec.minPlan ? { requiresPlan: spec.minPlan } : {}),
+      ...(locked ? { requiresPlan: spec.minPlan } : {}),
     };
   });
   const current = options.find((option) => option.value === selected);
@@ -106,6 +102,5 @@ export function defaultMachineSizeOptions(
     options,
     cloudLocked,
     ...(current?.locked && current.requiresPlan ? { selectedLockedPlan: current.requiresPlan } : {}),
-    ...(current?.locked && !current.requiresPlan && !cloudLocked ? { selectedUnavailable: true as const } : {}),
   };
 }

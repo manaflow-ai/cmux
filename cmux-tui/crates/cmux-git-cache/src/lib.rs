@@ -46,6 +46,7 @@ pub mod cli;
 pub mod crates;
 pub mod credential;
 pub mod gitconfig;
+mod low_priority;
 pub mod mirror;
 pub mod pkt;
 pub mod room;

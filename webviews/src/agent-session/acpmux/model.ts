@@ -175,6 +175,20 @@ export type AcpmuxCompaction = {
 /// acpmux moved the chat to its fallback harness after a usage limit (`failover` record).
 export type AcpmuxFailover = { from: string; to: string };
 
+/// acpmux moved the chat to another machine or cmux Cloud (`moved` record, `server/place_set.rs`).
+export type AcpmuxMoved = {
+  /// Target label (`"Cloud"` or machine name such as `"cosmic-gray"`).
+  to: string;
+  /// Source host label, when recorded.
+  from?: string;
+  /// Fresh Cloud VM id when moving to Cloud.
+  machine?: string;
+  /// Human-readable reason from acpmux (e.g. "Mac went to sleep").
+  why?: string;
+  /// Previous place mode (`"cloud"`, `"auto"`, or `"machine"`), from `undo.mode`.
+  fromMode?: string;
+};
+
 /// A session recap (acpmux `recap` record, `hub/away_recap.rs`), shown on return after 5+ minutes away.
 /// Never a prompt; the daemon decides when. `key`: chat and record seq, which the dismissal remembers
 /// (conversation/recapDismissed.ts).
@@ -560,6 +574,8 @@ export type AcpmuxRow = {
   compaction?: AcpmuxCompaction;
   /// A failover row's harnesses.
   failover?: AcpmuxFailover;
+  /// A machine / Cloud handoff divider (`moved` record, `conversation/MovedDivider.tsx`).
+  moved?: AcpmuxMoved;
   /// A recap row's recap.
   recap?: AcpmuxRecap;
   /// The "New since you looked" row's mark.
@@ -3118,6 +3134,8 @@ function fallbackRowHeight(
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
   // The 20px date line with 8px above it.
   if (row.kind === DATE) return finish(20);
+  // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
+  if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered
   // (permissions/cardHeight.ts `nextStepCardHeight`).
   if (row.kind === NEXT_STEP && row.nextStep) {

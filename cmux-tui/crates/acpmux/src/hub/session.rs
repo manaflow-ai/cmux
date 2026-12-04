@@ -100,6 +100,7 @@ pub struct Session {
     pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
     pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
+    pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -527,6 +528,9 @@ pub struct Session {
     /// the first run's end: every redelivery of an inbox message timed out, forever (2026-11-25).
     pub(super) accepted_prompts:
         StdMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
+    /// The turn the chat's log has open, as records are stored (`turn_terminal.rs`): a record
+    /// that opens another ends this one first.
+    pub(super) open_turns: StdMutex<super::turn_terminal::OpenTurns>,
     /// Pending first-run acceptances that fell out of the bounded receipt ring. They live only
     /// while the matching prompt outcome is pending, so a burst cannot evict a live inbox receipt
     /// and cannot grow this map after the prompt settles (`turns.rs`).
@@ -555,6 +559,9 @@ pub struct Session {
     /// be before this daemon started (negative). A turn that hears nothing for `stalledTurnEndMs`
     /// from it ends (`stalled_turn.rs`).
     pub(super) heard_at: std::sync::atomic::AtomicI64,
+    /// The hub clock's time this daemon last logged `turn_alive` for the running turn
+    /// (`stalled_turn.rs` `log_alive`); 0 for never.
+    pub(super) alive_logged_at: std::sync::atomic::AtomicI64,
     /// The hub clock's time before which a turn held at its stalled deadline is not looked at
     /// again (`stalled_turn.rs`); 0 for none.
     pub(super) stalled_recheck: AtomicU64,
