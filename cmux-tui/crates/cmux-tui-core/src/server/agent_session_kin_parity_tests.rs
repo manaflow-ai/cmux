@@ -147,11 +147,12 @@ fn without_the_v2_list_the_kin_readers_read_v1() {
     }
 }
 
-/// cmux#74023: the attach worker reads its chat's kin on a thread of [`THREAD_STACK_BYTES`]. The list
+/// cmux#74023: the attach worker read its chat's kin on a thread of [`THREAD_STACK_BYTES`]. The list
 /// read's futures went to tokio's `block_on` by value, each scheduler layer kept a copy on the stack,
 /// and a Cloud machine's daemon aborted with "thread 'mux-agent-attach' has overflowed its stack" at
 /// every attach of a chat with kin, so the chat never reconnected. The read, hot and cold, and rows
-/// by id run on that same stack here.
+/// by id run here on the worker's stack ([`WORKER_STACK_BYTES`]) in a debug build, whose frames are
+/// larger than a shipped build's.
 #[test]
 fn the_kin_read_fits_the_attach_workers_stack() {
     let runtime =
@@ -160,7 +161,7 @@ fn the_kin_read_fits_the_attach_workers_stack() {
     let path = daemon.path.clone();
     let worker = std::thread::Builder::new()
         .name("mux-agent-attach".into())
-        .stack_size(super::THREAD_STACK_BYTES)
+        .stack_size(super::WORKER_STACK_BYTES)
         .spawn(move || {
             let link = AcpmuxLink::connect(&path, |_| {}).unwrap();
             let mut source = kin_source(&path, &link).unwrap().expect("the daemon serves v2");
