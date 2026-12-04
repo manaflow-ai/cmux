@@ -266,7 +266,7 @@ struct WorkspaceSwitchSessionTests {
 
             /// Runs the spring `frames` frames (to its landing when nil), each with its commit; the chat's resizes in
             /// frames of the motion and in commits while it still moves.
-            func spring(frames limit: Int? = nil) -> (inMotion: Int, landed: Bool) {
+            @MainActor func spring(frames limit: Int? = nil) -> (inMotion: Int, landed: Bool) {
                 var inMotion = 0
                 for _ in 0..<(limit ?? 240) {
                     let before = chat.resizes
@@ -275,7 +275,7 @@ struct WorkspaceSwitchSessionTests {
                     let framed = chat.resizes - before, stillMoving = root.isInLayoutMotion, atCommit = chat.resizes
                     let work = committed
                     committed = []
-                    for run in work { run() } // a loop on the main actor (a forEach closure here is not)
+                    for run in work { run() }
                     if !work.isEmpty { root.layoutSubtreeIfNeeded() }
                     guard moving else { return (inMotion, true) }
                     inMotion += framed + (stillMoving ? chat.resizes - atCommit : 0)
