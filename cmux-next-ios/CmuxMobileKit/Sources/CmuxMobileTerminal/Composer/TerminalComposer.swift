@@ -34,6 +34,9 @@ struct TerminalComposer: View {
                 // The connection's one quiet line, after 10 s of an outage; the
                 // page keeps its last frame meanwhile (no pill over it).
                 HStack(spacing: 6) {
+                    if model.connectionState.isReaching {
+                        TerminalReachingSpinner()
+                    }
                     Text(verbatim: line)
                     if let retry = model.reconnect {
                         Text(verbatim: "·").accessibilityHidden(true)

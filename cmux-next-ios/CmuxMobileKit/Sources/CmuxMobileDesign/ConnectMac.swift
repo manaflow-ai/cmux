@@ -125,7 +125,7 @@ public struct ConnectMacSteps: View {
     @ViewBuilder private func approvalRows(_ approvals: [MacApproval]) -> some View {
         if approvals.isEmpty {
             HStack(spacing: 10) {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: .connecting).controlSize(.small)
                 Text("Waiting for your Mac…")
             }
             .font(theme.type.rowSubtitle)
@@ -148,7 +148,7 @@ public struct ConnectMacSteps: View {
             Group {
                 switch approval.state {
                 case .connecting, .asking:
-                    CmuxSpinner().controlSize(.small)
+                    CmuxSpinner(role: .connecting).controlSize(.small)
                 case .refused:
                     Image(systemName: "xmark.circle.fill").foregroundStyle(theme.colors.danger.color)
                 case .unreachable, .signedOut, .failed:
@@ -271,7 +271,7 @@ public struct ConnectMacSteps: View {
                     Text("\(onlineMac) is online")
                 }
             } else {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: .connecting).controlSize(.small)
                 Text("Waiting for your Mac…")
             }
         }
