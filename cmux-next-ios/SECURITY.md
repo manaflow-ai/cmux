@@ -1488,18 +1488,26 @@ confirm step or reduced default the Mac app lacks.
   permission policy and mode the app may set, folder trust answered from the phone
   (`acp.trust.set`), and the app's start (no `ask` policy forced: acpmux's own start level, the
   person's default permission mode, as on the Mac). `initialize` says so (`appRules: true`).
+- **It stands as the person.** The app's pane proves the person with this launch's key; a phone
+  cannot, so acpmux counts an app-rules phone as the person (`Conn::is_person`): only the person
+  issues a phone's credential, and its Full-access setting is the person's own choice. It answers
+  approvals and widens a chat's policy by picking a mode that does not ask, as the pane does. A
+  request an older mobile host marks `requireFullAccess` passes for it.
 - **The phone's narrowing is gone.** cmux-mobile-host's `acpmux` service no longer holds a phone
   to asking modes, free config options or the current-mode check; it keeps only the person's
   own per-chat iPhone Remote Control exposure (unset: every chat). acpmux alone decides.
 - **The switch still narrows.** With the phone's Full access off, acpmux serves it with the Web's
   rules again (asking policy and modes, Web folder roots, no chat index, no folder listing, no
-  trust answer). A change of the setting, or removing the phone, ends its open connections at
-  once, so its next connection is served under the new rules (`Pairing::ended`).
+  trust answer). A change of the setting, a new credential for the phone, or removing it ends
+  its open connections at once, so its next connection is served under the new rules
+  (`Pairing::ended`). A client machine's setting is still read per request; its connections stay.
 - **Peers.** A phone with the app's rules reaches a peer of this Mac as this Mac's app does
   (`via: app`); with Full access off it reaches it as before (`via: web`, vouched for).
 - **Uploads** keep their capability-scoped Web upload path (`Conn::app_phone`).
 - Tests: acpmux `tests/phone_app_rules.rs`, `directory_listing_tests.rs`, `remote_local_claude.rs`
-  (a removed phone's or a turned-off phone's connection ends); hostd `acpmux_policy::tests`.
+  (a removed phone's or a turned-off phone's connection ends), `remote_guard_codex_bridge.rs`
+  (`a_paired_phone_has_the_apps_rules_with_its_setting_and_the_webs_without_it`); hostd
+  `acpmux_policy::tests`.
 
 ## Test-only pairing seed (DEBUG builds)
 
