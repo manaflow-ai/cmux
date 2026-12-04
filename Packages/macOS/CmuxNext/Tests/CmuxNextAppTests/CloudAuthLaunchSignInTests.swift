@@ -83,6 +83,25 @@ struct CloudAuthLaunchSignInTests {
         #expect(CloudAuth.launchSessionStore(empty, session: .init(accessToken: "a1", refreshToken: "")) as? MemoryStackTokenStore === empty)
     }
 
+    /// A launch file's session was minted elsewhere: a sign-out of it, in this launch or a later one, never
+    /// revokes it on the server (I29: a copy's sign-out must leave the original signed in).
+    @Test func theLaunchFileSessionIsACopyInEveryLaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("launch-copy-\(UUID().uuidString)")
+        let first = CloudAuth.launchSessionStore(FileStackTokenStore(directory: directory),
+                                                 session: .init(accessToken: nil, refreshToken: "r1"),
+                                                 ledger: SharedSessionLedger(directory: directory))
+        #expect(await first.getStoredRefreshToken() == "r1")
+        let importing = try #require(first as? ImportingTokenStore)
+        #expect(await importing.isShared(refreshToken: "r1"))
+        // A later launch whose store already holds it imports nothing and still treats it as a copy.
+        let later = try #require(CloudAuth.launchSessionStore(FileStackTokenStore(directory: directory),
+                                                              session: .init(accessToken: nil, refreshToken: "r1"),
+                                                              ledger: SharedSessionLedger(directory: directory)) as? ImportingTokenStore)
+        #expect(await later.getStoredRefreshToken() == "r1")
+        #expect(await later.isShared(refreshToken: "r1"))
+        #expect(await !later.isShared(refreshToken: "minted-here"))
+    }
+
     /// The memory-only caches keep what was set for the life of the process, and never touch the app's defaults.
     @Test func memoryOnlyCachesRoundTrip() {
         let store = MemoryAuthKeyValueStore()

@@ -16763,9 +16763,9 @@ CmuxNextCloud	extension	CloudDaemon	0	LOGIC	100	0	Packages/macOS/CmuxNext/Source
 CmuxNextCloud	extension	URLSession	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/FeedServiceError.swift	URLSession ephemeral configuration; OS networking shim
 CmuxNextCloud	extension	CloudDaemon	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/SandboxRunModels.swift	CloudDaemon sandbox run calls: run request building and status mapping
 CmuxNextCloud	class	SandboxDeadline	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/SandboxRunModels.swift	sandbox deadline: deadline tracking and expiry rules
-CmuxNextCloud	protocol	KeepsSharedSessions	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/CloudAuth.swift	protocol seam for stores that keep shared sessions; no rule
-CmuxNextCloud	extension	ImportingTokenStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/CloudAuth.swift	one-line protocol conformance of ImportingTokenStore; no rule
-CmuxNextCloud	actor	SharedSessionTokenStore	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/CloudAuth.swift	shared session token store: Swift copy of the Rust session state and effects
+CmuxNextCloud	protocol	KeepsSharedSessions	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/SharedSessionTokenStore.swift	protocol seam for stores that keep shared sessions; no rule
+CmuxNextCloud	extension	ImportingTokenStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/SharedSessionTokenStore.swift	one-line protocol conformance of ImportingTokenStore; no rule
+CmuxNextCloud	actor	SharedSessionTokenStore	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/SharedSessionTokenStore.swift	shared session token store: Swift copy of the Rust session state and effects
 CmuxNextCloud	enum	CloudSignInPlace	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Auth/CloudSignInWindow.swift	sign-in place enum: where sign-in shows, chosen by state
 CmuxNextCloud	struct	ArtifactsAnswer	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift	artifacts answer of the cloud CLI call: maps the CLI reply
 CmuxNextCloud	struct	CloudHybridGUIStart	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudStartCore.swift	hybrid GUI start: Swift copy of the Rust cloud start shape
