@@ -14,10 +14,6 @@ struct TerminalKeyBar: View {
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
-    /// How far the row is scrolled past its start, up to the fade's band
-    /// (points): past it the fade no longer changes, so the bar stops updating.
-    @State private var scrolled: CGFloat = 0
-    @State private var position = ScrollPosition()
 
     var body: some View {
         // The pinned keys sit beside the scroller, not over it: the scroller
@@ -43,43 +39,15 @@ struct TerminalKeyBar: View {
                 KeyBarScrollerKeys(model: model, clipped: clipped)
             }
             .scrollIndicators(.hidden)
-            .scrollPosition($position)
-            #if DEBUG
-            // UI tests and captures: the row starts scrolled this far
-            // (`-cmux-mobile-keybar-offset POINTS`).
-            .task {
-                guard let offset = KeyBarDebug.initialOffset else { return }
-                try? await Task.sleep(for: .seconds(1))
-                position.scrollTo(x: offset)
-            }
-            #endif
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.x
-            } action: { _, new in
-                // The raw offset, as classic's: the gap before the first key
-                // is a content inset (rest offset -4), so the fade begins only
-                // once a key reaches the scroller's edge.
-                let clamped = min(KeyRowFade.width, max(0, (new * 2).rounded() / 2))
-                if clamped != scrolled { scrolled = clamped }
-            }
-            // The trailing edge keeps iOS's soft scroll edge effect.
-            .scrollEdgeEffectStyle(.soft, for: .trailing)
-            // The leading edge is classic cmux iOS's fade (Aziz, 2026-12-03:
-            // "see how we implemented it in cmux classic ios app cause it did
-            // it perfectly"): keys dissolve over 24 pt as they reach the
-            // pinned keys, more the farther the row is scrolled, and not at
-            // all at rest (`KeyRowFade`). Classic masked its scroller; here
-            // the band is drawn over the keys in the terminal's background,
-            // which over the dock's solid backing is the same picture
-            // (key x a + background x (1 - a)). A mask over the scroller
-            // would also cover the system Paste control, which draws nothing
-            // when it judges itself covered; this band covers only the
-            // leading 24 pt.
-            .scrollEdgeEffectHidden(true, for: .leading)
-            .overlay(alignment: .leading) {
-                KeyRowLeadingFade(alpha: KeyRowFade().leadingEdgeAlpha(scrolled: scrolled),
-                                  background: Color(uiColor: model.hostTheme?.backgroundColor ?? CmuxMobileGhosttyApp.background))
-            }
+            // Its edges (shared with the browser's key bar, `KeyRowScrollEdges`): the
+            // leading edge is classic cmux iOS's fade (Aziz, 2026-12-03: "see how we
+            // implemented it in cmux classic ios app cause it did it perfectly"): keys
+            // dissolve over 24 pt as they reach the pinned keys, more the farther the row is
+            // scrolled, and not at all at rest, drawn in the terminal's background over the
+            // dock's solid backing (`bottomBacking`). The trailing edge keeps iOS's soft scroll
+            // edge effect. `-cmux-mobile-keybar-offset POINTS` (DEBUG) starts it scrolled.
+            .keyRowScrollEdges(background: Color(uiColor: model.hostTheme?.backgroundColor ?? CmuxMobileGhosttyApp.background),
+                               keyHeight: TerminalDockMetrics.keyRowHeight)
             // Room above and below the 28 pt row for the glass's touch lift,
             // which the scroller would otherwise clip.
             .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
@@ -100,40 +68,6 @@ struct TerminalKeyBar: View {
                 Button(key.accessibilityLabel) { model.keyBar(key) }
             }
         }
-    }
-}
-
-#if DEBUG
-enum KeyBarDebug {
-    /// `-cmux-mobile-keybar-offset POINTS`: the row's starting scroll offset.
-    static let initialOffset: CGFloat? = {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "-cmux-mobile-keybar-offset"), index + 1 < arguments.count,
-              let value = Double(arguments[index + 1]) else { return nil }
-        return CGFloat(value)
-    }()
-}
-#endif
-
-/// Classic's leading fade band, drawn over the scroller's first 24 pt in the
-/// terminal's background: opaque at the edge by `1 - alpha`, clear at the
-/// band's end. Only as tall as the keys, so it never covers terminal text
-/// in the row's lift room.
-struct KeyRowLeadingFade: View {
-    let alpha: Double
-    let background: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            LinearGradient(colors: [background.opacity(1 - alpha), background.opacity(0)],
-                           startPoint: .leading, endPoint: .trailing)
-                .frame(width: KeyRowFade().bandWidth(viewportWidth: proxy.size.width),
-                       height: TerminalDockMetrics.keyRowHeight)
-                .frame(maxHeight: .infinity)
-        }
-        .opacity(alpha < 1 ? 1 : 0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -310,7 +244,7 @@ struct KeyCapStyle: ButtonStyle {
 enum KeyRowGlass {
     static let cornerRadius: CGFloat = 8
     /// Space the scroller leaves above and below its keys for the glass's lift on touch.
-    static let liftRoom: CGFloat = 8
+    static let liftRoom = KeyRowMetrics.liftRoom
 }
 
 extension View {
