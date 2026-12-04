@@ -24,9 +24,21 @@ struct CmuxToastPlaygroundSamples {
                   detail: "A group can’t go inside itself or nest more than 16 deep.", tone: .warning),
     ]
 
-    /// What every light and dark sheet shows, in order: every kind, then the sidebar refusal's three copies
-    /// (#43233). The sheets and their test read this one list.
-    static let sheet: [CmuxToast] = kinds + sidebarRefusals
+    /// The prompts a pane draws in place on the shared toast (``CmuxToastSlot``): a remote desktop's high latency
+    /// and a page that stopped answering (Lawrence, 2026-12-03: "we need to reuse code for all the
+    /// toasts/confirmation prompt type things").
+    static let inPlacePrompts: [CmuxToast] = [
+        CmuxToast(id: "playground.remoteLatency", message: "View only: high latency",
+                  detail: "240 ms, relay. Control turns off above 150 ms.", action: CmuxToast.Action(title: "Control Anyway"),
+                  duration: CmuxToast.untilClosed, tone: .warning),
+        CmuxToast(id: "playground.pageUnresponsive", message: "Page unresponsive",
+                  detail: "You can wait for it to respond or exit the page.", action: CmuxToast.Action(title: "Wait"),
+                  secondaryAction: CmuxToast.Action(title: "Exit page"), duration: CmuxToast.untilClosed, tone: .warning),
+    ]
+
+    /// What every light and dark sheet shows, in order: every kind, the in-place prompts, then the sidebar
+    /// refusal's three copies (#43233). The sheets and their test read this one list.
+    static let sheet: [CmuxToast] = kinds + inPlacePrompts + sidebarRefusals
 
     /// What Fire it shows, as real toasts in the window: a hint, an Undo and a prompt (the stack's three).
     static let fired: [CmuxToast] = [kinds[0], kinds[2], kinds[5]]

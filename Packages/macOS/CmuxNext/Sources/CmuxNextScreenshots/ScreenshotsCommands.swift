@@ -102,7 +102,7 @@ public final class ScreenshotsCommands {
 
     /// Asks for a new name in a sheet (the name without its extension preselected, as Finder does).
     private func askToRename(_ item: FileGridItem, in window: NSWindow?) async {
-        // dialog-keys-exempt: CmuxNextScreenshots reaches no CmuxDialogCenter (it depends on CmuxNextFileGrid and CmuxNextFiles only); move to a dialog seam with the Finder pane
+        // dialog-keys-exempt: Finder selects the name without its extension; a CmuxDialogSpec text field cannot preselect a range yet
         let alert = NSAlert()
         alert.messageText = ScreenshotsStrings.renameTitle
         alert.addButton(withTitle: ScreenshotsStrings.renameConfirm)
@@ -140,17 +140,10 @@ public final class ScreenshotsCommands {
 
     /// A failed rename in plain words (``ScreenshotsStrings/reason(_:)``), never the system's error text.
     private func show(_ error: any Error, in window: NSWindow?) {
-        // dialog-keys-exempt: CmuxNextScreenshots reaches no CmuxDialogCenter (it depends on CmuxNextFileGrid and CmuxNextFiles only); move to a dialog seam with the Finder pane
-        let alert = NSAlert()
-        alert.messageText = ScreenshotsStrings.renameFailed
-        alert.informativeText = ScreenshotsStrings.reason(error)
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        ScreenshotsNotice.show(ScreenshotsStrings.renameFailed, detail: ScreenshotsStrings.reason(error), in: window)
     }
 
     private func showMessage(_ text: String, in window: NSWindow?) {
-        // dialog-keys-exempt: CmuxNextScreenshots reaches no CmuxDialogCenter (it depends on CmuxNextFileGrid and CmuxNextFiles only); move to a dialog seam with the Finder pane
-        let alert = NSAlert()
-        alert.messageText = text
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        ScreenshotsNotice.show(text, in: window)
     }
 }

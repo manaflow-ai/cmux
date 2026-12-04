@@ -1,84 +1,41 @@
 import AppKit
 import CmuxNextDesign
 
-/// The "Page unresponsive" choice, as a glass card over the page: Wait
-/// restarts the engine's hang timer, Exit page ends the renderer (the tab
-/// then shows `PageGoneView`). Shown only while the engine reports the hang.
+/// The "Page unresponsive" choice over the page: the app's shared toast (``CmuxToastSlot``) in the toast
+/// style the person picked, as every toast and prompt. Wait restarts the engine's hang timer (its close
+/// button too: closing the question keeps waiting), Exit page ends the renderer (the tab then shows
+/// `PageGoneView`). Shown only while the engine reports the hang.
 final class PageUnresponsiveView: NSView {
     var onWait: (() -> Void)?
     var onExit: (() -> Void)?
-    private let titleLabel = ChromeLabel(labelWithString: Strings.pageUnresponsiveTitle)
-    private let messageLabel = ChromeLabel(wrappingLabelWithString: Strings.pageUnresponsiveMessage)
-    private let density = DensityBinding()
-    /// The card's material: glass, or opaque under Reduce Transparency.
-    private(set) var glass: OverlaySurfaceView?
+    let slot = CmuxToastSlot()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityIdentifier(BrowserChromeView.pageUnresponsiveIdentifier)
-        messageLabel.maximumNumberOfLines = 4
-        let exit = ChromeTextButton(title: Strings.pageUnresponsiveExit, prominent: false, action: #selector(exitPage), target: self)
-        exit.setAccessibilityIdentifier(BrowserChromeView.pageUnresponsiveExitIdentifier)
-        let wait = ChromeTextButton(title: Strings.pageUnresponsiveWait, prominent: true, action: #selector(waitForPage), target: self)
-        wait.setAccessibilityIdentifier(BrowserChromeView.pageUnresponsiveWaitIdentifier)
-        let buttons = NSStackView(views: [exit, wait])
-        let stack = NSStackView(views: [titleLabel, messageLabel, buttons])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        let content = OverlayBackingView()
-        content.addSubview(stack)
-        let glass = Glass.makeOverlayPanel(content: content, cornerRadius: BrowserMetrics.overlayCornerRadius, tone: .neutralGlass(.transient))
-        addSubview(glass)
-        self.glass = glass
+        slot.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(slot)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            density.bind(widthAnchor.constraint(lessThanOrEqualToConstant: 0)) { BrowserMetrics.promptMaxWidth },
-            density.bind(widthAnchor.constraint(greaterThanOrEqualToConstant: 0).prioritized(.init(450))) { BrowserMetrics.promptMinWidth },
+            slot.leadingAnchor.constraint(equalTo: leadingAnchor),
+            slot.trailingAnchor.constraint(equalTo: trailingAnchor),
+            slot.topAnchor.constraint(equalTo: topAnchor),
+            slot.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        density.update { [titleLabel, messageLabel] in
-            let padding = BrowserMetrics.overlayPadding
-            titleLabel.font = BrowserMetrics.emphasizedFont
-            messageLabel.font = BrowserMetrics.bodyFont
-            messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth - padding * 2
-            buttons.spacing = BrowserMetrics.itemSpacing
-            stack.spacing = padding
-            stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
-            glass.cornerRadius = BrowserMetrics.overlayCornerRadius
+        slot.onAction = { [weak self] in self?.onWait?() }
+        slot.onClose = { [weak self] in self?.onWait?() }
+        slot.onSecondaryAction = { [weak self] in self?.onExit?() }
+        slot.onBuild = { view in
+            view.actionButton?.setAccessibilityIdentifier(BrowserChromeView.pageUnresponsiveWaitIdentifier)
+            view.secondaryButton?.setAccessibilityIdentifier(BrowserChromeView.pageUnresponsiveExitIdentifier)
         }
-        density.start()
+        slot.toast = CmuxToast(
+            id: "browser.unresponsive", message: Strings.pageUnresponsiveTitle, detail: Strings.pageUnresponsiveMessage,
+            action: CmuxToast.Action(title: Strings.pageUnresponsiveWait),
+            secondaryAction: CmuxToast.Action(title: Strings.pageUnresponsiveExit),
+            duration: CmuxToast.untilClosed, tone: .warning)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        applyColors()
-    }
-
-    private func applyColors() {
-        performWithTheme {
-            titleLabel.textColor = Palette.textPrimary
-            messageLabel.textColor = Palette.textSecondary
-            glass?.applyTheme()
-        }
-    }
-
-    @objc private func waitForPage() { onWait?() }
-    @objc private func exitPage() { onExit?() }
 }

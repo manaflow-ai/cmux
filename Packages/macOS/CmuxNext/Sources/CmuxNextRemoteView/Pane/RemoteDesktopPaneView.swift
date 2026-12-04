@@ -98,8 +98,7 @@ public final class RemoteDesktopPaneView: NSView {
         cursor.showsOverlay = showsChrome
         cursor.update()
         toolbar.update(state: state, settings: settings, colors: colors)
-        banner.isHidden = !state.showsLatencyBanner || !showsChrome
-        if state.showsLatencyBanner { banner.update(state: state, colors: colors) }
+        banner.render(shows: state.showsLatencyBanner && showsChrome, state: state)
         upstreamIndicator.update(kinds: state.upstreamIndicator, colors: colors)
         handle.tint = colors.textSecondary
         if state.overlay != shownOverlay || state.overlay == nil {

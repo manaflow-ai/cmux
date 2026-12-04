@@ -1,56 +1,60 @@
 import AppKit
 import CmuxNextDesign
 
-/// "View only: high latency" under the toolbar, with "Control Anyway". The
-/// picture stays visible: view mode works on a slow path.
+/// "View only: high latency" under the toolbar, with "Control Anyway": the app's shared toast
+/// (``CmuxToastSlot``) in the toast style the person picked, as every toast and prompt. The picture stays
+/// visible: view mode works on a slow path. Its close button hides it until the latency drops and rises again.
 final class RemoteLatencyBanner: NSView {
     var onControlAnyway: (() -> Void)?
+    /// The person closed it: it stays hidden while this episode of high latency lasts.
+    private(set) var isClosed = false
 
-    let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
-    private let icon = RemoteChrome.symbol("exclamationmark.triangle.fill", size: 15)
-    private let title = RemoteChrome.label(RemoteViewStrings.latencyTitle, size: 12.5, weight: .semibold)
-    private let detail = RemoteChrome.label("", size: 11.5)
-    private let button = RemoteChromeButton(title: RemoteViewStrings.controlAnyway)
-    private let row: NSStackView
+    let slot = CmuxToastSlot()
 
     override init(frame: NSRect) {
-        let text = NSStackView(views: [title, detail])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 2
-        row = RemoteChrome.row([icon, text, button], spacing: 12, insets: NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 10))
-        row.setCustomSpacing(18, after: text)
         super.init(frame: frame)
-        surface.contentView.addSubview(row)
-        surface.translatesAutoresizingMaskIntoConstraints = true
-        surface.autoresizingMask = [.width, .height]
-        addSubview(surface)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: surface.contentView.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: surface.contentView.trailingAnchor),
-            row.topAnchor.constraint(equalTo: surface.contentView.topAnchor),
-            row.bottomAnchor.constraint(equalTo: surface.contentView.bottomAnchor),
-        ])
-        button.onPress = { [weak self] in self?.onControlAnyway?() }
+        slot.translatesAutoresizingMaskIntoConstraints = true
+        slot.autoresizingMask = [.width, .height]
+        addSubview(slot)
+        slot.onAction = { [weak self] in self?.onControlAnyway?() }
+        slot.onClose = { [weak self] in
+            self?.isClosed = true
+            self?.isHidden = true
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var fittingContentSize: NSSize { row.fittingSize }
+    var fittingContentSize: NSSize { slot.fittingSize }
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        slot.frame = bounds
     }
 
-    func update(state: RemotePaneState, colors: RemotePaneColors) {
+    /// Shows the banner for `state`, or hides it (`shows` false; a later episode shows it again).
+    func render(shows: Bool, state: RemotePaneState) {
+        guard shows else {
+            isClosed = false
+            isHidden = true
+            return
+        }
+        isHidden = isClosed
         let rtt = state.status?.rttMs ?? 0
         let path = state.status.map { RemoteViewStrings.path($0.path) } ?? ""
-        detail.stringValue = RemoteViewStrings.latencyDetail(rtt: rtt, path: path, limit: state.interactiveMaxRttMs)
-        title.textColor = colors.textPrimary
-        detail.textColor = colors.textSecondary
-        icon.contentTintColor = colors.attention
-        button.apply(text: colors.textPrimary, hover: colors.selectionFill, fill: colors.hoverFill)
+        let detail = RemoteViewStrings.latencyDetail(rtt: rtt, path: path, limit: state.interactiveMaxRttMs)
+        // The time changes with every status: its words change in place, so a press on Control Anyway is
+        // never lost to a new toast view.
+        if let view = slot.toastView {
+            view.messageLabel?.toolTip = detail
+            view.detailLine?.stringValue = detail
+            view.setAccessibilityHelp(detail)
+            return
+        }
+        slot.toast = CmuxToast(
+            id: "remote.latency", message: RemoteViewStrings.latencyTitle, detail: detail,
+            action: CmuxToast.Action(title: RemoteViewStrings.controlAnyway),
+            duration: CmuxToast.untilClosed, tone: .warning)
     }
 }
