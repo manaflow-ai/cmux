@@ -556,7 +556,9 @@ class IosLiveDiskCap(unittest.TestCase):
         for gone in ("src/cmux-next-ios/rust/target", "test-dd", "test-src/cmux-tui/target"):
             self.assertFalse((self.slot(2) / gone).exists(), f"{gone} stayed:\n{out}")
         self.assertIn("slot 2: removed test run old (ended 3.0 h ago)", out)
+        self.assertIn("slot 2: kept test run open (ended 4.0 h ago): open in pid 4242", out)
         self.assertIn("slot 2: removed test-dd", out)
+        self.assertNotIn("recent", out.replace(str(recent), ""))  # under 2 h old: not even looked at
 
     def test_trim_stops_once_back_over_the_mark(self) -> None:
         # The fake df answers from a file the fake rm can't change, so the stop is shown by the volume being over the

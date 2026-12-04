@@ -158,7 +158,8 @@ lives in the launchd supervisor (`supervisor_version` 6: only a copy with a high
   cold slot here` (exit 3, so `lease take` goes on to the next host).
 - Trim: under the floor plus one cold slot, at most once per 10 min, the supervisor starts `_disk-trim` (nice 10,
   `~/ios-live/logs/disk.log`), which stops as soon as the volume is back over that mark. It removes, the highest slot
-  first: test runs that ended over 2 h ago with nothing open in them (`lsof +D`); then in free slots the FFI cargo
+  first: test runs that ended over 2 h ago with nothing open in them (`lsof +D`; a run it keeps is logged with the
+  reason, `open in pid N` or `lsof gave no answer in 120 s`); then in free slots the FFI cargo
   targets older builds left (`cmux-next-ios/rust/target`), the test tree's host-side cargo target
   (`test-src/cmux-tui/target`), and `test-dd`. Only in a slot that is free (or the cap's own hold) whose drive and test
   locks it takes, so nothing builds or runs there meanwhile. Never a held slot, a pair, a person slot, a checkout, or a

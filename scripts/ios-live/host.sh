@@ -1121,10 +1121,12 @@ def done():
 def size_mb(p):
     try: return int(subprocess.run(["du", "-sk", p], capture_output=True, text=True, timeout=600).stdout.split()[0]) // 1024
     except Exception: return -1
-def open_in(p):  # something has a file open under p; no lsof (or it failing) counts as open
+def open_by(p):  # why p counts as open ("" when nothing has a file open under it); no answer from lsof counts as open
     try: r = subprocess.run(["lsof", "-t", "+D", p], capture_output=True, text=True, timeout=120)
-    except Exception: return True
-    return bool(r.stdout.strip()) or r.returncode not in (0, 1)
+    except subprocess.TimeoutExpired: return "lsof gave no answer in 120 s"
+    except Exception as e: return "no lsof (%s)" % e.__class__.__name__
+    if r.stdout.split(): return "open in pid " + ",".join(r.stdout.split()[:5])
+    return "" if r.returncode in (0, 1) else "lsof exit %d" % r.returncode
 def remove(i, p, what):
     if not os.path.lexists(p): return
     mb = size_mb(p)
@@ -1152,7 +1154,9 @@ def old_runs(i, s):
         d = os.path.join(t, x)
         try: age = now - os.stat(os.path.join(d, "rc")).st_mtime
         except OSError: continue  # no rc: not finished
-        if age < RUN_AGE_S or open_in(d): continue
+        if age < RUN_AGE_S: continue
+        why = open_by(d)
+        if why: say("slot %d: kept test run %s (ended %.1f h ago): %s" % (i, x, age / 3600, why)); continue
         remove(i, d, "test run %s (ended %.1f h ago)" % (x, age / 3600))
 def leftovers(i, s):
     for rel in ("src/cmux-next-ios/rust/target", "test-src/cmux-next-ios/rust/target"): remove(i, os.path.join(s, rel), rel)
