@@ -812,7 +812,7 @@ struct ShellView: View {
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
+            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -937,7 +937,7 @@ struct ShellView: View {
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
-            await DebugLaunch.run(selectTab: { shell.tab = $0 })
+            await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
     }
@@ -955,7 +955,8 @@ private struct NotificationRouteObserver: ViewModifier {
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
             .onChange(of: shell.tab) { _, tab in
-                if tab != .feed { NotificationRouter.shared.userNavigated() }
+                // A route waits on the Feed (Home without it): going elsewhere drops it.
+                if tab != shell.routeFallbackTab { NotificationRouter.shared.userNavigated() }
             }
     }
 }
@@ -1125,13 +1126,17 @@ private struct LiveCallHost: ViewModifier {
     }
 }
 
-/// Exactly four tabs: Home, Workspaces, Feed, Settings. The selected tab is
+/// Home, Workspaces, Feed, Settings; the Feed only while ``FeedGate`` allows it
+/// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
 /// shows at all is ``ShellModel/showsTabBar(on:)``, set here on each tab's
 /// content, outside its stack.
 struct ShellTabs: View {
     let shell: ShellModel
+    /// The DEV switch `features.feed` (``FeedGate``): flipping it shows or hides the tab live.
+    /// Release builds ignore it.
+    @AppStorage(FeedGate.devSwitch.key) private var feedSwitch = ""
 
     var body: some View {
         @Bindable var shell = shell
@@ -1149,14 +1154,16 @@ struct ShellTabs: View {
                     .modifier(TabBarProbeHost())
             }
             .badge(shell.store.attentionCount)
-            Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
-                FeedTabContent(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
-                                   started: { shell.startedTask($0) })
-                    .modifier(TabBarVisibility(shell: shell, tab: .feed))
-                    .modifier(TabBarProbeHost())
+            if shell.feedEnabled {
+                Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
+                    FeedTabContent(shell: shell)
+                        .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
+                                       started: { shell.startedTask($0) })
+                        .modifier(TabBarVisibility(shell: shell, tab: .feed))
+                        .modifier(TabBarProbeHost())
+                }
+                .badge(FeedStore.shared.needsYouCount)
             }
-            .badge(FeedStore.shared.needsYouCount)
             Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
                 SettingsScreen(
                     auth: shell.auth,
@@ -1183,6 +1190,7 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
+        .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
