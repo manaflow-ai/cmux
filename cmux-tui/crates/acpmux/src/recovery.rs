@@ -156,7 +156,7 @@ fn shell_quote(text: &str) -> String {
 /// else the message. A turn's streamed error chunks are matched by these.
 pub fn agent_words(e: &RpcError) -> &str {
     is_login_session_ended(e)
-        .then(|| e.data.as_ref()?["details"]["agentMessage"].as_str())
+        .then(|| e.data.as_ref()?.get("details")?.get("agentMessage")?.as_str())
         .flatten()
         .unwrap_or(e.message.as_str())
 }

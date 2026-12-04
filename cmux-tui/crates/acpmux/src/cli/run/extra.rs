@@ -1122,8 +1122,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         _ => None,
                     };
                     let own = v.get("ownHome").and_then(Value::as_bool).unwrap_or(true);
-                    if let Some(line) =
-                        crate::daemon::login_placement::ended_login_line(&v["loginSessionEnded"])
+                    if let Some(line) = v
+                        .get("loginSessionEnded")
+                        .and_then(crate::daemon::login_placement::ended_login_line)
                     {
                         println!("{line}");
                     } else if let Some(line) =
