@@ -90,7 +90,15 @@ struct NewTabWakesDoNotGrowWithSessionTests {
         let content = try #require(controller.workspaceContent)
         try #require(content.panes.count == panes, "fixture: the window shows \(content.panes.count) of \(panes) panes")
         content.contentView.layoutSubtreeIfNeeded()
-        await drainMain()
+        // At rest before `body` measures: the queued hops run and the window's sidebar comes to rest
+        // (`WindowController.settleSidebar`: a row tracking the window's opening woke is armed again now, not on a
+        // display frame), twice, so the hops the sidebar's own writes queued run too, with no suspension after the last.
+        // Before, a row tracking woken while the window opened was armed again only if a display frame had run by the
+        // measured action: the new tab woke its row's two trackings in one window and one in the other.
+        for _ in 0..<2 {
+            await drainMain()
+            controller.settleSidebar()
+        }
         return try await body(store, content, controller)
     }
 
