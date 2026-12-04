@@ -42,11 +42,10 @@ private final class RemoteSessionIndex {
 @MainActor
 public struct WorkspaceLayoutRefs {
     public let machines: any WorkspaceRefMachines
-    private let remoteSessions: RemoteSessionIndex?
+    private let remoteSessions = RemoteSessionIndex()
 
     public init(machines: any WorkspaceRefMachines) {
         self.machines = machines
-        self.remoteSessions = machines.firstRemote(where: { _ in true }) != nil ? RemoteSessionIndex() : nil
     }
 
     /// `<session>:<ws_…>`.
@@ -88,7 +87,7 @@ public struct WorkspaceLayoutRefs {
            let workspace = machines.local.store.workspace(resourceID: resource) {
             return (workspace, machines.local)
         }
-        guard let remoteSessions else { return nil }
+        guard machines.firstRemote(where: { _ in true }) != nil else { return nil }
         for daemon in remoteSessions.daemons(session: session, machines: machines) {
             if let workspace = daemon.store.workspace(resourceID: resource) { return (workspace, daemon) }
         }

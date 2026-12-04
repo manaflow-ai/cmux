@@ -179,19 +179,16 @@ extension AgentTabStore {
                 content?.expectFocus(on: created.surface, generation: intent)
                 if hidden { pane.pendingDock.created(pending.key, as: created.key) }
                 if select, !hidden, !daemon.isLocal, pane.stripModel.selectedID?.rawValue != created.key { pane.selectWhenReported(surface: created.surface) }
-                then?(created.key)
-                _ = await previous?.value
-                return nil
+                then?(created.key); return nil
             } catch {
                 if hidden { pane.dockFinished(pending.key) }
                 failed?()
-                _ = await previous?.value
-                guard !(error is CancellationError) else { return nil } // the person closed it first
+                guard !(error is CancellationError) else { return nil }
                 daemon.logger.error("new-conversation-tab (agent) failed: \(String(describing: error), privacy: .public)")
                 return "\(RefusalStrings.agentTabCreateFailed)"
             }
         }
-        if split != nil { pane.workspace?.pendingCreate = work }
+        if split != nil { pane.workspace?.pendingCreate = previous.map { prev in Task { _ = await prev.value; return await work.value } } ?? work }
         pane.services.registry.track(work)
         return true
     }

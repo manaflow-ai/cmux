@@ -36,8 +36,9 @@ extension NewTabPage {
         let services = source.services
         let recorded = services.agentTabs.isAgentTab(key, machine: source.daemon.machineID)
         guard recorded || tab?.agentSession != nil, !(recorded && services.agentTabs.isNewTabPage(key, machine: source.daemon.machineID)) else { return nil }
-        let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: source.daemon.machineID, key: key))
-        var pick = AgentChatStartPicks.shared.pick(for: front?.key ?? key)
+        let resolvedKey = tab?.id ?? key
+        let front = services.agentTabs.frontedChats.front(of: services.agentTabs.frontedChats.current(AgentTabKey(machine: source.daemon.machineID, key: resolvedKey)))
+        var pick = AgentChatStartPicks.shared.pick(for: front?.key ?? resolvedKey) ?? (front == nil && resolvedKey != key ? AgentChatStartPicks.shared.pick(for: key) : nil)
         // Before its page said: the agent the chat's own tab names (a Cloud chat's tab on its machine).
         let shown = front.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 } ?? tab
         if pick == nil, let harness = shown?.agentSession?.harness, !harness.isEmpty { pick = AgentChatStartPick(harness: harness) }

@@ -157,10 +157,11 @@ enum NewAtPlacement {
             }
         case "newTabPage":
             // The page shows only after its move: it takes no held keys (focusesPage false); the move focuses it.
+            let inheritsChat = switch op { case .split, .column, .row: true; default: false }
             NewTabPage.split(pane, edge: .right, focusesPage: false, placed: { [weak pane] key in
                 guard let pane else { return }
                 place({ services.locateTab(key, onMachine: machineID) }, from: pane, op, ctx) { [weak pane] _ in pane?.dockFinished(key) }
-            }, startAs: NewTabPage.startAs(from: pane))
+            }, startAs: inheritsChat ? NewTabPage.startAs(from: pane) : nil)
         default:
             break
         }
