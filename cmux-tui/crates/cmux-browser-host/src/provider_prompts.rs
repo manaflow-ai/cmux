@@ -45,6 +45,7 @@ pub fn describe(prompt: &Value, origin: &str) -> Option<Map<String, Value>> {
             }
             "beforeUnload" => {
                 let reload = prompt.get("isReload").and_then(Value::as_bool) == Some(true);
+                // retry-prompt-ok: the browser's own "Leave site?" question, told to the agent, not a retry
                 let (what, leave) =
                     if reload { ("Reload site?", "Reload") } else { ("Leave site?", "Leave") };
                 (
