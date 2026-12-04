@@ -31,6 +31,7 @@ import CmuxNextCompat
     /// Any other gesture (another key, a native menu choice or shortcut) ends the last one.
     public func record(click: Bool = false, press: Bool = false) {
         questionReturn = nil
+        startPicks = nil
         last = now()
         lastScope = last
         lastUpload = last
@@ -265,6 +266,25 @@ import CmuxNextCompat
     private var tickets: [String: Ticket] = [:]
     private var issued = 0
 
+    /// The picks one Send reserves together: a new chat's mode and each of its options (a Cloud chat's
+    /// machine size beside its mode). Each is still one ticket for its exact pick.
+    nonisolated static let startPickMethods: Set<String> = ["session/set_mode", "session/set_config_option"]
+    /// How long after a gesture paid for one pick's ticket the same gesture pays for the Send's other
+    /// picks: the page reserves them in the one handler, so this is a few page calls, never a later act.
+    nonisolated static let startPicksWindow: TimeInterval = 1
+    /// The most pick tickets one gesture pays for.
+    nonisolated static let startPicksMax = 8
+    /// The gesture that last paid for a pick's ticket: its connection, when, and how many it paid for.
+    private var startPicks: (connection: Int, at: TimeInterval, count: Int)?
+
+    /// Whether the gesture that just paid for a pick's ticket on `connection` pays for one more.
+    private func takeStartPick(connection: Int) -> Bool {
+        guard let held = startPicks, held.connection == connection, now() - held.at <= Self.startPicksWindow,
+              held.count < Self.startPicksMax else { return false }
+        startPicks = (held.connection, held.at, held.count + 1)
+        return true
+    }
+
     /// The uploads whose send ticket ended while they held it (a newer send's ticket, a prompt that
     /// went out, the connection's end, a stall): the uploader cancels them. Finish and cancel
     /// (``releaseUpload(_:)``) are not reported.
@@ -295,10 +315,17 @@ import CmuxNextCompat
     func reserve(connection: Int, intent: AgentPaneGestureIntent, paid: Bool, personOnly: Bool = false) -> String? {
         var postedUnder: Int?
         var postedBy: (holder: AgentPaneActAsMe.Holder, driver: AgentPaneActAsMe.Driver)?
+        let pick = Self.startPickMethods.contains(intent.method)
         if !paid, !(intent.method == "session/prompt" ? consumeForSend() : consume()) {
-            guard !personOnly, let posted = takePosted(for: intent.method), let actAsMe else { return nil }
-            postedUnder = actAsMe.revocations
-            postedBy = posted
+            if pick, !personOnly, takeStartPick(connection: connection) {
+                // One Send's other pick (``startPicksWindow``): the person's gesture paid for the first.
+            } else {
+                guard !personOnly, let posted = takePosted(for: intent.method), let actAsMe else { return nil }
+                postedUnder = actAsMe.revocations
+                postedBy = posted
+            }
+        } else if !paid, pick {
+            startPicks = (connection, now(), 1)
         }
         let at = now()
         dropTickets { !$1.isFresh(at) || ($1.connection == connection && $1.intent.slot == intent.slot) }
@@ -373,7 +400,7 @@ import CmuxNextCompat
 
     /// Drops every ticket (a reconnect, the end of a harness switch, the page's release).
     /// A seeded prompt's ticket stays: it belongs to the pane's one seed, not to a connection.
-    public func clearTickets() { dropTickets { _, _ in true } }
+    public func clearTickets() { startPicks = nil; dropTickets { _, _ in true } }
 
     /// Drops picks after a prompt goes out, but keeps every other prompt's own send ticket. A
     /// rapid second Enter must not be invalidated by the first prompt reaching the relay first.

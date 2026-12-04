@@ -83,6 +83,38 @@ struct AgentPaneDelayedSendGestureTests {
         #expect(!gestures.redeem(ticket, connection: 1, method: "cloud.startChat", params: ["key": key]))
     }
 
+    /// One Send reserves a new chat's mode and each of its options together (a Cloud chat's machine size
+    /// beside its mode): the one gesture pays for those tickets, each still for its exact pick. In the cloud-v2
+    /// dev build the second of them came back "Click the choice again to apply it.", 2026-12-04.
+    @Test func oneGesturePaysForTheSendsSeveralPicksAndNoLaterOne() throws {
+        let clock = Slow.Clock()
+        let gestures = AgentPaneUserGestures(now: { clock.now })
+        func option(_ id: String, _ value: String) throws -> AgentPaneGestureIntent {
+            try #require(AgentPaneGestureIntent(gestureParams: [
+                "intent": ["method": "session/set_config_option", "params": ["configId": id, "value": value]],
+            ]))
+        }
+        let mode = try #require(AgentPaneGestureIntent(gestureParams: [
+            "intent": ["method": "session/set_mode", "params": ["modeId": "auto"]],
+        ]))
+        #expect(gestures.reserve(connection: 1, intent: mode) == nil, "no gesture, no ticket")
+        gestures.record()
+        let size = try #require(gestures.reserve(connection: 1, intent: try option("cloud_machine_size", "md")))
+        let picked = try #require(gestures.reserve(connection: 1, intent: mode))
+        #expect(gestures.reserve(connection: 2, intent: try option("effort", "high")) == nil, "another connection's pick")
+        #expect(gestures.redeem(size, connection: 1, method: "session/set_config_option", params: ["configId": "cloud_machine_size", "value": "md"]))
+        #expect(!gestures.redeem(picked, connection: 1, method: "session/set_mode", params: ["modeId": "bypassPermissions"]), "another mode")
+        // The page's one handler is long over: the gesture pays for nothing more.
+        clock.now += AgentPaneUserGestures.startPicksWindow + 0.1
+        #expect(gestures.reserve(connection: 1, intent: try option("effort", "high")) == nil)
+        // And never for more than a Send's picks.
+        gestures.record()
+        for index in 0..<AgentPaneUserGestures.startPicksMax {
+            #expect(gestures.reserve(connection: 1, intent: try option("o\(index)", "v")) != nil)
+        }
+        #expect(gestures.reserve(connection: 1, intent: try option("one-more", "v")) == nil)
+    }
+
     /// Other grants keep their lifetime: only a send ignores the gesture's age.
     @Test func otherGrantsStillNeedAFreshGesture() {
         let clock = Slow.Clock()
