@@ -345,8 +345,9 @@ public final class SidebarRowFeed {
 
     private func markDirty(_ id: WorkspaceID, generation: UInt64, stage: Bool) {
         guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation else { return }
-        // Its next map stages it again (and observes the finish again, whose reads follow from the stage's reply).
-        if stage { entry.stageFired = true }
+        // Its next map stages it again (and observes the finish again, whose reads follow from the stage's reply), so
+        // its kept stage is never read again: dropped now, a parked row holds no record of a tab that closed.
+        if stage { (entry.stageFired, entry.kept) = (true, nil) }
         // A batched row's other observation firing on the same change finds it already dirty.
         guard entry.armed else { return }
         entry.armed = false
