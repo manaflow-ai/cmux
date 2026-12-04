@@ -73,8 +73,11 @@ impl Hub {
         self.end_startup_work();
         let config = self.config.read().await.clone();
         // A joined daemon runs them once: here, or after a join taken live first
-        // (`server/machine_enroll.rs` `join_apply`), which then holds them.
-        if config.mesh_relay.is_some() && self.join_syncs.swap(true, Ordering::SeqCst) {
+        // (`server/machine_enroll.rs` `join_apply`), which then holds them. Joined is what the
+        // syncs read: the join's meshRelay, or the machine credential the memory sync uses.
+        let joined = config.mesh_relay.is_some()
+            || matches!(crate::cli::cloud_join::machine_credential(), Ok(Some(_)));
+        if joined && self.join_syncs.swap(true, Ordering::SeqCst) {
             return;
         }
         Self::join_syncs(config, &self.shutdown).await;
