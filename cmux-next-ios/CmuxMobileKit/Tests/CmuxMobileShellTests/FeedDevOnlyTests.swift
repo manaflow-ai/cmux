@@ -15,7 +15,7 @@ import Testing
 @MainActor @Suite(.serialized) struct FeedDevOnlyTests {
     let chat = AgentChatDestination(workspaceID: "w1", tabID: "t-chat")
 
-    func shell(feedEnabled: Bool, saved: LastOpenLocation? = nil) -> ShellModel {
+    func makeShell(feedEnabled: Bool, saved: LastOpenLocation? = nil) -> ShellModel {
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
                                             devTag: nil, devBuild: false)
         let defaults = UserDefaults(suiteName: "FeedDevOnlyTests-\(UUID().uuidString)")!
@@ -53,7 +53,7 @@ import Testing
 
     /// Turning the switch off while on the Feed goes Home and drops a chat open on it.
     @Test func hidingTheFeedLiveLeavesIt() {
-        let shell = shell(feedEnabled: true)
+        let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
         shell.open(target: .chat(chat))
         #expect(shell.tab == .feed)
@@ -71,7 +71,7 @@ import Testing
     }
 
     @Test func aHiddenFeedIsNeverSelected() {
-        let shell = shell(feedEnabled: false)
+        let shell = makeShell(feedEnabled: false)
         shell.tab = .workspaces
         shell.tab = .feed
         #expect(shell.tab == .home)
@@ -84,7 +84,7 @@ import Testing
 
     /// A person who left the app on the Feed (a TestFlight build that had it) lands on the first tab, Home.
     @Test func aSavedFeedTabOpensOnHome() {
-        let shell = shell(feedEnabled: false, saved: LastOpenLocation(rootTab: RootTab.feed.rawValue))
+        let shell = makeShell(feedEnabled: false, saved: LastOpenLocation(rootTab: RootTab.feed.rawValue))
         shell.beginRestore()
         #expect(shell.tab == .home)
         #expect(shell.feedPath.isEmpty)
@@ -92,14 +92,14 @@ import Testing
 
     @Test func noNotificationTargetReachesAHiddenFeed() {
         for target in everyTarget {
-            let shell = shell(feedEnabled: false)
+            let shell = makeShell(feedEnabled: false)
             shell.tab = .settings
             shell.open(target: target)
             #expect(shell.tab != .feed, "\(target)")
             #expect(shell.feedPath.isEmpty, "\(target)")
         }
         // A chat opens on Home, which shows agent chats too.
-        let shell = shell(feedEnabled: false)
+        let shell = makeShell(feedEnabled: false)
         shell.open(target: .chat(chat))
         #expect(shell.tab == .home)
         #expect(shell.homePath.count == 1)
@@ -123,7 +123,7 @@ import Testing
             NotificationRoute(kind: "link", link: CmuxLink(url: URL(string: "cmux://workspace/ws_0123456789abcdef0123456789abcdef")!)),
         ]
         for route in routes {
-            let shell = shell(feedEnabled: false)
+            let shell = makeShell(feedEnabled: false)
             shell.tab = .settings
             _ = shell.open(route)
             #expect(shell.tab != .feed, "\(route.kind)")
@@ -144,7 +144,7 @@ import Testing
     // MARK: DEV with features.feed on: as before
 
     @Test func aDevShellWithTheSwitchOnStillOpensTheFeed() {
-        let shell = shell(feedEnabled: true)
+        let shell = makeShell(feedEnabled: true)
         shell.tab = .feed
         #expect(shell.tab == .feed)
         #expect(shell.routeFallbackTab == .feed)
@@ -162,7 +162,7 @@ import Testing
     }
 
     @Test func aDevRouteWithTheSwitchOnWhoseScreenIsGoneStillShowsTheFeed() {
-        let shell = shell(feedEnabled: true)
+        let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
         _ = shell.open(NotificationRoute(kind: "terminal", mac: "m", workspaceID: "gone", tabID: "t"))
         #expect(shell.tab == .feed)

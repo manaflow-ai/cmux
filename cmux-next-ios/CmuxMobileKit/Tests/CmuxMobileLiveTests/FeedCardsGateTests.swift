@@ -10,14 +10,14 @@ import Testing
 /// stay: Workspaces' Needs-you marks (`waitingFor`) and a notification's answer read them.
 @MainActor
 @Suite struct FeedCardsGateTests {
-    func session() throws -> AcpmuxSession {
+    func makeSession() throws -> AcpmuxSession {
         let line = #"{"sessionId":"s1","name":"fix","harness":"claude","cwd":"/tmp/w","status":"ready","pendingPermissions":1,"lastSeq":3,"preview":"Done.","lastTurn":{"status":"completed","turnId":"t1"}}"#
         return try #require(AcpmuxSession(try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))))
     }
 
     let request: JSONValue = try! JSONDecoder().decode(JSONValue.self, from: Data(#"{"toolCall":{"toolCallId":"c","title":"rm","kind":"execute"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}"#.utf8))
 
-    func feed(cards: Bool) -> (LiveFeed, FeedStore) {
+    func makeFeed(cards: Bool) -> (LiveFeed, FeedStore) {
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: AcpmuxHub(), place: { _ in nil })
         feed.cardsOverride = cards
@@ -33,8 +33,8 @@ import Testing
     }
 
     @Test func aHiddenFeedMakesNoTurnCardsAndReadsNoHistory() throws {
-        let (feed, store) = feed(cards: false)
-        let session = try session()
+        let (feed, store) = makeFeed(cards: false)
+        let session = try makeSession()
         feed.handle(.sessionsLoaded([session]), sessions: ["s1": session])
         feed.handle(.sessionChanged(session, recordKind: "turn_result", seq: 3), sessions: ["s1": session])
         #expect(store.items.isEmpty)
@@ -45,8 +45,8 @@ import Testing
     }
 
     @Test func theSwitchOnStillMakesTurnCards() throws {
-        let (feed, store) = feed(cards: true)
-        let session = try session()
+        let (feed, store) = makeFeed(cards: true)
+        let session = try makeSession()
         feed.handle(.sessionsLoaded([session]), sessions: ["s1": session])
         #expect(store.items.count == 1)
         feed.handle(.permissionPending(sessionID: "s1", permissionID: "perm", request: request), sessions: ["s1": session])

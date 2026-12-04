@@ -1096,7 +1096,7 @@ struct ShellTabs: View {
     let shell: ShellModel
     /// The DEV switch `features.feed` (``FeedGate``): flipping it shows or hides the tab live.
     /// Release builds ignore it.
-    @AppStorage(FeedGate.devSwitch.key) private var feedSwitch: String?
+    @AppStorage(FeedGate.devSwitch.key) private var feedSwitch = ""
 
     var body: some View {
         @Bindable var shell = shell
@@ -1150,7 +1150,7 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
-        .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value) }
+        .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
