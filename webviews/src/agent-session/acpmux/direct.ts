@@ -1,3 +1,4 @@
+import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
 import { noteWireFrame } from "./hiddenRebuild";
@@ -11218,6 +11219,14 @@ export class AcpmuxDirectClient {
         if (!ids.includes(id)) this.messageRows.set(messageId, [...ids, id]);
       }
       this.rows.delete("typing");
+    } else if (event.kind === "hook_run") {
+      // A hook's run that said something (acpmux claude_stdio hook_runs.rs): one row the Verbose
+      // level draws, folded (conversation/hookRun.ts). It ends no reply or tool group, so the
+      // levels that hide it group the turn as before.
+      const hookRun = hookRunOf(update);
+      if (!hookRun) return;
+      const id = `hook-run-${event.seq}`;
+      this.rows.set(id, { id, version: 1, at: event.at, kind: HOOK_RUN, hookRun });
     } else if (event.kind === "stop_hook_feedback") {
       // A Stop hook blocked the agent's stop and sent it back with a reason (acpmux claude_stdio): one quiet
       // notice line from "hook" in the running turn, reason behind its chevron, so the agent's next words
@@ -14683,6 +14692,11 @@ export class AcpmuxDirectClient {
   /// acpmux restarts the harness and resumes the same agent session: now if idle, else after the turn.
   async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
+  }
+  /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
+  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+    return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
