@@ -112,7 +112,7 @@ final class AccountDeletionLiveUITests: XCTestCase {
         let refresh = Self.refresh(refreshToken: account.refreshToken)
         let me = Self.usersMeStatus(accessToken: account.accessToken)
         note(label, "deleted", ["email": account.email, "userId": account.userID,
-                                "taps": String(taps), "settingsSwipes": String(swipes),
+                                "taps": String(taps), "settingsSwipes": "0",
                                 "passwordSignIn": "\(signIn.status) \(signIn.code)",
                                 "refresh": "\(refresh.status) \(refresh.code)",
                                 "usersMeAfter": String(me)])
