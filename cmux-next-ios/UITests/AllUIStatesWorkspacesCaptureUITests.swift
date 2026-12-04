@@ -176,7 +176,7 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "agent-chooser-sheet", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Agent Chat With"), "New Agent Chat With…") }])
             },
-            Scene(group: g, id: "screen-sharing-sheet", args: Self.list) { app in
+            Scene(group: g, id: "screen-sharing-sheet", args: Self.list + ["-devswitch.features.screenSharing", "on"]) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(app.buttons["Screen Sharing"].firstMatch, "Screen Sharing") }])
             },
             Scene(group: g, id: "refused-tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },

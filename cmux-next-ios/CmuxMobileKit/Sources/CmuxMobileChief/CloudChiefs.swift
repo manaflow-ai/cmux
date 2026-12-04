@@ -79,6 +79,8 @@ public struct ChiefCloudConfig: Sendable, Equatable {
     public static func current(environment: [String: String] = ProcessInfo.processInfo.environment,
                                bundle: Bundle = .main, defaults: UserDefaults = .standard,
                                buildSpace: CMUXBuildSpaceState) -> ChiefCloudConfig? {
+        // No Cloud on the iPhone for now (CloudGate): no Cloud Chief, no Cloud call, no Cloud rows.
+        guard CloudGate.enabled else { return nil }
         #if DEBUG
         let debug = true
         #else
