@@ -132,3 +132,27 @@ pub fn links(root: &str) -> Links {
 pub fn temporary_link(link: &str, pid: i32) -> String {
     format!("{link}.{pid}.tmp")
 }
+
+/// Whether no running app holds the Chief home's links (`ChiefAppLinks`): the
+/// control link is missing, is not a link, or no app answers through it (a
+/// dangling link, a socket nothing listens on). An app then takes the links
+/// at launch and on activation, not only once Home opens: NIGHTLY's relaunch
+/// on 2026-12-03 22:25 left the Chief's agents with no app for two hours,
+/// because the quitting instance removed the links of the path both share and
+/// the new one waited for Home to open before it published them again.
+pub fn links_unclaimed(root: &str) -> bool {
+    let link = links(root).control_link;
+    let is_link =
+        std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(&link).is_err()
+    }
+    #[cfg(not(unix))]
+    {
+        !std::path::Path::new(&link).exists()
+    }
+}

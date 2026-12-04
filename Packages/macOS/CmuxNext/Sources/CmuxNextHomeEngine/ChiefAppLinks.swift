@@ -43,6 +43,20 @@ public nonisolated enum ChiefAppLinks {
         if let daemonSocket { point(daemonLink(home), at: daemonSocket) }
     }
 
+    /// Whether no running app holds the links (rules `app_links_unclaimed`): a missing or dangling
+    /// control link, or one nothing answers through. An app takes such links at launch, before Home
+    /// opens: NIGHTLY's relaunch (2026-12-03 22:25) removed them with the quitting instance, and the
+    /// new one published them only when Home opened, so the Chief's agents had no app for two hours.
+    public static func unclaimed(home: ChiefHome) -> Bool {
+        struct Request: Encodable { let root: String }
+        struct Reply: Decodable { let unclaimed: Bool }
+        if let reply: Reply = try? ChiefHomeRules().call("app_links_unclaimed", Request(root: home.root.path)) {
+            return reply.unclaimed
+        }
+        // The rules not running: only a missing link is surely unclaimed.
+        return (try? FileManager.default.destinationOfSymbolicLink(atPath: controlLink(home).path)) == nil
+    }
+
     /// Removes the links that still point at this app's sockets (another
     /// build that took them over keeps them).
     public static func unpublish(home: ChiefHome, controlSocket: String, daemonSocket: String?) {

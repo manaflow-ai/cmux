@@ -85,6 +85,28 @@ fn app_links_live_in_the_home_state() {
     );
 }
 
+/// NIGHTLY's relaunch (2026-12-03 22:25) left the Chief home with no links:
+/// an app takes links no running app holds (missing, dangling, or a socket
+/// nobody answers on) at launch, and leaves links another live app holds.
+#[cfg(unix)]
+#[test]
+fn app_links_are_unclaimed_until_a_live_app_answers_through_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("default");
+    std::fs::create_dir_all(root.join("state")).unwrap();
+    let unclaimed =
+        || op("app_links_unclaimed", json!({ "root": root.to_str().unwrap() }))["unclaimed"].clone();
+    assert_eq!(unclaimed(), true, "no link");
+    let link = root.join("state/app.sock");
+    let socket = dir.path().join("app.sock");
+    std::os::unix::fs::symlink(&socket, &link).unwrap();
+    assert_eq!(unclaimed(), true, "a dangling link");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    assert_eq!(unclaimed(), false, "a live app answers through the link");
+    drop(listener);
+    assert_eq!(unclaimed(), true, "nothing listens any more");
+}
+
 #[test]
 fn a_dev_build_admits_only_its_own_home() {
     let root = "/Users/me/.cmux/chief";

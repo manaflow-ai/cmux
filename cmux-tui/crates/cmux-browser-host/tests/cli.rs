@@ -112,6 +112,53 @@ fn a_client_never_starts_its_own_host_on_the_daemons_socket() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A Chief's agent (2026-12-04, the Slack-zip session) names its daemon
+/// through a link (`state/app-daemon.sock` -> the app's daemon socket) and
+/// carries a `CMUX_BROWSER_HOST_SOCKET` that an acpmux started inside an
+/// agent session pinned to the per-user default. The client must reach the
+/// daemon's host (the one the app's provider dials), never the pinned path,
+/// and never start a host of its own there.
+#[cfg(unix)]
+#[test]
+fn a_client_reaches_its_linked_daemons_host_over_a_stale_pin() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let dir = std::env::temp_dir().join(format!("cmux-host-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("chief/state")).unwrap();
+    let daemon = dir.join("cmux-app.sock");
+    std::fs::write(&daemon, b"").unwrap();
+    let link = dir.join("chief/state/app-daemon.sock");
+    std::os::unix::fs::symlink(&daemon, &link).unwrap();
+    let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon);
+    std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&host).unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let reply = serde_json::json!({"id": request["id"], "result": {"reached": "daemon host"}});
+        writeln!(&stream, "{reply}").unwrap();
+    });
+    let stale = dir.join("T/cmux-501/browser-host.sock");
+    let out = Command::new(env!("CARGO_BIN_EXE_cmux-browser-host"))
+        .arg("list")
+        .env("CMUX_BROWSER_HOST_SOCKET", &stale)
+        .env("CMUX_TUI_SOCKET", &link)
+        .env("CMUX_MUX_SOCKET", &link)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run cmux-browser-host list");
+    server.join().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("daemon host"), "{stdout}");
+    assert!(UnixStream::connect(&stale).is_err(), "no host was started on the stale pin");
+    assert!(!stale.exists(), "nothing was bound at the stale pin");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A supervised host serving listening sockets bound here (as the daemon
 /// does), with the provider secret on fd 3; `env` is added to its
 /// environment. Returns the child, the agent socket and the listeners (kept
