@@ -51,7 +51,7 @@ struct CloudWorkspaceRestoreTests {
     @Test func aSavedWindowNamesTheMachinesOfItsRemoteWorkspacesOnly() throws {
         var registry = WindowRegistry()
         registry.openWindow(id: "w1", workspaceIDs: ["ws-local", Self.cloudWorkspace])
-        let record = try #require(registry.record("w1", state: nil, order: 0, machines: [
+        let record = try #require(registry.record("w1", state: nil, localMachine: MachineRegistry.localID, order: 0, machines: [
             "ws-local": MachineRegistry.localID, Self.cloudWorkspace: "vm-1", "ws-elsewhere": "vm-2",
         ]))
         #expect(record.workspaceMachines == [Self.cloudWorkspace: "vm-1"],

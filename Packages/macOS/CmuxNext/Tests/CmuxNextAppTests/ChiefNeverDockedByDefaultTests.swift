@@ -95,7 +95,7 @@ struct ChiefNeverDockedByDefaultTests {
         f.controller.dockChiefPanel(at: .left)
         f.frame()
         try #require(f.controller.frameChiefPanelShown && f.state.chiefPanel.dockedEdge == .left)
-        let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state, order: 0))
+        let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state.recordState, localMachine: MachineRegistry.localID, order: 0))
         try #require(record.chiefPanel?.open == true && record.chiefPanel?.placement == "left", "the record does not hold the docked Chief")
         let json = try #require(String(data: try JSONEncoder().encode(record), encoding: .utf8))
         f.close()
