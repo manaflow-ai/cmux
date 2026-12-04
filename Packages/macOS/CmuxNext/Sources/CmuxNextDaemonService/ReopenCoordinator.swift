@@ -1,4 +1,4 @@
-import CmuxNextActions
+public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextDaemon
 import Foundation
