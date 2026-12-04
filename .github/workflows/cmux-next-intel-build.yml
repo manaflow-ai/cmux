@@ -261,6 +261,7 @@ jobs:
           plist="$app/Contents/Info.plist"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          [[ -f "$plist" ]] || { echo "::error::no Info.plist in the downloaded app" >&2; exit 1; }
           minos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo unknown)"
           echo "version $version ($build), minimum macOS $minos"
           xattr -cr "$app" || true
