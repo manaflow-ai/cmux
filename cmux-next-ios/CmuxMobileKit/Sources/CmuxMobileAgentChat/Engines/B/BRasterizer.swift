@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileMarkdown
 import Synchronization
 import UIKit
 
@@ -84,7 +85,7 @@ enum BRasterizer {
             let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
             let image = renderer.image { context in
                 context.cgContext.translateBy(x: 0, y: -rect.minY)
-                traits.performAsCurrentTraitCollection {
+                traits.performAsCurrent {
                     draw(drawn, clip: rect, request: request, traits: traits, in: context.cgContext)
                 }
             }
