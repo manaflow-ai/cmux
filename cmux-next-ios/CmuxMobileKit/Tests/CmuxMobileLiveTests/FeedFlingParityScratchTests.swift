@@ -53,12 +53,16 @@ import UIKit
         let start = rig.store.olderOnDisk
         var stalled = 0, worstRun = 0, run = 0, maxHeld = 0, frames = 0, runs = 0
         var drift: CGFloat = 0
+        var stalls: [String] = []
         let t0 = Date()
         while frames < 3000, rig.store.olderOnDisk > 0 || rig.store.isLoadingOlder {
             frames += 1
             let end = rig.end
             if table.contentOffset.y >= end - 1, rig.store.olderOnDisk > 0 {
-                if run == 0 { runs += 1 }
+                if run == 0 {
+                    runs += 1
+                    if stalls.count < 6 { stalls.append("f\(frames) rows=\(table.numberOfRows(inSection: 1)) old=\(rig.store.olderOnDisk) \(rig.list.edgeLog.suffix(4))") }
+                }
                 stalled += 1
                 run += 1
                 worstRun = max(worstRun, run)
@@ -78,7 +82,7 @@ import UIKit
             rig.update()
             maxHeld = max(maxHeld, rig.store.visibleItems.count)
         }
-        let line = "FLING-PARITY drift=\(drift) continuous step=\(Int(step)) startOnDisk=\(start) frames=\(frames) stalledFrames=\(stalled) stalls=\(runs) longest=\(worstRun) olderOnDisk=\(rig.store.olderOnDisk) maxHeld=\(maxHeld) seconds=\(String(format: "%.1f", Date().timeIntervalSince(t0)))"
+        let line = "FLING-PARITY drift=\(drift) continuous step=\(Int(step)) startOnDisk=\(start) frames=\(frames) stalledFrames=\(stalled) stalls=\(runs) longest=\(worstRun) olderOnDisk=\(rig.store.olderOnDisk) maxHeld=\(maxHeld) seconds=\(String(format: "%.1f", Date().timeIntervalSince(t0))) stalls=\(stalls)"
         print(line)
         #expect(Bool(false), "\(line)")
     }
