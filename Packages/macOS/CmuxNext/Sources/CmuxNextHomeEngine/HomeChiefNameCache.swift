@@ -26,7 +26,7 @@ public final class HomeChiefNameCache {
 
     /// Drops what was answered for other inputs.
     private func sync(_ now: Key) {
-        // BENCH ARM ONLY (#62105 before): every read asks the rules again, as before the cache.
+        guard key != now else { return }
         key = now
         all = nil
         one.removeAll(keepingCapacity: true)
