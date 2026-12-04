@@ -142,20 +142,21 @@ struct ReopenCoordinatorTests {
 
     @Test func burstCloseThenBurstReopenRestoresAllThreeInLifoOrder() async {
         let coordinator = ReopenCoordinator(recordArrivalTimeout: .seconds(2))
-        var closedItems = ["old_a"]
+        // A main-actor box: the concurrent endClose calls below read it without sending a captured var.
+        let closed = ClosedItemsBox(["old_a"])
         let (deltaStream, deltaReady) = AsyncStream<Void>.makeStream()
 
         // 3 rapid Cmd+W presses before any close completes.
-        let t1 = coordinator.beginClose(machineID: "local", closedIDs: Set(closedItems))
-        let t2 = coordinator.beginClose(machineID: "local", closedIDs: Set(closedItems))
-        let t3 = coordinator.beginClose(machineID: "local", closedIDs: Set(closedItems))
+        let t1 = coordinator.beginClose(machineID: "local", closedIDs: Set(closed.items))
+        let t2 = coordinator.beginClose(machineID: "local", closedIDs: Set(closed.items))
+        let t3 = coordinator.beginClose(machineID: "local", closedIDs: Set(closed.items))
 
         // 3 rapid Cmd+Shift+T presses immediately after.
         func enqueueOne() -> Task<String, Never> {
             Task { @MainActor in
                 await coordinator.enqueueReopen(
                     pickAndClaim: {
-                        let chosen = closedItems.first { !coordinator.isClaimed(machineID: "local", itemID: $0) }
+                        let chosen = closed.items.first { !coordinator.isClaimed(machineID: "local", itemID: $0) }
                         guard let chosen, coordinator.tryClaim(machineID: "local", itemID: chosen) else { return nil }
                         return { chosen }
                     },
@@ -168,20 +169,20 @@ struct ReopenCoordinatorTests {
         let r3 = enqueueOne()
 
         let endAll = Task { @MainActor in
-            async let e1: Void = coordinator.endClose(t1, succeeded: true, currentClosedIDs: { Set(closedItems) }, waitForClosedChange: { isReady in
+            async let e1: Void = coordinator.endClose(t1, succeeded: true, currentClosedIDs: { Set(closed.items) }, waitForClosedChange: { isReady in
                 for await _ in deltaStream where isReady() { break }
             })
-            async let e2: Void = coordinator.endClose(t2, succeeded: true, currentClosedIDs: { Set(closedItems) }, waitForClosedChange: { isReady in
+            async let e2: Void = coordinator.endClose(t2, succeeded: true, currentClosedIDs: { Set(closed.items) }, waitForClosedChange: { isReady in
                 for await _ in deltaStream where isReady() { break }
             })
-            async let e3: Void = coordinator.endClose(t3, succeeded: true, currentClosedIDs: { Set(closedItems) }, waitForClosedChange: { isReady in
+            async let e3: Void = coordinator.endClose(t3, succeeded: true, currentClosedIDs: { Set(closed.items) }, waitForClosedChange: { isReady in
                 for await _ in deltaStream where isReady() { break }
             })
             _ = await (e1, e2, e3)
         }
 
         await Task.yield()
-        closedItems = ["c3", "c2", "c1", "old_a"]
+        closed.items = ["c3", "c2", "c1", "old_a"]
         deltaReady.yield(())
         deltaReady.yield(())
         deltaReady.yield(())
@@ -208,4 +209,10 @@ struct ReopenCoordinatorTests {
         #expect(!waitedForDelta)
         #expect(!coordinator.hasPendingCloses)
     }
+}
+
+@MainActor
+private final class ClosedItemsBox {
+    var items: [String]
+    init(_ items: [String]) { self.items = items }
 }
