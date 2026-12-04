@@ -27,6 +27,13 @@ final class MacSession {
 
     /// The last tree this Mac sent.
     var tree: DaemonTree?
+    /// The acpmux sessions' open asks go to the workspace rows at the next display frame
+    /// (`LiveCoordinator.wire`): one mapping per frame, not per watch event.
+    var pendingSyncScheduled = false
+    /// Runs the pending sync at the next display frame (tests run it by hand).
+    var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
+    /// Pending syncs run (tests: one a frame, however many watch events the frame brought).
+    private(set) var pendingSyncs = 0
     /// The link to this Mac (identity: a newer link replaces it).
     var currentLink: (any MacLink)?
     /// `currentLink` once its `auth` channel opened (at once without pairing keys): what
@@ -84,19 +91,42 @@ final class MacSession {
         weak var session: DaemonTerminalSession?
     }
 
-    init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore) {
+    init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,
+         feedOverride: Bool? = nil) {
         self.macID = macID
         self.name = name
         self.link = link
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
+        feed.cardsOverride = feedOverride
         terminalFeed = TerminalFeed(store: feedStore)
         needsYou = MacNeedsYouFeed(store: feedStore)
         creation = LiveWorkspaceCreationBackend(sync: workspaces, link: link, acpmux: nil)
         feed.hub = acpmux
         feed.terminal = terminalFeed
         creation.attach(acpmux: acpmux)
+        workspaces.onLineGoing = { [weak self] in self?.runPendingSync() }
+    }
+
+    /// Maps the sessions' asks and titles into the workspace rows at the next display frame,
+    /// once however many watch events the frame brought (each one mapped them, on the main
+    /// thread, while a busy Mac's agents streamed).
+    func schedulePendingSync() {
+        guard !pendingSyncScheduled else { return }
+        pendingSyncScheduled = true
+        nextFrame { [weak self] in self?.runPendingSync() }
+    }
+
+    /// The pending sync now: at its frame, or as the daemon line goes (`WorkspaceSync.onLineGoing`),
+    /// so the asks a watch event brought in the last frame reach the rows on that line.
+    func runPendingSync() {
+        guard pendingSyncScheduled else { return }
+        pendingSyncScheduled = false
+        pendingSyncs += 1
+        workspaces.setPending(acpmux.sessions.mapValues { $0.pendingPermissions > 0 },
+                              waitingFor: feed.waitingFor,
+                              chatTitles: acpmux.sessions.compactMapValues(\.title))
     }
 
     /// Where an acpmux session of this Mac lives (workspace and tab).

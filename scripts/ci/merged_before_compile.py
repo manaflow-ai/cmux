@@ -53,7 +53,10 @@ import gh_pages  # noqa: E402
 # cmux-next-fast-gates.yml's compile jobs (check-run names carry no workflow prefix).
 COMPILE = re.compile(r"^compile \(")
 # Compile verdicts the build fleet posts as commit statuses (scripts/ci/fleet_compile_result.py's handoff).
-COMPILE_STATUSES = frozenset({"cmux-next/test-compile"})
+# `cmux-next/compile` is the Swift Release (-Onone) verdict of the head: cmux#74123 merged at 03:22:20Z with it pending
+# (the PR checks' only other word was the one warning below), it went red at 03:22:50Z, and the NIGHTLY Release compile
+# broke on `runAnimationGroup`; nothing followed the verdict, so no page and no revert came until #74154 landed by hand.
+COMPILE_STATUSES = frozenset({"cmux-next/test-compile", "cmux-next/compile"})
 STATUS_RED = {"failure", "error"}
 # The compile gate's own commit status (cmux-next-fast-gates.yml, required_checks_compile_gate.go). In the cheap tier
 # it stays pending ("No compile passed at this head yet") until ready-to-land or full-ci is added: cmux#73303 merged

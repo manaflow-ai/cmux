@@ -378,6 +378,8 @@ mod host_drain;
 mod move_matrix;
 #[path = "transfer_cli/move_shapes.rs"]
 mod move_shapes;
+#[path = "transfer_cli/place_cancel_matrix.rs"]
+mod place_cancel_matrix;
 #[path = "transfer_cli/place_duress.rs"]
 mod place_duress;
 #[path = "transfer_cli/place_set.rs"]

@@ -137,6 +137,9 @@ type Calls = {
   refreshes: number;
   /// The harness ids a terminal sign-in ran for (`ChatAccounts.logIn`, cmux#68911).
   terminalLogins: string[];
+  /// The chat routes set (`ChatAccounts.set`) and the family defaults set (`setDefault`), in order.
+  routes: (string | null)[];
+  defaults: string[];
 };
 
 function Harness({
@@ -173,7 +176,12 @@ function Harness({
     add: async (account) => {
       calls.added.push(account);
     },
-    set: async () => undefined,
+    set: async (_sessionId, routeId) => {
+      calls.routes.push(routeId);
+    },
+    setDefault: async (family, routeId) => {
+      calls.defaults.push(`${family}:${routeId}`);
+    },
     ...(session.terminalLogIn
       ? {
           logIn: async (harness: string) => {
@@ -298,6 +306,8 @@ async function openMenu(
     open: false,
     logins: 0,
     refreshes: 0,
+    routes: [],
+    defaults: [],
     terminalLogins: [],
   };
   await act(async () => {
@@ -896,6 +906,18 @@ test("a picked model without the chat's level takes the nearest one, not its own
   expect(calls.picks[0]).toMatchObject({ id: "codex-Terra", effort: "medium" });
 });
 
+// cmux#74125: Claude Code on High, then back from another harness: a model of that other harness
+// comes back on its own last level (acpmux's saved start level), never the chat's.
+test("another harness's model lands on that harness's own last level, not the chat's (cmux#74125)", async () => {
+  const calls = await openMenu([claude, { ...codex, startEffort: "low" }, gemini], "high");
+  await click(tab("Codex"));
+  await click(row("Astra"));
+  expect(calls.picks[0]).toMatchObject({ id: "codex-Astra", effort: "low" });
+  // A level picked in this opening still wins.
+  await click([...tune().querySelectorAll<HTMLElement>("[role=radio]")].find((node) => node.textContent === "Medium")!);
+  expect(calls.picks.at(-1)).toMatchObject({ id: "codex-Astra", effort: "medium" });
+});
+
 test("a picked model keeps the chat's Fast where it runs Fast", async () => {
   const calls = await openMenu(undefined, "medium", undefined, { fastOn: true });
   await click(tab("Codex"));
@@ -1098,6 +1120,20 @@ test("an account switch folds the card back to the avatar and keeps the menu ope
   expect(calls.open).toBe(true);
   expect(accountCard()).toBeNull();
   expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-expanded")).toBe("false");
+});
+
+// cmux#74125: an account picked in a chat is the one that harness's next chat starts on (a New Tab, a
+// switch back from another harness, a relaunch): acpmux's family binding follows the chat's switch.
+test("an account picked in a chat becomes its harness's default for new chats (cmux#74125)", async () => {
+  const calls = await openMenu();
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  const work = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+    node.textContent?.includes("Work key"),
+  )!;
+  await click(work);
+  await settle();
+  expect(calls.routes).toEqual(["key"]);
+  expect(calls.defaults).toEqual(["claude:key"]);
 });
 
 // cmux#66053: the account card opened in the menu's flow, above the rail and the models (cmux#63232),

@@ -84,6 +84,20 @@ class BundleDaemonSockets(unittest.TestCase):
         self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=self.ENVS.get),
                          [SOCK, "/old/.acpmux/acpmux.sock"])
 
+    def test_the_apps_daemon_before_chiefs_live_one(self):
+        # Step 5da3bd7b1d70 (memory-agents, 2026-12-03): Chief's daemon of the same bundle, a bare `daemon run` with a
+        # live parent, came first in the process table; the CLI asked it for `acp new` and it had no bench-memory-fake
+        # harness (agent.harness.add reaches the app's daemon only), so 1 of 10 chats opened.
+        rows = [(22927, 1, "/tmp/A.app/Contents/MacOS/cmux"),
+                (23146, 23005, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run"),
+                (22948, 22927, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3 --person-key-fd 4 "
+                               "--listen 127.0.0.1:0"),
+                (67540, 1, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run")]
+        envs = {23146: "acpmux daemon run ACPMUX_HOME=/c/chief/isolated/b/acpmux ACPMUX_SOCKET=/c/chief/acpmux.sock",
+                22948: DAEMON, 67540: self.ENVS[67540]}
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=rows, read_env=envs.get),
+                         [SOCK, "/c/chief/acpmux.sock", "/old/.acpmux/acpmux.sock"])
+
     def test_a_daemon_without_the_variable_or_with_the_mcp_socket_names_nothing(self):
         envs = {67540: "acpmux daemon run HOME=/h", 67447: "x ACPMUX_SOCKET=/h/acpmux.mcp.sock"}
         self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=envs.get), [])

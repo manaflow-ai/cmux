@@ -949,6 +949,9 @@ pub struct Brain {
     owner_stopped: bool,
     /// This turn's send was refused for length once; its next send posts.
     length_refused: bool,
+    /// That refused send, until a send of the turn posts: the turn's end
+    /// posts it as is (`post_refused_send`).
+    length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
     /// of the turn names them.
@@ -1333,6 +1336,7 @@ impl Brain {
             fatal: None,
             stop_wanted: false,
             length_refused: false,
+            length_refused_send: None,
             turn_landed: Vec::new(),
             turn_posts: String::new(),
             landed_refused: false,

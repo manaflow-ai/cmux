@@ -471,6 +471,11 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("subscriptions", self.run_lint("internal-submission").checked)
 
     def test_the_internal_notes_in_the_repository_pass_the_inverted_rule(self) -> None:
+        gate_file = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+        if gate_file.is_file() and gate.billing_enabled({gate_file: gate_file.read_text()}) is False:
+            # Billing off hides Settings > Plan in every build: the notes name no Plan row
+            # (test_the_repository_notes_pass_while_billing_is_off judges them).
+            self.skipTest("billing is off (BillingGate)")
         self.write_no_sale((ROOT / self.INTERNAL_NOTES).read_text())
         self.assertEqual(self.iap_findings("internal-submission"), {})
 
@@ -500,6 +505,66 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift",
               'import StoreKit\nText("Plans")\n')
         self.assertTrue({"iap.restore", "iap.disclosure", "iap.manage"} <= set(self.iap_findings("appstore")))
+
+    BILLING_GATE = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+
+    def write_billing_off(self, notes: str, enabled: str = "false") -> None:
+        """A selling tree (write_billing) whose BillingGate turns billing off (v1)."""
+        self.write_billing(notes=notes)
+        write(self.root, self.BILLING_GATE, f"public enum BillingGate {{\n    public static let billingEnabled = {enabled}\n}}\n")
+
+    def test_billing_off_notes_that_promise_a_purchase_block(self) -> None:
+        selling = ('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n'
+                   '"Restore Purchases" is there; "Manage Subscription" opens Apple\'s settings.\n')
+        self.write_billing_off(selling)
+        write(self.root, self.INTERNAL_NOTES, selling)
+        for lane in ("appstore", "internal-submission", "internal"):
+            with self.subTest(lane=lane):
+                found = self.iap_findings(lane)
+                self.assertEqual(set(found), {"iap.review-notes"}, found)
+                message = found["iap.review-notes"][0]
+                self.assertTrue(message.startswith("blocker: "), message)
+                for word in ('"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "BillingGate"):
+                    self.assertIn(word, message)
+
+    def test_billing_off_with_truthful_notes_owes_no_selling_rule(self) -> None:
+        # StoreKit still linked, no restore, terms or listing Terms link: billing off owes none of them.
+        self.write_billing_off("This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc-internal.txt",
+              "This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift", 'import StoreKit\nText("Plans")\n')
+        write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
+              json.dumps({"description": "cmux for iPhone", "supportUrl": "https://cmux.com/support"}))
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_on_keeps_every_selling_rule(self) -> None:
+        self.write_billing_off("This version offers no purchase.\n", enabled="true")
+        self.assertIn("iap.review-notes", self.iap_findings("appstore"))
+
+    def test_the_repository_notes_pass_while_billing_is_off(self) -> None:
+        if gate.billing_enabled({ROOT / self.BILLING_GATE: (ROOT / self.BILLING_GATE).read_text()}) is not False:
+            self.skipTest("billing is on in this tree")
+        self.write_billing_off((ROOT / "cmux-next-ios/AppStoreReview/review-notes-asc.txt").read_text())
+        write(self.root, self.INTERNAL_NOTES, (ROOT / self.INTERNAL_NOTES).read_text())
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_off_blocks_a_listing_that_sells(self) -> None:
+        self.privacy_link()
+        self.write_billing_off("Sign in with the demo account {{DEMO_ACCOUNT_EMAIL}}.\n")
+        rel = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json"
+        write(self.root, rel, json.dumps({"description": "cmux Go and cmux Pro are optional monthly subscriptions."}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        claims = [f for f in lint.findings if f.rule == "metadata.iap-claim"]
+        self.assertEqual([f.severity for f in claims], ["blocker"], claims)
+        write(self.root, rel, json.dumps({"description": "cmux for iPhone. Terms of Use: https://cmux.com/terms-of-service"}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertEqual([f for f in lint.findings if f.rule == "metadata.iap-claim"], [])
 
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.

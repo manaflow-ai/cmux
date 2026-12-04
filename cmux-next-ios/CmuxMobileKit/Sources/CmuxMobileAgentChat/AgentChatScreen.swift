@@ -41,6 +41,9 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
+    /// bottom inset follows that zoom (`TranscriptZoomHold`).
+    @ObservationIgnored public var zoomCardScale: CGFloat?
     /// Bumped to apply what arrived while held, in one reload (the grid's
     /// card refresh, at most once a second after a change).
     private(set) var heldRefresh = 0
@@ -415,6 +418,12 @@ public struct AgentChatScreen: View {
         self.store = store
     }
 
+    /// A chat on a surface its host prepared (the DEBUG gallery's draft, attachments and open rows).
+    init(store: AgentChatStore, surface: AgentChatSurface) {
+        self.store = store
+        _surface = State(initialValue: surface)
+    }
+
     public var body: some View {
         // The transcript hosts the composer itself, docked to the keyboard
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
@@ -546,13 +555,6 @@ public struct AgentChatTranscript: View {
                 context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
                     await source?.attachmentData(attachment)
                 }, files: store.source.artifactSource)
-                // A file link in an answer opens its preview, a cmux link what it names; web links open as before.
-                context.openURL = OpenURLAction { url in
-                    if CmuxLinkOpener.shared.open(url) { return .handled }
-                    guard let link = FileLink(url: url) else { return .systemAction }
-                    openFile(link.reference, line: link.line)
-                    return .handled
-                }
             },
             empty: AnyView(AgentChatEmptyState(store: store)),
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
@@ -758,8 +760,8 @@ public struct AgentChatBottomStack: View {
     @Bindable var surface: AgentChatSurface
     var bottomPadding: CGFloat = 8
     @State private var reportedHeight: CGFloat = 0
-    /// The composer's top in the stack: what the stack shows over it (an error, plan
-    /// progress, queued prompts) and their spacing.
+    /// The composer's top in the stack: what the stack shows over it (an error,
+    /// queued prompts) and their spacing.
     @State private var composerOffset: CGFloat = 0
     nonisolated private static let stackSpace = "AgentChatBottomStack"
     /// The composer field's focus (a UITextView that follows it both ways).
@@ -796,11 +798,6 @@ public struct AgentChatBottomStack: View {
                     .accessibilityHint("Dismiss")
                 }
                 AgentChatConnectionLine(store: store)
-                // Pinned plan progress while a turn runs (ACP web UI parity).
-                if let progress = store.runningPlan, let entries = store.runningPlanEntries {
-                    PlanProgressBar(progress: progress, entries: entries)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
                 if !store.queue.isEmpty {
                     QueuedPromptsView(store: store, text: $surface.text)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))

@@ -542,6 +542,9 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-cmux-tui-rust/
             /.github/actions/runner-cargo-home/
+            # setup-cmux-tui-rust runs it when ~/.cargo/bin joins PATH: without it the job failed with exit 127
+            # (job 144694430485; tests/test_ci_sparse_checkout_runs.py).
+            /scripts/ci/keep-job-zig-first.sh
             /cmux-tui/
             # cmux-tui's bin crate links the cmux VM CLI by path, and cargo loads every member
             # (tests/test_ci_sparse_cargo_path_deps.py).
