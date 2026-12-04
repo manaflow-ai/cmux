@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "build": "4733687470701",
+  "notes": "notes/4733687470701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 74331,
+      "title": "ci(ios-sim): retry the Reduce Motion write until a new simulator reads back 1",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74233,
+      "title": "iOS Workspaces: outside Needs You, exactly the Mac sidebar's order",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74390,
+      "title": "A Cloud chat on a paused machine shows Resume, not a blank New Tab composer",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74372,
+      "title": "post-merge tick: a run's jobs stop at exactly JOBS_MAX; a later page that fails starts over without repeating a job (review of #74315)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74161,
+      "title": "Prompt hover row ends on its bubble's edge while its turn runs",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74161/hv-2769b760bedf-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74376,
+      "title": "Cmd+D / Cmd+Shift+D from a chat open the New Tab page as that chat",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73726,
+      "title": "iOS shell: a cold launch straight into a workspace hands the coordinator to the kept shell",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74295,
+      "title": "base red: the agent chat gallery's not-sent reason is the app's own copy (from #74050)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74366,
+      "title": "perf(cmux-next): optimize pane shortcuts, composer load, split re-centering, and eliminate PaneNotReady",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74174,
+      "title": "Chief default prompt: learn landing and outside actions, pick projects, surface rule conflicts",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74252,
+      "title": "perf cron: a bench fix after the tip gives an unrun goal part's Mac to a newer tip",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74315,
+      "title": "base red: the post-merge tick reads a big batch run's jobs 50 a page (from #72470's coverage move)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74236,
+      "title": "ios: agent tab opens with no 'hasn't started' notice or glyph; the first message starts it (I51)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74274,
+      "title": "feat(settings): Linear-style grouped sidebar search, calm accent landing, and switch press fix",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74274/hv-c201274ee2db-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74303,
+      "title": "base red: a held Cloud machine approval's note names where to approve it (from #73886)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74294,
+      "title": "base red: the New Tab pick tests name their path (from #73890)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74130,
+      "title": "iPhone: a tap on the current tab's chip opens the tab's menu, never the address field",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74237,
+      "title": "ios: workspace group folds are the phone's own view (no \"Couldn't expand\" toast)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74199,
+      "title": "iOS Workspaces: rows that grow or shrink leave the row being read in place",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74187,
+      "title": "iOS: no Chief Is Off card, no Cloud Chief banner, no Message Chief sheet (I37)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74286,
+      "title": "tests: fix the two base-red Mac package tests (ControlsAtTop, HostBrowserSignInFlow handoff)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74263,
+      "title": "swift-linux-targets: drop the 30 rows #73745's Linux gating took off Linux (floor 139 -> 109)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74247,
+      "title": "measure bash 3.2 arrays: guard the empty-array expansions from #72845 and #72345",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74221,
+      "title": "iPhone: hidden-state copy, spinner and picker icon fixes (I37)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72659,
+      "title": "ci: route NEXT nightly compiler jobs to the larger runner class",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74276,
+      "title": "webviews: TranscriptShellDeps.loadTurnPreview is optional like the prop it forwards, so the anchored list type-checks again (#68753)",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74239,
+      "title": "CI: no LLM call on feat-cmux-next, and a guard that keeps it so",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74138,
+      "title": "ios: the live new-tab probe opens the paired Mac's workspace from the phone's own list",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74198,
+      "title": "iOS: a refused new tab shows no toast (I37)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
