@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Live check: in-tree Chromium pages and the windows around them (CMUX-1255, 1256, 1257, 1271, 1272).
+
+  scripts/cmux-next/intree-windows-live.py --app PATH.app --out DIR [--onscreen BIN]
+
+Launches the tagged DEV app (activated: window keys and page focus are what it checks) with two test extensions: the
+passkey probe of tests/passkeys/extension-fallback (it takes a WebAuthn get the way Bitwarden does and opens a
+chrome.windows.create popout) and tests/intree-windows/extension (an action popup). The page is
+tests/intree-windows/page.html, served on localhost. Each press is a `debug.mouse` press posted to the app's event
+queue, so it takes the path a person's click takes (NSApplication and NSWindow sendEvent, hit testing, first click).
+
+Rows (each `ok` true or false in result.json, and one PASS or FAIL line each):
+
+- 1255 popup-focus: a click on "Open popup" (window.open with window features) shows a popup window that is key, and
+  its page has the keyboard (document.hasFocus() in the popup, its autofocus field focused).
+- 1256 click-focus: with the popup key, a press in the opener's page content makes the cmux window key and gives its
+  page the keyboard (document.hasFocus() in the page).
+- 1257 close-gone: closing the popup (window.close() from its opener) leaves no window of the app on screen where the
+  popup was, sampled by the window server every 16 ms for 1.5 s (`--onscreen`, tests/intree-windows/onscreen.swift).
+- 1271 action-popup-closes: an extension's action popup closes on a press in the page outside it.
+- 1272 one-popout: one press on "Verify" (the page's WebAuthn get, taken by the passkey probe) opens one popout.
+
+Exit 0 when every row passed.
+"""
+import argparse
+import functools
+import http.server
+import json
+import os
+import plistlib
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from state_wait import wait_stable
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--app", required=True)
+parser.add_argument("--out", required=True)
+parser.add_argument("--onscreen", help="the built tests/intree-windows/onscreen.swift (window server samples)")
+parser.add_argument("--record", action="store_true", help="debug.window_record each row (frames under --out)")
+opts = parser.parse_args()
+os.makedirs(opts.out, exist_ok=True)
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
+ROOT = os.path.join(REPO, "tests/intree-windows")
+APP = os.path.abspath(opts.app)
+with open(os.path.join(APP, "Contents/Info.plist"), "rb") as f:
+    INFO = plistlib.load(f)
+PREFIX = "com.cmuxterm.app.debug."
+if not INFO.get("CFBundleIdentifier", "").startswith(PREFIX):
+    sys.exit(f"refusing {INFO.get('CFBundleIdentifier')}: not a tagged DEV bundle")
+BINARY = os.path.join(APP, "Contents/MacOS", INFO["CFBundleExecutable"])
+SOCKET = f"/tmp/cmux-debug-{re.sub(r'[^a-z0-9]+', '-', INFO['CFBundleIdentifier'][len(PREFIX):].lower()).strip('-')}.sock"
+RESULT = {"rows": {}, "steps": []}
+
+
+def step(name, **fields):
+    RESULT["steps"].append({"step": name, **fields})
+    print(name, json.dumps(fields)[:900], flush=True)
+
+
+def row(key, ok, **fields):
+    RESULT["rows"][key] = {"ok": bool(ok), **fields}
+    print(("PASS " if ok else "FAIL ") + key, json.dumps(fields)[:900], flush=True)
+
+
+def rpc(method, params=None, timeout=30):
+    try:
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.settimeout(timeout)
+        conn.connect(SOCKET)
+        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = conn.recv(1 << 20)
+            if not chunk:
+                break
+            buf += chunk
+        conn.close()
+        reply = json.loads(buf)
+    except (OSError, ValueError) as error:
+        return {"error": str(error)}
+    return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+
+
+def wait(predicate, seconds, every=0.1):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:  # bounded wait for the app's own state
+        try:
+            value = predicate()
+        except Exception:  # noqa: BLE001 - a reply that is not there yet
+            value = None
+        if value:
+            return value
+        time.sleep(every)
+    return None
+
+
+def js(script, tab=None):
+    # No `agent`: an agent mark would refuse the page's WebAuthn (the 1272 row needs it).
+    reply = rpc("browser.page.eval", {"script": script, **({"tab": tab} if tab else {})}) or {}
+    return reply.get("value") if isinstance(reply, dict) and "error" not in reply else None
+
+
+def jsj(script):
+    value = js(f"JSON.stringify({script})")
+    return json.loads(value) if value else None
+
+
+def devtools(method, params=None):
+    reply = rpc("debug.cef.devtools", {"method": method, "params": params or {}}) or {}
+    if reply.get("error"):
+        return {"__error": reply["error"]}
+    try:
+        return json.loads(reply.get("result") or "{}")
+    except ValueError:
+        return {"raw": reply.get("result")}
+
+
+def main_window():
+    layers = rpc("debug.layers") or {}
+    windows = layers.get("windows") or []
+    return windows[0] if windows else {}
+
+
+def page_point(selector=None, at=None):
+    """Window top-left points of `selector`'s center in the shown in-tree page (or `at`, page points)."""
+    window = main_window()
+    views = [v for v in window.get("page_views") or [] if not v.get("parked")]
+    if not views:
+        return None
+    x0, y0, w, h = views[0]["frame_in_window"]
+    height = window["frame"]["height"]
+    if selector:
+        rect = jsj(f"document.querySelector('{selector}').getBoundingClientRect()") or {}
+        px, py = rect.get("x", 0) + rect.get("width", 0) / 2, rect.get("y", 0) + rect.get("height", 0) / 2
+    else:
+        px, py = at
+    return {"x": x0 + px, "y": height - (y0 + h) + py, "window": window.get("id")}
+
+
+def press(point):
+    return rpc("debug.mouse", {"window": point["window"], "x": point["x"], "y": point["y"], "action": "click"})
+
+
+def focus():
+    report = rpc("debug.focus") or {}
+    win = (report.get("windows") or [{}])[0]
+    return {"key_window": report.get("key_window"), "app_active": report.get("app_active"), "is_key": win.get("is_key"),
+            "first_responder": (win.get("appkit") or {}).get("first_responder"),
+            "classified": (win.get("appkit") or {}).get("classified"), "in_tree": report.get("in_tree")}
+
+
+def panels():
+    return (rpc("debug.popups") or {}).get("panels") or []
+
+
+def onscreen(pid, every_ms=0, for_ms=0):
+    if not opts.onscreen:
+        return []
+    out = subprocess.run([opts.onscreen, str(pid), str(every_ms), str(for_ms)], capture_output=True, text=True, timeout=30)
+    return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+
+def record(name):
+    if opts.record:
+        step("record", row=name, reply=rpc("debug.window_record", {"dir": os.path.join(opts.out, f"rec-{name}"), "seconds": 6}))
+
+
+def serve():
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
+    handler.log_message = lambda *args: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://localhost:{server.server_address[1]}/page.html"
+
+
+scratch = tempfile.mkdtemp(prefix="intree-windows-")
+config = os.path.join(scratch, "cmux.json")
+with open(config, "w") as f:
+    json.dump({}, f)
+if os.path.exists(SOCKET):
+    os.unlink(SOCKET)
+extensions = ":".join([os.path.join(REPO, "tests/passkeys/extension-fallback/extension"), os.path.join(ROOT, "extension")])
+app = subprocess.Popen([BINARY], env={
+    "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": config,
+    "CMUX_NEXT_TEST_WINDOW_SCREEN": "main", "CMUX_NEXT_TEST_WINDOW_FRAME": "60,60,1200,800",
+    "CMUX_NEXT_CEF_LOAD_EXTENSIONS": extensions, **({"NX_JOB_ID": os.environ["NX_JOB_ID"]} if "NX_JOB_ID" in os.environ else {})},
+    stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+try:
+    if not wait(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), 180, 0.25):
+        raise SystemExit("the app socket never answered")
+    rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
+    wait_stable(lambda: json.dumps([[(p.get("id"), p.get("focused")) for p in w.get("panes") or []]
+                                    for w in (rpc("debug.surfaces") or {}).get("windows") or []]),
+                "the new workspace's panes", timeout=15, interval=0.1, raise_on_timeout=False)
+    url = serve()
+    opened = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": url}, "focus": True})
+    step("open", reply=opened)
+    if not wait(lambda: js("document.title") == "in-tree windows", 90, 0.25):
+        raise SystemExit("the page did not load in a Chromium tab")
+    subprocess.run(["/usr/bin/open", APP], check=False)
+    step("activate", active=wait(lambda: (rpc("debug.focus") or {}).get("app_active"), 10), focus=focus())
+    wait(lambda: page_point("#open"), 20)
+    step("in tree", status=main_window().get("in_tree"), page_views=len(main_window().get("page_views") or []))
+
+    # 1255: the popup window takes the keys, and its page the keyboard.
+    record("1255")
+    p = page_point("#open")
+    step("press Open popup", point=p, reply=press(p))
+    shown = wait(lambda: panels() and jsj("window.__pop && window.__pop.document.readyState === 'complete'"), 20)
+    wait_stable(lambda: json.dumps([(x.get("key"), x.get("visible")) for x in panels()]) + str(jsj("window.__pop && window.__pop.document.hasFocus()")),
+                "the popup's key and focus", timeout=6, interval=0.1, reads=8, raise_on_timeout=False)
+    pop = panels()
+    popup_focus = jsj("window.__pop && {has: window.__pop.document.hasFocus(), active: window.__pop.document.activeElement && window.__pop.document.activeElement.id, log: window.__pop.__log || []}") or {}
+    row("1255 popup-focus", shown and pop and pop[0].get("key") and popup_focus.get("has") is True,
+        popup_key=pop[0].get("key") if pop else None, popup_page=popup_focus, focus=focus())
+
+    # 1256: a press in the opener's page content, the popup key, gives that page the keyboard.
+    record("1256")
+    p = page_point(at=(60, 420))
+    before = focus()
+    step("press page content", point=p, before=before, reply=press(p))
+    wait_stable(lambda: json.dumps(focus()) + str(js("document.hasFocus()")), "focus after the press", timeout=4,
+                interval=0.1, reads=8, raise_on_timeout=False)
+    after = focus()
+    has = js("document.hasFocus()")
+    row("1256 click-focus", after.get("is_key") and has is True, page_has_focus=has, after=after,
+        log=(jsj("window.__log") or [])[-6:])
+
+    # 1257: the popup closes (window.close() from its opener) and nothing of it stays on screen.
+    record("1257")
+    frame = pop[0]["frame"] if pop else None
+    pid = app.pid
+    sampler = subprocess.Popen([opts.onscreen, str(pid), "16", "1500"], stdout=subprocess.PIPE, text=True) if opts.onscreen else None
+    time.sleep(0.05)  # test harness: the sampler's first line is before the close
+    js("window.__pop && window.__pop.close()")
+    samples = [json.loads(line) for line in (sampler.communicate(timeout=30)[0].splitlines() if sampler else []) if line.strip()]
+    # A window the size of the popup's page (or the popup) still on screen after the close.
+    primary_h = None
+    lingering = []
+    if frame and samples:
+        for s in samples:
+            near = [w for w in s["windows"] if abs(w["w"] - frame["width"]) <= 2 and abs(w["h"] - 320) <= 40
+                    or abs(w["w"] - frame["width"]) <= 2 and abs(w["h"] - frame["height"]) <= 2]
+            if near:
+                lingering.append({"t_ms": s["t_ms"], "windows": near})
+    gone = wait(lambda: not panels(), 5)
+    last_ms = lingering[-1]["t_ms"] if lingering else 0
+    row("1257 close-gone", gone and (last_ms <= 120 if opts.onscreen else True), popup_frame=frame,
+        lingering_until_ms=last_ms, lingering=lingering[-3:], samples=len(samples))
+
+    # 1271: an extension's action popup closes on a press outside it.
+    record("1271")
+    toolbar = rpc("debug.extensions.toolbar") or {}
+    action = next((a for a in (toolbar.get("visible_actions") or []) + (toolbar.get("overflow_actions") or [])), None)
+    step("extension toolbar", toolbar=toolbar)
+    before_windows = onscreen(app.pid)
+    clicked = rpc("debug.extensions.click", {"extension": action}) if action else {"error": "no action"}
+    opened = wait(lambda: (rpc("debug.extensions.popup") or {}).get("open_popup"), 10)
+    wait_stable(lambda: json.dumps([(w["w"], w["h"]) for s in onscreen(app.pid) for w in s["windows"]]), "the action popup",
+                timeout=5, interval=0.1, reads=6, raise_on_timeout=False)
+    with_popup = onscreen(app.pid)
+    p = page_point(at=(60, 420))
+    step("press outside the action popup", clicked=clicked, opened=opened, point=p, reply=press(p))
+    closed = wait(lambda: not (rpc("debug.extensions.popup") or {}).get("open_popup"), 3)
+    wait_stable(lambda: json.dumps([(w["w"], w["h"]) for s in onscreen(app.pid) for w in s["windows"]]), "after the press",
+                timeout=3, interval=0.1, reads=6, raise_on_timeout=False)
+    after_windows = onscreen(app.pid)
+    count = lambda samples: len(samples[0]["windows"]) if samples else None  # noqa: E731
+    row("1271 action-popup-closes", bool(opened) and bool(closed) and (count(after_windows) == count(before_windows) if opts.onscreen else True),
+        opened=opened, closed=bool(closed), windows_before=count(before_windows), windows_with_popup=count(with_popup),
+        windows_after=count(after_windows))
+    rpc("debug.extensions.popup", {"hide": True})
+
+    # 1272: one press on Verify opens one popout.
+    record("1272")
+    devtools("WebAuthn.enable", {"enableUI": False})
+    devtools("WebAuthn.addVirtualAuthenticator", {"options": {
+        "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
+        "isUserVerified": True, "automaticPresenceSimulation": True}})
+    js("window.__reg = null; register().then(id => window.__reg = 'ok ' + id, e => window.__reg = 'failed ' + e)")
+    step("register", result=wait(lambda: js("window.__reg"), 30))
+    wrapped = js("!String(navigator.credentials.get).includes('[native code]')")
+    p = page_point("#signin")
+    step("press Verify", wrapped=wrapped, point=p, reply=press(p))
+    wait(lambda: panels(), 15)
+    wait_stable(lambda: json.dumps([x.get("url") for x in panels()]) + json.dumps(jsj("(window.__probe||[]).length")),
+                "the popouts", timeout=8, interval=0.2, reads=10, raise_on_timeout=False)
+    probe = jsj("window.__probe || []") or []
+    created = [e for e in probe if "popout created" in e.get("event", "")]
+    gets = [e for e in probe if e.get("event") == "get: to the extension"]
+    row("1272 one-popout", len(panels()) == 1 and len(created) == 1, panels=len(panels()), popouts_created=len(created),
+        gets=len(gets), clicks=js("window.__clicks"), probe=probe[-8:], cef_popup_windows=(rpc("debug.cef") or {}).get("popup_windows"))
+    rpc("debug.popups", {"action": "close"})
+finally:
+    with open(os.path.join(opts.out, "result.json"), "w") as f:
+        json.dump(RESULT, f, indent=1)
+    rpc("action.run", {"action": "app quit"})
+    try:
+        app.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        app.terminate()
+failed = [k for k, v in RESULT["rows"].items() if not v["ok"]]
+print("ALL PASS" if not failed and len(RESULT["rows"]) == 5 else f"FAILED {failed}", flush=True)
+sys.exit(0 if not failed and len(RESULT["rows"]) == 5 else 1)
