@@ -251,6 +251,7 @@ jobs:
           path: trusted
           sparse-checkout: |
             scripts/ci/red_autofix.py
+            scripts/ci/github_job_log.py
             .github/actions/claude-pool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -503,6 +504,9 @@ jobs:
           name: red-report
           path: ${{ runner.temp }}/red
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         if: ${{ needs.triage.outputs.lang == 'ts' }}
         with:
           bun-version: 1.4.4
@@ -556,6 +560,9 @@ jobs:
           name: red-report
           path: ${{ runner.temp }}/red
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         if: ${{ needs.triage.outputs.lang == 'ts' }}
         with:
           bun-version: 1.4.4

@@ -32,14 +32,20 @@ commit when that commit is on main strictly between the green baseline and the p
 refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
 included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is not
 READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or is not
-newer than the green baseline, the green baseline stays. Only the push run reads it: the docs caller passes no
-Vercel token, since a commit live on cmux.com has not shipped to the docs projects, and judges from its own last
-green docs-channels run (`--baseline-workflow`), which the push run's live skip cannot move. Anyone who can set it
-can deploy production directly, so trusting it grants nothing new; it also means a hand deploy of a main commit
-approves every commit up to it (a CLI deploy names its checkout's commit, prebuilt or not). While the live
-commit's own push run has not finished (it may still refuse it), the green baseline stays. Accepted trade-off: a
-refused commit whose deploy went live before the cancel step reached it passes the next push unless production is
-rolled back first (the cancel step's failure says so).
+newer than the green baseline, the green baseline stays. Anyone who can set it can deploy production directly, so
+trusting it grants nothing new; it also means a hand deploy of a main commit approves every commit up to it (a CLI
+deploy names its checkout's commit, prebuilt or not). While the live commit's own push run has not finished (it may
+still refuse it), the green baseline stays. Accepted trade-off: a refused commit whose deploy went live before the
+cancel step reached it passes the next push unless production is rolled back first (the cancel step's failure says
+so).
+
+The docs role (docs-channels.yml) judges from its own last green docs-channels run (`--baseline-workflow`), which a
+green push run cannot move, and reads the same live cmux.com commit: what classic production serves is approved for
+the docs projects too, which build the same tree. So the docs projects never get a commit that is neither approved
+nor already served by cmux.com; served includes a hand deploy and a refused commit that went live before its cancel
+(the trade-off above holds for the docs projects too). Without that read (2026-11-15 to 2026-12-02) the docs role
+judged every commit since the seed, and refused commits production had long served blocked every docs deploy for
+good; one, d421b4bf6c6d, was a direct push that no label can approve.
 
 A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
@@ -422,7 +428,7 @@ def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tupl
                 return base, (f"production serves {live[:12]}, whose own guard run has not finished; "
                               f"judging from {base[:12]}")
             return live, (f"{live[:12]} is live in production ({config['deploy_guard']['production_domain']}), "
-                          f"after {base[:12]}: its commits have shipped and are not judged again")
+                          f"after {base[:12]}: production approved its commits, so they are not judged again")
         return base, f"production serves {live[:12]}, which is not between {base[:12]} and {after[:12]} on main"
     except Exception as exc:  # noqa: BLE001  (the green baseline is the stricter answer)
         return base, f"the live production commit could not be read ({exc}); judging from {base[:12]}"
@@ -575,8 +581,8 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--branch", default="main")
     check.add_argument("--baseline-workflow", default=WORKFLOW,
                        help="whose last green push run is the baseline: this workflow for the push run, "
-                            "docs-channels.yml for the docs role (a push run green through the live skip has not "
-                            "shipped those commits to the docs projects)")
+                            "docs-channels.yml for the docs role (a green push run has not deployed the docs "
+                            "projects); both then skip what cmux.com serves when VERCEL_TOKEN is set")
     check.add_argument("--baseline", choices=("auto", "before"), default="auto",
                        help="auto: judge every commit since this workflow's last green push run (else the seed "
                             "baseline); before: a dry run of --after alone")

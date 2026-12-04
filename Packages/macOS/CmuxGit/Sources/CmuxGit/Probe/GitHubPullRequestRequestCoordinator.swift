@@ -15,6 +15,16 @@ private func githubAuthorizationFingerprint(for authHeader: String) -> Data {
 /// rate-limit pool.
 public actor GitHubPullRequestRequestCoordinator {
     private static let maximumConcurrentTransportCount = 3
+
+    /// The ETag cache must hold the poller's whole working set: the sidebar reads every workspace
+    /// branch's `pulls?head=` once a poll interval, in a cycle, and GitHub charges a 200 but not a
+    /// 304. A cache smaller than the cycle drops each entry just before its next read, so every
+    /// poll was charged to the user's own `gh` login (128 entries before: 200 branches polled 5
+    /// times cost 1,000 charged calls, not 200). A branch with no pull request answers `[]`; an
+    /// open one's JSON is about 8 to 30 KB, so 16 MiB keeps roughly 500 to 2,000 of them, and
+    /// entries beyond any realistic panel count. Memory stays bounded at 16 MiB of bodies.
+    static let defaultMaximumCachedResponseCount = 2048
+    static let defaultMaximumCachedResponseBodyBytes = 16 * 1024 * 1024
     private static let maximumRateLimitIdentityCount = 32
 
     /// Product token identifying cmux's pull-request poller in GitHub requests.
@@ -68,7 +78,7 @@ public actor GitHubPullRequestRequestCoordinator {
     private let maximumCachedResponseCount: Int
     private let maximumCachedResponseBodyBytes: Int
     private var cachedResponseByRequestKey: [RequestKey: CachedResponse] = [:]
-    private var cachedResponseKeysInInsertionOrder: [RequestKey] = []
+    private var cachedResponseKeysInRecencyOrder: [RequestKey] = []
     private var cachedResponseBodyByteCount = 0
     internal var inFlightRequestByRequestKey: [RequestKey: InFlightRequest] = [:]
     private var activeTransportCount = 0
@@ -88,8 +98,8 @@ public actor GitHubPullRequestRequestCoordinator {
 
     init(
         session: URLSession? = nil,
-        maximumCachedResponseCount: Int = 128,
-        maximumCachedResponseBodyBytes: Int = 4 * 1024 * 1024,
+        maximumCachedResponseCount: Int = defaultMaximumCachedResponseCount,
+        maximumCachedResponseBodyBytes: Int = defaultMaximumCachedResponseBodyBytes,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         if let session {
@@ -213,6 +223,9 @@ public actor GitHubPullRequestRequestCoordinator {
             )
 
             if httpResponse.statusCode == 304, let cachedResponse {
+                // A revalidated entry is live: move it behind the others, so eviction takes the
+                // least recently used endpoint, never one the poll cycle is about to read again.
+                touchCachedResponse(for: requestKey)
                 return WorkspacePullRequestHTTPResponse(statusCode: 200, data: cachedResponse.data)
             }
 
@@ -351,21 +364,31 @@ public actor GitHubPullRequestRequestCoordinator {
         }
 
         cachedResponseByRequestKey[requestKey] = response
-        cachedResponseKeysInInsertionOrder.append(requestKey)
+        cachedResponseKeysInRecencyOrder.append(requestKey)
         cachedResponseBodyByteCount += response.data.count
 
         while cachedResponseByRequestKey.count > maximumCachedResponseCount
             || cachedResponseBodyByteCount > maximumCachedResponseBodyBytes {
-            guard let oldestRequestKey = cachedResponseKeysInInsertionOrder.first else { break }
+            guard let oldestRequestKey = cachedResponseKeysInRecencyOrder.first else { break }
             removeCachedResponse(for: oldestRequestKey)
         }
+    }
+
+    private func touchCachedResponse(for requestKey: RequestKey) {
+        guard cachedResponseByRequestKey[requestKey] != nil,
+              let index = cachedResponseKeysInRecencyOrder.firstIndex(of: requestKey),
+              index != cachedResponseKeysInRecencyOrder.index(before: cachedResponseKeysInRecencyOrder.endIndex) else {
+            return
+        }
+        cachedResponseKeysInRecencyOrder.remove(at: index)
+        cachedResponseKeysInRecencyOrder.append(requestKey)
     }
 
     private func removeCachedResponse(for requestKey: RequestKey) {
         if let removedResponse = cachedResponseByRequestKey.removeValue(forKey: requestKey) {
             cachedResponseBodyByteCount -= removedResponse.data.count
         }
-        cachedResponseKeysInInsertionOrder.removeAll { $0 == requestKey }
+        cachedResponseKeysInRecencyOrder.removeAll { $0 == requestKey }
     }
 
     private func activeRateLimitRetryDate(for authorizationFingerprint: Data) -> Date? {
