@@ -8,8 +8,16 @@ import Foundation
 extension AgentPaneModel {
     /// Tab strip title of an agent tab before the page reports a session title.
     public static var tabTitle: String {
-        String(localized: "agentPane.tab.title", defaultValue: "Agent", bundle: .localizedModule)
+        // Every untitled chat's tab and sidebar row reads it on each title pass: a bundle lookup per read was 0.6% of a
+        // live session's main thread. The bundle read stays (it observes the app language); a new language or pack is
+        // another bundle, so the string is looked up again then.
+        let bundle = Bundle.localizedModule
+        if let kept = keptTabTitle, kept.bundle === bundle { return kept.title }
+        let title = String(localized: "agentPane.tab.title", defaultValue: "Agent", bundle: bundle)
+        keptTabTitle = (bundle, title)
+        return title
     }
+    private static var keptTabTitle: (bundle: Bundle, title: String)?
 
     /// The page's file.open was refused or failed.
     static var openFileFailedMessage: String {

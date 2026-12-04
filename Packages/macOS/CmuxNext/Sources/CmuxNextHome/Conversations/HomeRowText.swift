@@ -7,25 +7,43 @@ extension Date {
     /// the last week, else the short date (the locale's own words and order).
     func homeListTime(now: Date, calendar: Calendar, locale: Locale) -> String {
         guard self > .distantPast else { return "" }
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
         if calendar.isDate(self, inSameDayAs: now) {
-            formatter.dateStyle = .none
-            formatter.timeStyle = .short
-            return formatter.string(from: self)
+            return Self.homeListFormatter(.time, calendar: calendar, locale: locale).string(from: self)
         }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: self), to: calendar.startOfDay(for: now)).day ?? 0
         // Foundation's relative formatting compares with the real clock, not `now`.
         if days == 1 { return HomeConversationStrings.yesterday }
         if (2...6).contains(days) {
-            formatter.setLocalizedDateFormatFromTemplate("EEEE")
-            return formatter.string(from: self)
+            return Self.homeListFormatter(.weekday, calendar: calendar, locale: locale).string(from: self)
         }
-        formatter.dateStyle = .short
-        formatter.timeStyle = .none
-        return formatter.string(from: self)
+        return Self.homeListFormatter(.date, calendar: calendar, locale: locale).string(from: self)
+    }
+
+    /// The list's three time looks (``homeListTime(now:calendar:locale:)``).
+    private enum HomeListTimeStyle: Hashable { case time, weekday, date }
+
+    /// One formatter per look, kept while the calendar and locale stay: every row of the Home list read the time on
+    /// each build of the list (a rows change of any conversation), and each read made and set up a `DateFormatter`.
+    @MainActor private static var homeListFormatters: [HomeListTimeStyle: (calendar: Calendar, locale: Locale, formatter: DateFormatter)] = [:]
+
+    @MainActor private static func homeListFormatter(_ style: HomeListTimeStyle, calendar: Calendar, locale: Locale) -> DateFormatter {
+        if let kept = homeListFormatters[style], kept.calendar == calendar, kept.locale == locale { return kept.formatter }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = locale
+        switch style {
+        case .time:
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+        case .weekday:
+            formatter.setLocalizedDateFormatFromTemplate("EEEE")
+        case .date:
+            formatter.dateStyle = .short
+            formatter.timeStyle = .none
+        }
+        homeListFormatters[style] = (calendar, locale, formatter)
+        return formatter
     }
 }
 
