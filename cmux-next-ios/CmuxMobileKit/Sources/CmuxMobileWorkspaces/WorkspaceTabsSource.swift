@@ -573,6 +573,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 features: [.web, .accessoryHistory],
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
+                    // A streamed page's, sampled from its frames.
+                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -1810,6 +1812,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
+
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
+    /// launch, a link still coming up) may name a shell the Mac has started again since: until
+    /// the Mac answers, the page shows the terminal opening (its last frame).
+    public func showsEndedShell(_ tab: WorkspaceTab) -> Bool {
+        tab.hasEndedShell && !awaitsMacList
+    }
 
     /// Restart Shell Here: the Mac starts the tab's shell again; the tab turns live when
     /// the Mac's tree says so.
