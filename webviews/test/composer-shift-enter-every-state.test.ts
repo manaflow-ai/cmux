@@ -210,10 +210,37 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
           await page.close();
         });
 
+        test("a script's key during a live composition leaves it to the input method", async () => {
+          const page = await newChat(engine);
+          await page.keyboard.type("say ", { delay: 5 });
+          await strandComposition(page);
+          await page.keyboard.insertText("かな");
+          const before = await read(page);
+          // A page's own key (a popup's dismiss Escape, a probe's Return) is no sign the
+          // composition ended.
+          await page.evaluate(
+            ([editorSelector, alt]) => {
+              document.querySelector(editorSelector)!.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                  key: "Enter",
+                  code: "Enter",
+                  shiftKey: !alt,
+                  altKey: alt,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+            },
+            [COMPOSER_EDITOR, key === "Alt+Enter"] as [string, boolean],
+          );
+          expect((await read(page)).text).toBe(before.text);
+          // The person's own key after it: the line comes.
+          await addsLine(page, key, before.text.length);
+          await page.close();
+        });
       });
     }
-    // prosemirror-view 1.43 ends its own lost composition on the next key, so the line comes with
-    // the library alone; the field's flag (and the composer's) must end with it, or every list
+    // The field's flag (and the composer's) must end with ProseMirror's composition, or every list
     // that waits for a composition to end (emoji, /, @) stays shut.
     test(`${engine}: after a composition the field never saw end, typing still opens the emoji list`, async () => {
       const page = await newChat(engine);
