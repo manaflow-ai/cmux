@@ -39,8 +39,8 @@ import Testing
         let agents: [BackdropAgentGlow.Agent] = [.init(machine: "huge-blue", level: .needsYou), .init(machine: "my-vm", level: .needsYou)]
         let glow = BackdropAgentGlow(agents: agents, color: Self.color)
         #expect(glow == BackdropAgentGlow(agents: agents.reversed(), color: Self.color))
-        // The machine named first in sorted order: "huge-blue" before "my-vm" (the red sample was
-        // "big-red", which sorted first, until the neutral-name rename in 0be05982f796).
+        // The machine named first in sorted order: "huge-blue" before "my-vm" (the red sample's old
+        // name sorted first, until the neutral-name rename in 0be05982f796).
         #expect(glow.color == Self.blue)
     }
 
