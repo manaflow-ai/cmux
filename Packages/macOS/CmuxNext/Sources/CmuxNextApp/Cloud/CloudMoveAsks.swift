@@ -79,11 +79,10 @@ final class CloudMoveAsks {
             if delegated || grants.contains(folder.root, scope: requestedScope, defaults: defaults()) {
                 asks[tabID]?.always = !delegated
                 start(tabID, services: services)
-            } else if !show(tabID, .ask, CloudMoveAskStrings.ask(Self.name(folder.root)),
-                            requestedScope == nil ? [.move, .notNow] : [.move, .notNow, .always], services: services) {
-                asks[tabID] = nil
-                return ActionWorkFailure(CloudMoveAskStrings.noPage)
-            }
+            } else if show(tabID, .ask, CloudMoveAskStrings.ask(Self.name(folder.root)),
+                           requestedScope == nil ? [.move, .notNow] : [.move, .notNow, .always], services: services) {
+                CloudStartChat.warmSpare(services)
+            } else { asks[tabID] = nil; return ActionWorkFailure(CloudMoveAskStrings.noPage) }
             return nil
         }
         services.registry.track(work)

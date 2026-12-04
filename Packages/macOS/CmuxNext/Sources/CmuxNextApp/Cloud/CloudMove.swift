@@ -96,6 +96,7 @@ struct CloudMove {
         }
         // An unresolved move finishes on the machine it started on.
         if let machineID = left?.machineID, invocation["machine"] == nil { invocation.arguments["machine"] = .string(machineID) }
+        if CloudMoveCreatePolicy.shouldWarmSpare(namedMachine: invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue) { CloudStartChat.warmSpare(services) }
         let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
         perform(tab: tab, invocation: invocation, session: session) { [invocation] progress in
             try await Self.updatingFirst(invocation) { invocation in
@@ -354,7 +355,6 @@ struct CloudMove {
     /// `progress` says which it reaches.
     func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
-        let machines = services.machines
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
         if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
@@ -368,7 +368,7 @@ struct CloudMove {
         progress?.reaching(nil)
         let created: CloudMachineSession
         do {
-            created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, askedBy: invocation.callerAgentSession,
+            created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, ownCreate: CloudMoveCreatePolicy.usesDirectCreate(personsOwnRun: invocation.isPersonsOwnRun, personsAction: ActionRunScope.isPersonsAction()), askedBy: invocation.callerAgentSession,
                                                              request: CloudChatPick.request(sizedFor: await pick()))
         } catch let error where !(error is CancellationError || error is CloudMachineCap.RunHere || error is Failure) {
             // This chat's own VM did not start: say so with its cause when known, never as a shared pool with none free.
