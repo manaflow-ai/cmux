@@ -10,8 +10,6 @@ import Testing
 
 @Suite("Session content width settings file", .serialized)
 struct SessionContentWidthSettingsFileStoreTests {
-    private let settingsFileBackupsDefaultsKey = "cmux.settingsFile.backups.v1"
-    private let importedManagedDefaultsKey = "cmux.settingsFile.importedManagedDefaults.v1"
 
     @Test
     func settingsFileStoreAppliesWidthAndAlignment() throws {
@@ -104,17 +102,8 @@ struct SessionContentWidthSettingsFileStoreTests {
 
     @Test
     func settingsFileStoreAppliesCanonicalBetaAndSidebarSettings() throws {
-        let defaults = UserDefaults.standard
         let catalog = SettingCatalog()
-        let keys = [
-            catalog.betaFeatures.remoteTmux.userDefaultsKey,
-            catalog.sidebar.branchVerticalLayout.userDefaultsKey,
-            catalog.sidebar.activeTabIndicatorStyle.userDefaultsKey,
-            catalog.sidebar.selectionColorHex.userDefaultsKey,
-            settingsFileBackupsDefaultsKey,
-            importedManagedDefaultsKey,
-        ]
-        try preservingDefaults(keys: keys) {
+        try withIsolatedDefaults { defaults in
             let directoryURL = try makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: directoryURL) }
             let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
@@ -125,11 +114,12 @@ struct SessionContentWidthSettingsFileStoreTests {
                 primaryPath: settingsFileURL.path,
                 fallbackPath: nil,
                 additionalFallbackPaths: [],
+                userDefaults: defaults,
                 startWatching: false
             )
 
             #expect(defaults.bool(forKey: catalog.betaFeatures.remoteTmux.userDefaultsKey))
-            #expect(defaults.bool(forKey: catalog.sidebar.branchVerticalLayout.userDefaultsKey) == false)
+            #expect(defaults.object(forKey: catalog.sidebar.branchVerticalLayout.userDefaultsKey) as? Bool == false)
             #expect(defaults.string(forKey: catalog.sidebar.activeTabIndicatorStyle.userDefaultsKey) == "solidFill")
             #expect(defaults.string(forKey: catalog.sidebar.selectionColorHex.userDefaultsKey) == "#123456")
         }
@@ -138,10 +128,9 @@ struct SessionContentWidthSettingsFileStoreTests {
     /// `remoteTmux.multiplexer.beta.enabled` in cmux.json reaches the same stored value the Settings toggle writes.
     @Test
     func settingsFileStoreAppliesRemoteTmuxMultiplexer() throws {
-        let defaults = UserDefaults.standard
         let key = SettingCatalog().betaFeatures.remoteTmuxMultiplexer
         #expect(key.defaultValue == false)
-        try preservingDefaults(keys: [key.userDefaultsKey, settingsFileBackupsDefaultsKey, importedManagedDefaultsKey]) {
+        try withIsolatedDefaults { defaults in
             let directoryURL = try makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: directoryURL) }
             let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
@@ -151,6 +140,7 @@ struct SessionContentWidthSettingsFileStoreTests {
                 primaryPath: settingsFileURL.path,
                 fallbackPath: nil,
                 additionalFallbackPaths: [],
+                userDefaults: defaults,
                 startWatching: false
             )
 
@@ -161,10 +151,9 @@ struct SessionContentWidthSettingsFileStoreTests {
     /// `remoteTmux.beta.originColors.enabled` in cmux.json reaches the same stored value the Settings toggle writes.
     @Test
     func settingsFileStoreAppliesRemoteTmuxOriginColors() throws {
-        let defaults = UserDefaults.standard
         let key = SettingCatalog().betaFeatures.remoteTmuxOriginColors
         #expect(key.defaultValue == false)
-        try preservingDefaults(keys: [key.userDefaultsKey, settingsFileBackupsDefaultsKey, importedManagedDefaultsKey]) {
+        try withIsolatedDefaults { defaults in
             let directoryURL = try makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: directoryURL) }
             let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
@@ -174,6 +163,7 @@ struct SessionContentWidthSettingsFileStoreTests {
                 primaryPath: settingsFileURL.path,
                 fallbackPath: nil,
                 additionalFallbackPaths: [],
+                userDefaults: defaults,
                 startWatching: false
             )
 
@@ -184,10 +174,9 @@ struct SessionContentWidthSettingsFileStoreTests {
     /// `remoteTmux.beta.originHostTitles.enabled` in cmux.json reaches the same stored value the Settings toggle writes.
     @Test
     func settingsFileStoreAppliesRemoteTmuxOriginHostTitles() throws {
-        let defaults = UserDefaults.standard
         let key = SettingCatalog().betaFeatures.remoteTmuxOriginHostTitles
         #expect(key.defaultValue == false)
-        try preservingDefaults(keys: [key.userDefaultsKey, settingsFileBackupsDefaultsKey, importedManagedDefaultsKey]) {
+        try withIsolatedDefaults { defaults in
             let directoryURL = try makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: directoryURL) }
             let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
@@ -197,6 +186,7 @@ struct SessionContentWidthSettingsFileStoreTests {
                 primaryPath: settingsFileURL.path,
                 fallbackPath: nil,
                 additionalFallbackPaths: [],
+                userDefaults: defaults,
                 startWatching: false
             )
 
@@ -367,13 +357,7 @@ struct SessionContentWidthSettingsFileStoreTests {
         alignmentJSON: String,
         verify: (UserDefaults) throws -> Void
     ) throws {
-        let defaults = UserDefaults.standard
-        try preservingDefaults(keys: [
-            SessionContentWidthSettings.maxWidthKey,
-            SessionContentWidthSettings.alignmentKey,
-            settingsFileBackupsDefaultsKey,
-            importedManagedDefaultsKey,
-        ]) {
+        try withIsolatedDefaults { defaults in
             let directoryURL = try makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: directoryURL) }
 
@@ -391,6 +375,7 @@ struct SessionContentWidthSettingsFileStoreTests {
                 primaryPath: settingsFileURL.path,
                 fallbackPath: nil,
                 additionalFallbackPaths: [],
+                userDefaults: defaults,
                 startWatching: false
             )
 
@@ -398,20 +383,18 @@ struct SessionContentWidthSettingsFileStoreTests {
         }
     }
 
-    private func preservingDefaults(keys: [String], _ body: () throws -> Void) throws {
-        let defaults = UserDefaults.standard
-        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
-        for key in keys { defaults.removeObject(forKey: key) }
-        defer {
-            for (key, value) in saved {
-                if let value {
-                    defaults.set(value, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-        }
-        try body()
+    /// Gives the store under test its own defaults domain. The test host's
+    /// live settings-file store watches `UserDefaults.standard`. After any
+    /// change there it walks the shared backups record and puts each listed
+    /// key that its own cmux.json does not set back to the backed-up value. A
+    /// second store applying keys to `.standard` adds them to that record, so
+    /// when the host's cmux.json sets anything, the host store undoes what the
+    /// test just applied, racing the test's reads.
+    private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) throws {
+        let suiteName = "cmux-session-content-width-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        try body(defaults)
     }
 
     private func makeTemporaryDirectory() throws -> URL {
@@ -426,15 +409,14 @@ struct SessionContentWidthSettingsFileStoreTests {
     /// `remoteTmux.beta.newWorkspaceOnHost.enabled` in cmux.json reaches the same stored value the Settings toggle writes.
     @Test
     func settingsFileStoreAppliesRemoteTmuxNewWorkspaceOnHost() throws {
-        let defaults = UserDefaults.standard
         let key = SettingCatalog().betaFeatures.remoteTmuxNewWorkspaceOnHost
         #expect(key.defaultValue == false)
-        try preservingDefaults(keys: [key.userDefaultsKey, settingsFileBackupsDefaultsKey, importedManagedDefaultsKey]) {
+        try withIsolatedDefaults { defaults in
             let directoryURL = try makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: directoryURL) }
             let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
             try #"{"remoteTmux":{"beta":{"newWorkspaceOnHost":{"enabled":false}}}}"#.write(to: settingsFileURL, atomically: true, encoding: .utf8)
-            _ = KeyboardShortcutSettingsFileStore(primaryPath: settingsFileURL.path, fallbackPath: nil, additionalFallbackPaths: [], startWatching: false)
+            _ = KeyboardShortcutSettingsFileStore(primaryPath: settingsFileURL.path, fallbackPath: nil, additionalFallbackPaths: [], userDefaults: defaults, startWatching: false)
             #expect(defaults.object(forKey: key.userDefaultsKey) as? Bool == false)
         }
     }
