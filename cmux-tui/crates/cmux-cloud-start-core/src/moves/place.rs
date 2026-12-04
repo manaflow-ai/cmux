@@ -394,6 +394,58 @@ pub fn runs_at(flow: &Flow) -> At {
     }
 }
 
+/// The composer machine chip's move state: decided here from [`Flow`]'s typed [`Step`] and
+/// [`Outcome`] so the webview only turns the key into words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChipState {
+    SettingUp,
+    Copying,
+    Switching,
+    Capturing,
+    Restoring,
+    Partial,
+    Failed,
+    /// The destination refused the move ([`failure::Cause::refused`]): the chat never left.
+    NotMoved,
+}
+
+/// The chip's move state for `flow`: `None` once the move succeeded or was cancelled (the chip
+/// returns to ready), `Failed`/`Partial` on failure (partial once `Sync` began), and the phase
+/// word while moving.
+pub fn chip_state(flow: &Flow) -> Option<ChipState> {
+    match &flow.outcome {
+        Some(Outcome::Live { .. } | Outcome::Cancelled { .. }) => None,
+        Some(Outcome::Failed { step, reason, .. }) => {
+            Some(if !step.landed() && failure::failure(reason).cause.refused() {
+                ChipState::NotMoved
+            } else if *step >= Step::Sync {
+                ChipState::Partial
+            } else {
+                ChipState::Failed
+            })
+        }
+        None => Some(match flow.direction {
+            Direction::ToLocal => {
+                if flow.step >= Step::Commit {
+                    ChipState::Restoring
+                } else {
+                    ChipState::Capturing
+                }
+            }
+            Direction::ToCloud => {
+                if flow.step < Step::Sync {
+                    ChipState::SettingUp
+                } else if flow.step < Step::Freeze {
+                    ChipState::Copying
+                } else {
+                    ChipState::Switching
+                }
+            }
+        }),
+    }
+}
+
 /// The move as the chat draws it: a labelled, bounded progress state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -405,6 +457,9 @@ pub struct View {
     pub to: String,
     /// `moving`, `live`, `failed`, `cancelled`.
     pub state: &'static str,
+    /// The composer machine chip's state key while moving or after a failure; absent once settled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chip_state: Option<ChipState>,
     /// The running step (or the one it ended at).
     pub step: Step,
     pub step_index: usize,
@@ -426,7 +481,10 @@ pub struct View {
     pub interrupts_turn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Retry is offered (a failure).
+    /// Why a failed move stopped ([`failure::failure`] of its reason).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<failure::Failure>,
+    /// Retry is offered: a failure a second try can get past (never a refusal of the chat's agent).
     pub can_retry: bool,
     /// Each finished step's time, for the report and the probe.
     pub steps: Vec<StepTime>,
@@ -454,6 +512,9 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         _ => flow.step,
     };
     let elapsed_ms = end_ms.saturating_sub(flow.started_ms);
+    let failure = reason.as_deref().map(failure::failure);
+    let can_retry =
+        state == "failed" && failure.as_ref().is_none_or(|failure| failure.cause.retry_helps());
     let carries = carries(&flow.cargo);
     let interrupts_turn = carries.iter().any(|c| c.how == How::Interrupted);
     View {
@@ -463,6 +524,7 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         from: flow.from.clone(),
         to: flow.to.clone(),
         state,
+        chip_state: chip_state(flow),
         step,
         step_index: step.index(),
         step_count: Step::ALL.len(),
@@ -476,7 +538,8 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         carries,
         interrupts_turn,
         reason,
-        can_retry: state == "failed",
+        failure,
+        can_retry,
         steps: flow
             .done
             .iter()
@@ -793,6 +856,7 @@ pub fn own_machine(session: &str, before: Option<&str>, machines: &[Machine]) ->
     }
 }
 
+pub mod failure;
 pub mod verdict;
 
 #[cfg(test)]

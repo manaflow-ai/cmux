@@ -20,4 +20,16 @@ impl Hub {
         self.session_came(&session);
         session
     }
+
+    /// Puts a session of `meta` in, as a store load does: no walk of the others
+    /// ([`Self::session_loaded`]), so a fixture of 110,000 chats is made in linear time.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn load_test_session(&self, meta: SessionMeta) -> Arc<Session> {
+        let id = meta.id.clone();
+        let session = self.make_session(meta);
+        self.sessions.lock_or_recover().insert(id, session.clone());
+        self.update_live_session_index(&session);
+        self.session_loaded(&session);
+        session
+    }
 }

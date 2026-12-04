@@ -12,7 +12,9 @@ import UIKit
 /// once it answers; the Mac Chief (``ChiefSession/shared``, over the Mac
 /// link) stays reachable beside it while a Mac is linked. Without a Cloud
 /// Chief that answers (none yet, the Cloud brain off, the service
-/// unreachable) Home shows the Mac Chief as before, and ``cloudStatus`` says why.
+/// unreachable) Home shows the Mac Chief as before; ``homeNote`` says why only
+/// when there is something to do about it (I37, Aziz 2026-12-03: no "Chief Is
+/// Off" card and no "Couldn't reach Cloud Chief" banner, ever).
 @MainActor
 @Observable
 public final class ChiefSources {
@@ -36,9 +38,11 @@ public final class ChiefSources {
     public enum CloudAction: Equatable, Sendable {
         /// The account has no Cloud Chief: make one (``createChief(named:)``).
         case create
-        /// The chief's Cloud brain is off: turn it on (``turnOn(_:)``).
-        case turnOn(CloudChief)
-        /// The service failed or could not be reached: look again (``refresh()``).
+        /// The chief's Cloud brain is off. Home shows nothing for it (no off card: Chief is
+        /// meant to be always on); it answers once its brain is on.
+        case brainOff(CloudChief)
+        /// The service failed or could not be reached: the phone looks again by itself
+        /// (``retryDelay(attempt:)``, the foreground, a network change, Home showing again).
         case retry
     }
 
@@ -57,10 +61,6 @@ public final class ChiefSources {
     /// This service answered a Chief brain route (403 or 200, never 404): only
     /// then does the phone offer to make a chief here.
     public private(set) var brainsAvailable = false
-    /// The chief a Turn On (``turnOn(_:)``) is running for.
-    public private(set) var turningOnChief: String?
-    /// Why the last Turn On did not take, while that chief's brain is still off (``offCard``).
-    public private(set) var turnOnRefusal: ChiefOffCard.Refusal?
     /// The name of the Chief a New Chief is making, from the Create tap until the read after it
     /// lands (or the create fails): Home shows it at once instead of nothing for the seconds the
     /// create, its brain's turn-on and the read after them take.
@@ -78,6 +78,9 @@ public final class ChiefSources {
     /// ``cloudConversation(_:)``'s sessions, by conversation id (emptied on sign-out).
     @ObservationIgnored private var cloudConversations: [String: ChiefSession] = [:]
     @ObservationIgnored private var lookup: Task<Void, Never>?
+    /// The next look after a failed one (``retry``), and how many failed in a row.
+    @ObservationIgnored private var retryLater: Task<Void, Never>?
+    @ObservationIgnored private var failedLooks = 0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
@@ -122,23 +125,23 @@ public final class ChiefSources {
         return mac.macName != nil || holdsSomething ? mac : nil
     }
 
-    /// Why the Cloud Chief is not the default; nil when it is, or when this
-    /// build or account has no Cloud at all.
-    public var cloudStatus: String? {
-        if case let .unavailable(reason, _) = cloudState { return reason }
-        return nil
-    }
-
-    /// What the user can do about ``cloudStatus``.
+    /// What the user can do about the Cloud Chief not being the default (``homeNote``).
     public var cloudAction: CloudAction? {
         if case let .unavailable(_, action) = cloudState { return action }
         return nil
     }
 
-    /// Home's card while the Cloud Chief does not answer because its brain is off.
-    public var offCard: ChiefOffCard? {
-        guard case let .turnOn(chief)? = cloudAction else { return nil }
-        return ChiefOffCard.decide(offChief: chief.id, turningOn: turningOnChief, refusal: turnOnRefusal)
+    /// The line Home shows about the Cloud Chief: only when the person can do something about
+    /// it (no Cloud Chief yet: Create) or it will not come (no Cloud Chief on this server).
+    /// A brain that is off and a look that failed say nothing (I37, Aziz: "don't show it
+    /// ever"; "chief should always be turned on"): Home shows the Mac Chief meanwhile, and a
+    /// failed look is tried again by itself.
+    public var homeNote: String? {
+        guard case let .unavailable(reason, action) = cloudState else { return nil }
+        switch action {
+        case .create, nil: return reason
+        case .brainOff, .retry: return nil
+        }
     }
 
     /// The Cloud Chief Home shows, when it is ready.
@@ -203,8 +206,6 @@ public final class ChiefSources {
     /// Back in the foreground or on a new network: a ready Cloud Chief checks
     /// its socket now; one that was not reachable is looked up again.
     func wake() {
-        // The service's owner list may have changed while the app was away: offer Turn On again.
-        if turnOnRefusal?.kind == .unavailable { turnOnRefusal = nil }
         // A reconnect: each Chief reads what came while the phone was away.
         mac.syncHistory()
         cloud.syncHistory()
@@ -229,6 +230,9 @@ public final class ChiefSources {
         generation += 1
         lookup?.cancel()
         lookup = nil
+        retryLater?.cancel()
+        retryLater = nil
+        failedLooks = 0
         http = nil
         userID = nil
         for session in cloudConversations.values { session.backend.close() }
@@ -240,8 +244,6 @@ public final class ChiefSources {
         serverNames = [:]
         changeError = nil
         brainsAvailable = false
-        turningOnChief = nil
-        turnOnRefusal = nil
         creatingChief = nil
         pathMonitor?.cancel()
         pathMonitor = nil
@@ -345,15 +347,16 @@ public final class ChiefSources {
         return names
     }
 
-    private func apply(_ found: Lookup, userID: String, http: ChiefCloudHTTP) {
-        // A Turn On's follow-up read (or any newer one) answered: the card shows what it found.
-        turningOnChief = nil
+    func apply(_ found: Lookup, userID: String, http: ChiefCloudHTTP) {
+        scheduleRetry(after: found)
         // Only the create's own read (after it ends) drops the new Chief's row: a wake's read
         // landing while the create runs would flash Home's old state.
         if !isChanging { creatingChief = nil }
         // A failed look (no network, a failed read) never takes down a Cloud Chief that works: only an
         // answer does (the list without it: archived or deleted; its brain turned off; no brains here).
-        if case let .ready(current) = cloudState, case let .unavailable(_, nil, chiefs, brains) = found,
+        // (A failed look is `.retry`: with no banner for it any more, it must not flip Home to the Mac Chief.)
+        if case let .ready(current) = cloudState, case let .unavailable(_, action, chiefs, brains) = found,
+           action == nil || action == .retry,
            brains != false, chiefs?.contains(where: { $0.id == current.id }) ?? true {
             if let chiefs { cloudChiefs = chiefs }
             return
@@ -371,6 +374,30 @@ public final class ChiefSources {
                 cloud.use(ChiefOfflineBackend(reason: reason))
             }
         }
+    }
+
+    /// A failed look (``CloudAction/retry``) is tried again by itself, later each time in a row
+    /// (``retryDelay(attempt:)``); any answer resets it. Home says nothing meanwhile.
+    private func scheduleRetry(after found: Lookup) {
+        retryLater?.cancel()
+        retryLater = nil
+        guard case .unavailable(_, .retry?, _, _) = found else {
+            failedLooks = 0
+            return
+        }
+        let delay = Self.retryDelay(attempt: failedLooks)
+        failedLooks += 1
+        // task-owner: one delayed look after a failed one; replaced by the next look's outcome, cancelled on sign-out
+        retryLater = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.refreshIfNeeded()
+        }
+    }
+
+    /// 15 s after the first failed look, doubling to at most 5 minutes.
+    nonisolated static func retryDelay(attempt: Int) -> Duration {
+        .seconds(min(300, 15 << min(max(attempt, 0), 5)))
     }
 
     /// Opens another of the account's Cloud Chiefs (``cloudChiefs``); this
@@ -402,40 +429,11 @@ public final class ChiefSources {
             refresh()
             return
         }
-        // Open the new chief even if its brain then refuses to turn on.
+        // Open the new chief even if its brain then refuses to turn on: Home shows no off
+        // card for it (I37), and the read after says whether it answers.
         selectedChiefID = chief.id
-        do {
-            try await Self.turnOn(http, chiefID: chief.id)
-            turnOnRefusal = nil
-        } catch {
-            // Home's off card says why (Try Again, or no button when the account may not run
-            // the model), as a Turn On's refusal does, never a bare "Chief Is Off".
-            turnOnRefusal = ChiefOffCard.refusal(of: chief.id, for: error)
-        }
+        try? await Self.turnOn(http, chiefID: chief.id)
         refresh()
-    }
-
-    /// Turns a chief's Cloud brain on (``defaultModel``, ``defaultEffort``):
-    /// Home's Turn On, the person's own tap. A read never turns a brain on.
-    /// Its outcome is ``offCard``'s: a refusal stays on the card (Try Again,
-    /// or no button when the account may not run the model), not in ``changeError``.
-    public func turnOn(_ chief: CloudChief) async {
-        guard let http, !isChanging else { return }
-        isChanging = true
-        turningOnChief = chief.id
-        changeError = nil
-        defer { isChanging = false }
-        do {
-            try await Self.turnOn(http, chiefID: chief.id)
-            turnOnRefusal = nil
-            selectedChiefID = chief.id
-            // The card keeps its spinner until this read lands (``apply(_:userID:http:)``),
-            // so it never flashes Turn On again before the Chief's row replaces it.
-            refresh()
-        } catch {
-            turningOnChief = nil
-            turnOnRefusal = ChiefOffCard.refusal(of: chief.id, for: error)
-        }
     }
 
     /// Make Primary Chief (the Mac's `home.setPrimaryChief`): the chief texts to the cmux line
@@ -475,7 +473,6 @@ public final class ChiefSources {
                 record = fresh
             }
         }
-        // retry-prompt-ok: a write conflict on the person's own change; they choose whether it still applies
         throw ChiefCloudError.badReply(String(localized: "This Chief changed on another device. Try again."))
     }
 
@@ -490,8 +487,6 @@ public final class ChiefSources {
             unchanged = false
         }
         cloudState = .ready(chief)
-        // It answers now: an old refusal must not come back if its brain is turned off later.
-        turnOnRefusal = nil
         guard !unchanged else { return }
         cloud.status = nil
         let backend = ChiefCloudBackend(
@@ -643,7 +638,7 @@ public final class ChiefSources {
             let status = try ChiefCloudHTTP.value(brain) as? [String: Any]
             let enabled = (status?["config"] as? [String: Any])?["enabled"] as? Bool ?? false
             return enabled ? .ready(chief, chiefs: chiefs, brains: true)
-                : .unavailable(String(localized: "Cloud Chief is turned off."), .turnOn(chief), chiefs: chiefs, brains: true)
+                : .unavailable(String(localized: "Cloud Chief is turned off."), .brainOff(chief), chiefs: chiefs, brains: true)
         } catch let error as ChiefCloudError {
             // No Home routes at all on this service.
             if error.status == 404 { return .unavailable(notOnThisServer, nil, chiefs: listed, brains: false) }
@@ -652,7 +647,8 @@ public final class ChiefSources {
             return .unavailable(said ? String(localized: "Cloud Chief couldn't load: \(error.message)") : unavailableNow, .retry,
                                 chiefs: listed, brains: nil)
         } catch {
-            return .unavailable(String(localized: "Couldn't reach Cloud Chief. Check your connection."), .retry, chiefs: listed, brains: nil)
+            // No network or no answer: Home says nothing (``homeNote``) and the phone looks again.
+            return .unavailable(UserFacingError.message(error, fallback: unavailableNow), .retry, chiefs: listed, brains: nil)
         }
     }
 
@@ -702,11 +698,11 @@ public final class ChiefSources {
         _ = try ChiefCloudHTTP.value(reply)
     }
 
-    /// The service's answer to a create or turn-on, for the user.
+    /// The service's answer to a create or Make Primary, for the user.
     static func changeMessage(_ error: any Error) -> String {
         switch error {
         case let error as ChiefCloudError: error.message
-        default: String(localized: "Couldn't reach Cloud Chief. Check your connection.")
+        default: UserFacingError.message(error)
         }
     }
 }
