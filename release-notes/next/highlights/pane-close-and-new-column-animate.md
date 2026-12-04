@@ -2,4 +2,4 @@ title: Closing a pane and New Column animate every pane
 category: fixed
 docs: https://cmux.com/docs/next/keyboard-shortcuts
 
-When a pane closes, the panes that stay move to their new places, and a new column or row grows in with the view. Unzoom in a see-through window no longer shows text over text.
+When a pane closes, the panes that stay move to their places; a new column or row grows in from its neighbour's edge, or with the view's scroll when it opens past the edge. Unzoom in a see-through window no longer shows text over text.

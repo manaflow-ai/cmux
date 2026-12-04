@@ -73,4 +73,61 @@ extension PaneCommitMotion {
     static func cameraMoves(on screen: ScreenContentView) -> Bool {
         (!screen.isUserScrolling && screen.scroll.value != screen.scroll.target) || screen.rowsMoving
     }
+
+    /// The move of each divider line of `screen` from where it showed before the act (`frames`), or, for a new line,
+    /// from the edge of the pane that comes beside it.
+    static func lines(on screen: ScreenContentView, from frames: [ObjectIdentifier: CGRect], changes: [Change]) -> [(CALayer, CGPoint, CGSize)] {
+        screen.dividerViews.values.compactMap { view in
+            guard !view.isHidden, let layer = view.layer else { return nil }
+            let new = layer.frame
+            guard let old = frames[ObjectIdentifier(view)] else {
+                return changes.lazy.compactMap { Self.edge(of: $0, at: new) }.first.map { (layer, $0, .zero) }
+            }
+            return old == new ? nil : (layer, CGPoint(x: old.minX - new.minX, y: old.minY - new.minY), CGSize(width: old.width - new.width, height: old.height - new.height))
+        }
+    }
+
+    /// Every layer move of an act on one spring: each pane's, its ring's and its clip's, the ground beside it, and the
+    /// lines'. `unzooms`: the host whose clip shows an unzoom's last frame.
+    func layerMoves(_ changes: [Change], lines: [(CALayer, CGPoint, CGSize)], unzooms: PaneHostView?) -> @MainActor (MotionSpring) -> Void {
+        { [weak self] spring in
+            guard let self else { return }
+            for change in changes {
+                guard let layer = change.host.layer else { continue }
+                move(layer, spring, origin: change.origin, size: change.size)
+                moveRing(of: change, spring)
+                moveClip(of: change, spring, showsOldPicture: unzooms === change.host)
+                // After the clip's move: a clip that moves takes the ground strips in, under its content.
+                showGround(beside: change)
+            }
+            for (layer, origin, size) in lines { move(layer, spring, origin: origin, size: size) }
+        }
+    }
+
+    /// A split's panes moved on their own spring: a camera that starts in a later pass of the same turn (the focus
+    /// that goes to the new pane reveals it, after the pass that showed the split) still takes them onto its spring,
+    /// until the turn's commit. No frame shows the first spring.
+    func keepArrival(_ moves: @escaping @MainActor (MotionSpring) -> Void, on screen: ScreenContentView) {
+        arrival = (serial: serial, moves: moves)
+        let kept = serial
+        screen.context.afterCommit { [weak self] in if self?.arrival?.serial == kept { self?.arrival = nil } }
+    }
+
+    /// A pass of `screen` with no change of its own: when a camera starts to move in the turn whose split's panes move
+    /// on their own spring, those moves go onto the camera's spring, so the camera and the panes are one motion that
+    /// lands in one frame (``panesPlaced(on:)``). The moves are replaced in this turn, before the commit.
+    func retimeArrival(on screen: ScreenContentView) {
+        guard let arrival, arrival.serial == serial, inFlight, Self.cameraMoves(on: screen) else { return }
+        self.arrival = nil
+        let prefix = "pane.commit.\(serial)."
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for entry in moved where entry.key.hasPrefix(prefix) { entry.layer.removeAnimation(forKey: entry.key) }
+        moved.removeAll { $0.key.hasPrefix(prefix) }
+        arrival.moves(.scroll)
+        CATransaction.commit()
+        let time = Motion.panes.spring(.scroll).settlingTime(within: Self.rest)
+        remaining = max(remaining, time)
+        MotionTrace.note("layout.commit: split moves on the camera's spring, which starts in its turn (spring: scroll, time: \(time))")
+    }
 }

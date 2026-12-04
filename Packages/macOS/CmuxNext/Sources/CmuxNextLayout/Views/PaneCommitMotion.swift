@@ -89,7 +89,7 @@ final class PaneCommitMotion {
 
     private var armed: Armed?
     /// Seconds of frame time left in the motion.
-    private var remaining: TimeInterval = 0
+    var remaining: TimeInterval = 0
     /// The frame ticks that a motion whose time is spent stayed for the pass of a change that waits (``step(_:)``).
     private var overtime = 0
     /// One number for each act, in the keys of its animations.
@@ -117,6 +117,8 @@ final class PaneCommitMotion {
     /// The contents of the moving panes that heard the move begin (``PaneCommitMotionRiding/paneCommitMotionDidBegin()``),
     /// by view: each hears its end in ``finish()``, once, also when its pane left the screen meanwhile.
     var riding: [ObjectIdentifier: any PaneCommitMotionRiding] = [:]
+    /// The layer moves of the split that this turn showed, until the turn's commit (`PaneCommitMotion+Arrive`).
+    var arrival: (serial: Int, moves: @MainActor (MotionSpring) -> Void)?
     /// Hides the panes that a close took out (``keepsDeparted(on:)``); ``finish()`` runs it.
     private var departs: (@MainActor () -> Void)?
     /// The pass that shows a close began and did not place its panes yet: what the close took out still shows.
@@ -204,7 +206,7 @@ final class PaneCommitMotion {
     /// Returns the pane that a zoom or an unzoom moves from this pass on, for the dim; nil: no such move starts here.
     @discardableResult
     func panesPlaced(on screen: ScreenContentView) -> (act: Act, change: Change)? {
-        guard let armed else { return nil }
+        guard let armed else { retimeArrival(on: screen); return nil }
         self.armed = nil
         overtime = 0
         passBegan = false
@@ -283,38 +285,23 @@ final class PaneCommitMotion {
         cut(act != .split && (changes.count == 1 || mover.host.pane == single) ? others : [], by: mover, act.spring)
         for change in changes {
             // Before its layers move: a terminal keeps its last whole picture from this frame to the motion's end.
-            if let rider = change.host.content.paneCommitMotionRider {
-                // Only a zoom or an unzoom asks for the last whole picture: its one pane covers the others, and a
-                // full-screen program that repaints the whole screen shows a blank on the way. A split's or a close's
-                // panes show their new picture at once, as the design asks: a grower's final picture is only uncovered.
-                rider.paneCommitMotionKeepsLastPicture(act == .zoom || act == .unzoom)
-                if riding[ObjectIdentifier(rider)] == nil {
-                    riding[ObjectIdentifier(rider)] = rider
-                    rider.paneCommitMotionDidBegin()
-                }
+            guard let rider = change.host.content.paneCommitMotionRider else { continue }
+            // Only a zoom or an unzoom asks for the last whole picture: its one pane covers the others, and a
+            // full-screen program that repaints the whole screen shows a blank on the way. A split's or a close's
+            // panes show their new picture at once, as the design asks: a grower's final picture is only uncovered.
+            rider.paneCommitMotionKeepsLastPicture(act == .zoom || act == .unzoom)
+            if riding[ObjectIdentifier(rider)] == nil {
+                riding[ObjectIdentifier(rider)] = rider
+                rider.paneCommitMotionDidBegin()
             }
-            guard let layer = change.host.layer else { continue }
-            move(layer, spring, origin: change.origin, size: change.size)
-            moveRing(of: change, spring)
-            moveClip(of: change, spring, showsOldPicture: act == .unzoom && last?.host === change.host)
-            // After the clip's move: a clip that moves takes the ground strips in, under its content.
-            showGround(beside: change)
         }
+        let moves = layerMoves(changes, lines: Self.lines(on: screen, from: armed.frames, changes: changes), unzooms: act == .unzoom ? last?.host : nil)
+        moves(spring)
         if act == .unzoom {
             // The others: the panes that come back, or, in a zoom's move, the panes that it still kept under.
             closeOver(changes[0], last: last, others: others, act.spring)
         }
-        for view in screen.dividerViews.values where !view.isHidden {
-            guard let layer = view.layer else { continue }
-            let new = layer.frame
-            if let old = armed.frames[ObjectIdentifier(view)] {
-                guard old != new else { continue }
-                move(layer, spring, origin: CGPoint(x: old.minX - new.minX, y: old.minY - new.minY),
-                     size: CGSize(width: old.width - new.width, height: old.height - new.height))
-            } else if let edge = changes.lazy.compactMap({ Self.edge(of: $0, at: new) }).first {
-                move(layer, spring, origin: edge, size: .zero)
-            }
-        }
+        if act == .split, spring != .scroll { keepArrival(moves, on: screen) }
         CATransaction.commit()
         remaining = max(remaining, time)
         screen.context.requestFrames()
@@ -328,6 +315,7 @@ final class PaneCommitMotion {
     /// and each ring. The motion stays as long as a change can wait (`ScreenContentView.commitBound` ticks and the tick
     /// that shows it), then its time ends it: a change whose pass never comes keeps no motion.
     func step(_ dt: Double) {
+        arrival = nil // a frame tick comes after the turn's commit: a split's spring is on screen now
         guard remaining > 0 else { return }
         // A probe's count while `debug.motion` records: one sample for each frame tick with a move in flight (the
         // layout's springs give none in a move: no pane is on one), its value the animations on the layers.
