@@ -276,6 +276,8 @@ final class WorkspacesListCell: UICollectionViewCell {
     var key: WorkspacesHeightCache.Key?
     /// The plain list's separator end, from the trailing edge.
     static let separatorTrailing: CGFloat = 16
+    /// The keys of a live structure apply's slides and fades (`LiveCompensation.screenSpace`).
+    static let liveAnimationPrefix = "live."
     /// A hairline under a row, from the rows' text column to 16 pt from the trailing edge.
     var showsSeparator = false {
         didSet { hairline.isHidden = !showsSeparator }
@@ -292,6 +294,14 @@ final class WorkspacesListCell: UICollectionViewCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        // A reused cell draws another row: a slide or fade left from the row it drew goes.
+        for key in layer.animationKeys() ?? [] where key.hasPrefix(Self.liveAnimationPrefix) {
+            layer.removeAnimation(forKey: key)
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -347,10 +357,18 @@ final class WorkspacesListLayout: UICollectionViewCompositionalLayout {
 @MainActor
 final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// How a live structure apply (`WorkspacesLiveStructure` on) keeps the rows on screen in place
-    /// while it animates (the P1b prototype compares them; `animationBlock` is the one it ships on).
+    /// while it animates (the P1b prototype compares them; `screenSpace` is the one it ships on).
     enum LiveCompensation: String, CaseIterable, CustomStringConvertible {
+        /// The snapshot and the offset at once, neither animated; then each row whose place on
+        /// screen changed slides there from where it was, a row that came fades in, and a row that
+        /// went fades out where it was. A row that kept its place on screen has no animation, and
+        /// the list's bounds never animate.
+        case screenSpace
         /// The snapshot and the offset in one `UIView.animate`: the moved cells and the list's
-        /// bounds animate together, so a row that did not move stays put on screen.
+        /// bounds animate together, so a row that did not move should stay put on screen. Under a
+        /// real finger they fall out of step: the stress rig (diag 3, 2026-12-04) saw the row being
+        /// read drawn up to 57 pt off its place while the cell's position animation ran and the
+        /// list's bounds animation had been dropped or stacked differently.
         case animationBlock
         /// The snapshot animated, then the offset set at once (the naive order: rows that did not
         /// move jump by the change and slide back).
@@ -364,7 +382,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private var layout: WorkspacesListLayout?
     /// Tests: the live structure switch, whatever the defaults say.
     var liveStructureOverride: Bool?
-    var liveCompensation: LiveCompensation = .animationBlock
+    var liveCompensation: LiveCompensation = .screenSpace
     var isLiveStructure: Bool { liveStructureOverride ?? WorkspacesLiveStructure.isOn }
     /// A live structure change's animation (UIKit's own update length).
     static let structureDuration: TimeInterval = 0.3
@@ -373,6 +391,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var liveAnimatedCount = 0
     private(set) var unanimatedStructureCount = 0
     private(set) var reduceMotionStructureCount = 0
+    /// `screenSpace` applies: rows on screen that slid to a new place, rows that faded in, and rows
+    /// that left the screen drawn out by a copy of them (tests).
+    private(set) var liveSlidRows = 0
+    private(set) var liveFadedInRows = 0
+    private(set) var liveLeavingRows = 0
+    /// Keys of the `screenSpace` animations: each one its own key, so one that starts while another
+    /// runs adds to it (it retargets from where the row is drawn) instead of replacing it.
+    private var liveAnimationSerial = 0
     private(set) var collectionView: WorkspacesCollectionView?
     private var dataSource: UICollectionViewDiffableDataSource<String, String>?
     private var actions: WorkspacesCollectionActions?
@@ -721,6 +747,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private func applyLive(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?, travelled: Set<String>) {
         guard let dataSource else { return }
         switch liveCompensation {
+        case .screenSpace:
+            applyInScreenSpace(snapshot, anchor: anchor, travelled: travelled)
         case .animationBlock:
             UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.allowUserInteraction, .curveEaseInOut]) {
                 dataSource.apply(snapshot, animatingDifferences: true)
@@ -745,6 +773,129 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             dataSource.apply(snapshot, animatingDifferences: true)
             layout?.anchorTarget = nil
         }
+    }
+
+    /// `LiveCompensation.screenSpace`: the snapshot, and the offset that keeps the row being read in
+    /// place, apply at once with no animation of their own; then only what moved on screen animates,
+    /// in screen space. A row that kept its place on screen gets no animation, so nothing can draw it
+    /// away from that place, and the list's bounds never animate: a finger landing mid-animation, or
+    /// a second change mid-animation, has no bounds animation to drop or to stack out of step.
+    /// - A row on screen before and after slides from its old place on screen to its new one, on a
+    ///   key of its own: a later change adds its slide to it, from where the row is drawn then.
+    /// - A row that comes on screen past an edge (rows on screen went, or came above it) slides in
+    ///   with the rows beside it; a new row, or one that moved here from off screen, fades in.
+    /// - A row that leaves the screen is drawn out by a copy of it: a removed row, or one that moved
+    ///   off screen, fades where it was; one pushed past an edge slides there with the rows beside it.
+    private func applyInScreenSpace(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?,
+                                    travelled: Set<String>) {
+        guard let dataSource, let collectionView else { return }
+        let old = dataSource.snapshot()
+        let offsetBefore = collectionView.contentOffset.y
+        // The rows on screen, top first, and where each is laid out on screen.
+        var shown: [(id: String, cell: UICollectionViewCell)] = []
+        var before: [String: CGFloat] = [:]
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { continue }
+            shown.append((id, cell))
+            before[id] = cell.frame.minY - offsetBefore
+        }
+        // Copies of the rows on screen, when one of them may leave it: the rows on screen are no
+        // longer one run in the same order, or nothing keeps them in place (the top of the list).
+        var copies: [String: UIView] = [:]
+        if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
+            for (id, cell) in shown {
+                guard let copy = cell.snapshotView(afterScreenUpdates: false) else { continue }
+                copy.frame = cell.layer.presentation()?.frame ?? cell.frame
+                copy.isUserInteractionEnabled = false
+                copies[id] = copy
+            }
+        }
+        UIView.performWithoutAnimation {
+            dataSource.apply(snapshot, animatingDifferences: false)
+            if let anchor { restore(anchor, excluding: travelled) }
+            collectionView.layoutIfNeeded()
+        }
+        let offsetAfter = collectionView.contentOffset.y
+        // The rows on screen now, top first, and how far each was from its new place on screen.
+        var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { continue }
+            after.append((id, cell, before[id].map { $0 - (cell.frame.minY - offsetAfter) }))
+        }
+        for (index, row) in after.enumerated() {
+            if let delta = row.delta {
+                if abs(delta) > 0.5 { slide(row.cell.layer, from: delta) }
+                continue
+            }
+            if old.indexOfItem(row.id) == nil || travelled.contains(row.id) {
+                fadeIn(row.cell.layer)
+                continue
+            }
+            // Past an edge: it moves with the nearest row that was on screen (above it, else below).
+            let beside = after[..<index].last(where: { $0.delta != nil })?.delta ?? after[(index + 1)...].first(where: { $0.delta != nil })?.delta
+            if let beside, abs(beside) > 0.5 {
+                slide(row.cell.layer, from: beside)
+            } else {
+                fadeIn(row.cell.layer)
+            }
+        }
+        let still = Set(after.map(\.id))
+        for (id, copy) in copies where !still.contains(id) {
+            // Where it was on screen: the same place in the content, moved with the offset.
+            copy.frame.origin.y += offsetAfter - offsetBefore
+            collectionView.insertSubview(copy, at: 0)
+            let gone = snapshot.indexOfItem(id) == nil || travelled.contains(id)
+            var target = copy.frame
+            if !gone, let indexPath = dataSource.indexPath(for: id),
+               let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame {
+                let limit = collectionView.bounds.height
+                target.origin.y += min(max(frame.minY - copy.frame.minY, -limit), limit)
+            }
+            liveLeavingRows += 1
+            UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                copy.frame = target
+                if gone { copy.alpha = 0 }
+            } completion: { _ in
+                copy.removeFromSuperview()
+            }
+        }
+    }
+
+    /// Draws `layer` `delta` pt below its place on screen, and slides it there.
+    private func slide(_ layer: CALayer, from delta: CGFloat) {
+        let move = CABasicAnimation(keyPath: "position.y")
+        move.isAdditive = true
+        move.fromValue = delta
+        move.toValue = 0
+        move.duration = Self.structureDuration
+        move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        liveAnimationSerial += 1
+        layer.add(move, forKey: WorkspacesListCell.liveAnimationPrefix + "slide.\(liveAnimationSerial)")
+        liveSlidRows += 1
+    }
+
+    /// Fades `layer` in where it is.
+    private func fadeIn(_ layer: CALayer) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = Self.structureDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        liveAnimationSerial += 1
+        layer.add(fade, forKey: WorkspacesListCell.liveAnimationPrefix + "fade.\(liveAnimationSerial)")
+        liveFadedInRows += 1
+    }
+
+    /// Whether the rows on screen (`shown`, top first) are no longer one run, in the same order, in
+    /// `snapshot`: one of them went, or a row came between two of them.
+    static func screenChanges(_ shown: [String], in snapshot: NSDiffableDataSourceSnapshot<String, String>) -> Bool {
+        var last: Int?
+        for id in shown {
+            guard let index = snapshot.indexOfItem(id) else { return true }
+            if let last, index != last + 1 { return true }
+            last = index
+        }
+        return false
     }
 
     /// Reorders applied while the list moved (none: they wait for rest; tests and UI tests).

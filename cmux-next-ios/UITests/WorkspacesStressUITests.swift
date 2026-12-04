@@ -24,6 +24,12 @@ import XCTest
 /// the person leaves for another tab and comes back, then opens a workspace and goes back, while
 /// rows keep arriving above the one being read. The row being read is where they left it (the
 /// tour saw it move 61.3 pt on 44c957c0: the list kept it in place only while in the window).
+///
+/// `testLandingsLive` lands a finger on the list again and again while live structure changes
+/// animate (a short drag, then a rest, 24 times). With the list's offset animated beside the cells'
+/// own animations, a finger landing dropped the list's animation, or a change mid-animation stacked
+/// it out of step with the cells', and the row being read was drawn up to 57 pt from its place
+/// (2026-12-04, the P1b diag runs); the live list now animates only the rows that move on screen.
 final class WorkspacesStressUITests: XCTestCase {
     override func setUp() {
         // Every case is measured and recorded, also after an assertion fails.
@@ -44,6 +50,7 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testUpFastLive() { stress("up", .fast, live: true) }
     @MainActor func testAwayAndBack() { awayAndBack() }
     @MainActor func testAwayAndBackLive() { awayAndBack(live: true) }
+    @MainActor func testLandingsLive() { landings(live: true) }
 
     enum Speed: String {
         case slow, medium, fast
@@ -174,6 +181,38 @@ final class WorkspacesStressUITests: XCTestCase {
             XCTAssertTrue(listCounts.hasPrefix("held=0 "), "\(name): live structure held a reorder for rest (\(listCounts))")
         }
     }
+
+    /// Deep in the list, a finger lands again and again (`testLandingsLive`).
+    @MainActor
+    private func landings(live: Bool) {
+        let (app, list, watch) = launch(live: live)
+        defer { app.terminate() }
+        let name = "WSSTRESS-landings" + (live ? "-live" : "")
+        for _ in 0..<4 { list.swipeUp(velocity: .fast) }
+        _ = rest(watch, frames: 30, changes: 0, timeout: 10)
+        let start = read(watch)
+        // A finger lands, drags 40 pt (down, then up), and rests on the list for 0.6 s: rows arrive
+        // every second, so many landings come while a change animates.
+        for landing in 0..<24 {
+            let at = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: landing % 2 == 0 ? -40 : 40)),
+                     withVelocity: .slow, thenHoldForDuration: 0.6)
+        }
+        let rested = rest(watch, frames: 60, changes: 1, timeout: 10)
+        let reading = read(watch)
+        edgeShot(app, "\(name)-rested")
+        let line = "{\"case\":\"landings\",\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),\"shifted\":\(reading.shifted),"
+            + "\"maxShift\":\(reading.maxShift),\"above\":\(reading.above),\"live\":\(live),\"raw\":\"\(reading.raw)\"}"
+        edgeNote(line, name)
+        print("WORKSPACES \(name) \(line)")
+        XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
+        XCTAssertTrue(rested, "\(name): at rest, the watch did not see 60 frames and a change above the reader in 10 s (\(reading.raw))")
+        XCTAssertGreaterThanOrEqual(reading.dragged - start.dragged, 30, "\(name): the watch measured few frames under the finger (\(reading.raw))")
+        XCTAssertGreaterThan(reading.above, start.above, "\(name): nothing changed above the row being read (\(reading.raw))")
+        XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
+                                 "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
+    }
+
     /// Deep in the list under 500 busy agents: Home and back, then a workspace opened and back, a new
     /// workspace arriving at the top every 3 s throughout. The watch keeps measuring while the list is
     /// away (its laid-out rows against its offset), and again once it is back.

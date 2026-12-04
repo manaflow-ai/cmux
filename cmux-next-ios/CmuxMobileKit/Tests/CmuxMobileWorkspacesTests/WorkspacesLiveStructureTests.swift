@@ -57,10 +57,13 @@ import UIKit
         /// pixel or none.
         var asked: CGFloat = 0
         var scrolled: CGFloat = 0
+        /// Frames in which the list's own bounds animated (an offset change drawn over time): the
+        /// rows on screen then stay in place only while the cells' animations keep step with it.
+        var boundsAnimated = 0
         var description: String {
-            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld offScreen=%ld scrolled=%.2f asked=%.2f",
+            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld offScreen=%ld scrolled=%.2f asked=%.2f boundsAnimated=%ld",
                    frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes, offScreen,
-                   Double(scrolled), Double(asked))
+                   Double(scrolled), Double(asked), boundsAnimated)
                 + (worst.isEmpty ? "" : " worst=[\(worst)]")
         }
     }
@@ -110,6 +113,11 @@ import UIKit
     /// Where the workspace `id`'s row is drawn on screen this frame.
     static func top(_ host: Host, _ id: String) -> CGFloat? {
         host.list.drawnTop(of: WorkspacesListModel.rowID(id))
+    }
+
+    /// Whether the list's own bounds (its offset) animate this frame.
+    static func boundsAnimate(_ host: Host) -> Bool {
+        (host.view.layer.animationKeys() ?? []).contains { $0.hasPrefix("bounds") }
     }
 
     /// Lets the main run loop run for `seconds` (a frame at 60 Hz by default): applies, layout and
@@ -197,6 +205,7 @@ import UIKit
                 }
                 pump()
                 measure.frames += 1
+                if Self.boundsAnimate(host) { measure.boundsAnimated += 1 }
                 if frame == 0, host.list.shownItemIDs(inSection: "recent") != ids.map(WorkspacesListModel.rowID) {
                     measure.staleFrames += 1
                 }
@@ -236,23 +245,29 @@ import UIKit
         return (measure, host.list)
     }
 
-    /// Live structure, as it ships on (`animationBlock`): no drift, no stale frame, every structure
-    /// change animated, at rest, under a finger and coasting.
+    /// Live structure, as it ships on (`screenSpace`): no drift, no stale frame, every structure
+    /// change through the animated path, at rest, under a finger and coasting. Nothing on screen
+    /// moved, so nothing on screen animates, and the list's bounds never animate.
     @Test(arguments: Scene.allCases)
     func changesAboveTheScreenLeaveTheRowsOnScreenInPlace(_ scene: Scene) throws {
-        let (measure, list) = try play(scene, live: true, compensation: .animationBlock)
-        print("P1B-LIVE scene=\(scene) comp=animationBlock live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount) reduceMotion=\(list.reduceMotionStructureCount)")
+        let (measure, list) = try play(scene, live: true, compensation: .screenSpace)
+        print("P1B-LIVE scene=\(scene) comp=screenSpace live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount) reduceMotion=\(list.reduceMotionStructureCount) slid=\(list.liveSlidRows) fadedIn=\(list.liveFadedInRows) leaving=\(list.liveLeavingRows)")
         #expect(measure.maxDrift <= 0.5, "the rows on screen drifted \(measure.maxDrift) pt (\(scene)): \(measure)")
         #expect(measure.staleFrames == 0, "\(measure.staleFrames) frames showed an order older than the model (\(scene))")
         #expect(list.unanimatedStructureCount == 0, "\(list.unanimatedStructureCount) structure changes applied without animation")
         #expect(list.liveAnimatedCount > 0)
+        #expect(measure.boundsAnimated == 0, "the list's bounds animated in \(measure.boundsAnimated) frames (\(scene))")
+        if scene == .atRest {
+            #expect(list.liveSlidRows + list.liveFadedInRows + list.liveLeavingRows == 0,
+                    "rows on screen animated for changes above the screen: slid \(list.liveSlidRows), faded in \(list.liveFadedInRows), left \(list.liveLeavingRows)")
+        }
     }
 
     /// The other ways to keep the rows in place, and today's list (switch off), measured for the
     /// report only: their numbers are printed, nothing is expected of them.
     @Test(arguments: Scene.allCases)
     func theOtherWaysMeasured(_ scene: Scene) throws {
-        for compensation in [WorkspacesListController.LiveCompensation.afterApply, .layoutTarget] {
+        for compensation in [WorkspacesListController.LiveCompensation.animationBlock, .afterApply, .layoutTarget] {
             let (measure, list) = try play(scene, live: true, compensation: compensation)
             print("P1B-LIVE scene=\(scene) comp=\(compensation) live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount)")
         }
@@ -262,7 +277,7 @@ import UIKit
 
     /// A change among the rows on screen animates: the rows below it slide, the rows above it stay.
     @Test func aChangeOnScreenAnimatesAndTheRowsAboveItStay() throws {
-        let host = host(live: true, compensation: .animationBlock)
+        let host = host(live: true, compensation: .screenSpace)
         defer { host.window.isHidden = true }
         var ids = (0..<Self.count).map { "w\($0)" }
         try show(ids, in: host, anchor: "w300", below: 120)
@@ -284,12 +299,87 @@ import UIKit
             }
         }
         let moved = (Self.top(host, "w305") ?? 0) - (start["w305"] ?? 0)
-        print(String(format: "P1B-LIVE scene=onScreenInsert comp=animationBlock live=on slid=%ld aboveMaxDrift=%.2f belowMoved=%.1f animated=%ld unanimated=%ld",
+        print(String(format: "P1B-LIVE scene=onScreenInsert comp=screenSpace live=on slid=%ld aboveMaxDrift=%.2f belowMoved=%.1f animated=%ld unanimated=%ld",
                      slid ? 1 : 0, Double(maxDrift), Double(moved), host.list.liveAnimatedCount, host.list.unanimatedStructureCount))
         #expect(slid, "the rows below the new row did not animate")
         #expect(maxDrift <= 0.5, "the rows above the new row moved \(maxDrift) pt")
         #expect(moved > 20, "the rows below the new row did not make room for it (\(moved) pt)")
         #expect(host.list.unanimatedStructureCount == 0)
+    }
+
+    /// A row on screen goes to the top of the list (a Mac's agent wants the person, a row moved
+    /// there): it leaves where it was, the rows below it slide up into its place, and the rows above
+    /// it stay, although a row came at the top of the list above them all (the offset moves a row,
+    /// with no animation of the list's own). Under a finger too.
+    @Test(arguments: [Scene.atRest, .underFinger])
+    func aRowOnScreenGoingToTheTopLeavesTheRowsAboveItInPlace(_ scene: Scene) throws {
+        let host = host(live: true, compensation: .screenSpace)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        if scene == .underFinger { host.list.fingerMoves = { _ in true } }
+        let above = (300..<305).map { "w\($0)" }
+        let below = (306..<311).map { "w\($0)" }
+        var start: [String: CGFloat] = [:]
+        for id in above + below + ["w305"] { start[id] = Self.top(host, id) }
+        #expect(start.count == above.count + below.count + 1, "not every row is on screen")
+        ids.insert(ids.remove(at: try #require(ids.firstIndex(of: "w305"))), at: 0)
+        host.list.update(model: Self.model(ids, version: 2), actions: host.actions, animated: false, membershipKey: 0)
+        var slid = false
+        var maxDrift: CGFloat = 0
+        var boundsAnimated = 0
+        var scrolled: CGFloat = 0
+        for _ in 0..<30 {
+            if scene == .underFinger {
+                let before = host.view.contentOffset.y
+                host.view.contentOffset.y += 1.5
+                scrolled += host.view.contentOffset.y - before
+            }
+            pump()
+            if Self.boundsAnimate(host) { boundsAnimated += 1 }
+            if below.contains(where: { host.list.isMoving(WorkspacesListModel.rowID($0)) }) { slid = true }
+            for id in above {
+                guard let first = start[id], let drawn = Self.top(host, id) else { continue }
+                maxDrift = max(maxDrift, abs(drawn - (first - scrolled)))
+            }
+        }
+        let rose = (start["w306"] ?? 0) - scrolled - (Self.top(host, "w306") ?? 0)
+        print(String(format: "P1B-LIVE scene=onScreenToTop-%@ comp=screenSpace live=on slid=%ld aboveMaxDrift=%.2f belowRose=%.1f boundsAnimated=%ld leaving=%ld",
+                     scene.rawValue, slid ? 1 : 0, Double(maxDrift), Double(rose), boundsAnimated, host.list.liveLeavingRows))
+        #expect(host.list.shownItemIDs(inSection: "recent") == ids.map(WorkspacesListModel.rowID), "the list shows an older order")
+        #expect(slid, "the rows below the row that went did not slide into its place")
+        #expect(maxDrift <= 0.5, "the rows above the row that went moved \(maxDrift) pt")
+        #expect(rose > 20, "the rows below the row that went did not move up into its place (\(rose) pt)")
+        #expect(boundsAnimated == 0, "the list's bounds animated in \(boundsAnimated) frames")
+        #expect(host.list.liveLeavingRows >= 1, "the row that went was not drawn out")
+    }
+
+    /// A second change while the rows below a new row still slide: they go on from where they are
+    /// drawn to their newer place (each slide adds to the one running), never jumping.
+    @Test func aSecondChangeMidSlideGoesOnFromWhereTheRowsAreDrawn() throws {
+        let host = host(live: true, compensation: .screenSpace)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        let watched = "w308"
+        let first = try #require(Self.top(host, watched))
+        var last = first
+        var maxStep: CGFloat = 0
+        for change in 0..<2 {
+            ids.insert("n\(change)", at: try #require(ids.firstIndex(of: "w305")))
+            host.list.update(model: Self.model(ids, version: 2 + change), actions: host.actions, animated: false, membershipKey: 0)
+            for _ in 0..<(change == 0 ? 6 : 30) {
+                pump()
+                guard let drawn = Self.top(host, watched) else { continue }
+                maxStep = max(maxStep, abs(drawn - last))
+                last = drawn
+            }
+        }
+        let moved = last - first
+        print(String(format: "P1B-LIVE scene=secondChangeMidSlide comp=screenSpace live=on maxStep=%.2f moved=%.1f", Double(maxStep), Double(moved)))
+        // Two rows' room, each slide 0.3 s: a frame never moves it more than a third of a row.
+        #expect(maxStep < 25, "the row jumped \(maxStep) pt in one frame")
+        #expect(moved > 100, "the row did not make room for both new rows (\(moved) pt)")
     }
 
     /// (C) for the report: rows that came above the screen while the person read further down are
@@ -298,7 +388,7 @@ import UIKit
     /// P4's height class in the index is what fixes it.
     @Test(arguments: [true, false])
     func scrollingUpThroughRowsThatCameWhileAwayMeasured(_ live: Bool) throws {
-        let host = host(live: live, compensation: .animationBlock)
+        let host = host(live: live, compensation: .screenSpace)
         defer { host.window.isHidden = true }
         var ids = (0..<Self.count).map { "w\($0)" }
         try show(ids, in: host, anchor: "w300", below: 120)

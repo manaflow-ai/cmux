@@ -54,6 +54,10 @@ struct ListReaderWatch: Equatable {
     private(set) var shiftedFrames = 0
     private(set) var maxShift: CGFloat = 0
     private(set) var aboveChanges = 0
+    /// The worst frame, and each frame over the bar (the first 64), with what `detail` said of the
+    /// row then: a failing UI test says how the row was drawn away from its place.
+    private(set) var worst = ""
+    private(set) var shiftLog: [String] = []
     /// The reader's neighbourhood in the list order last frame, the reader's place in it, and
     /// where the reader and the rows after it were laid out (their top in content space).
     private var window: [String] = []
@@ -69,7 +73,8 @@ struct ListReaderWatch: Equatable {
     /// laid out. `slide`: how far a row is drawn on screen from where it is laid out on screen (nil
     /// when not drawn).
     mutating func frame(_ motion: Motion, offset: CGFloat, order: [String], reader: String?,
-                        laid: (String) -> CGFloat?, slide: (String) -> CGFloat? = { _ in nil }) {
+                        laid: (String) -> CGFloat?, slide: (String) -> CGFloat? = { _ in nil },
+                        detail: (String) -> String = { _ in "" }) {
         let finger: CGFloat?
         switch motion {
         case .still:
@@ -92,8 +97,22 @@ struct ListReaderWatch: Equatable {
             // Drawn away from its place only once the offset is still (the frame on screen is the
             // last one committed, which an offset change this frame has not reached yet).
             if abs(offset - lastOffset) < 0.01, let drawn = slide(id) { shift = max(shift, abs(drawn)) }
+            if shift > maxShift {
+                let how: String
+                switch motion {
+                case .still: how = "still"
+                case .dragging(let delta): how = "drag\(Int(delta * 10))"
+                case .moving: how = "moving"
+                }
+                let drawn = slide(id).map { "\(Int($0 * 10))" } ?? "nil"
+                // Tenths of a point: on screen vs the finger, the offset's change, drawn vs laid out.
+                worst = "n\(samples)|\(how)|\(id)|os\(Int(onScreen * 10))|do\(Int((offset - lastOffset) * 10))|sl\(drawn)|\(detail(id))"
+            }
             maxShift = max(maxShift, shift)
-            if shift > Self.shiftBar { shiftedFrames += 1 }
+            if shift > Self.shiftBar {
+                shiftedFrames += 1
+                if shiftLog.count < 64 { shiftLog.append("n\(samples):\(Int(shift * 10)):\(detail(id))") }
+            }
             if let index = place[id], Self.key(order[..<index]) != lastAbove { aboveChanges += 1 }
         }
         if let reader, let index = place[reader] {
@@ -156,6 +175,11 @@ struct ListReaderWatch: Equatable {
     /// The accessibility value a UI test reads.
     var summary: String {
         "samples=\(samples) dragged=\(draggedSamples) shifted=\(shiftedFrames) maxShift=\((maxShift * 10).rounded() / 10) above=\(aboveChanges)"
+    }
+
+    /// The counts, then the worst frame and the first frames over the bar (the UI test's label).
+    var report: String {
+        summary + (worst.isEmpty ? "" : " worst=\(worst) shifts=\(shiftLog.prefix(8).joined(separator: ","))")
     }
 }
 #endif
@@ -242,14 +266,23 @@ final class ListReaderWatchProbe: NSObject {
             return list.layoutAttributesForItem(at: path)?.frame.minY
         }, slide: { id in
             // On screen: the cell as drawn against the list's bounds as drawn, less the same as laid
-            // out. An animated apply that moves the offset to keep a row in place animates the
-            // bounds with the cells, so that row stays where it is on screen.
+            // out. A live apply leaves a row that kept its place on screen with no animation at all
+            // (the list's bounds never animate), so any difference here is a row drawn off its place.
             guard let path = source.indexPath(for: id), let cell = list.cellForItem(at: path),
                   let drawn = cell.layer.presentation(), let bounds = list.layer.presentation() else { return nil }
             return (drawn.frame.minY - bounds.bounds.minY) - (cell.layer.frame.minY - list.layer.bounds.minY)
+        }, detail: { id in
+            // The row's cell and the list each drawn off their model (tenths of a point), their
+            // running animations, and the finger's flags.
+            guard let path = source.indexPath(for: id), let cell = list.cellForItem(at: path) else { return "nocell" }
+            let cellOff = cell.layer.presentation().map { $0.frame.minY - cell.layer.frame.minY } ?? 0
+            let listOff = list.layer.presentation().map { $0.bounds.minY - list.layer.bounds.minY } ?? 0
+            let listKeys = (list.layer.animationKeys() ?? []).joined(separator: "+")
+            let cellKeys = (cell.layer.animationKeys() ?? []).joined(separator: "+")
+            return "trk\(list.isTracking ? 1 : 0)drg\(list.isDragging ? 1 : 0)|cp\(Int(cellOff * 10))|bp\(Int(listOff * 10))|lk[\(listKeys)]|ck[\(cellKeys)]"
         })
         // Every frame it changes: a test reads the counts of the frame it asks in.
-        let summary = watch.summary
+        let summary = watch.report
         if let label, label.accessibilityLabel != summary {
             label.accessibilityLabel = summary
             label.superview?.bringSubviewToFront(label)

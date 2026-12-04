@@ -188,6 +188,9 @@ import Testing
         #expect(watch.shiftedFrames == 1)
         #expect(watch.maxShift == 1)
         #expect(watch.summary == "samples=\(watch.samples) dragged=0 shifted=1 maxShift=1.0 above=0")
+        // The UI test's label: the counts, then the worst frame and the frames over the bar.
+        #expect(watch.report.hasPrefix(watch.summary + " worst=n"))
+        #expect(watch.shiftLog.count == 1)
     }
 }
 #endif
