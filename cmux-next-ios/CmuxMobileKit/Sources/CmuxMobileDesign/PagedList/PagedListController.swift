@@ -991,7 +991,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
-        let used = anchor.flatMap { restore($0) }
+        var used = anchor.flatMap { restore($0) }
+        // A restore that moved the offset far (a page or a section that landed above the reader) shows
+        // rows the layout has only estimated: laid out, they size themselves, and those between the
+        // reader's top edge and the kept row push it down by their growth in the next pass, which
+        // keeps nothing mid-scroll or mid-slide (stress run 47274065618, the sections cases: after
+        // `r-1285`, the next pass moved the row being read 293 pt, the sum of the rows above it that
+        // sized). Lay them out here and put the reader back again, until the row stays.
+        if let anchor, used != nil {
+            for _ in 0 ..< 4 {
+                collectionView.layoutIfNeeded()
+                let before = collectionView.contentOffset.y
+                guard let again = restore(anchor) else { break }
+                used = again
+                if abs(collectionView.contentOffset.y - before) <= 0.25 { break }
+            }
+        }
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
         placing = false
         // The update placed the reader with its own anchor: the place kept from before it is older
