@@ -109,6 +109,24 @@ import UIKit
         #expect(cards > 0, "no card on screen")
     }
 
+    /// Every card view in the text view sits at its own row's frame, after the document laid out
+    /// rows above and below while the reader went back through the chat: a view an earlier pass
+    /// placed is never left over rows that moved in since (the looks run at b092607d showed prompt
+    /// bubbles stacked over answer text).
+    @Test func noCardViewIsLeftWhereAnEarlierPassPutIt() async throws {
+        let rig = try await Self.rig(turns: 60)
+        await ChatMathScrollFrameTests.frames(rig.window, 5)
+        for step in 0 ..< 12 {
+            rig.controller.scrollTranscript(toContentY: max(0, rig.textView.contentSize.height - CGFloat(step + 2) * rig.textView.bounds.height * 0.7), animated: false)
+            await ChatMathScrollFrameTests.frames(rig.window, 2)
+            for view in rig.textView.subviews.compactMap({ $0 as? EngineDRowView }) {
+                let id = try #require(view.attachment?.rowID, "a card view in the text view has no row")
+                let frame = try #require(rig.document.frame(of: id), "card \(id) is not in the document")
+                #expect(abs(view.frame.minY - frame.minY) < 1, "card \(id) drawn at \(view.frame.minY), its row now at \(frame.minY) (step \(step))")
+            }
+        }
+    }
+
     @Test func cardsFarAwayGiveTheirViewsBack() async throws {
         let rig = try await Self.rig(turns: 60)
         await ChatMathScrollFrameTests.frames(rig.window, 5)

@@ -508,10 +508,24 @@ final class EngineDDocument {
         }
     }
 
+    /// Lays out the fragments in `rect` (content coordinates) for real, top to bottom, so the cards
+    /// there have frames this pass (TextKit's own viewport layout covers only what shows).
+    func layOut(around rect: CGRect) {
+        let began = meter.begin()
+        defer { meter.end("layOutAround", began) }
+        let inset = textView.textContainerInset
+        guard let start = layoutManager.textLayoutFragment(for: CGPoint(x: 1, y: max(0, rect.minY - inset.top)))?.rangeInElement.location
+            ?? layoutManager.textViewportLayoutController.viewportRange?.location else { return }
+        _ = layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            fragment.layoutFragmentFrame.minY + inset.top <= rect.maxY
+        }
+    }
+
     /// Puts each card laid out in `rect` (content coordinates) at its attachment's frame in the text
-    /// view, after every layout pass; cards more than a screen away are taken out and their views
-    /// kept as spares (`recycle`). Card views sit under the text view's own text (nothing overlaps:
-    /// a card's paragraph is its attachment alone).
+    /// view, after every layout pass. A card view not placed in this pass (its paragraph moved away,
+    /// or is not laid out) is taken out and kept as a spare (`recycle`): a view is never left where an
+    /// earlier pass put it, over rows that moved in since. Card views sit under the text view's own
+    /// text (nothing overlaps: a card's paragraph is its attachment alone).
     func placeCards(in rect: CGRect) {
         let began = meter.begin()
         defer { meter.end("placeCards", began) }
@@ -524,7 +538,8 @@ final class EngineDDocument {
             _ = layoutManager.enumerateTextLayoutFragments(from: start, options: []) { fragment in
                 let frame = fragment.layoutFragmentFrame.offsetBy(dx: margin, dy: inset.top)
                 guard frame.minY <= rect.maxY else { return false }
-                guard let id = self.rowID(at: fragment.rangeInElement.location), let attachment = self.attachments[id],
+                guard fragment.state == .layoutAvailable, frame.maxY >= rect.minY,
+                      let id = self.rowID(at: fragment.rangeInElement.location), let attachment = self.attachments[id],
                       let range = self.textRange(of: id) else { return true }
                 let local = fragment.frameForTextAttachment(at: range.location)
                 guard local.height > 0 else { return true }
@@ -544,7 +559,7 @@ final class EngineDDocument {
         for (key, view) in placedViews where !placed.contains(key) {
             if view.superview !== textView {
                 placedViews[key] = nil
-            } else if !view.frame.intersects(rect) {
+            } else {
                 recycle(view)
             }
         }

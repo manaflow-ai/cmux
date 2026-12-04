@@ -70,6 +70,9 @@ final class EngineDTextView: UITextView {
             pendingAnchor = document?.anchor(visibleTop: visibleTop())
         }
         super.layoutSubviews()
+        // What the cards may show in (a screen and a half above and below) is laid out before the
+        // reader's row is put back: laying it out moves the rows under it, which the restore takes back.
+        document?.layOut(around: bounds.insetBy(dx: 0, dy: -bounds.height * 1.5))
         if let anchor = pendingAnchor {
             pendingAnchor = nil
             restore(anchor)
