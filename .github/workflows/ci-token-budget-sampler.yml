@@ -46,12 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         slot: ${{ fromJSON(github.event_name == 'schedule' && '["a"]' || '["a", "b", "c", "d"]') }}
-    # The pool, not a label (RUNNER_POOLS.provenance: a GitHub-hosted runner). The sampler holds a runner for 58 min
-    # while using almost no memory, and on the owned Linux slots (cmux-gcp-secret-jit-x64) it was killed with every
-    # other job of the slot's slice when systemd-oomd acted on the slice's memory pressure: 4 of 12 scheduled runs on
-    # 2026-12-04 failed with "The self-hosted runner lost communication with the server" (jobs 145072379555,
-    # 145224885424, 145299195214), never in its own code. A GitHub-hosted runner shares no slice with builds.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).provenance || 'ubuntu-24.04' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
+    # The pool, not a label (RUNNER_POOLS.linux_owned_small). The sampler holds a runner for 58 min while using almost
+    # no memory, and on the owned Linux build slots (cmux-gcp-secret-jit-x64) it was killed with every other job of
+    # the slots' slice when systemd-oomd acted on that slice's memory pressure: 4 of 12 scheduled runs on 2026-12-04
+    # failed with "The self-hosted runner lost communication with the server" (jobs 145072379555, 145224885424,
+    # 145299195214), never in its own code. The small pool shares no slice with builds.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux_owned_small }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
     timeout-minutes: 130
     permissions:
       contents: read
