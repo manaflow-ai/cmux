@@ -102,8 +102,24 @@ extension PageWebView {
             NSApp.sendAction(action, to: webView, from: nil)
             return
         }
+        if action == #selector(NSTextView.pasteAsPlainText(_:)) { return chromiumPasteAndMatchStyle() }
         // The Chromium page has the keys in its own window: its view is the first responder there.
         if action == #selector(NSText.paste(_:)) { chromiumPasted() }
         NSApp.sendAction(action, to: nil, from: nil)
+    }
+
+    /// Edit > Paste and Match Style (⇧⌘V, ⌥⇧⌘V) in the Chromium page: Chromium's own command, sent with the ⇧⌘V key as
+    /// trusted page input. The page hears the key (it marks the paste plain and, with the keyboard outside a field,
+    /// moves it to its prompt, as for Cmd-V), then Chromium pastes the pasteboard's text alone. Chromium's own
+    /// `pasteAndMatchStyle:` on its view is off outside an editable field, and the page never sees a key from the menu.
+    public func chromiumPasteAndMatchStyle() {
+        guard let page = chromiumSession?.page else { return }
+        chromiumUserInput(at: ProcessInfo.processInfo.systemUptime)
+        let key: [String: any Sendable] = ["key": "V", "code": "KeyV", "windowsVirtualKeyCode": 86, "nativeVirtualKeyCode": 9,
+                                           "modifiers": 12]
+        let down = page.startDevTools("Input.dispatchKeyEvent", params: key.merging(["type": "rawKeyDown", "commands": ["pasteAndMatchStyle"]]) { $1 })
+        let up = page.startDevTools("Input.dispatchKeyEvent", params: key.merging(["type": "keyUp"]) { $1 })
+        // task-owner: one paste per menu choice or key; ends with the page's two answers
+        Task { _ = try? await down(); _ = try? await up() }
     }
 }
