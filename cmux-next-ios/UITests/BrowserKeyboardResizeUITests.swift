@@ -107,6 +107,12 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         pause(0.8)
         let screen = XCUIScreen.main.screenshot()
         attach(screen, "\(mode)-1-before")
+        // Where the picture starts: under the top bar (the stream view itself spans the screen
+        // with the horizontal tabs). Every frame through show and hide keeps its header there.
+        guard let top = Pixels(screen).headerTop(x: page.width / 2, from: page.minY) else {
+            XCTFail("no navy header on the page before the keyboard")
+            return
+        }
 
         // The Keyboard button on the ‹ › line: same center line, size and inset.
         let keyboard = app.buttons["browser.keyboard"]
@@ -126,7 +132,7 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         // Show: every frame through the keyboard's rise and the Mac's answer.
         tap(keyboard)
         let shown = burst(seconds: 1.6)
-        check(shown, page: page, label: "\(mode) show")
+        check(shown, page: page, top: top, label: "\(mode) show")
         attachEvery(shown, "\(mode)-2-show")
         pause(0.6)
         attach(XCUIScreen.main.screenshot(), "\(mode)-3-keyboard-up")
@@ -149,7 +155,7 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         // Hide: the same, the other way.
         tap(done)
         let hidden = burst(seconds: 1.6)
-        check(hidden, page: page, label: "\(mode) hide")
+        check(hidden, page: page, top: top, label: "\(mode) hide")
         attachEvery(hidden, "\(mode)-4-hide")
         pause(0.6)
         attach(XCUIScreen.main.screenshot(), "\(mode)-5-after")
@@ -192,11 +198,11 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     }
 
     /// In every frame the picture spans the page's full width (its magenta edges at the
-    /// screen's edges) and starts at the page's top (its navy header there).
+    /// screen's edges) and starts where it started before the keyboard, `top` (its navy header there).
     @MainActor
-    private func check(_ shots: [XCUIScreenshot], page: CGRect, label: String) {
+    private func check(_ shots: [XCUIScreenshot], page: CGRect, top: CGFloat, label: String) {
         XCTAssertGreaterThan(shots.count, 4, "\(label): too few frames sampled")
-        let probe = page.minY + 120
+        let probe = top + 120
         for (index, shot) in shots.enumerated() {
             let pixels = Pixels(shot)
             guard let edges = pixels.magentaEdges(y: probe) else {
@@ -209,9 +215,9 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
                 XCTFail("\(label) frame \(index): the picture spans \(edges.left)...\(edges.right) pt of \(page.width): its width changed")
                 return
             }
-            if !pixels.isHeader(x: page.width / 2, y: page.minY + 8) {
+            if !pixels.isHeader(x: page.width / 2, y: top + 8) {
                 attach(shot, "\(label)-frame-\(index)-moved")
-                XCTFail("\(label) frame \(index): the picture's top is not at the page's top")
+                XCTFail("\(label) frame \(index): the picture's top moved from \(top) pt")
                 return
             }
         }
@@ -360,6 +366,16 @@ private struct Pixels {
     func isHeader(x: CGFloat, y: CGFloat) -> Bool {
         let p = rgb(Int(x * scale), Int(y * scale))
         return p.b > 60 && p.r < 60 && p.b > p.r + 30
+    }
+
+    /// The first row of the navy header at or below `from` (points), scanning down column `x`.
+    func headerTop(x: CGFloat, from: CGFloat) -> CGFloat? {
+        let column = Int(x * scale)
+        guard let row = (Int(from * scale)..<height).first(where: { row in
+            let p = rgb(column, row)
+            return p.b > 60 && p.r < 60 && p.b > p.r + 30
+        }) else { return nil }
+        return CGFloat(row) / scale
     }
 
     /// The bottom of the picture's green band below `from` (points), scanning down column `x`.
