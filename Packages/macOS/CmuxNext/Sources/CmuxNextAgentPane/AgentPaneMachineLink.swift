@@ -247,7 +247,8 @@ public final class AgentPaneMachineLink {
 /// redialed). A link the app ended (`failed`, `disconnected`) waits 5 s, then twice as long each time,
 /// at most a minute, with ±20 % jitter so chats on many machines do not dial at once. A link that
 /// comes up starts the backoff over. Nothing asks the person to retry (scripts/cmux-next/check-retry-prompts.py).
-public nonisolated enum EndedLinkRetry {
+public nonisolated struct EndedLinkRetry {
+    public nonisolated init() {}
     /// The statuses of a link the app ended and connects again only when asked.
     public static let endedStatuses: Set<String> = ["failed", "disconnected"]
     static let firstMs = 5_000
