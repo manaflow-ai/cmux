@@ -100,6 +100,8 @@ struct CmuxMobileApp: App {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {
                 PagedListLabRoot()
+            } else if SpinnerLabRoot.isRequested {
+                SpinnerLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {

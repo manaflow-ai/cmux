@@ -119,7 +119,7 @@ public struct PermissionActionBar: View {
                     // phone's approval key (verify/phone-approvals.md), with no prompt.
                     HStack(spacing: 6) {
                         if option.id == approvingOptionID {
-                            CmuxSpinner(tint: option.kind == .allowOnce ? Color.cmuxMobileOnAccent : Color.primary).controlSize(.small).accessibilityHidden(true)
+                            CmuxSpinner(tint: option.kind == .allowOnce ? Color.cmuxMobileOnAccent : Color.primary, role: .button).controlSize(.small).accessibilityHidden(true)
                             Text(Self.sendingAllow).lineLimit(2).multilineTextAlignment(.center)
                         } else {
                             Text(request.label(for: option)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.9)
