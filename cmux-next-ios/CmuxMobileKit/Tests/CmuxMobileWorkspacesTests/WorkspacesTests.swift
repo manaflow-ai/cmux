@@ -415,7 +415,7 @@ import SwiftUI
         #expect(source.toastText?.hasPrefix("Couldn't unpin") == true)
     }
 
-    /// Restart Shell Here (the Mac's dead-tab overlay and tab menu row): only on a terminal
+    /// Restart Shell Here (by the composer's "Process exited" line and in the tab menu): only on a terminal
     /// whose shell ended; it asks the Mac to start the tab's shell again.
     @Test func restartShellOnlyOnAnEndedShell() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)

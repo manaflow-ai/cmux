@@ -18,14 +18,22 @@ public struct TerminalTabContext {
     /// a cmux browser tab beside the terminal, in the same
     /// workspace (the Mac's Cmd-click). Nil where no workspace can open one.
     public var openLink: (@MainActor (URL) -> Void)?
+    /// The Mac's live list says this tab's shell ended: the page says what the Mac's status line
+    /// says ("Process exited") by the composer, with no card over the terminal.
+    public var shellEnded: Bool
+    /// The Mac's Restart Shell Here for an ended shell (nil: this phone cannot edit tabs).
+    public var restartShell: (@MainActor () async -> Void)?
 
     public init(safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool,
-                reportScroll: @escaping @MainActor (CGFloat) -> Void, openLink: (@MainActor (URL) -> Void)? = nil) {
+                reportScroll: @escaping @MainActor (CGFloat) -> Void, openLink: (@MainActor (URL) -> Void)? = nil,
+                shellEnded: Bool = false, restartShell: (@MainActor () async -> Void)? = nil) {
         self.safeAreaInsets = safeAreaInsets
         self.isInteractive = isInteractive
         self.isZoomGestureActive = isZoomGestureActive
         self.reportScroll = reportScroll
         self.openLink = openLink
+        self.shellEnded = shellEnded
+        self.restartShell = restartShell
     }
 }
 
@@ -161,24 +169,30 @@ public final class PlaceholderTerminalTabContent: TerminalTabContent {
     }
 }
 
+/// No card over the page (Aziz, 2026-12-03: nothing that looks like the shell-ended card): a
+/// black terminal page whose one dim line sits where the terminal's status line does, with Retry.
 struct PlaceholderTerminalPage: View {
     let tab: WorkspaceTab
     let insets: EdgeInsets
     var retry: (@MainActor () async -> Void)? = nil
 
     var body: some View {
-        ContentUnavailableView {
-            Label(tab.title, systemImage: "apple.terminal")
-        } description: {
-            Text("This terminal isn't available.")
-        } actions: {
-            if let retry { RetryButton(action: retry).accessibilityIdentifier("terminal.placeholder.retry") }
-        }
-        .padding(.top, insets.top)
-        .padding(.bottom, insets.bottom)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
-        .environment(\.colorScheme, .dark)
+        Color.black
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 6) {
+                    Text("This terminal isn't available.")
+                    if let retry {
+                        Text(verbatim: "·").accessibilityHidden(true)
+                        RetryButton(style: .inline, action: retry).accessibilityIdentifier("terminal.placeholder.retry")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, insets.bottom + 8)
+            }
+            .ignoresSafeArea()
+            .environment(\.colorScheme, .dark)
     }
 }
 #endif
