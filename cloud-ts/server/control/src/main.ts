@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import type { MachineSize } from "@cloud-ts/protocol";
 import { parsePool } from "./config.ts";
 import { Control } from "./control.ts";
@@ -27,7 +27,31 @@ export type StartOptions = {
   /** Default: FEATURES from features/index.ts. */
   features?: Feature[];
   env?: Record<string, string | undefined>;
+  /** Machine lifecycle lines (links up and down, failed creates). The process entry prints them. */
+  log?: (line: string) => void;
 };
+
+let wsFile = { mtime: 0, url: "" };
+/**
+ * CLOUD_TS_PUBLIC_WS_FILE: a file holding the address machines dial, for a plane behind a relay
+ * whose name can change while the plane runs (server/e2e/vm-plane.ts writes it). A new address
+ * also becomes CLOUD_TS_PUBLIC_WS, which the model route builds its base URL from.
+ */
+function publicWsFromFile(env: Record<string, string | undefined>): string | undefined {
+  const f = env.CLOUD_TS_PUBLIC_WS_FILE;
+  if (!f) return undefined;
+  try {
+    const m = statSync(f).mtimeMs;
+    if (m !== wsFile.mtime) {
+      const url = readFileSync(f, "utf8").trim();
+      if (url) wsFile = { mtime: m, url };
+      env.CLOUD_TS_PUBLIC_WS = wsFile.url;
+    }
+  } catch {
+    // no file yet: the last address read, or the env's
+  }
+  return wsFile.url || undefined;
+}
 
 /** Starts the control plane on Bun: store, driver, features, HTTP/WS server, warm pool. */
 export async function start(o: StartOptions = {}) {
@@ -41,12 +65,14 @@ export async function start(o: StartOptions = {}) {
   const control = new Control({
     store,
     driver,
-    controlUrl: () => url,
+    controlUrl: () => publicWsFromFile(env) ?? url,
     pool: o.pool ?? parsePool(env.CLOUD_TS_POOL ?? "sm:1"),
     warmAgents: o.warmAgents ?? env.CLOUD_TS_WARM ?? "claude:1",
     idlePauseMs: o.idlePauseMs ?? Number(env.CLOUD_TS_IDLE_PAUSE_MS ?? 5 * 60_000),
     features: o.features ?? FEATURES,
     env,
+    linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
+    log: o.log,
   });
   await control.init();
   const server = serve(control, {
@@ -54,7 +80,7 @@ export async function start(o: StartOptions = {}) {
     development: o.development ?? env.NODE_ENV !== "production",
     apiToken: o.apiToken ?? env.CLOUD_TS_API_TOKEN,
   });
-  url = env.CLOUD_TS_PUBLIC_WS ?? `ws://127.0.0.1:${server.port}/v1/machine`;
+  url = publicWsFromFile(env) ?? env.CLOUD_TS_PUBLIC_WS ?? `ws://127.0.0.1:${server.port}/v1/machine`;
   control.refillPool();
   const stop = () => {
     control.shutdown();
@@ -65,7 +91,7 @@ export async function start(o: StartOptions = {}) {
 }
 
 if (import.meta.main) {
-  const app = await start();
+  const app = await start({ log: (line) => console.log(`${new Date().toISOString()} ${line}`) });
   console.log(`cloud-ts control plane on ${app.url}`);
   for (const sig of ["SIGINT", "SIGTERM"] as const)
     process.on(sig, () => {

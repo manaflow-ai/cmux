@@ -158,6 +158,10 @@ const exts = new Map(MACHINE_EXTS.map((e) => [e.ns, e]));
 for (const e of MACHINE_EXTS) void e.init?.(api);
 
 let backoff = 50;
+/** When the current link last carried a message, and whether its control plane pings (then silence means a dead link). */
+let lastRx = 0;
+let pinged = false;
+const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
 let parkedTicks = 0;
@@ -227,6 +231,8 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       }
       if (g !== gen) return sock.close();
       ws = sock;
+      lastRx = Date.now();
+      pinged = false;
       backoff = 50;
       sock.send(
         JSON.stringify({
@@ -249,6 +255,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       }
     };
     sock.onmessage = (e) => {
+      if (sock === ws) lastRx = Date.now();
       if (typeof e.data === "string") return void handle(parse<ToMachine>(e.data));
       const f = binParse(new Uint8Array(e.data as ArrayBuffer));
       if (f) exts.get(f.ns)?.handleBin?.(f.payload, api);
@@ -408,6 +415,7 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
 async function handle(m: ToMachine) {
   switch (m.op) {
     case "ping":
+      pinged = true;
       return send({ op: "pong", at: m.at });
     case "link.seq": {
       // It knows this process's messages up to a count: the later ones were lost with a link.
@@ -533,7 +541,13 @@ if (bootFile) {
     },
   );
 } else dial();
-// A parked machine that is never paused redials after 30 s.
+// A parked machine that is never paused redials after 30 s. A link to a control plane that
+// pings (every 15 s) and has been silent for longer than LINK_SILENT_MS is dead without a close
+// (a relay or network path between the two dropped it): drop it and dial again.
 setInterval(() => {
   if (parked && ++parkedTicks >= 30) dial();
+  if (!parked && ws && pinged && Date.now() - lastRx > LINK_SILENT_MS) {
+    dbg("link silent: redial");
+    dial();
+  }
 }, 1000);

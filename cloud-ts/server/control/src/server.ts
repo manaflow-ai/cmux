@@ -67,6 +67,7 @@ export function serve(control: Control, o: ServerOpts) {
             d.machineId,
             (m: ToMachine) => ws.send(JSON.stringify(m)),
             (frame) => void ws.sendBinary(frame),
+            () => ws.close(),
           );
         else
           d.sub = {

@@ -106,9 +106,15 @@ export class FreestyleDriver implements MachineDriver {
       if (!found || found.metadata?.cts_machine !== metadata.cts_machine) throw e;
       vm = found;
     }
-    if (vm.state === "paused" || vm.state === "stopped") vm = await this.api.startVm(vm.id);
-    await this.grow(vm, opts.size);
-    await this.writeBoot(vm.id, opts.boot);
+    try {
+      if (vm.state === "paused" || vm.state === "stopped") vm = await this.api.startVm(vm.id);
+      await this.grow(vm, opts.size);
+      await this.writeBoot(vm.id, opts.boot);
+    } catch (e) {
+      // The caller drops a machine whose create failed: delete its VM too, or it runs unowned.
+      await this.destroy(vm.id).catch(() => {});
+      throw e;
+    }
     return { providerId: vm.id };
   }
 

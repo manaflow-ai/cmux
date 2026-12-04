@@ -165,6 +165,12 @@ async function startPlane(name: string, env: Record<string, string>): Promise<Pl
   });
   const out = tail(p.stdout);
   const errs = tail(p.stderr);
+  // Real mode: each plane's output is kept for a look after the run (CLOUD_TS_SMOKE_LOGS names the folder).
+  const logs = process.env.CLOUD_TS_SMOKE_LOGS;
+  if (logs) void p.exited.then(() => Bun.sleep(200)).then(() => {
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, `plane-${name}-${Date.now()}.log`), `${out.text}\n--- stderr ---\n${errs.text}`);
+  });
   await Promise.race([out.seen(/control plane on http/, `${name} to start`), p.exited.then(() => Promise.reject(new Error(`${name} exited: ${errs.text.slice(-400)}`)))]);
   return {
     url,
@@ -1089,6 +1095,7 @@ function openBridge(env: Record<string, string>) {
 }
 
 step("cmux bridge: Move to Cloud and Bring Back a local chat of the agent daemon, both ways, with the conflict refusal", async () => {
+  if (REAL) skip("needs the repo's fake harness, which is on this computer and not on a VM");
   // Fixtures: a git folder, a harness session on "this computer", and the cmux agent daemon's socket
   // (the part of cmux the bridge asks to stop and resume a local chat; test/cmux-daemon-moves.test.ts uses a real one).
   const repo = makeRepo(join(TMP, "bridge-move", "proj"), { "a.txt": "a1\n" });
@@ -1164,6 +1171,7 @@ step("cmux bridge: Move to Cloud and Bring Back a local chat of the agent daemon
 });
 
 step("cmux bridge: use my GitHub login rides at the start of a chat and to a running one, by the cmux setting", async () => {
+  if (REAL) skip("the fake GitHub is on this computer; a VM cannot reach it");
   const gh = need(S.gh, "the fake GitHub");
   // Fixtures: this computer's `gh` with a login, and cmux's settings file.
   const dir = join(TMP, "bridge-github");

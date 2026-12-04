@@ -29,6 +29,10 @@ type Link = {
   warm: Partial<Record<AgentKind, number>>;
   connectedAt: number;
   harnesses?: HarnessInfo[];
+  /** When the machine last sent anything on this link. */
+  lastRx?: number;
+  /** Close the socket (a link gone silent). */
+  close?(): void;
 };
 
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
@@ -48,6 +52,14 @@ export type ControlOpts = {
   env?: Record<string, string | undefined>;
   /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
   runtime?: Runtime;
+  /**
+   * Ping every linked machine this often and drop a link silent for three periods, so a link a
+   * relay between the two dropped without a close is noticed on both ends (the agent redials when
+   * pings stop). 0 or unset: no pings (an edge object that must be free to sleep).
+   */
+  linkPingMs?: number;
+  /** One line per machine lifecycle event (link up and down, create failures). */
+  log?: (line: string) => void;
 };
 
 export type CreateMachineOpts = {
@@ -93,6 +105,7 @@ export class Control {
   private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
+  private pingTimer: (() => void) | null = null;
   private readonly rt: Runtime;
   readonly features: Feature[];
   private binFeatures = new Map<string, Feature>(); // binNs -> feature
@@ -132,6 +145,11 @@ export class Control {
         for (const s of self.globalSubs) if (teamId === undefined || visibleTo(s.principal, teamId)) s.send(m);
       },
     };
+    if (o.linkPingMs)
+      this.pingTimer = this.rt.timers.every(o.linkPingMs, async () => {
+        this.pingLinks(o.linkPingMs!);
+        await this.republish();
+      });
     if (o.idlePauseMs)
       this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
         when: () => [...this.machines.values()].some((m) => m.state === "ready" && !m.pooled && !m.keep),
@@ -215,9 +233,59 @@ export class Control {
     };
     this.machines.set(m.id, m);
     this.setMachine(m, {});
-    const { providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot });
+    let providerId: string;
+    try {
+      ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot }));
+    } catch (e) {
+      // A machine whose create failed is gone (the driver deletes what it made of it): a pool
+      // spare stuck in "creating" would hold its place in the pool for ever. The pool tries
+      // again a little later, not in a tight loop against a provider that is failing.
+      this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
+      this.machines.delete(m.id);
+      this.setMachine(m, { state: "deleted" });
+      if (m.pooled) setTimeout(() => this.refillPool(), 10_000);
+      throw e;
+    }
+    this.log(`machine ${m.id} created (${providerId})${m.pooled ? " for the pool" : ""}`);
     this.setMachine(m, { providerId, state: this.links.has(m.id) ? "ready" : "booting" });
     return m;
+  }
+
+  private log(line: string) {
+    this.o.log?.(line);
+  }
+
+  private publishedUrl = "";
+  /**
+   * The address machines dial changed (the relay in front of this plane came back under a new
+   * name): rewrite the boot of every running machine, so its agent dials the new one. A paused
+   * machine gets it when it resumes.
+   */
+  private async republish() {
+    const u = this.o.controlUrl();
+    if (!u || u === this.publishedUrl) return;
+    const first = !this.publishedUrl;
+    this.publishedUrl = u;
+    if (first) return;
+    this.log(`machine address is now ${u}: telling the running machines`);
+    for (const m of [...this.machines.values()]) {
+      if (!m.providerId || m.state === "paused" || m.state === "pausing" || m.state === "deleted") continue;
+      await this.o.driver.resume(m.providerId, await this.boot(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
+    }
+  }
+
+  /** Ping every link; drop one that has said nothing for three periods (the agent redials). */
+  private pingLinks(every: number) {
+    const now = Date.now();
+    for (const [id, l] of this.links) {
+      if (now - (l.lastRx ?? l.connectedAt) > 3 * every + 5000) {
+        this.log(`machine ${id} link silent for ${Math.round((now - (l.lastRx ?? l.connectedAt)) / 1000)} s: dropped`);
+        this.links.delete(id);
+        l.close?.();
+        continue;
+      }
+      l.send({ op: "ping", at: now });
+    }
   }
 
   machineInfo(m: Machine): MachineInfo {
@@ -276,7 +344,7 @@ export class Control {
   refillPool() {
     for (const [size, want] of Object.entries(this.o.pool) as [MachineSize, number][]) {
       const have = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted").length;
-      for (let i = have; i < want; i++) void this.createMachine({ size, pooled: true, name: `pool-${size}` });
+      for (let i = have; i < want; i++) void this.createMachine({ size, pooled: true, name: `pool-${size}` }).catch(() => {});
     }
   }
 
@@ -318,8 +386,8 @@ export class Control {
     return this.machines.get(machineId)?.token;
   }
 
-  onMachineOpen(_machineId: string, send: (m: ToMachine) => void, sendBin?: (frame: Uint8Array) => void): Link {
-    return { send, sendBin, warm: {}, connectedAt: Date.now() };
+  onMachineOpen(_machineId: string, send: (m: ToMachine) => void, sendBin?: (frame: Uint8Array) => void, close?: () => void): Link {
+    return { send, sendBin, close, warm: {}, connectedAt: Date.now() };
   }
 
   /** A binary frame from a machine: handed to the feature that owns its namespace. */
@@ -340,6 +408,7 @@ export class Control {
   }
 
   onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
+    link.lastRx = Date.now();
     const m = this.machines.get(machineId);
     if (!m) return;
     if ((msg.op === "session.event" || msg.op === "session.ready") && msg.seq) {
@@ -352,6 +421,7 @@ export class Control {
       case "hello": {
         link.warm = msg.warm;
         if (msg.harnesses) link.harnesses = msg.harnesses;
+        this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
         link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
@@ -444,7 +514,10 @@ export class Control {
   }
 
   onMachineClose(machineId: string, link: Link) {
-    if (this.links.get(machineId) === link) this.links.delete(machineId);
+    if (this.links.get(machineId) === link) {
+      this.links.delete(machineId);
+      this.log(`machine ${machineId} link down after ${Math.round((Date.now() - link.connectedAt) / 1000)} s`);
+    }
   }
 
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
@@ -823,6 +896,7 @@ export class Control {
 
   shutdown() {
     this.idleTimer?.();
+    this.pingTimer?.();
     for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();
   }
