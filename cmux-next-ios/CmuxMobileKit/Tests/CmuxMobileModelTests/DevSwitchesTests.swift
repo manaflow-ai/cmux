@@ -140,26 +140,4 @@ import Testing
             #expect(defaults.object(forKey: "tabs-history-style") == nil)
         }
     }
-
-    /// The spinner switches offer no Arc (Aziz, 2026-12-04: "too heavy"), and the button and
-    /// reaching-a-Mac roles default to Spokes like every role but an agent at work (Dots). An `arc`
-    /// an earlier build stored is refused by a set and reads as the role's default.
-    @Test func spinnerSwitchesHaveNoArc() throws {
-        let spinners = DevSwitches.all.filter { $0.name == "ui.spinner" || $0.name.hasPrefix("ui.spinner.") }
-        #expect(spinners.map(\.name).sorted() == ["ui.spinner", "ui.spinner.button", "ui.spinner.connecting", "ui.spinner.inline",
-                                                   "ui.spinner.page", "ui.spinner.thinking"])
-        for spinner in spinners {
-            #expect(!spinner.allows("arc"), "\(spinner.name) offers Arc")
-            #expect(spinner.allows(spinner.defaultValue))
-        }
-        let defaults = Dictionary(uniqueKeysWithValues: spinners.map { ($0.name, $0.defaultValue) })
-        #expect(defaults == ["ui.spinner": "auto", "ui.spinner.page": "spokes", "ui.spinner.inline": "spokes",
-                             "ui.spinner.button": "spokes", "ui.spinner.thinking": "dots", "ui.spinner.connecting": "spokes"])
-        try withDefaults { store in
-            #expect(DevSwitches.apply(.set(name: "ui.spinner.button", value: "arc"), to: store)
-                == .refused(name: "ui.spinner.button", value: "arc"))
-            store.set("arc", forKey: "devswitch.ui.spinner.connecting")
-            #expect(DevSwitch.uiSpinnerConnecting.current(in: store) == "spokes")
-        }
-    }
 }

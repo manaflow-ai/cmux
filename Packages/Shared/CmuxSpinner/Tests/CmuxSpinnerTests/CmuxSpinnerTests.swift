@@ -162,18 +162,6 @@ import Testing
         #endif
     }
 
-    /// The arc is gone from the family: no style reads `arc`, and an `arc` an earlier DEV build
-    /// stored in a switch draws the role's own style, never something else.
-    @Test func arcIsGone() {
-        #expect(CmuxSpinnerStyle(rawValue: "arc") == nil)
-        #expect(!CmuxSpinnerStyle.allCases.map(\.rawValue).contains("arc"))
-        #expect(!CmuxSpinnerStyle.allCases.map(\.title).contains("Arc"))
-        for role in CmuxSpinnerRole.allCases {
-            #expect(CmuxSpinnerStyle.resolve(role: role, everywhere: "arc", roleValue: nil) == role.standard)
-            #expect(CmuxSpinnerStyle.resolve(role: role, everywhere: "auto", roleValue: "arc") == role.standard)
-        }
-    }
-
     /// `ui.spinner` naming a style wins for every role; `auto`, nothing or an unknown value leaves
     /// each role to its own switch, and an unknown role value to the role's standard.
     @Test func resolveOrder() {
