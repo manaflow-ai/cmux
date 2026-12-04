@@ -735,6 +735,8 @@ export function paneSnapshotEffect({
           "nextBookmarkedPrompt",
           // Search Files… (palette; no default key, Cmd-P is native Go to): opens the composer file search.
           "searchFiles",
+          // Show Verbose Transcript (palette): the chat on screen goes to Verbose and back (chatDetailChoice.ts).
+          "toggleVerboseTranscript",
         ].includes(name)
       ) {
         window.dispatchEvent(new CustomEvent(`cmux-acpmux-${name}`));
