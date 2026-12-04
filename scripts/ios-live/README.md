@@ -67,14 +67,44 @@ SUMMARY.md and copies `evidence.zip` to `./artifacts/ios-live-test/ID/`. `cmux i
 this way by default (`--via auto`) and uses the fleet queue only when no slot is free. `lease drop` frees a slot
 whose app you never touched, without the rebuild at the base that `lease release` does.
 
+The run is on an iPhone 17 Pro, on the newest runtime that has one (iOS 27.2), unless you pass `device=NAME`
+(`device=iPhone,16e`) or a scene that picks its own (`appstore=iphone-6.9`). `ios-live test` prints the device
+first (`ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)`). With no device
+named, cmux-next-ios-sim.sh took the newest runtime's first iPhone, which on cmux10s-mac-mini was the two-display
+iPhone Duo (its iOS 27.2 iPhone19,4 runtime lists only that, 2026-12-04).
+
 ## Warm slots
 
 The supervisor (below) runs on every slot host from the first `lease take` there, and keeps the first
-`IOS_LIVE_WARM_SLOTS` (default 1) slots built at the tip of `feat-cmux-next`: a free slot that is not up, or whose
+`IOS_LIVE_WARM_SLOTS` (default 1; 2 on a preview host) slots built at the tip of `feat-cmux-next`: a free slot that is not up, or whose
 base is behind the tip, is leased to `ios-live-warm`, rebuilt with `up` at nice 10, and its test tree is built once;
 one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800). `lease take` hands out a free
 built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
-2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below).
+2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below),
+and its builds take build slots like any other (below).
+
+## Build slots and the FFI cache
+
+A host runs at most `IOS_LIVE_BUILD_SLOTS` builds at once (default a quarter of its cores, at least 1: 3 on a 14-core
+M4 Pro), across all its slots, person slots and pairs. A build is the FFI build, the app build of `up`, `swap`,
+`pair up` and `phone build`, a pair's Mac app, and a test run's compiles: `xcodebuild build`, `build-for-testing` and
+`test`, and `cargo build`, `run` and `test`, through shims first on the run's PATH. Each holds one flock of
+`~/ios-live/logs/build.N.lock` while it runs; `test-without-building` and the simulator runs take none. A build that
+finds every slot held prints one line (`ios-live: waiting for a build slot: HOST runs at most 3 builds at once
+(IOS_LIVE_BUILD_SLOTS); ...`) and waits; `ios-live test` says it once, and the wait counts in the run's "waited" time
+(`timing.json` `wait_s`, with `build_wait_s` beside it). `up` and `swap` record theirs in `state.json` `build_wait_ms`.
+aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once held its load average at 600-1000. Set
+`IOS_LIVE_BUILD_SLOTS` in your environment to send another count with your commands.
+
+Every FFI restore and build (`up`, `swap`, `pair up`, a test run) uses a `CMUX_CI_CACHE_DIR` (scripts/ci/ios_ffi_cache.py)
+when the caller names none: the host's fleet worker's cmux-ci cache when it exists and the slot's user may write it
+(`IOS_LIVE_FLEET_CACHE_DIRS`, default `/Volumes/ephemeral0/cmux-ci/fleet-worker/cache/cmux-ci` on an AWS host and
+`/Users/Shared/cmux-build-fleet/cache/cmux-ci` on a mini), else `~/ios-live/cache`, shared by the host's slots. A local
+miss reads the fleet's component store and the R2 seed, and waits for a fleet step that is building that key; a slot
+never uploads or claims a key (that needs a step's `CI_JOB_DIR` and job id). A build that still misses runs in the
+cache's warm cargo targets, so a checkout's own `cmux-next-ios/rust/target` (about 9 GiB in each of `src` and
+`test-src`) is removed. Before this, every slot build said `ios-ffi cache: off (no CMUX_CI_CACHE_DIR)` and built the
+FFI cold: 1982-4259 s on aws-m4pro-1 (2026-12-04).
 
 ## Data floor
 
@@ -119,9 +149,10 @@ One device with one driver made agents queue, so the default is slots:
   keeps the count in `~/ios-live/host.conf`, so the launchd supervisor uses it too.
 - Preview hosts run nothing else (no CI steps, no runner lending; pool `tip-preview` in the build
   fleet), so a `lease take`, and with it every proof run, lands on one of their warm phones; the
-  pool is the fallback when every preview slot is held. Their warm keeper keeps every slot at the
-  tip (`IOS_LIVE_WARM_SLOTS` = the slot count, `IOS_LIVE_WARM_EVERY` 600 s; a held slot is never
-  touched). `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
+  pool is the fallback when every preview slot is held. Their warm keeper keeps two slots at the
+  tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s; a held slot is never touched): every
+  slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
+  `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.
