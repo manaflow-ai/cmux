@@ -16,8 +16,10 @@ import Testing
         var fieldHeight: CGFloat
     }
 
-    static func row(_ chrome: BrowserChromeView) -> Row {
-        chrome.density.reapply()
+    /// `reapply`: apply the chrome's own token values now (a row just made); without it, only what the views' own
+    /// density observations applied so far (a live change).
+    static func row(_ chrome: BrowserChromeView, reapply: Bool = true) -> Row {
+        if reapply { chrome.density.reapply() }
         chrome.layoutSubtreeIfNeeded()
         let field = chrome.addressBar.convert(chrome.addressBar.bounds, to: chrome)
         let top = chrome.isFlipped ? field.minY : chrome.bounds.maxY - field.maxY
@@ -52,17 +54,26 @@ import Testing
         #expect(compact.fieldHeight < comfortable.fieldHeight, "Compact's New Tab field is Default's height")
     }
 
-    /// A density change resizes a row that already shows, as on a browser tab.
-    @Test func aLiveDensityChangeResizesTheRow() {
+    /// A density change resizes a row that already shows, as on a browser tab: each view's own density observation
+    /// (``DensityBinding``, a main-actor turn after the change) applies Compact's values, with no call from the test.
+    @Test func aLiveDensityChangeResizesTheRow() async throws {
         let saved = DesignSettings.shared.density
         defer { DesignSettings.shared.density = saved }
+        let compact = Self.rows(density: .compact).newTab
         DesignSettings.shared.density = .comfortable
         let (chrome, window) = BrowserNavigationRowTests.chrome(navigation: false)
         defer { window.close() }
         let before = Self.row(chrome)
+        try #require(before != compact, "setup: Default's row is Compact's")
         DesignSettings.shared.density = .compact
-        let after = Self.row(chrome)
+        var after = Self.row(chrome, reapply: false)
+        var waits = 0
+        while after != compact, waits < 200 { // up to 2 s
+            waits += 1
+            try await Task.sleep(for: .milliseconds(10))
+            after = Self.row(chrome, reapply: false)
+        }
         #expect(after.height < before.height && after.toolbar == after.height, "the row kept Default's height: \(before) \(after)")
-        #expect(after == Self.rows(density: .compact).newTab, "the changed row is not a row made at Compact")
+        #expect(after == compact, "the changed row is not a row made at Compact: \(after) \(compact)")
     }
 }
