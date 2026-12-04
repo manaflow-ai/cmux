@@ -47,7 +47,15 @@ the strip's scroll function (column-scroll.md).
   screen, as Zellij and tmux return to the pane used last; with no surviving pane in the history,
   the closed pane's sibling, the first pane of the other side of its split
   (`CmuxFocusTopology.column_siblings`, `close_focus::pane_or_sibling`; the app sends each
-  pane's sibling, `SplitNode.closeSiblings`), else `previousNeighbor`. The daemon's own active pane follows the same rule (focus recency only,
+  pane's sibling, `SplitNode.closeSiblings` on the column's `root`, which for a column with
+  rows is the compat chain the daemon's `close_sibling` reads; a topology sent for a close
+  before its echo carries the siblings of the layout without the closed pane), else
+  `previousNeighbor`. Known gaps: the app shows a daemon stack (`LayoutSpec::Stack`, made only
+  by a tool's `apply-layout` or a layout document) as its expanded pane alone, so for that pane
+  the daemon's sibling, the stack's other pane, is not in the app's topology and the app falls
+  back to `previousNeighbor`; for a column's only pane the daemon's fallback reads the stored
+  order of `layout_columns` and the app the visual order, which differ only for a dock stored
+  out of visual order. The daemon's own active pane follows the same rule (focus recency only,
   `Pane::focused_at`; with no focused survivor, the closed pane's sibling subtree's first pane, as
   Bonsplit's `closePaneRecursively`). `previousNeighbor` (opt-in): the previous pane in its column,
   else the next pane there, counting only panes still in that column after the change
@@ -183,9 +191,10 @@ pill and animation smoothness (screenshots are settled frames).
 5. The restore point stays: closing a column that was just opened right of the focused
    one returns the strip to the offset it had before the open, only when that column was
    focused when it closed.
-6. Inside a column (and on a split screen) "previous pane" is the previous pane in layout
-   order, not the split sibling that takes the space: in `H(A, V(B, C))` closing B
-   focuses A, not C. Alternative: the sibling subtree's nearest pane.
+6. Under `previousNeighbor`, inside a column (and on a split screen) "previous pane" is the
+   previous pane in layout order, not the split sibling that takes the space: in
+   `H(A, V(B, C))` closing B focuses A, not C. Under `mostRecent` (the default) with no
+   surviving pane in the history, the sibling rule decides first: closing B focuses C.
 7. A sidebar row that is wholly in view never scrolls, even when it is closer to the edge
    than the 8 point reveal padding (no movement under a click or double-click).
 
