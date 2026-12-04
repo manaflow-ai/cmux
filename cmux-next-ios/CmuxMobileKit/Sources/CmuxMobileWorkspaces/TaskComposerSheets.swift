@@ -202,6 +202,10 @@ struct TaskComposerDraftsSheet: View {
     /// Drafts read from disk past the ones the store holds, oldest last.
     @State private var older: [SavedTaskDraft] = []
     @State private var readingOlder = false
+    /// The last row came on screen while a read ran: read the next page when it ends.
+    @State private var wantsMore = false
+    /// The store's held drafts changed while a read ran: read the older rows again when it ends.
+    @State private var needsReread = false
     @Environment(\.dismiss) private var dismiss
 
     /// Drafts per page read from disk.
@@ -249,6 +253,11 @@ struct TaskComposerDraftsSheet: View {
                     .onChange(of: drafts.isEmpty, initial: true) { _, empty in
                         if empty { readOlder(after: nil, shown: 0) }
                     }
+                    // A draft saved while the sheet is open pushes the store's oldest held draft out of
+                    // memory; it sits on disk before the older rows read so far, so read them again.
+                    .onChange(of: creator.taskDrafts.drafts.last?.id) { _, _ in
+                        if !older.isEmpty { rereadOlder() }
+                    }
                 }
             }
             .navigationTitle("Drafts")
@@ -290,15 +299,45 @@ struct TaskComposerDraftsSheet: View {
     /// The last row came on screen (nil: no row is left): the next page past it is read from disk
     /// (off the main thread, in the store), when more drafts are saved than the list shows.
     private func readOlder(after last: SavedTaskDraft?, shown: Int) {
-        guard !readingOlder, creator.otherTaskDraftCount > shown else { return }
+        guard creator.otherTaskDraftCount > shown else { return }
+        guard !readingOlder else { wantsMore = true; return }
         readingOlder = true
         let store = creator.taskDrafts
         let excluding = creator.taskDraft.id
         Task {
-            defer { readingOlder = false }
             let page = await store.page(after: last.map { TaskDraftCursor($0) }, limit: Self.pageSize, excluding: excluding)
             older = Self.rows(held: [], older: older + page.drafts, excluding: excluding)
+            finishRead()
         }
+    }
+
+    /// The older rows again, as many as were shown, from just past the store's oldest held draft.
+    private func rereadOlder() {
+        guard !readingOlder else { needsReread = true; return }
+        readingOlder = true
+        let store = creator.taskDrafts
+        let excluding = creator.taskDraft.id
+        let after = store.drafts.last.map { TaskDraftCursor($0) }
+        let limit = max(older.count, Self.pageSize)
+        Task {
+            let page = await store.page(after: after, limit: limit, excluding: excluding)
+            older = Self.rows(held: [], older: page.drafts, excluding: excluding)
+            finishRead()
+        }
+    }
+
+    /// A read ended: read the older rows again when the held ones changed meanwhile, else past
+    /// the last row when it came on screen meanwhile.
+    private func finishRead() {
+        readingOlder = false
+        if needsReread {
+            needsReread = false
+            if !older.isEmpty { rereadOlder(); return }
+        }
+        guard wantsMore else { return }
+        wantsMore = false
+        let rows = Self.rows(held: creator.taskDrafts.drafts, older: older, excluding: creator.taskDraft.id)
+        readOlder(after: rows.last, shown: rows.count)
     }
 }
 

@@ -24,6 +24,7 @@ final class AgentChatsListUITests: XCTestCase {
         XCTAssertTrue(row(app, "chat-20").waitForExistence(timeout: 10), "Show Older Chats did not read the next page")
         // The third page ends the list: no button after it.
         for _ in 0..<12 where !(more.exists && more.isHittable) { list(app).swipeUp(velocity: .fast) }
+        XCTAssertTrue(more.isHittable, "no Show Older Chats after the second page")
         more.tap()
         let last = row(app, "chat-59")
         for _ in 0..<20 where !(last.exists && last.isHittable) { list(app).swipeUp(velocity: .fast) }
