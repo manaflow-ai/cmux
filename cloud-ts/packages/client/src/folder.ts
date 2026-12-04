@@ -90,7 +90,7 @@ function tooBig(name: string, files: number, bytes: number, isGit: boolean): Fol
   const what = isGit ? "Add the large paths to .gitignore" : "Make it a git repository with a .gitignore, or add one";
   return new FolderError(
     "too_big",
-    `${name} holds ${mb(bytes)} in ${files.toLocaleString("en-US")} files; a Cloud chat brings at most ${mb(FOLDER_MAX_BYTES)} ` +
+    `${name} holds over ${Number.isFinite(bytes) ? `${mb(bytes)} in ` : ""}${files.toLocaleString("en-US")} files; a Cloud chat brings at most ${mb(FOLDER_MAX_BYTES)} ` +
       `and ${FOLDER_MAX_FILES.toLocaleString("en-US")} files of its folder. ${what}, or pick a smaller folder.`,
   );
 }
@@ -305,6 +305,10 @@ async function packedBytes(root: string): Promise<number> {
 async function prepareFiles(cwd: string, name: string, inRepo: boolean): Promise<PreparedFolder> {
   const skipped: string[] = [];
   const paths: string[] = [];
+  // The caps are checked as the files are found: a folder of many repositories (a workspace of worktrees) is
+  // refused after the first few, not after every one of them was listed (minutes, seen on a 120 GB folder).
+  let bytes = 0;
+  const over = () => paths.length > FOLDER_MAX_FILES || bytes > FOLDER_MAX_BYTES;
   const add = async (dir: string, prefix: string, depth: number) => {
     let listed: string[];
     if (inRepo || depth > 0) listed = lines((await git(dir, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])).stdout, "\0");
@@ -324,6 +328,7 @@ async function prepareFiles(cwd: string, name: string, inRepo: boolean): Promise
         // A repository inside the folder: its own files, by its own .gitignore (not its history).
         if (depth < 3 && !rel.split("/").some((p) => JUNK_DIRS.has(p))) await add(join(dir, f), rel, depth + 1);
         else skipped.push(rel);
+        if (over()) throw tooBig(name, paths.length, bytes, false);
         continue;
       }
       const parts = rel.split("/");
@@ -331,11 +336,15 @@ async function prepareFiles(cwd: string, name: string, inRepo: boolean): Promise
       const st = lstatSync(join(cwd, rel), { throwIfNoEntry: false });
       if (!st || !(st.isFile() || st.isSymbolicLink())) continue;
       if (looksSecret(rel) || st.size > MOVE_MAX_UNTRACKED_BYTES) skipped.push(rel);
-      else paths.push(rel);
+      else {
+        paths.push(rel);
+        bytes += st.size;
+        if (over()) throw tooBig(name, paths.length, bytes, false);
+      }
     }
   };
   await add(cwd, "", 0);
-  const bytes = measure(cwd, paths, name, false);
+  measure(cwd, paths, name, false);
   return { cwd, name, kind: "files", root: cwd, paths, skipped, files: paths.length, bytes };
 }
 

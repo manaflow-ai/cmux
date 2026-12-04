@@ -247,7 +247,7 @@ test("a folder over the cap is refused before anything is sent, git or not", asy
     const e = await prepareFolder(f).catch((x) => x);
     expect(e).toBeInstanceOf(FolderError);
     expect((e as FolderError).code).toBe("too_big");
-    expect((e as Error).message).toMatch(new RegExp(`^huge-${kind} holds \\d+ MB in \\d+ files; a Cloud chat brings at most 268 MB`));
+    expect((e as Error).message).toMatch(new RegExp(`^huge-${kind} holds over \\d+ MB in \\d+ files; a Cloud chat brings at most 268 MB`));
     expect((e as Error).message).toContain(kind === "git" ? "Add the large paths to .gitignore" : "Make it a git repository");
   }
 }, 60_000);
@@ -311,7 +311,7 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   expect(basename(t.cwd!)).toBe("site");
   // The start card saw the folder stage between the machine and the harness.
   const stages = b.updates.filter((u) => u.sessionUpdate === "session_info_update").map((u) => ((u._meta as Json)["cmux.cloud"] as { stage: string | null }).stage);
-  expect(stages.filter((s, i) => s && s !== stages[i - 1])).toEqual(["machine", "folder", "harness"]);
+  expect(stages.filter((s, i) => s && s !== stages[i - 1])).toEqual(["folder", "machine", "folder", "harness"]);
   const sh = async (...cmd: string[]) => (await app.control.exec(t.machineId!, cmd, t.cwd!)).stdout.trim();
   expect((await app.control.exec(t.machineId!, ["git", "status", "--porcelain=v1", "--untracked-files=all"], t.cwd!)).stdout.replace(/\n$/, "")).toBe(status(repo).split("\n").filter((l) => !l.endsWith("deploy.pem")).join("\n"));
   expect(await sh("git", "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/x");
@@ -329,7 +329,7 @@ test("through the bridge: a folder over the cap fails the prompt in words and st
   await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
   const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
   const before = app.control.listThreads().length;
-  await expect(b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi" }] })).rejects.toThrow(/huge-files holds \d+ MB .* pick a smaller folder/);
+  await expect(b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi" }] })).rejects.toThrow(/huge-files holds over \d+ MB .* pick a smaller folder/);
   expect(app.control.listThreads().length).toBe(before);
 });
 

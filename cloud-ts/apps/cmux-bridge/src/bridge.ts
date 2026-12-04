@@ -531,7 +531,13 @@ export class Bridge {
       await this.extras.beforePrompt(s as ExtSession);
       if (!s.threadId) {
         const extra = await this.extras.startFields(s as ExtSession);
-        const folder = !s.repo && bringsFolder(s.cwd, this.o.env ?? process.env) ? await folderStart(this.client, s.cwd, (l) => this.log(l)) : undefined;
+        const brings = !s.repo && bringsFolder(s.cwd, this.o.env ?? process.env);
+        // Reading the folder comes before the thread exists: the start card shows its folder step meanwhile.
+        if (brings) {
+          s.stage = "folder";
+          this.announce(s);
+        }
+        const folder = brings && s.cwd ? await folderStart(this.client, s.cwd, (l) => this.log(l)) : undefined;
         const req: CreateThreadRequest = {
           prompt: text,
           agent: s.agent,
