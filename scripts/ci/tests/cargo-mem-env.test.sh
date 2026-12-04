@@ -66,8 +66,9 @@ printf '#!/bin/sh\necho inner >> "$LOG"\nexec "$@"\n' > "$tmp/bin/inner"; chmod 
 #    every fd but the lock's (fds 13,16 on run 47235511266), and the lock was opened on fd 9 itself, replacing a
 #    jobserver fd 9 (fds 8,9 on run 47244218153). Without the jobserver rustc ran its codegen on every host thread
 #    and an 8 GiB slot SIGKILLed the acpmux lib. Fd 9 and fd 13 stand in for the jobserver pipes here.
+# bash, not sh: dash (Linux's /bin/sh) cannot redirect from a fd above 9.
 cat > "$tmp/bin/fd-rustc" <<'R'
-#!/bin/sh
+#!/usr/bin/env bash
 for fd in 9 13; do
   if line=$(eval "head -1 <&$fd" 2>/dev/null) && [ "${line%% *}" = MemTotal: ]; then echo "fd$fd ok" >> "$LOG"; else echo "fd$fd lost" >> "$LOG"; fi
 done
