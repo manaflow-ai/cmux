@@ -85,15 +85,18 @@ def tab_titles():
 
 
 def click_link(pane, href, name):
-    """A native click on the link `href` in the chat's page: its center (page points), then a press and release there."""
-    found = rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": 'a[href="%s"], [data-path="%s"]' % (href, href)})
-    where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": 'a[href="%s"]' % href}) if PAGE_ID else {}
-    if not where.get("hovered"):
-        # A path chip is no anchor: its chip's own selector.
-        where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": '[data-path="%s"], [data-path$="%s"]' % (href, os.path.basename(href))})
-    check("%s: the link is on the page" % name, where.get("hovered") and "x" in where, json.dumps({"query": found, "hover": where})[:400])
-    # The hover card a hover opens covers nothing at the link's center; the press goes to the link.
-    return rpc("debug.mouse", {"target": "page", "pane": pane, "x": where.get("x", 0), "y": where.get("y", 0)})
+    """A click on the link `href` (an anchor, or a path chip's `data-path`) in the chat's page, as a person's.
+
+    Its center in page points, then a native press and release on the page view, judged first by the pane
+    monitors (`debug.mouse {target: page}`); when the page cannot place it, `debug.agent_pane {action: click}`:
+    the press in the pane's window through the pane's gesture check, then Chromium's own press there."""
+    selector = 'a[href="%s"], [data-path="%s"]' % (href, href)
+    where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": selector}) if PAGE_ID else {}
+    if where.get("hovered") and "x" in where:
+        return rpc("debug.mouse", {"target": "page", "pane": pane, "x": where["x"], "y": where["y"]})
+    clicked = rpc("debug.agent_pane", {"action": "click", "pane": pane, "selector": selector})
+    check("%s: the link is on the page" % name, "error" not in clicked, json.dumps({"hover": where, "click": clicked})[:400])
+    return dict(clicked, delivered=2 if clicked.get("clicked") else clicked.get("delivered"))
 
 
 if os.path.exists(SOCKET):
@@ -123,8 +126,8 @@ try:
     # 1. The shape the bug needed: Chromium, in the pane's window, no WebKit view.
     engine = rpc("debug.agent_pane", {"action": "engine", "pane": pane}).get("engine")
     check("the chat shows in Chromium", engine == "cef", engine)
-    pages = [p for p in rpc("debug.page", {"action": "list"}).get("pages") or [] if "agent" in json.dumps(p)]
-    PAGE_ID = (pages[-1].get("id") if pages else None)
+    pages = [p for p in rpc("debug.page", {"action": "list"}).get("pages") or [] if p.get("page") == "cmux.agent"]
+    PAGE_ID = pages[0]["page"] if pages else None
     check("the chat's page is listed", PAGE_ID, json.dumps(pages)[:400])
 
     seeded = rpc("debug.agent_pane", {"action": "seed_rows", "pane": pane, "fixture": "link-kinds"})
