@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxTabsKit
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import CmuxMobileWorkspaces
 
@@ -59,6 +60,19 @@ import Testing
         // The 16e's narrower row still leaves the host room between the glyphs.
         let narrow = metrics.frames(width: 390, history: true, keyboard: true).address
         #expect(metrics.labelFrame(in: narrow, slots: true).width >= 70)
+    }
+
+    /// The page ends where it ended above the old bar: 8 pt above the row's top, nothing under it.
+    @Test func thePageEndsAboveTheRow() {
+        for safeBottom: CGFloat in [0, 20, 34] {
+            let insets = BrowserBottomRow.pageInsets(EdgeInsets(top: 120, leading: 0, bottom: safeBottom, trailing: 0),
+                                                     metrics: TabsKitTheme.mobile.metrics)
+            let m = BrowserBottomRow.Metrics(TabsKitTheme.mobile.metrics, safeBottom: safeBottom)
+            // The row's top, from the screen's bottom: the home indicator's inset, the room under it, its height.
+            let rowTop = safeBottom + m.bottom + m.control
+            #expect(insets.bottom == rowTop + 8, "safe bottom \(safeBottom)")
+            #expect(insets.top == 120)
+        }
     }
 
     /// The streamed page's key bar puts Hide Keyboard on the toggle's spot.

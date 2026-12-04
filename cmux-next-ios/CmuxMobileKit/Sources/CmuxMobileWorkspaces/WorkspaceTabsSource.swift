@@ -2615,6 +2615,10 @@ struct WorkspaceTabPage: View {
                 terminalPage(tab, workspace)
             }
         case .browser:
+            // With the horizontal tabs the bottom row is the old bottom bar, and the page ends where
+            // it ended above that bar: nothing of it hides under the row (I30).
+            let row = context.showsTabStrip
+            let insets = row ? BrowserBottomRow.pageInsets(insets, metrics: TabsKitTheme.mobile.metrics) : insets
             if let model = source.nativeBrowser(tab) {
                 NativeBrowserPage(model: model, macName: source.macName, insets: insets,
                                   isZoomGestureActive: context.isZoomGestureActive,
@@ -2625,7 +2629,6 @@ struct WorkspaceTabPage: View {
                 // the horizontal tabs it is the bottom row's trailing control instead
                 // (`BrowserBottomRow`), and the key bar's Hide Keyboard lines up under that.
                 let metrics = TabsKitTheme.mobile.metrics
-                let row = context.showsTabStrip
                 StreamedBrowserPage(model: model, insets: insets,
                                     controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
                                     keyboardButton: !row,
@@ -2803,6 +2806,15 @@ struct BrowserBottomRow: View {
         }
 
         func labelInset(slots: Bool) -> CGFloat { slots ? control : control / 2 }
+    }
+
+    /// A browser page's insets under this row: the bottom is the old bottom bar's
+    /// (`ToolbarLayout.barInset`), the row's top less 8 pt, so the page ends 8 pt above the row as
+    /// it ended above that bar, and a streamed page's picture is never under the row.
+    static func pageInsets(_ insets: EdgeInsets, metrics m: TabsKitTheme.Metrics) -> EdgeInsets {
+        var insets = insets
+        insets.bottom = max(insets.bottom, 20) + m.control + 8
+        return insets
     }
 
     /// The page's Keyboard button and its key bar's Hide Keyboard line up with this row's toggle.

@@ -122,7 +122,15 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         let width = page.width
         // ‹ › stay at the bottom (they had moved to the page's top left).
         XCTAssertGreaterThan(dock.minY, page.midY, "‹ › are not in the bottom row")
-        if horizontalTabs { checkRow(app, dock: dock, width: width) }
+        if horizontalTabs {
+            checkRow(app, dock: dock, width: width)
+            // The page ends above the row, as it ended above the old bottom bar: none of it under the glass.
+            if let bottom = Pixels(screen).greenBand(x: width / 2, from: top) {
+                XCTAssertLessThanOrEqual(bottom, dock.minY - 7, "the page runs under the bottom row")
+            } else {
+                XCTFail("no bottom edge of the picture found")
+            }
+        }
         XCTAssertEqual(keyboard.frame.midY, dock.midY, accuracy: 0.5, "the Keyboard button is off the dock's center line")
         XCTAssertEqual(keyboard.frame.height, dock.height, accuracy: 0.5, "the Keyboard button is not the dock's height")
         XCTAssertEqual(keyboard.frame.width, keyboard.frame.height, accuracy: 0.5, "the Keyboard button is not a circle")
