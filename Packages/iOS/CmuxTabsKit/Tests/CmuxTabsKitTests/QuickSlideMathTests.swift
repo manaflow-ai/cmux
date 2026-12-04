@@ -204,9 +204,10 @@ struct QuickSlideMathTests {
 
     @Test func previewsKeepTheScreensScaleWhileTheyFitAndShrinkPastIt() {
         let card = CGSize(width: 181, height: 380)
-        #expect(QuickSlidePreviewBudget.scale(count: 12, card: card, display: 3) == 3)
+        #expect(QuickSlidePreviewBudget.scale(count: 12, card: card, display: 3) == QuickSlidePreviewBudget.ceiling)
+        #expect(QuickSlidePreviewBudget.scale(count: 12, card: card, display: 1) == 1)
         let fifty = QuickSlidePreviewBudget.scale(count: 50, card: card, display: 3)
-        #expect(fifty < 3 && fifty >= QuickSlidePreviewBudget.floor)
+        #expect(fifty < 2 && fifty >= QuickSlidePreviewBudget.floor)
         #expect(QuickSlidePreviewBudget.cost(count: 50, card: card, scale: fifty) <= QuickSlidePreviewBudget.bytes + 50 * 4 * 600)
         #expect(QuickSlidePreviewBudget.scale(count: 5000, card: card, display: 3) == QuickSlidePreviewBudget.floor)
     }
