@@ -3,7 +3,6 @@ import AVFoundation
 import CmuxMobileDesign
 import CmuxMobileRealtime
 import CmuxMobileTransport
-import CmuxSpinner
 import PhotosUI
 import QuickLookThumbnailing
 import SwiftUI
@@ -199,7 +198,14 @@ struct TerminalComposer: View {
         } label: {
             ZStack {
                 if model.isUploading {
-                    CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.small)
+                    // The system's activity indicator, in the ink that reads on the fill (Aziz
+                    // 2026-12-04: "the send button's loading state should also use a native
+                    // spinner"); the circle keeps its size, so nothing moves while it sends.
+                    // placeholder-ok: a send in flight, which nothing cached can stand in for.
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(Color.cmuxMobileOnAccent)
+                        .accessibilityHidden(true)
                 } else {
                     Image(systemName: failed ? "exclamationmark" : "arrow.up")
                         .font(.system(size: 15, weight: .bold))

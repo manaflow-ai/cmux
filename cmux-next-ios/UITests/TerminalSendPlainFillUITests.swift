@@ -4,10 +4,13 @@ import XCTest
 /// button with an arrow here is liquid glass itself. The white send button should not be liquid glass,
 /// just a normal material."
 ///
-/// The send circle is one plain fill: a ring of points between the arrow and the circle's edge has a
+/// And, 2026-12-04: "the send button's loading state should also use a native spinner".
+///
+/// The send circle is one plain fill: a ring of points between the glyph and the circle's edge has a
 /// single tone (Liquid Glass draws a lit rim and refracts what is under it, so its ring varies). Shoots
 /// the dock and the send circle, zoomed, in dark and light: keyboard down and empty, keyboard up with a
-/// draft, keyboard down with the draft kept, and after the send.
+/// draft, keyboard down with the draft kept, after the send; and a send with attachments, frame by
+/// frame while it uploads (the system spinner on the same circle, which never changes size).
 final class TerminalSendPlainFillUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -21,6 +24,64 @@ final class TerminalSendPlainFillUITests: XCTestCase {
     @MainActor
     func testSendPlainFillLight() throws {
         try walk(look: "light", appearance: .light)
+    }
+
+    @MainActor
+    func testSendingDark() throws {
+        try sending(look: "dark", appearance: .dark)
+    }
+
+    @MainActor
+    func testSendingLight() throws {
+        try sending(look: "light", appearance: .light)
+    }
+
+    /// A draft with two photos and a file whose uploads take 2 s each: the button before, through and
+    /// after the send, the same circle in the same place throughout.
+    @MainActor
+    private func sending(look: String, appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .dark }
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "sending"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] = "2"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-composer"]
+        app.launch()
+        defer { app.terminate() }
+
+        let send = app.buttons["terminal.composer.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 30), "\(look): the send button\n\(app.debugDescription)")
+        XCTAssertTrue(app.descendants(matching: .any)["terminal.attachment"].firstMatch.waitForExistence(timeout: 10),
+                      "\(look): the demo's attachments")
+        Thread.sleep(forTimeInterval: 1)
+        let idle = send.frame
+        try record(app, send, look: look, state: "sending-0-ready", strict: true)
+
+        send.tap()
+        var frames: [String] = []
+        var sawSending = false
+        for index in 1...10 {
+            let label = send.label
+            if label == "Sending" { sawSending = true }
+            frames.append("\(index) \(label) \(send.frame)")
+            XCTAssertEqual(send.frame.size.width, idle.size.width, accuracy: 0.5, "\(look) frame \(index): the circle keeps its width")
+            XCTAssertEqual(send.frame.size.height, idle.size.height, accuracy: 0.5, "\(look) frame \(index): the circle keeps its height")
+            try record(app, send, look: look, state: "sending-\(index)-\(label == "Sending" ? "busy" : "done")",
+                       strict: label == "Sending")
+            if label != "Sending", index > 2 { break }
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        let list = XCTAttachment(string: frames.joined(separator: "\n"))
+        list.name = "\(look)-sending-frames"
+        list.lifetime = .keepAlways
+        add(list)
+        XCTAssertTrue(sawSending, "\(look): the button showed its sending state: \(frames)")
+        XCTAssertTrue(app.descendants(matching: .any)["terminal.attachment"].firstMatch.waitForNonExistence(timeout: 15),
+                      "\(look): the attachments went with the send")
+        Thread.sleep(forTimeInterval: 0.5)
+        try record(app, send, look: look, state: "sending-sent", strict: false)
+        XCTAssertEqual(send.frame.size.width, idle.size.width, accuracy: 0.5, "\(look): sent, the circle keeps its size")
     }
 
     @MainActor
@@ -39,28 +100,30 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): the composer field\n\(app.debugDescription)")
         XCTAssertTrue(send.waitForExistence(timeout: 10), "\(look): the send button")
         Thread.sleep(forTimeInterval: 1.5)
-        try record(app, send, look: look, state: "kbd-down-empty")
+        try record(app, send, look: look, state: "kbd-down-empty", strict: false)
 
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
         field.typeText("echo hi")
         Thread.sleep(forTimeInterval: 1)
-        try record(app, send, look: look, state: "kbd-up-typed")
+        try record(app, send, look: look, state: "kbd-up-typed", strict: true)
 
         // The key row's keyboard key puts the keyboard down; the draft stays.
         if keyboardKey.exists, keyboardKey.isHittable { keyboardKey.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "\(look): the keyboard goes down")
         Thread.sleep(forTimeInterval: 1)
-        try record(app, send, look: look, state: "kbd-down-typed")
+        try record(app, send, look: look, state: "kbd-down-typed", strict: true)
 
         send.tap()
         Thread.sleep(forTimeInterval: 1)
-        try record(app, send, look: look, state: "sent")
+        try record(app, send, look: look, state: "sent", strict: false)
     }
 
-    /// The screen, the send circle zoomed and its ring's tones; fails when the ring is not one tone.
+    /// The screen, the send circle zoomed and its ring's tones. `strict` (a filled circle: a draft, or
+    /// sending): fails when the ring is not one tone. The empty circle's fill is translucent over the
+    /// field's glass, so its ring is only recorded.
     @MainActor
-    private func record(_ app: XCUIApplication, _ send: XCUIElement, look: String, state: String) throws {
+    private func record(_ app: XCUIApplication, _ send: XCUIElement, look: String, state: String, strict: Bool) throws {
         let screen = app.screenshot()
         let shot = XCTAttachment(screenshot: screen)
         shot.name = "\(look)-\(state)"
@@ -84,11 +147,13 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         note.name = "\(look)-\(state)-ring"
         note.lifetime = .keepAlways
         add(note)
-        XCTAssertLessThanOrEqual(spread, 10, "\(look) \(state): the send circle is one plain fill, not glass (ring \(ring))")
+        if strict {
+            XCTAssertLessThanOrEqual(spread, 10, "\(look) \(state): the send circle is one plain fill, not glass (ring \(ring))")
+        }
     }
 
-    /// Rec. 709 lumas (0-255) at 16 points on a ring 62% and 80% of the way out from the circle's centre:
-    /// past the arrow, inside the edge's anti-aliasing.
+    /// Rec. 709 lumas (0-255) at 16 points on rings 80% and 88% of the way out from the circle's centre:
+    /// past the arrow and the spinner's spokes, inside the edge's anti-aliasing.
     private static func ringLumas(_ image: UIImage) throws -> [Double] {
         let cg = try XCTUnwrap(image.cgImage)
         let width = cg.width, height = cg.height
@@ -105,7 +170,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         let cx = Double(width) / 2, cy = Double(height) / 2
         let radius = Double(min(width, height)) / 2
         var values: [Double] = []
-        for fraction in [0.62, 0.8] {
+        for fraction in [0.8, 0.88] {
             for step in 0..<8 {
                 let angle = Double(step) * .pi / 4 + .pi / 8
                 let x = Int(cx + cos(angle) * radius * fraction), y = Int(cy + sin(angle) * radius * fraction)

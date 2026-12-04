@@ -271,8 +271,9 @@ struct DemoDriver {
             // The zsh tab with a draft in the composer, for gallery captures
             // of its states: CMUX_MOBILE_DEMO_COMPOSER=short (one line),
             // long (nine lines: the field at its maximum, scrolled to the
-            // caret), or attachments (three lines with two photos and a
-            // file in the tray, the default).
+            // caret), sending (a draft with attachments whose upload takes
+            // CMUX_MOBILE_DEMO_UPLOAD_SECONDS each, default 2), or attachments
+            // (three lines with two photos and a file in the tray, the default).
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(0.6)
@@ -285,6 +286,10 @@ struct DemoDriver {
                 model.demoFillComposer("Run the tests again please", attachments: false)
             case "long":
                 model.demoFillComposer((1...9).map { "Line \($0) of a longer message for the agent" }.joined(separator: "\n"), attachments: false)
+            case "sending":
+                // A draft with attachments whose upload takes a few seconds: the send button sending.
+                model.demoFillComposer("Here is the log", attachments: true)
+                model.demoSlowUploads(seconds: Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] ?? "") ?? 2)
             default:
                 model.demoFillComposer("Can you check why the build fails on the\nsecond step? The log is attached, and the\nscreenshots show the error dialog.", attachments: true)
             }
