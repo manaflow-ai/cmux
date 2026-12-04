@@ -377,6 +377,46 @@ jobs:
           job: api-workerd-${{ matrix.shard }}
           key: ${{ steps.inputs.outputs.key }}
 
+  # CMUX-1163, shadow mode only: which Vitest test files this pull request's change can reach (import closure), set
+  # against the whole suite that still gates it. Writes the selected count, the full count and every file that failed
+  # in the full run without being selected to the job summary. Never fails the run and gates nothing.
+  # Leo, 2026-12-02: "Yes, we can go deeper into tests and such".
+  vitest-affected-shadow:
+    needs: [api-workerd, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Select, then compare with the full run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          FULL_RAN: ${{ needs.api-workerd.result != 'skipped' || needs.test.result != 'skipped' }}
+        run: |
+          set +e
+          d="$RUNNER_TEMP/vitest-shadow"; mkdir -p "$d/logs"
+          python3 -I scripts/ci/vitest_affected_shadow.py plan --base "$BASE_SHA" --head "$HEAD_SHA" > "$d/plan.json" || { echo "plan failed; shadow skipped"; exit 0; }
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select(.conclusion=="failure" and (.name | test("api-workerd|^test"))) | .id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$d/logs/$id.log" 2>/dev/null
+          done
+          flag=; [ "$FULL_RAN" = true ] || flag=--no-full-run
+          python3 -I scripts/ci/vitest_affected_shadow.py report --plan "$d/plan.json" --log "$d"/logs/*.log $flag >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
+            || python3 -I scripts/ci/vitest_affected_shadow.py report --plan "$d/plan.json" $flag >> "$GITHUB_STEP_SUMMARY"
+          tail -n +3 "$GITHUB_STEP_SUMMARY" | head -12
+          exit 0
+
   test:
     # Runs after the API Worker shards whatever they end with, and fails on a red shard (its last step), so the
     # `test` check that the deploys and prod-promote.ts read still covers the whole suite.
@@ -385,7 +425,8 @@ jobs:
     # A Blacksmith LINUX_RUNNER is taken as the other jobs here take it (the label the probe saw serving). On
     # 2026-11-20 LINUX_RUNNER was blacksmith-4vcpu (serving) while linux_8 was blacksmith-8vcpu, and this job alone
     # skipped LINUX_RUNNER: staging's test sat queued 25+ min (run 44637914493 attempt 3) with no 8 vCPU job running.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (services); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     # 55 for its own steps, plus up to 40 to rerun API Worker shards whose runner died (see that step).
     timeout-minutes: 95
     services:
@@ -2066,9 +2107,8 @@ jobs:
     if: ${{ (always() && (needs.deploy-production.result == 'success' || needs.promote-production.result == 'success')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     # cmux-next-cloud-journey holds the production agent test account as CMUX_DOGFOOD_STACK_*, shadowing the
-    # repository's pair (the dev Stack account, which production rejects with EMAIL_PASSWORD_MISMATCH).
-    # CLAUDE_CODE_OAUTH_TOKEN (the login machine-vault-e2e.yml gives its daemons) is the journey's "pass Claude
-    # login": the Mac's login copy, so a chat reply comes back.
+    # repository's pair (the dev Stack account, which production rejects with EMAIL_PASSWORD_MISMATCH). Every
+    # journey here runs on the model stub, so the job holds no Claude login.
     environment:
       name: cmux-next-cloud-journey
       deployment: false
@@ -2156,18 +2196,28 @@ jobs:
           curl -fsS https://cloud-api.cmux.dev/v1/health
           echo "::error title=cmux-api rolled back automatically::${CANDIDATE:0:12} turned production's stub journey red (green before it); automatic promotes hold it and take the next newer staging-proven commit after the 6 h spacing."
           exit 1
-      # The real-model journey proves the deploy (its verdict annotation); it never rolls back.
+      # The journey proves the deploy (its verdict annotation); it never rolls back. It runs on the model stub, as
+      # the hourly production journey does (Leo, 2026-11-30: "id rather we just remove all the true calls to
+      # models"): no Claude login, no real model. The real-model leg it replaced was the job's only red on
+      # feat-cmux-next (run 47198097944, 2026-12-03): its one login slot was spent (HTTP 429), so it fell to team
+      # mode, the test team had no inference gateway online, and the reply read "No cmux inference gateway is online
+      # for this team" on a good deploy. After a promote, the stub step above already ran this journey; its verdict
+      # is the job's (next step), so the deploy is not journeyed twice.
       - name: Cloud journey (prod)
-        if: always()
+        if: always() && steps.stub.outcome == 'skipped'
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          # The journey's own Claude login first: the repository's is shared by claude.yml, cloud-chat-proof and
-          # every journey, and its weekly limit turned run 44764045780's after-promote reply red.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
+          JOURNEY_MODEL: stub
           TARGET: prod
         run: bash scripts/cmux-next/cloud-journey-ci.sh
+      # The stub step continues on error (so the rollback step can read it); its red still fails the job here.
+      - name: Cloud journey after the promote (verdict)
+        if: always() && steps.stub.outcome == 'failure'
+        run: |
+          echo "::error title=Cloud journey red after the promote::the model-stub journey after the promote failed (its steps and verdict are in the step above and the job summary)"
+          exit 1
 
   preview-cleanup:
     environment: cmux-next-preview-deploy

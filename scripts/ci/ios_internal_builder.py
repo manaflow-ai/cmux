@@ -240,6 +240,27 @@ def failure_backoff(streak: int) -> dt.timedelta:
     return min(FAILURE_BACKOFF_MAX, FAILURE_BACKOFF_START * 2 ** min(streak - 2, 16))
 
 
+# After this many nightly builds fail in a row, the trigger's decide job fails (red on every feat-cmux-next push)
+# instead of only backing off. 2026-12-03: seven INTERNAL builds failed the App Store rules check one after
+# another for 15 hours (#73277 restored a PrivateFrameworks path) while every decide run stayed green, so no
+# one saw that cmux INTERNAL had stopped shipping. One or two failures stay quiet: the backoff retries infra.
+STALL_STREAK = 3
+
+
+def stall_alarm(runs: list[dict]) -> str | None:
+    """The alarm text when the nightly builder has failed STALL_STREAK or more times in a row, else None."""
+    nightly = sorted((r for r in runs if not r.get("yolo") and r.get("conclusion") not in ("cancelled", "skipped")),
+                     key=lambda r: (_parse(r["created_at"]), r.get("id", 0)), reverse=True)
+    streak, newest = failure_streak(nightly)
+    if streak < STALL_STREAK or newest is None:
+        return None
+    last_ok = next((r for r in nightly if r.get("conclusion") == "success"), None)
+    since = f"since run {last_ok.get('id')} ({last_ok['created_at']})" if last_ok else "with no success on record"
+    return (f"cmux INTERNAL is not shipping: {streak} builds failed in a row {since}; newest failure "
+            f"https://github.com/{REPO}/actions/runs/{newest.get('id')} on {newest['sha'][:12]}. Fix its cause; "
+            "this trigger stays red until a build uploads")
+
+
 # A run that has not started: a newer run in the builder's concurrency group replaces it.
 WAITING_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
 
@@ -365,6 +386,16 @@ def _gh_json(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts:
     return json.loads(_gh_api(args, runner=runner, sleep=sleep, attempts=attempts))
 
 
+def _refused(stderr: str, detail: str) -> str:
+    """GitHub's reason for a refused `gh api` call: its message line (scripts/ci/github_refusal.py gh_reason), else
+    DETAIL."""
+    try:
+        from github_refusal import gh_reason  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return detail
+    return gh_reason(stderr) if (stderr or "").strip() else detail
+
+
 def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: int = 4) -> str:
     """`gh api ARGS`'s stdout, with _gh_json's retries."""
     detail = ""
@@ -374,12 +405,12 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             return r.stdout
         detail = (r.stderr or r.stdout or "").strip()
         if not _TRANSIENT.search(detail):
-            print(f"gh api {' '.join(args)}: {detail}", file=sys.stderr)
+            print(f"gh api {' '.join(args)}: {_refused(r.stderr, detail)}", file=sys.stderr)
             raise subprocess.CalledProcessError(r.returncode, r.args, r.stdout, r.stderr)
         if attempt + 1 < attempts:
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
-            print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
-                  file=sys.stderr)
+            print(f"::warning::gh api {args[0]}: {_refused(r.stderr, detail)}; retry {attempt + 1}/{attempts - 1} "
+                  f"in {wait}s", file=sys.stderr)
             job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
     raise GitHubUnavailable(detail)
 
@@ -669,7 +700,22 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     if decision.reason.startswith("BLOCKED"):
         # An annotation on the decide run; for a failure backoff the builder's own newest run stays red.
         print(f"::error title=cmux INTERNAL builder held::{decision.reason}")
+    _write_stall(stall_alarm(runs))
     return 0
+
+
+def _write_stall(alarm: str | None) -> None:
+    """stalled=true and an error annotation; the workflow's last step fails the decide job on it."""
+    if alarm:
+        print(f"::error title=cmux INTERNAL stalled::{alarm}")
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"stalled={'true' if alarm else 'false'}\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if alarm and summary:
+        with open(summary, "a") as fh:
+            fh.write(f"**{alarm}**\n")
 
 
 def _dispatch_once(args: list[str], runner, sleep):

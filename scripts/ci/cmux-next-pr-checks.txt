@@ -90,6 +90,7 @@ python3 -I scripts/cmux-next/check-kill-switches.py
 bash tests/test_build_web_bundles_from.sh
 # Web update pointer
 python3 tests/test_web_ota_publication_contract.py
+python3 tests/test_web_ota_pointer_openssl.py
 bash tests/test_web_ota_pointer.sh
 bash tests/test_web_pieces_file.sh
 # DEV update and classic import scripts

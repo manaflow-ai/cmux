@@ -3,9 +3,9 @@
 ## writes this file to App Store Connect: lines starting "##" are dropped, each {{NAME}} is filled
 ## from App Store Connect's App Review Information, and an empty value stops the run.
 ## Every double-quoted label must be a string the release app shows (tests/test_asc_review_package.py).
-## The public app (com.cmux.app) uses review-notes-asc.txt. This record has no subscriptions, so its
-## Plans screen is read-only (BillingPurchaseAvailability.appsWithoutSubscriptions) and these notes
-## promise no purchase (app_review_gate.py iap.review-notes, lane internal-submission).
+## The public app (com.cmux.app) uses review-notes-asc.txt. Billing is off in every build
+## (BillingGate.billingEnabled = false), so these notes promise no plan or purchase
+## (app_review_gate.py iap.review-notes, lane internal-submission).
 cmux for iPhone is how you reach the terminals, browsers and coding agents on your Mac. You do not need a Mac, a VPN or any network setup to review it: the demo account comes with a simulated Mac whose terminals run commands on the iPhone.
 
 Prior review resolutions:
@@ -21,7 +21,7 @@ Sign in (there is no password):
 First launch:
 - If "Choose a space" appears, tap "Personal".
 - "Connect your Mac" is for people with cmux on a Mac. Tap "Not now".
-- On "Know when an agent needs you", tap "Turn on notifications" or "Not now". Either works.
+- On "See what needs you, as it happens", tap "Turn on notifications" or "Not now". Either works.
 
 ## REVIEW DEMO STEPS: START. The review path: the demo account's simulated Mac (terminals and
 ## browser tabs on the iPhone), with no Mac and no Cloud credits.
@@ -51,7 +51,6 @@ Permissions, each optional and asked only when first used:
 Background audio (UIBackgroundModes audio): an audio message or call with Chief keeps recording while the iPhone is locked. To see it, start an audio message to Chief, lock the iPhone a few seconds, unlock and send: it includes what was said while locked.
 
 Purchases:
-- Settings > "Plan" shows the account's current plan.
-- This version offers no purchase, no subscription and no external purchase link.
+- This version sells nothing: it offers no purchase, no subscription and no external purchase link.
 
 Contact during review: {{REVIEW_CONTACT_EMAIL}}, {{REVIEW_CONTACT_PHONE}}

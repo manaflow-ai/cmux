@@ -112,6 +112,8 @@ BUNDLE_CODE = [
     # The cmux NEXT fresh-home launch smoke (nightly.yml's pre-publish gate and its harness).
     re.compile(r"launch-smoke-gate\.sh"),
     re.compile(r"fresh_home_launch_smoke\.py"),
+    # The cmux NEXT macOS VM matrix gate: it opens the DMG on the host and runs the app in VMs.
+    re.compile(r"macos-matrix-gate\.sh"),
 ]
 # Run blocks moved out of a workflow into their own script (inline_step_scripts).
 STEP_SCRIPT = re.compile(r"scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh")
@@ -1107,7 +1109,7 @@ def check_scripts(failures: list[str]) -> None:
         failures.append("scripts/ci/signing-keychain.sh: the default idle lock must be 600 seconds or less")
 
     dmg = read_lines("scripts/ci/notarize-nightly-dmg.sh", failures)
-    last_sign = index_of(dmg, '"$CODESIGN_TOOL" --force', last=True)
+    last_sign = index_of(dmg, '"$CODESIGN_RETRY_TOOL" --force', last=True)
     delete = index_of(dmg, '"$SIGNING_KEYCHAIN_TOOL" delete')
     first_smoke = index_of(dmg, 'launch_smokes "$APP_PATH"')
     if not (0 <= last_sign < delete < first_smoke):

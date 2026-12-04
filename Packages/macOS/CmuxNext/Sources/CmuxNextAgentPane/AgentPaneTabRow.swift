@@ -224,7 +224,11 @@ extension AgentPageEvent {
 
 /// A chat's header tools share its pane's tab row (the conformance is the App's, PaneContentView+Parking).
 extension PaneTabRowSharing where Self: AgentPaneView {
-    public var tabRowToolsWidth: CGFloat? { model.tabRow.sharedWidth(zoom: webView.pageZoom) }
+    /// None while the New Tab page's omnibar row shows (``AgentPaneTopBar``): the row sits at the view's top, so a view
+    /// laid over the strip put it on the tabs. A new or reloaded page starts with the kept width (``sharedWidth(zoom:)``)
+    /// until it reports, so a New Tab page that loaded, or one shown in a fast run of switches, did that (Lucas
+    /// 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading").
+    public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: webView.pageZoom) }
     public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
     public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }

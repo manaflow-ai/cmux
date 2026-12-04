@@ -169,13 +169,29 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         self.spill = spill
     }
 
-    /// Reads `source`'s pages and, once ``listen()`` runs, its changes.
+    /// Reads `source`'s pages and, once ``listen()`` runs, its changes. A source with its first page
+    /// on hand (``PagedListSource/firstPageNow()``) starts the model loaded.
     public convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source) where Source.Item == Item {
         self.init(direction: direction) { [weak source] cursor in
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
         changeStream = { [weak source] in source?.changes() ?? AsyncStream { $0.finish() } }
+        start(with: source.firstPageNow())
+    }
+
+    /// The first page a source held when the model was made (``PagedListSource/firstPageNow()``):
+    /// the model is loaded with it at once, as if ``loadFirst()`` had read it, so the list's first
+    /// layout draws the rows (or the empty state), never the loading state. A later
+    /// ``loadFirst()`` reads the page again as a refresh does, over the rows shown. A windowed
+    /// model keeps only its window of the page in memory, as with any page.
+    private func start(with page: PagedListPage<Item>?) {
+        guard let page else { return }
+        replaceAll(Self.unique(page.items))
+        cursor = page.nextCursor
+        sourceEdge = page.nextCursor == nil ? .end : .more
+        phase = .loaded
+        rebuild()
     }
 
     /// Applies the source's changes until the stream ends or the caller's task is cancelled (call
@@ -576,13 +592,15 @@ extension PagedListModel where Item: Codable {
         }, loader: loader)
     }
 
-    /// Reads `source` with a bounded window (``PagedListMemory``).
+    /// Reads `source` with a bounded window (``PagedListMemory``); a first page the source has on hand
+    /// (``PagedListSource/firstPageNow()``) starts it loaded.
     public convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source, memory: PagedListMemory) where Source.Item == Item {
         self.init(direction: direction, memory: memory) { [weak source] cursor in
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
         changeStream = { [weak source] in source?.changes() ?? AsyncStream { $0.finish() } }
+        start(with: source.firstPageNow())
     }
 }
 

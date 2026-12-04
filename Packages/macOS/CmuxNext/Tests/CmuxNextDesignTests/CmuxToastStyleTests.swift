@@ -7,7 +7,7 @@ import Testing
 /// our toasts/prompts, make a swift playground for me to pick my favorite"): the pick persists, and every
 /// toast and prompt the app draws takes it at once, the ones already showing included.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct CmuxToastStyleTests {
     /// Every kind of toast the app shows: a hint, a notice with Don't Show Again, an Undo, a Details, an
     /// error and a prompt with two actions.

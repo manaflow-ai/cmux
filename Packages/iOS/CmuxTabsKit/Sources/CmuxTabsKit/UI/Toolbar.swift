@@ -48,6 +48,25 @@ struct ToolbarLayout {
         return ToolbarLayout(back: back, capsule: capsule, right: tabs)
     }
 
+    /// The bottom toolbar's ‹ › row (`TabsKitHistoryStyle.dock`): a back | forward capsule the
+    /// bar's control height, at the bar's side inset, so its leading edge lines up with Back.
+    /// With a top bar it rests on the bottom edge where Safari's bottom bar sits (above a
+    /// software keyboard); with a bottom bar it sits one row above the bar.
+    static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeBottom: CGFloat, keyboard: CGFloat) -> CGRect {
+        let w = m.control + m.forwardExtra
+        let rowY: CGFloat
+        let x: CGFloat
+        if m.barEdge == .top {
+            x = m.topSideInset
+            rowY = keyboard > 0 ? size.height - keyboard - m.editInset - m.control
+                : size.height - max(safeBottom, 20) - m.control
+        } else {
+            x = m.sideInset
+            rowY = size.height - max(safeBottom, 20) - m.control - m.gap - m.control
+        }
+        return CGRect(x: x, y: rowY, width: w, height: m.control)
+    }
+
     /// The bar under the status bar (`barEdge == .top`). It never moves for the keyboard:
     /// Back, the address and Tabs stay one tap away while a composer below is focused.
     /// Editing keeps the field in the bar's row (Safari's top address bar); collapsed, the
@@ -72,25 +91,6 @@ struct ToolbarLayout {
             return ToolbarLayout(back: b, capsule: pill, right: t)
         }
         return ToolbarLayout(back: back, capsule: capsule, right: tabs)
-    }
-
-    /// The bottom toolbar's ‹ › row (`TabsKitHistoryStyle.dock`): a back | forward capsule the
-    /// bar's control height, at the bar's side inset, so its leading edge lines up with Back.
-    /// With a top bar it rests on the bottom edge where Safari's bottom bar sits (above a
-    /// software keyboard); with a bottom bar it sits one row above the bar.
-    static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeBottom: CGFloat, keyboard: CGFloat) -> CGRect {
-        let w = m.control + m.forwardExtra
-        let rowY: CGFloat
-        let x: CGFloat
-        if m.barEdge == .top {
-            x = m.topSideInset
-            rowY = keyboard > 0 ? size.height - keyboard - m.editInset - m.control
-                : size.height - max(safeBottom, 20) - m.control
-        } else {
-            x = m.sideInset
-            rowY = size.height - max(safeBottom, 20) - m.control - m.gap - m.control
-        }
-        return CGRect(x: x, y: rowY, width: w, height: m.control)
     }
 
     /// The top bar's row: just under the status bar (20 pt where a screen reports none).
@@ -566,7 +566,6 @@ struct TabsToolbar: View {
             .allowsHitTesting(!collapsed && !chrome.editing && showsReload)
             .accessibilityHidden(collapsed || chrome.editing || !showsReload)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            // retry-prompt-ok: the browser's own Reload control, used on purpose
             .accessibilityLabel(loading ? "Stop" : "Reload")
         }
         .frame(width: r.width, height: r.height)
