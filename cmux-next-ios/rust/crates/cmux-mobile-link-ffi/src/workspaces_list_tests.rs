@@ -241,5 +241,8 @@ fn the_disk_paints_the_last_list_cached() {
     assert!(first.structure == ListStructure::default() && first.values.is_empty());
     assert_eq!(texts(&store), ["a", "b", "Group (0)"], "cached: nothing claims Needs You");
     store.clear();
-    assert!(store.current().sections.is_empty());
+    // Sign-out is a frame: the list empties when the main thread takes it.
+    let frame = store.take_frame().expect("sign-out is a frame");
+    assert_eq!(frame.structure.deleted_sections.len(), 1);
+    assert!(frame.sections.is_empty() && store.current().sections.is_empty());
 }
