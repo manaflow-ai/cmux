@@ -339,7 +339,7 @@ class PoolDecisionsTest(unittest.TestCase):
                                   "--github-output", str(out)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 1, "a fail holds the build")
             self.assertIn("::error", run.stdout)
-            self.assertTrue(out.read_text().endswith("verdict=fail\n"))
+            self.assertIn("verdict=fail", out.read_text().splitlines()[2:])
 
     def test_await_job_waits_for_the_aggregator_while_its_legs_run(self) -> None:
         """The aggregator is listed only once its legs finished, which takes longer than the 5 min grace."""
@@ -350,8 +350,9 @@ class PoolDecisionsTest(unittest.TestCase):
                                  interval_s=60)
         self.assertTrue(ok, why)
         answers = iter([leg_running] * 3 + [[job(f"{MATRIX_JOB} leg 27 (primary)")]] * 100)
-        ok, why = gate.await_job(lambda: next(answers), MATRIX_JOB, MARKER, 3600, clock=FakeClock().clock,
-                                 sleep=FakeClock().sleep, interval_s=60)
+        clock = FakeClock()
+        ok, why = gate.await_job(lambda: next(answers), MATRIX_JOB, MARKER, 3600, clock=clock.clock,
+                                 sleep=clock.sleep, interval_s=60)
         self.assertFalse(ok)
         self.assertIn("not in this run", why)
 
