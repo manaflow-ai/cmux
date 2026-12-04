@@ -44,6 +44,15 @@ struct RefreshRejectionTests {
         }
     }
 
+    @Test("a request Stack could not read (a lost body, a wrong schema) keeps the session")
+    func malformedRequestsKeepTheSession() {
+        for code in ["SCHEMA_ERROR", "BODY_PARSING_ERROR", "ALL_OVERLOADS_FAILED", "INVALID_CONTENT_TYPE", "INVALID_ACCESS_TYPE", "ACCESS_TYPE_REQUIRED"] {
+            #expect(!APIClient.refreshRejectionRevokesSession(statusCode: 400, body: body(["code": code, "error": "Request validation failed"])), "\(code)")
+        }
+        // A refresh-token code still revokes, whatever else the answer says.
+        #expect(APIClient.refreshRejectionRevokesSession(statusCode: 401, body: body(["code": "REFRESH_TOKEN_NOT_FOUND_OR_EXPIRED", "error": "x"])))
+    }
+
     @Test("other statuses never revoke")
     func otherStatusesNeverRevoke() {
         for status in [200, 403, 404, 429, 500, 503] {
