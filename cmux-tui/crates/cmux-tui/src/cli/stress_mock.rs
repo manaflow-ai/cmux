@@ -241,6 +241,29 @@ async fn connect(target: &Target) -> Result<Arc<acpmux::client::Client>, String>
 
 // ------------------------------------------------------------------ seed
 
+/// The harness-magic features that start nothing beside the harness: each only edits the prompt,
+/// counts, or runs local checks, with no model tokens (their module docs). Any other feature on
+/// now could start a model for a mock chat's turn (`approvalReview` asks `claude -p` about each
+/// approval), so the rig does not run beside it: a new feature is refused until it is named here.
+/// acpmux's gates read the shared settings file, as the app's daemon does; a feature turned on
+/// only in the app's own environment (`ACPMUX_HM_<NAME>=1`) is not seen from here.
+const MODEL_FREE: &[&str] = &["turnRules", "cacheAlarm", "pathRules", "verify", "prefetch"];
+
+/// Stops unless every harness-magic feature on (`on`, acpmux's own gates) is [`MODEL_FREE`].
+fn no_model_beside_turns(on: &[String]) -> Result<(), String> {
+    let other: Vec<&str> =
+        on.iter().map(String::as_str).filter(|f| !MODEL_FREE.contains(f)).collect();
+    if other.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "harness magic {} is on, and could start a model for a mock chat's turn; turn it off for \
+         the stress run (`agents.harnessMagic.<name>.enabled: false` in cmux-next.json, or \
+         ACPMUX_HM_<NAME>=0 in the app's environment)",
+        other.join(", ")
+    ))
+}
+
 /// Stops the seed unless every Codex harness acpmux now lists (`_acpmux/harnesses`) runs the mock:
 /// a Codex profile the build reads under another name (the person's folder) would start their real
 /// Codex for a chat or a model list.
@@ -287,6 +310,7 @@ fn not_the_mock(list: &Value, mock: &Path) -> Vec<String> {
 }
 
 async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
+    no_model_beside_turns(&acpmux::hub::harness_magic_on_now())?;
     let mock = target::mock_binary(o.mock.as_deref())?;
     let profile = target.write_profile(&mock, o.speed, o.approval_timeout)?;
     let client = connect(target).await?;
@@ -529,6 +553,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     if sessions.is_empty() {
         return Err(format!("no mock chats yet: cmux dev stress-mock seed --tag {}", target.tag));
     }
+    no_model_beside_turns(&acpmux::hub::harness_magic_on_now())?;
     let link = Link::new(target.clone());
     link.first().await?;
     let busy: Arc<std::sync::Mutex<Vec<bool>>> =
@@ -552,6 +577,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     let mut rng = Rng::new(o.seed ^ 0x5eed);
     let began = Instant::now();
     let mut last_say = Instant::now();
+    let mut refused_by_magic: Option<String> = None;
     eprintln!(
         "stress-mock: driving {} mock chats in cmux DEV {} at {} turns/s, at most {} at once; Ctrl-C stops",
         sessions.len(),
@@ -592,6 +618,12 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         }
         if last_say.elapsed() >= Duration::from_secs(10) {
             last_say = Instant::now();
+            // The settings are read at each use, so a feature turned on mid-run stops it here.
+            if let Err(why) = no_model_beside_turns(&acpmux::hub::harness_magic_on_now()) {
+                eprintln!("stress-mock: stopping: {why}");
+                refused_by_magic = Some(why);
+                break;
+            }
             let running = busy
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -608,6 +640,9 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         }
     }
     let _ = scope.close(Duration::from_secs(5)).await;
+    if let Some(why) = refused_by_magic {
+        return Err(why);
+    }
     let reconnects = link.reconnects.load(Ordering::SeqCst);
     let say = format!(
         "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start, {} cut off by a relaunch, {reconnects} reconnects",

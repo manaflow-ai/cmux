@@ -24,7 +24,8 @@ import Testing
         var diffs = 0
         for turn in turns {
             let records = turn.records + (turn.afterAllow?.records ?? []) + (turn.afterDecline?.records ?? [])
-            for record in records where record["dir"]?.stringValue == "in" {
+            // A Codex plan is not drawn on the phone since #73639, from a Mac or from here.
+            for record in records where record["dir"]?.stringValue == "in" && record["kind"]?.stringValue != "plan" {
                 let events = mapper.map(record)
                 #expect(!events.isEmpty, "a Codex update the phone cannot decode: \(record)")
                 for case .update(let update) in events {
@@ -42,7 +43,8 @@ import Testing
                 #expect(mapper.map(record).contains { if case .permissionRequest = $0 { true } else { false } })
             }
         }
-        for kind in ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"] {
+        #expect(turns.contains { $0.records.contains { $0["kind"]?.stringValue == "plan" } }, "Codex's plan updates are recorded")
+        for kind in ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"] {
             #expect(updates.contains(kind), "no \(kind): \(updates.sorted())")
         }
         #expect(toolKinds.isSuperset(of: [.execute, .edit, .fetch]), "\(toolKinds)")
@@ -81,7 +83,8 @@ import Testing
         await hub.bind(mac.channel())
         #expect(hub.isReady)
         #expect(hub.sessions.count == 3)
-        #expect(hub.sessions.values.allSatisfy { $0.harness == "codex" && $0.displayName == "Codex" })
+        // Named as acpmux names a Codex chat (`codex-N`), which is no chat name of its own.
+        #expect(hub.sessions.values.allSatisfy { $0.harness == "codex" && $0.chatName == nil })
 
         let tab = rows[0].tabs[0]
         let session = try #require(StressMockPlan.sessionID(forTab: tab.id))
@@ -134,17 +137,17 @@ import Testing
     // MARK: No GUI code knows the stress path
 
     /// The files that may name the stress path: the peer and its recording, the plan and fleet that
-    /// seed the list, the Developer control, and the two launch hooks. Nothing that draws a chat, a
-    /// list row or the Feed is among them.
+    /// seed the list, its Developer switch and control, and the launch hooks (`ShellView` since the
+    /// split layout, #73971). Nothing that draws a chat, a list row or the Feed is among them.
     static let stressFiles: [String: [String]] = [
         "CmuxMobileLive/StressCodexMac.swift": [],
         "CmuxMobileLive/StressCodexTurns.swift": [],
         "CmuxMobileModel/StressMockPlan.swift": [],
         "CmuxMobileModel/StressMockFleet.swift": [],
-        "CmuxMobileModel/DevSwitches.swift": [],
+        "CmuxMobileModel/DevSwitches/DevSwitch+StressMockAgents.swift": [],
         "CmuxMobileSettings/StressMockSection.swift": [],
         // Hooks: only these lines.
-        "CmuxMobileShell/RootView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
+        "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
         "CmuxMobileSettings/SettingsScreen.swift": ["StressMockFleet.switchName", "StressMockSection(store: store)"],
     ]
     static let stressNames = ["StressCodex", "StressMock", "MockCodex", "HarnessName", "codex-mock", "Codex (mock)", "stress.mockAgents"]

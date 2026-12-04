@@ -98,6 +98,10 @@ fn the_mock_must_be_named_like_codex() {
     std::fs::write(&right, "").expect("write");
     assert!(target::mock_binary(Some(&right)).is_ok());
     assert!(target::mock_binary(Some(&dir.join("missing-codex"))).is_err());
+    // A renamed real Codex is named like Codex too, and is no mock (review of #73936).
+    let renamed = dir.join("cmux-codex");
+    std::fs::write(&renamed, "").expect("write");
+    assert!(target::mock_binary(Some(&renamed)).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -199,6 +203,20 @@ fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
         "id = \"codex\"\ncommand = \"/usr/local/bin/codex\"\n"
     );
     assert!(!t.set_aside_file().exists());
+    // A profile the person added while seeded, beside the one set aside: the next seed stops
+    // rather than write over either (review of #73936), and clear leaves both.
+    t.write_profile(mock, 1.0, 120).expect("seed");
+    std::fs::write(&path, "id = \"codex\"\ncommand = \"/opt/new/codex\"\n").expect("added");
+    assert!(t.write_profile(mock, 1.0, 120).is_err());
+    assert!(std::fs::read_to_string(&path).unwrap_or_default().contains("/opt/new/codex"));
+    assert!(
+        std::fs::read_to_string(t.set_aside_file())
+            .unwrap_or_default()
+            .contains("/usr/local/bin/codex")
+    );
+    t.restore_profile().expect("clear");
+    assert!(std::fs::read_to_string(&path).unwrap_or_default().contains("/opt/new/codex"));
+    std::fs::remove_file(t.set_aside_file()).expect("rm aside");
     // With none to put back, clear leaves no codex profile at all (acpmux finds Codex again).
     std::fs::remove_file(&path).expect("rm");
     t.write_profile(mock, 1.0, 120).expect("seed");
@@ -352,4 +370,19 @@ async fn run_connects_again_after_the_app_is_relaunched() {
 /// `acpmux.sock` path is past the socket limit and `Target::of_tag` refuses the tag.
 fn short_home(name: &str) -> PathBuf {
     PathBuf::from(format!("/tmp/sm-{name}-{}", std::process::id()))
+}
+
+/// Review of #73936: with `agents.harnessMagic.approvalReview.enabled` on, every mock approval
+/// would go to `claude -p` on the person's account. The rig runs only beside harness-magic
+/// features that start no model, and stops on any other, a new one included.
+#[test]
+fn the_rig_refuses_harness_magic_that_could_call_a_model() {
+    let on = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    // What the DEV ios-next daemon stamped on 6,538 rig turns (2026-12-04).
+    let seen = on(&["turnRules", "cacheAlarm", "pathRules", "verify", "prefetch"]);
+    assert!(no_model_beside_turns(&seen).is_ok());
+    assert!(no_model_beside_turns(&[]).is_ok());
+    let review = no_model_beside_turns(&on(&["verify", "approvalReview"])).expect_err("refused");
+    assert!(review.contains("approvalReview") && !review.contains("verify,"), "{review}");
+    assert!(no_model_beside_turns(&on(&["aFeatureAddedLater"])).is_err());
 }

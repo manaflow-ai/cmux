@@ -122,8 +122,17 @@ impl Target {
             let aside = self.set_aside_file_for(id);
             if let Ok(old) = std::fs::read_to_string(&path)
                 && !is_ours(&old)
-                && !aside.exists()
             {
+                // A profile of the build's own beside one already set aside (one added after a
+                // seed): writing over either would lose it, so stop and let the person choose.
+                if aside.exists() {
+                    return Err(format!(
+                        "{} and {} are both the build's own Codex profiles; keep one, then seed \
+                         again",
+                        path.display(),
+                        aside.display()
+                    ));
+                }
                 std::fs::rename(&path, &aside).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -147,6 +156,9 @@ impl Target {
         Ok(())
     }
 }
+
+/// The mock's file name, the only program the seed puts in place of Codex.
+const MOCK_FILE: &str = "cmux-mock-codex";
 
 /// The first line of the mock's profile: how `clear` knows the file is its own. The only marker,
 /// below every UI: nothing a client is sent says the harness is a mock.
@@ -216,8 +228,9 @@ pub(super) fn profile_toml_as(
     )
 }
 
-/// The mock binary: `given`, else `cmux-mock-codex` beside this program, else on PATH. Its name
-/// must end in `-codex` (acpmux runs only such a program through its Codex bridge).
+/// The mock binary: `given`, else `cmux-mock-codex` beside this program, else on PATH. Its file
+/// (symlinks followed) must be named `cmux-mock-codex`: acpmux runs any `*-codex` through its
+/// Codex bridge, and a renamed real Codex (`cmux-codex`) would call a model.
 pub(super) fn mock_binary(given: Option<&Path>) -> Result<PathBuf, String> {
     let beside = std::env::current_exe()
         .ok()
@@ -236,9 +249,8 @@ pub(super) fn mock_binary(given: Option<&Path>) -> Result<PathBuf, String> {
         )?,
     };
     let path = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-    if !stem.ends_with("-codex") {
-        return Err(format!("{}: the mock's file name must end in -codex", path.display()));
+    if path.file_name().and_then(|s| s.to_str()) != Some(MOCK_FILE) {
+        return Err(format!("{}: the mock's file must be named {MOCK_FILE}", path.display()));
     }
     Ok(path)
 }

@@ -218,7 +218,11 @@ public actor StressCodexMac {
             sessions[old]?.auto?.cancel()
             sessions[old]?.auto = nil
         }
-        if session.asksFirst, session.turn == nil, let turn = turns.first(where: \.asks) {
+        // The ask a waiting row opens on: one whose allowed turn runs to its end, so Allow shows
+        // the rest of the turn (a turn that fails after its approval still comes by itself).
+        let ask = turns.first { $0.asks && $0.afterAllow?.result["status"]?.stringValue == "completed" }
+            ?? turns.first(where: \.asks)
+        if session.asksFirst, session.turn == nil, let turn = ask {
             sessions[sessionID]?.asksFirst = false
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
         }
