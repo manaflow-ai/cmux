@@ -1,0 +1,50 @@
+{
+  "caption": "A notice at the bottom left splits cmux's own memory from the programs running in it.",
+  "frameInterval": 0.25,
+  "launch_args": [
+    "--showcase"
+  ],
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A terminal that holds 900 MB",
+      "cmux": [
+        "action",
+        "run",
+        "newTab",
+        "--arg",
+        "name=Build",
+        "--arg",
+        "cwd=/tmp",
+        "--arg",
+        "command=/bin/sh -c \"clear; printf 'cargo test (a big build)\\n'; perl -e '@a = (\\\"x\\\" x (900 << 20)); sleep 900'; :\"",
+        "--focus"
+      ],
+      "wait": 4
+    },
+    {
+      "title": "macOS reports memory pressure",
+      "rpc": {
+        "method": "debug.memory_pressure_toast",
+        "params": {
+          "level": "critical"
+        }
+      },
+      "wait": 3,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0,
+    0.5,
+    0.6,
+    0.5
+  ]
+}

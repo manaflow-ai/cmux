@@ -71,6 +71,7 @@ final class AppResourceSource: ResourceSampleSource {
             for index in chromiumTabs {
                 let clients = resolved.rendererClients[tabs[index].tabID] ?? []
                 tabs[index].processes = clients.compactMap { byClient[$0] }.filter { !foreign.contains($0) }.map { ProcessKey(pid: $0) }
+                tabs[index].ownedByApp = Set(tabs[index].processes)
             }
             if !resolved.includesAppShare { shared.removeAll() }
         }
@@ -86,7 +87,7 @@ final class AppResourceSource: ResourceSampleSource {
 
         // Terminals: one request per daemon.
         for query in resolved.daemons {
-            let request = TerminalResourcesRequest(surfaces: query.terminals.map(\.surface))
+            let request = TerminalResourcesRequest(surfaces: resolved.includesAppShare ? nil : query.terminals.map(\.surface)) // nil starts no parked tab
             guard query.supported, let connection = query.connection,
                   let response = try? await connection.request(request, timeout: .seconds(1)) else {
                 for terminal in query.terminals { if let index = tabIndex[terminal.tabID] { tabs[index].available = false } }
@@ -96,6 +97,7 @@ final class AppResourceSource: ResourceSampleSource {
             for terminal in query.terminals {
                 guard let index = tabIndex[terminal.tabID], let tree = bySurface[terminal.surface] else { continue }
                 var keys: [ProcessKey] = []
+                if let host = tree.host { tabs[index].ownedByApp = [ProcessKey(host: query.host, pid: host.pid)] }
                 for process in [tree.host].compactMap({ $0 }) + tree.processes {
                     let key = ProcessKey(host: query.host, pid: process.pid)
                     keys.append(key)
@@ -173,7 +175,9 @@ final class AppResourceSource: ResourceSampleSource {
                 }
                 var sources = TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: kind, processes: [])
                 switch (page as? any BrowserProcessReporting)?.contentProcesses ?? .none {
-                case .pids(let pids): sources.processes = pids.map { ProcessKey(pid: $0) }
+                case .pids(let pids):
+                    sources.processes = pids.map { ProcessKey(pid: $0) }
+                    sources.ownedByApp = Set(sources.processes)
                 case .chromiumRendererClients(let clients): resolved.rendererClients[tab.id] = clients
                 case .none: break
                 }
@@ -182,8 +186,9 @@ final class AppResourceSource: ResourceSampleSource {
                 // An agent chat's page (its acpmux agent runs apart); none while it hibernates.
                 let view = services.madeAgentTabs.flatMap { $0.views[$0.tabKey(of: tab)] }
                 let pid = view.flatMap { WebContentProcess.identifier(of: $0.webView) }
+                let page = pid.map { [ProcessKey(pid: $0)] } ?? []
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .webkit,
-                                                        processes: pid.map { [ProcessKey(pid: $0)] } ?? [], available: pid != nil))
+                                                        processes: page, available: pid != nil, ownedByApp: Set(page)))
                 if let ref = tab.agentSession, let session = ref.session { resolved.agents.append(.init(tabID: tab.id, session: session, host: ref.host)) }
             case .remoteTerminal, .conversation, .other:
                 // A remote reference or a conversation's processes run on its own session.

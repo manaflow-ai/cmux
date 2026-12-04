@@ -98,16 +98,23 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     /// inset from the trailing edge. `floor` gives the lowest bottom edge a toast of a width may take.
     static func anchors(sizes: [NSSize], placements: [CmuxToastPlacement] = [], in bounds: NSRect,
                         floor: (CGFloat) -> CGFloat) -> [NSRect] {
-        let request = AnchorsRequest(sizes: sizes.map(WireSize.init), placements: placements, bounds: WireRect(bounds),
+        // A bottom-leading toast is the bottom-trailing anchor the core gives, mirrored across the window: the
+        // pinned core knows the two placements it has always had, so every app build stacks the same.
+        let wire = placements.map { $0 == .bottomLeading ? CmuxToastPlacement.bottomTrailing : $0 }
+        let request = AnchorsRequest(sizes: sizes.map(WireSize.init), placements: wire, bounds: WireRect(bounds),
                                      floors: sizes.map { floor($0.width) })
         let fallback = sizes.map { _ in WireRect(bounds) }
-        return DesignCore.value("toast.anchors", request, as: [WireRect].self, else: fallback).map(\.rect)
+        let rects = DesignCore.value("toast.anchors", request, as: [WireRect].self, else: fallback).map(\.rect)
+        return rects.enumerated().map { index, rect in
+            guard placements.indices.contains(index), placements[index] == .bottomLeading else { return rect }
+            return NSRect(x: bounds.minX + (bounds.maxX - rect.maxX), y: rect.minY, width: rect.width, height: rect.height)
+        }
     }
 
     private func anchors(of stack: Stack, in window: NSWindow) -> [NSRect] {
         let bounds = window.contentView?.bounds ?? .zero
-        return Self.anchors(sizes: stack.entries.map(\.view.frame.size), placements: stack.entries.map(\.view.look.placement),
-                            in: bounds) {
+        let placements = stack.entries.map { $0.view.toast.placement ?? $0.view.look.placement }  // a toast's own place first
+        return Self.anchors(sizes: stack.entries.map(\.view.frame.size), placements: placements, in: bounds) {
             CmuxToastAvoidance.floor(width: $0, in: bounds, window: window)
         }
     }
