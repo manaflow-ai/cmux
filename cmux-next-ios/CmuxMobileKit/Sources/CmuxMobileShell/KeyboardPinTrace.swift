@@ -54,6 +54,9 @@ final class KeyboardPinTrace: NSObject {
     /// The newest row on screen against its page while a chat opens: `moves` counts frames where
     /// it moved with nothing the reader did moving it (`ChatOpenStillMeter`, ChatOpenStillUITests).
     private var opening = ChatOpenStillMeter()
+    /// The same rule for every frame a chat shows, not only its opening (I58: "the gui ui shakes
+    /// near the bottom").
+    private var resting = ChatOpenStillMeter(window: .infinity)
     /// The transcript the last frame measured, the keyboard's top and the composer's top then.
     private var shownTranscript: ObjectIdentifier?
     private var lastKeyboardTop: CGFloat?
@@ -185,6 +188,7 @@ final class KeyboardPinTrace: NSObject {
             if shownTranscript != id {
                 shownTranscript = id
                 opening.open(at: CACurrentMediaTime() - start)
+                resting.open(at: CACurrentMediaTime() - start)
                 write(String(format: "t=%.4f ev=open transcript=%@", CACurrentMediaTime() - start,
                              String(describing: type(of: transcript))))
             }
@@ -194,7 +198,9 @@ final class KeyboardPinTrace: NSObject {
             var composerStill = true
             if let was = lastComposerTop, let now = composerTop { composerStill = abs(was - now) <= 0.5 }
             let still = keyboardStill && composerStill && !transcript.isTracking && !transcript.isDecelerating
-            opening.add(time: CACurrentMediaTime() - start, row: reading?.row, y: reading?.y, still: still)
+            let now = CACurrentMediaTime() - start
+            opening.add(time: now, row: reading?.row, y: reading?.y, content: transcript.contentSize.height, still: still)
+            resting.add(time: now, row: reading?.row, y: reading?.y, content: transcript.contentSize.height, still: still)
             let layer = transcript.layer
             let model: CGRect = layer.bounds
             let drawn: CGRect = (layer.presentation() ?? layer).bounds
@@ -205,12 +211,14 @@ final class KeyboardPinTrace: NSObject {
             let stillFlag: Int = still ? 1 : 0
             let contentHeight: CGFloat = transcript.contentSize.height
             parts.append(String(format: "ri=%d ry=%.2f pgy=%.2f pgs=%.4f", row, rowY, pageTop, pageScale))
-            parts.append(String(format: "moff=%.2f bh=%.2f mbh=%.2f cs=%.2f still=%d",
-                                model.minY, drawn.height, model.height, contentHeight, stillFlag))
+            parts.append(String(format: "moff=%.2f doff=%.2f bh=%.2f mbh=%.2f cs=%.2f ib=%.2f still=%d",
+                                model.minY, drawn.minY, drawn.height, model.height, contentHeight,
+                                transcript.contentInset.bottom, stillFlag))
             parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
         } else if shownTranscript != nil {
             shownTranscript = nil
             opening.close()
+            resting.close()
         }
         lastKeyboardTop = keyboardTop
         lastComposerTop = composerTop
@@ -222,6 +230,12 @@ final class KeyboardPinTrace: NSObject {
             String(format: "osmax=%.2f ostravel=%.2f", opening.largest, opening.travel),
             "oslog=" + openingLog,
         ]
+        let restingLog: String = resting.log.isEmpty ? "-" : resting.log.joined(separator: ",")
+        let restingParts: [String] = [
+            "rsf=\(resting.frames)", "rsm=\(resting.moves)",
+            String(format: "rsmax=%.2f", resting.largest),
+            "rslog=" + restingLog,
+        ]
         let filePath: String = Self.traceURL.path.replacingOccurrences(of: " ", with: "%20")
         let jumpLog: String = fieldSteps.log.isEmpty ? "-" : fieldSteps.log.joined(separator: ",")
         let eventLog: String = events.isEmpty ? "-" : events.joined(separator: ",")
@@ -231,6 +245,7 @@ final class KeyboardPinTrace: NSObject {
             "pb=\(pin.breaks)", "pbf=\(pin.frames)",
             String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
             openingParts.joined(separator: " "),
+            restingParts.joined(separator: " "),
             "demo=\(demo)",
             "file=" + filePath,
             "fjlog=" + jumpLog,

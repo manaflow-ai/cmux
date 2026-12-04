@@ -422,6 +422,51 @@ final class ChatTranscriptCollectionView: UICollectionView {
         super.layoutSubviews()
         didLayout?()
     }
+
+    #if DEBUG
+    // Every move of the offset that the reader's finger does not drive, with its callers, in the
+    // motion log (`ChatMotionLog`, written by `-cmux-mobile-kbd-pin-trace`): what moved a chat
+    // that was meant to stand still (I36).
+    override var contentOffset: CGPoint {
+        willSet { settingOffset = true }
+        didSet {
+            settingOffset = false
+            guard ChatMotionLog.isOn, !isTracking, abs(contentOffset.y - oldValue.y) > 0.01 else { return }
+            let head = String(format: "agent write %.2f->%.2f dec=%d inh=%.3f by ", oldValue.y, contentOffset.y,
+                              isDecelerating ? 1 : 0, UIView.inheritedAnimationDuration)
+            ChatMotionLog.note(head + ChatMotionLog.callers())
+        }
+    }
+
+    /// Inside a `contentOffset` write (which sets the bounds): a bounds move outside one (UIKit
+    /// setting the bounds itself) is logged on its own.
+    private var settingOffset = false
+
+    override var bounds: CGRect {
+        didSet {
+            guard ChatMotionLog.isOn, !settingOffset, !isTracking, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
+            let head = String(format: "agent bounds %.2f->%.2f dec=%d inh=%.3f by ", oldValue.minY, bounds.minY,
+                              isDecelerating ? 1 : 0, UIView.inheritedAnimationDuration)
+            ChatMotionLog.note(head + ChatMotionLog.callers())
+        }
+    }
+
+    override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        if animated, ChatMotionLog.isOn {
+            let head = String(format: "agent animated-scroll %.2f->%.2f by ", self.contentOffset.y, contentOffset.y)
+            ChatMotionLog.note(head + ChatMotionLog.callers())
+        }
+        super.setContentOffset(contentOffset, animated: animated)
+    }
+
+    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        if ChatMotionLog.isOn {
+            let head = String(format: "agent scroll-rect y=%.1f h=%.1f animated=%d by ", rect.minY, rect.height, animated ? 1 : 0)
+            ChatMotionLog.note(head + ChatMotionLog.callers())
+        }
+        super.scrollRectToVisible(rect, animated: animated)
+    }
+    #endif
 }
 
 /// A transcript row's cell: SwiftUI content (`ChatRowView`) that measures its own height.

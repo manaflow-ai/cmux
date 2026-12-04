@@ -75,6 +75,48 @@ struct ChatOpenStillTests {
         #expect(idle.frames == 0)
     }
 
+    @Test func theOpenSawtoothOfAStreamingChatCounts() {
+        // iPhone 16e, the stress fleet's busy Codex chat (run 20261204T050354Z-40475, open 5): the
+        // content shrank 307 pt, the offset slid down after it and the pin snapped it back, twice,
+        // with the content the same height throughout.
+        var meter = ChatOpenStillMeter()
+        meter.open(at: 0)
+        let ys: [CGFloat] = [684, 685, 690.33, 700, 713.67, 731.33, 752.33, 776, 801.33, 684, 711, 737, 762, 785, 684,
+                             700.67, 713.67, 722.33, 726.33, 726.67, 726.67]
+        for (index, y) in ys.enumerated() {
+            meter.add(time: 0.17 + Double(index) * Self.frame, row: 28, y: y, content: 2173, still: true)
+        }
+        #expect(meter.moves == 18)
+        #expect(abs(meter.largest - 117.33) < 0.01)
+    }
+
+    @Test func rowsTheFollowMovesForNewContentAreNotAShake() {
+        // A streamed row grows by a line and the reader follows the newest row: the rows above move
+        // up by the growth in the frame the content grew. That is the follow, not a move.
+        var meter = ChatOpenStillMeter()
+        meter.open(at: 0)
+        meter.add(time: 0, row: 41, y: 694, content: 2832, still: true)
+        meter.add(time: Self.frame, row: 41, y: 674, content: 2852, still: true)
+        meter.add(time: 2 * Self.frame, row: 41, y: 654, content: 2872, still: true)
+        meter.add(time: 3 * Self.frame, row: 41, y: 654, content: 2872, still: true)
+        #expect(meter.frames == 1)
+        #expect(meter.moves == 0)
+        // The content the same height and the row moving: judged.
+        meter.add(time: 4 * Self.frame, row: 41, y: 630, content: 2872, still: true)
+        #expect(meter.moves == 1)
+    }
+
+    @Test func withNoWindowEveryFrameAChatShowsIsJudged() {
+        var meter = ChatOpenStillMeter(window: .infinity)
+        meter.open(at: 0)
+        meter.add(time: 60, row: 3, y: 500, content: 1000, still: true)
+        meter.add(time: 60 + Self.frame, row: 3, y: 470, content: 1000, still: true)
+        #expect(meter.frames == 1)
+        #expect(meter.moves == 1)
+        meter.reset()
+        #expect(meter.judged == .infinity)
+    }
+
     @Test func subPointStepsAreWithinTolerance() {
         var meter = ChatOpenStillMeter()
         meter.open(at: 0)

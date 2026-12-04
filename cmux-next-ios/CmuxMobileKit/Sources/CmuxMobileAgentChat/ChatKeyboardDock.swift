@@ -940,6 +940,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     func scrollTranscript(toTop: Bool, animated: Bool) {
+        #if DEBUG
+        noteMotion("jump", detail: String(format: "toTop=%d animated=%d from=%.2f bottom=%.2f by ", toTop ? 1 : 0, animated ? 1 : 0,
+                                          scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
+        #endif
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
         endFoldHold(force: true)
@@ -1031,6 +1035,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // target, then animate only that last screen.
             let screen = scrollView.bounds.height
             let distance = target.y - scrollView.contentOffset.y
+            #if DEBUG
+            noteMotion("scroll", detail: String(format: "to=%.2f distance=%.1f cut=%d", target.y, distance, abs(distance) > screen * 1.5 ? 1 : 0))
+            #endif
             if abs(distance) > screen * 1.5 {
                 // The cut lands with no implicit animations, and the transcript stays hidden
                 // for the frame SwiftUI needs to draw the new rows (a tile was drawn over the

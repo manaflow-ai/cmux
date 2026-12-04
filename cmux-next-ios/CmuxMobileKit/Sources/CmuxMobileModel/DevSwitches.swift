@@ -92,6 +92,11 @@ public enum DevSwitches {
         ]),
         // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
         FeedGate.devSwitch,
+        // The agent chat gallery (CmuxMobileAgentChat `AgentChatGalleryRoot`): every chat card and state on
+        // fixed transcripts, opened at launch instead of the app (its Turn Off button leaves it).
+        DevSwitch("chat.gallery", title: "Agent Chat Gallery", default: "off", [
+            "off": "Off", "on": "On (opens at launch)",
+        ]),
         // Settings > Developer > Stress: seed, drive and clear N workspaces of replayed Codex chats (`StressMockFleet`).
         DevSwitch("stress.mockAgents", title: "Mock Agent Stress", default: "off", [
             "off": "Off", "on": "On",
