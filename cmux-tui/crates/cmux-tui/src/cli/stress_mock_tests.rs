@@ -178,7 +178,7 @@ fn no_completion_for_the_stress_profile_can_run_a_real_codex() {
 
 #[test]
 fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
-    let home = std::env::temp_dir().join(format!("stress-mock-home-{}", std::process::id()));
+    let home = short_home("home");
     let t = Target::of_tag("ios-next", &home).expect("a DEV tag");
     let path = t.profile_file();
     std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
@@ -204,7 +204,75 @@ fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
     t.write_profile(mock, 1.0, 120).expect("seed");
     t.restore_profile().expect("clear");
     assert!(!path.exists());
+    // Every other name of Codex the seed took is gone after clear too.
+    for id in plan::CODEX_NAMES {
+        assert!(!t.profile_file_for(id).exists(), "{id}");
+    }
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// 2026-12-04 04:42Z: with only `codex` replaced, the DEV daemon's live model list ran the
+/// person's real Codex as `codex-app-server` and `codex-acp`, the names acpmux discovery gives it
+/// beside `codex`. Every harness discovery makes of an installed Codex (or its ACP adapter) must be
+/// one the seed replaces, and acpmux must load each replacement as the mock under that name.
+#[test]
+fn the_seed_replaces_every_name_acpmux_gives_codex() {
+    let installed = |bin: &str| Some(format!("/usr/local/bin/{bin}"));
+    let found = acpmux::config::discover_harnesses_from(None, &installed);
+    let codex: Vec<&String> = found
+        .iter()
+        .filter(|(_, p)| {
+            p.argv
+                .first()
+                .and_then(|a| Path::new(a).file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("codex"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(codex.iter().any(|n| *n == "codex"), "{codex:?}");
+    for name in &codex {
+        assert!(
+            plan::CODEX_NAMES.contains(&name.as_str()),
+            "{name} runs Codex and the seed leaves it"
+        );
+    }
+
+    let home = short_home("names");
+    let t = Target::of_tag("ios-next", &home).expect("a DEV tag");
+    let mock = Path::new("/opt/bin/cmux-mock-codex");
+    t.write_profile(mock, 1.0, 120).expect("seed's profiles");
+    let loaded = acpmux::config::profiles::load(&acpmux::config::profiles::ProfileSources {
+        user_dir: t.profile_file().parent().map(Path::to_path_buf),
+        ..Default::default()
+    });
+    for id in plan::CODEX_NAMES {
+        let (profile, _) = loaded.profiles.get(id).unwrap_or_else(|| panic!("{id} loads"));
+        assert_eq!(profile.argv, [mock.to_string_lossy().as_ref(), "app-server"], "{id}");
+        assert_eq!(
+            profile.env.get("CODEX_PATH").map(String::as_str),
+            Some("/opt/bin/cmux-mock-codex")
+        );
+    }
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_seed_names_a_codex_harness_that_still_runs_another_program() {
+    let mock = Path::new("/opt/bin/cmux-mock-codex");
+    let list = serde_json::json!({"harnesses": {
+        "codex": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
+        "codex-acp": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
+        "codex-sr": {"argv": ["/Users/p/.local/bin/codex", "app-server"], "family": "codex"},
+        "my-codex": {"argv": ["/opt/wrap", "x"], "family": "codex"},
+        "claude": {"argv": ["/Users/p/.local/bin/claude"], "family": "claude"},
+    }});
+    assert_eq!(
+        not_the_mock(&list, mock),
+        ["codex-sr (/Users/p/.local/bin/codex)", "my-codex (/opt/wrap)"]
+    );
+    assert!(not_the_mock(&serde_json::json!({}), mock).is_empty());
 }
 
 #[test]
@@ -246,7 +314,7 @@ fn fake_acpmux(socket: &Path) -> tokio::task::JoinHandle<()> {
 /// for the relaunched app on the same socket and goes on.
 #[tokio::test]
 async fn run_connects_again_after_the_app_is_relaunched() {
-    let dir = std::env::temp_dir().join(format!("smrl{}", std::process::id()));
+    let dir = short_home("relaunch");
     std::fs::create_dir_all(&dir).expect("dir");
     let mut target = Target::of_tag("ios-next", &dir).expect("a DEV tag");
     target.acpmux_socket = dir.join("a.sock");
@@ -265,18 +333,23 @@ async fn run_connects_again_after_the_app_is_relaunched() {
     let done = || true;
     assert!(link.live(&done).await.is_none());
     // The new build comes up on the same socket while the link waits for it.
-    let relaunched = {
-        let socket = target.acpmux_socket.clone();
-        tokio::spawn(async move {
-            tokio::task::yield_now().await;
-            fake_acpmux(&socket)
-        })
-    };
+    let (relaunched, app_up) = tokio::sync::oneshot::channel();
+    let socket = target.acpmux_socket.clone();
+    tokio::spawn(async move {
+        tokio::task::yield_now().await;
+        let _ = relaunched.send(fake_acpmux(&socket));
+    });
     let after = link.live(&never).await.expect("connected again");
     assert!(!after.is_closed());
     assert!(!Arc::ptr_eq(&before, &after));
     assert!(after.request("ping", json!({})).await.is_ok());
     assert_eq!(link.reconnects.load(Ordering::SeqCst), 1);
-    relaunched.await.expect("the relaunched app").abort();
+    app_up.await.expect("the relaunched app").abort();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A home for a [`Target`] under `/tmp`: under macOS's long temp folder the build's
+/// `acpmux.sock` path is past the socket limit and `Target::of_tag` refuses the tag.
+fn short_home(name: &str) -> PathBuf {
+    PathBuf::from(format!("/tmp/sm-{name}-{}", std::process::id()))
 }

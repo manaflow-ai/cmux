@@ -11,9 +11,11 @@
 //! cmux dev stress-mock clear  --tag TAG [--json]
 //! ```
 //!
-//! `seed` makes the mock that build's `codex` (`<ACPMUX_HOME>/harnesses/codex.toml`: a DEV build's
-//! own folder, read by no other build; a `codex.toml` it had is set aside until `clear`), so nothing
-//! above acpmux can tell it from Codex, then
+//! `seed` makes the mock that build's `codex`, under each name acpmux gives Codex (`codex.toml`,
+//! `codex-app-server.toml`, `codex-acp.toml` in `<ACPMUX_HOME>/harnesses`: a DEV build's own
+//! folder, read by no other build; one it had is set aside until `clear`), so nothing above acpmux
+//! can tell it from Codex and no Codex the daemon starts is the person's; it stops unless acpmux then
+//! lists the mock for every Codex harness. Then it
 //! makes COUNT chats on it, each in its own background workspace spread over GROUPS sidebar groups
 //! (`agent.openSessionWorkspace`, never focused); `--terminals` and `--browsers` add that many
 //! workspaces beside them, each a terminal that keeps drawing (`top`, `vm_stat`, a build log) or
@@ -31,7 +33,7 @@
 mod plan;
 mod target;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -239,6 +241,51 @@ async fn connect(target: &Target) -> Result<Arc<acpmux::client::Client>, String>
 
 // ------------------------------------------------------------------ seed
 
+/// Stops the seed unless every Codex harness acpmux now lists (`_acpmux/harnesses`) runs the mock:
+/// a Codex profile the build reads under another name (the person's folder) would start their real
+/// Codex for a chat or a model list.
+async fn only_the_mock_is_codex(
+    client: &acpmux::client::Client,
+    mock: &Path,
+    folder: &Path,
+) -> Result<(), String> {
+    let list = client
+        .request(acpmux::rpc::method::MUX_HARNESSES, json!({}))
+        .await
+        .map_err(|e| format!("acpmux did not list its harnesses: {e:#}"))?;
+    let real = not_the_mock(&list, mock);
+    if real.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "these Codex harnesses still run another program than the mock {}: {}; give each a \
+         profile running the mock in {}, then seed again",
+        mock.display(),
+        real.join(", "),
+        folder.display()
+    ))
+}
+
+/// The Codex harnesses (family `codex`, or a program named `codex*`) in a `_acpmux/harnesses`
+/// reply whose program is not `mock`.
+fn not_the_mock(list: &Value, mock: &Path) -> Vec<String> {
+    let Some(map) = list.get("harnesses").and_then(Value::as_object) else { return vec![] };
+    map.iter()
+        .filter(|(_, h)| {
+            let program = h.pointer("/argv/0").and_then(Value::as_str).unwrap_or_default();
+            let named = Path::new(program)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("codex"));
+            let family = h.get("family").and_then(Value::as_str) == Some(PROFILE);
+            (named || family) && Path::new(program) != mock
+        })
+        .map(|(name, h)| {
+            format!("{name} ({})", h.pointer("/argv/0").and_then(Value::as_str).unwrap_or("?"))
+        })
+        .collect()
+}
+
 async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     let mock = target::mock_binary(o.mock.as_deref())?;
     let profile = target.write_profile(&mock, o.speed, o.approval_timeout)?;
@@ -247,6 +294,8 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
         .request(acpmux::rpc::method::MUX_RELOAD_CONFIG, json!({}))
         .await
         .map_err(|e| format!("acpmux did not reload its harnesses: {e:#}"))?;
+    let folder = profile.parent().unwrap_or(&target.acpmux_home);
+    only_the_mock_is_codex(&client, &mock, folder).await?;
 
     let mut state = load_state(target);
     state.tag.clone_from(&target.tag);
