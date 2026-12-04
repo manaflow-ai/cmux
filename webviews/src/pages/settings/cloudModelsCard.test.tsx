@@ -382,9 +382,9 @@ test("Cloud Models replaces a saved Claude token at its current priority", async
   models.personal.connections.push({ ...original, id: "claude-token-2", credentialInstance: "other-token" });
   const rendered = await render(models);
   await click(card(rendered).querySelector('[data-menu="connection-claude-token"]')!);
-  const reconnect = document.querySelector('[data-value="signInAgain"]');
-  expect(reconnect?.textContent).toContain("Reconnect");
-  await click(reconnect!);
+  const edit = document.querySelector('[data-value="edit"]');
+  expect(edit?.textContent).toContain("Edit");
+  await click(edit!);
   expect(panel()?.querySelector('[data-models-action="connectClaude"]')).toBeNull();
   await click(panel()!.querySelector("[data-models-claude-paste] summary")!);
   await changeValue(panel()!.querySelector('input[type="password"]')!, "sk-ant-oat01-replacement-fixture");
@@ -847,7 +847,8 @@ test("a named Cloud connection link opens its provider dialog", async () => {
 test("a signed-out Cloud ChatGPT plan opens device sign-in for that plan", async () => {
   const rendered = await render(mockModels.chatgptSignedOut);
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt"]')!);
-  await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
+  await click(document.querySelector('[role="menuitem"][data-value="edit"]')!);
+  await click(panel()!.querySelector('[data-models-action="reconnect"]')!);
   await click(panel()!.querySelector('[data-models-action="connectChatGPTDevice"]')!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
     action: "connectChatGPTDevice",

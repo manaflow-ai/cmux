@@ -577,6 +577,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         onClose={close}
         onDismiss={dismiss}
         onPickProvider={(id) => pick({ id }, selection?.returnTo)}
+        onReconnect={(next) => pick(next, selection?.returnTo)}
       />
       {!cloud && (
         <>

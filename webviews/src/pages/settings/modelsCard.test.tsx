@@ -42,6 +42,11 @@ const chooseAction = async (rendered: Rendered, connection: string, action: stri
   await click(menuItem(action));
 };
 const panel = () => document.querySelector<HTMLElement>("[data-models-dialog]");
+/** A Cloud row's sign-in: Edit, then its Reconnect. */
+const reconnectViaEdit = async (rendered: Rendered, connection: string) => {
+  await chooseAction(rendered, connection, "edit");
+  await click(action(panel()!, "reconnect")!);
+};
 const catalog = () => document.querySelector<HTMLElement>("[data-models-catalog]")!;
 const add = () => document.querySelector<HTMLButtonElement>("[data-models-add]")!;
 const choice = (id: string) => catalog().querySelector<HTMLElement>(`[data-models-choice="${id}"]`)!;
@@ -217,8 +222,7 @@ test("reconnecting a standalone ChatGPT row uses that account", async () => {
     },
     "/settings/cloud",
   );
-  await click(card(rendered).querySelector('[data-menu="connection-chatgpt-2"]')!);
-  await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
+  await reconnectViaEdit(rendered, "chatgpt-2");
   expect(panel()?.textContent).toContain("Signed in as other@example.com");
   await click(action(panel()!, "connectChatGPTDevice")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: second.id, openBrowser: true }]);
@@ -231,7 +235,8 @@ test.each([false, true])(
     const plan = models.personal.connections.find((connection) => connection.kind === "chatgpt-plan")!;
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
-    await chooseAction(rendered, plan.id, "signInAgain");
+    if (cloud) await reconnectViaEdit(rendered, plan.id);
+    else await chooseAction(rendered, plan.id, "signInAgain");
     await click(action(panel()!, "connectChatGPTDevice")!);
     expect(rendered.provider.modelRuns).toEqual([
       { action: "connectChatGPTDevice", id: plan.id, openBrowser: true, ...(cloud && { servesCloud: true }) },
@@ -244,7 +249,7 @@ test("Cloud reauthentication of a disabled ChatGPT plan does not request turning
   const plan = models.personal.connections.find((connection) => connection.kind === "chatgpt-plan")!;
   plan.enabled = false;
   const rendered = await render(models, "/settings/cloud");
-  await chooseAction(rendered, plan.id, "signInAgain");
+  await reconnectViaEdit(rendered, plan.id);
   await click(action(panel()!, "connectChatGPTDevice")!);
   await press(panel()!.querySelector("h2")!, "Escape");
   expect(rendered.provider.modelRuns).toEqual([
@@ -1917,24 +1922,34 @@ test.each([
   expect(runs).toEqual([{ action: "connectClaudeToken" }]);
 });
 
-/// A saved setup token's row: its menu reconnects (a new `claude setup-token` run that replaces this
-/// token, so one row stays), renames and removes it; a healthy token shows no Reconnect button.
-test("a Cloud setup token row reconnects by replacing that token", async () => {
+/// A saved setup token's row: one Edit holds its token (a new `claude setup-token` run that replaces
+/// this token, so one row stays) and its name; a healthy token shows no Reconnect button.
+test("a Cloud setup token row's Edit renews that token and renames it", async () => {
   const rendered = await render(mockModels.claudeTokenOnly, "/settings/cloud");
   expect(row(rendered, "claude-token").querySelector('[data-connection-action="reconnect"]')).toBeNull();
   await click(menuButton(rendered, "claude-token"));
-  expect(menuItem("signInAgain").textContent).toBe("Reconnect");
-  expect(menuItem("rename")).not.toBeNull();
+  expect(menuItem("edit").textContent).toBe("Edit");
+  for (const item of ["signInAgain", "rename", "replaceClaudeToken"]) expect(menuItem(item)).toBeNull();
   expect(menuItem("remove").textContent).toBe("Remove");
-  expect(document.querySelector('[data-value="replaceClaudeToken"]')).toBeNull();
-  await click(menuItem("signInAgain"));
+  await click(menuItem("edit"));
   const dialog = panel()!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Edit Claude Code token");
   expect(dialog.querySelector("[data-models-claude-form]")).toBeNull();
+  expect(action(dialog, "rename")).not.toBeNull();
+  expect(action(dialog, "connectClaudeToken")?.textContent).toBe("Reconnect");
   await click(action(dialog, "connectClaudeToken")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
     action: "connectClaudeToken",
     replacement: { id: "claude-token", instance: "fixture-claude-token" },
   });
+});
+
+test("a Cloud row's Edit saves a new name", async () => {
+  const rendered = await render(mockModels.cloudDuplicates, "/settings/cloud");
+  await chooseAction(rendered, "chatgpt", "edit");
+  await changeValue(inputFor(panel()!, "Name"), "Personal");
+  await click(action(panel()!, "rename")!);
+  expect(rendered.provider.modelRuns.at(-1)).toMatchObject({ action: "rename", id: "chatgpt", name: "Personal" });
 });
 
 test("an expiring Cloud setup token shows Reconnect on its row", async () => {
@@ -1954,7 +1969,7 @@ test("a Cloud machine's Claude login reconnects with a setup token, not its brow
     { ...mockModels.empty, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_b" } },
     "/settings/cloud",
   );
-  await chooseAction(rendered, "claude-cloud-login", "signInAgain");
+  await reconnectViaEdit(rendered, "claude-cloud-login");
   expect(panel()?.querySelector("[data-models-claude-form]")).toBeNull();
   await click(action(panel()!, "connectClaudeToken")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "connectClaudeToken" });
@@ -1972,9 +1987,9 @@ test("two Cloud ChatGPT rows name their account, the default, and Make Default",
   expect(detail(rendered, "claude-token")?.textContent).toBe("Subscription");
   await click(menuButton(rendered, "chatgpt-2"));
   expect(document.querySelector('[data-value="makeDefault"]')).toBeNull();
-  await press(menuItem("signInAgain"), "Escape");
+  await press(menuItem("edit"), "Escape");
   await click(menuButton(rendered, "chatgpt"));
-  for (const item of ["signInAgain", "rename", "makeDefault", "remove"]) expect(menuItem(item)).not.toBeNull();
+  for (const item of ["edit", "makeDefault", "remove"]) expect(menuItem(item)).not.toBeNull();
   await click(menuItem("makeDefault"));
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
     action: "order",

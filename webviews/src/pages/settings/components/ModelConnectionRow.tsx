@@ -20,8 +20,12 @@ import { ModelProviderMark } from "./ModelProviderMark";
 import { isCloudSubscription, markOf, tokenTimeRemaining, type Run, type SetupSelection } from "./modelConnections";
 
 export type RowAction = {
-  kind: "rename" | "disconnect" | "replaceClaudeToken";
+  kind: "rename" | "disconnect" | "replaceClaudeToken" | "edit";
   connection: ModelConnection;
+  /** `edit`: the sign-in that renews this row (its Reconnect inside Edit), when it has one. */
+  reconnect?: SetupSelection;
+  /** `edit`: whether the row's name can change. */
+  canRename?: boolean;
 };
 
 export function ModelConnectionRow({
@@ -148,6 +152,8 @@ export function ModelConnectionRow({
   const disconnect = cloud
     ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
     : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
+  // Cloud rows keep one Edit: their name and their sign-in or token, in one dialog (ModelConnectionDialog).
+  const cloudEdit = cloud && !edit && (!!reauthProvider || rename);
   const enableCloudSubscription = cloud && cloudSubscription && !cloudToken && !connection.enabled;
   const status =
     !connection.enabled && connection.kind === "claude-token"
@@ -282,7 +288,23 @@ export function ModelConnectionRow({
                   {t("settingsWindow.models.edit")}
                 </MenuItem>
               )}
-              {reauthProvider && (
+              {cloudEdit && (
+                <MenuItem
+                  data-value="edit"
+                  onSelect={() =>
+                    action({
+                      kind: "edit",
+                      connection,
+                      reconnect: reauthProvider ? { id: reauthProvider, target: reauthTarget } : undefined,
+                      canRename: rename,
+                    })
+                  }
+                >
+                  <Icon name="square.and.pencil" />
+                  {t("settingsWindow.models.edit")}
+                </MenuItem>
+              )}
+              {reauthProvider && !cloudEdit && (
                 <MenuItem
                   data-value="signInAgain"
                   onSelect={() => {
@@ -309,7 +331,7 @@ export function ModelConnectionRow({
                   )}
                 </MenuItem>
               )}
-              {rename && (
+              {rename && !cloudEdit && (
                 <MenuItem data-value="rename" onSelect={() => action({ kind: "rename", connection })}>
                   <Icon name="textformat" />
                   {t("settingsWindow.menus.rename")}
