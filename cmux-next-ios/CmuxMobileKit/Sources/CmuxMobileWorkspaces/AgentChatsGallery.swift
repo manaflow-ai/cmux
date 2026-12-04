@@ -10,7 +10,7 @@ import SwiftUI
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
 /// button starts a chat on the Mac, each told to the open list as acpmux tells a phone),
-/// `huge` (5,000 chats, 100 a page), `index` (every chat on the Mac from its device chat index:
+/// `huge` (5,000 chats, 100 a page), `s500` (500 chats, 100 a page: the perf run's list), `index` (every chat on the Mac from its device chat index:
 /// Claude Code, Codex and other agents' chats, some never opened in cmux, searched by the Mac).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
@@ -129,8 +129,8 @@ final class GalleryChatsBackend: AgentChatsBackend {
         let titles = ["Fix the paged list's anchor", "Ship iOS infinite scroll", "Review #45778", "Agent chats search",
                       "Workspace sidebar groups", "Dark mode pass", "Composer keyboard pin", "Feed pagination plan"]
         let statuses = ["idle", "running", "waiting", "idle", "idle"]
-        let pageSize = scenario == "huge" ? 100 : 20
-        let total = scenario == "huge" ? 5_000 : 60
+        let pageSize = scenario == "huge" || scenario == "s500" ? 100 : 20
+        let total = scenario == "huge" ? 5_000 : scenario == "s500" ? 500 : 60
         let count = scenario == "emptythenone" ? 1 : min(pageSize, max(0, total - start))
         var chats = (start..<(start + count)).map { n in
             AgentChatListing(id: "chat-\(n)", title: "\(titles[n % titles.count]) \(n)", harness: harnesses[n % harnesses.count],
