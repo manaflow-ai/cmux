@@ -64,7 +64,7 @@ struct TabCreatePlaceOverlayTests {
         var options = SpawnOptions(cwd: "/tmp")
         options.place = .afterCreation(tx)
         options.transaction = ClientTransactionID(rawValue: "tx-create-2")
-        let newTabJSON = try encodeRequest(NewTabRequest(pane: pane, options: options))
+        let newTabJSON = try Self.encodeRequest(NewTabRequest(pane: Self.pane, options: options))
         if case .object(let fields) = newTabJSON {
             #expect(fields["place"] == .object(["after_creation": .string("tx-create-1")]))
             #expect(fields["transaction"] == .string("tx-create-2"))
@@ -73,9 +73,9 @@ struct TabCreatePlaceOverlayTests {
         }
 
         var conv = NewConversationTabRequest(agentSession: AgentSessionRef(host: "install:test", hostName: nil),
-                                             pane: pane, transaction: tx)
+                                             pane: Self.pane, transaction: tx)
         conv.place = .after(SurfaceID(rawValue: 10))
-        let convJSON = try encodeRequest(conv)
+        let convJSON = try Self.encodeRequest(conv)
         if case .object(let fields) = convJSON {
             #expect(fields["place"] == .object(["after": .number(10)]))
             #expect(fields["transaction"] == .string("tx-create-1"))
@@ -83,9 +83,9 @@ struct TabCreatePlaceOverlayTests {
             Issue.record("expected object payload for NewConversationTabRequest")
         }
 
-        let browser = NewFrontendBrowserTabRequest(url: "https://example.com", engine: .cef, pane: pane,
+        let browser = NewFrontendBrowserTabRequest(url: "https://example.com", engine: .cef, pane: Self.pane,
                                                    place: .start, transaction: tx)
-        let browserJSON = try encodeRequest(browser)
+        let browserJSON = try Self.encodeRequest(browser)
         if case .object(let fields) = browserJSON {
             #expect(fields["place"] == .object(["start": .bool(true)]))
             #expect(fields["transaction"] == .string("tx-create-1"))
