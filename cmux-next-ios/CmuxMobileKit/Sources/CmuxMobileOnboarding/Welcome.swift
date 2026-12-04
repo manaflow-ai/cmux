@@ -388,7 +388,7 @@ private struct ProviderButton<Icon: View>: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 ZStack {
                     icon().opacity(isBusy ? 0 : 1)
-                    if isBusy { CmuxSpinner(tint: isPrimary ? theme.colors.neutralOnAccent.color : theme.colors.label.color) }
+                    if isBusy { CmuxSpinner(tint: isPrimary ? theme.colors.neutralOnAccent.color : theme.colors.label.color, role: .button) }
                 }
                 .frame(width: min(iconSlot, 30), height: min(iconSlot, 30))
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }

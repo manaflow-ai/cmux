@@ -30,5 +30,11 @@ extension DevSwitches {
         .featuresVoice,
         .tabsQuickSlideLanding,
         .browserKeybar,
+        .uiSpinner,
+        .uiSpinnerPage,
+        .uiSpinnerInline,
+        .uiSpinnerButton,
+        .uiSpinnerThinking,
+        .uiSpinnerConnecting,
     ]
 }
