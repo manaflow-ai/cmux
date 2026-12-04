@@ -91,7 +91,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отправляется на %@"
+            "value" : "Отправка на %@"
           }
         },
         "th" : {
@@ -103,7 +103,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gönderildiği yer: %@"
+            "value" : "Gönderim: %@"
           }
         },
         "uk" : {
