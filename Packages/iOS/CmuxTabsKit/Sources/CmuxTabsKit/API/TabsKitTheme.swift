@@ -57,12 +57,11 @@ public struct TabsKitTheme: Sendable {
         /// Safari's default is the bottom; an app whose bottom belongs to a composer
         /// puts it at the top, where it never hides behind the keyboard.
         public var barEdge: TabsKitBarEdge = .bottom
-        /// With a top bar, where the rest of the chrome sits: the page's Thumb Dock (‹ ›) and the
-        /// grid's New, tab count and Done. `.bottom` (the default) keeps Safari's thumb row at the
-        /// bottom edge. `.top` makes one toolbar at the top: the dock rests one row under the bar,
-        /// lined up with Back, and the grid's New and Done join its top row as the trailing group
-        /// (Done, touched and held, closes all tabs, as Safari's does), with the count left to the
-        /// host's title. A bottom bar ignores it.
+        /// With a top bar, where the page's Thumb Dock (‹ ›) sits. `.bottom` (the default) keeps
+        /// Safari's thumb row at the bottom edge; `.top` rests the dock one row under the bar, lined
+        /// up with Back, where the keyboard never reaches. The grid keeps Safari's bottom bar, (+),
+        /// "N Tabs" and Done, in both (Aziz, 2026-12-04: the + "should remain in the bottom left").
+        /// A bottom bar ignores it.
         public var controlsEdge: TabsKitBarEdge = .bottom
         /// What the top bar's middle shows: Safari's address capsule, or the paged strip of the
         /// workspace's tabs, pane by pane (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
@@ -214,8 +213,7 @@ public enum TabsKitQuickSlideLanding: String, Sendable, Equatable, CaseIterable 
 }
 
 extension TabsKitTheme.Metrics {
-    /// The grid's New and Done sit in its top row and the page's dock under the top bar
-    /// (`barEdge` and `controlsEdge` both `.top`).
+    /// The page's dock rests under the top bar (`barEdge` and `controlsEdge` both `.top`).
     var controlsAtTop: Bool { barEdge == .top && controlsEdge == .top }
 }
 

@@ -172,7 +172,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount, controlsAtTop: theme.metrics.controlsAtTop)
+                       pinned: pinnedCount)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -207,7 +207,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // The grid's bottom bar stays on top of it: a page zooming into
                 // a card that reaches the bar covered (+) and the count
                 // (cmux-next re-audit 3 #11).
-                .mask { BarCutout(bar: overviewLayout.controlsRect, shown: overviewShown) }
+                .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
 
             if chrome.editing {
                 source.editingBackground(addressEditing)
@@ -262,7 +262,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext,
+                                                         tabMenu: { activeTab.map { source.pageMenu(for: $0) } ?? [] }) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
@@ -685,7 +686,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private func zoomEndpoint() -> CGRect {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
-            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1, controlsAtTop: theme.metrics.controlsAtTop)
+            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -752,7 +753,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         source.overviewWillAppear()
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount, controlsAtTop: theme.metrics.controlsAtTop)
+        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()

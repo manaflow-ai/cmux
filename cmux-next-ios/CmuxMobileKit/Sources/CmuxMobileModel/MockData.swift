@@ -4,7 +4,7 @@ import Foundation
 
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
-    public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard) -> AppStore {
+    public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .inMemory()) -> AppStore {
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
             Team(id: "team-manaflow", name: "Manaflow", macs: [
@@ -174,7 +174,7 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory)
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a

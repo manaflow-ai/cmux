@@ -205,14 +205,16 @@ final class PagedTabStripUITests: XCTestCase {
             assertCentered(app, id)
         }
 
-        // The active chip: the page menu, and the tab stays.
+        // The active chip: the tab's menu ("menu tap", then "menu native" or "menu fallback"), and
+        // the tab stays.
         center.tap()
         pause(1.0)
         print("CMUX_STRIP_TAPS \(q) active \(strip.value as? String ?? "-")")
         shot(app, "\(q)-43-tapped-active")
-        XCTAssertTrue((strip.value as? String ?? "").hasPrefix("tap active"), "\(q): the active chip took the tap: \(strip.value ?? "-")")
+        XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu"), "\(q): the active chip took the tap: \(strip.value ?? "-")")
         assertActive(app, "t-strip-greeting", "\(q): a tap on the active chip keeps the tab")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        // Away: a tap outside the menu closes it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
         pause(0.8)
 
         // Back one: the chip left of the middle.

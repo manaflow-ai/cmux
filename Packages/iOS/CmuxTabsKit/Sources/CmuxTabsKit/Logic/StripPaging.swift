@@ -63,6 +63,22 @@ struct StripPaging: Equatable {
         return (starts[i - 1] + widths[i - 1] + starts[i]) / 2
     }
 
+    /// The chip under `point` (points from the strip's leading edge) while the row sits at scroll
+    /// offset `x`: each chip owns its width and half the gap on either side (a pane's wider gap
+    /// splits at its divider); nil past either end.
+    func index(at point: CGFloat, offset x: CGFloat) -> Int? {
+        guard count > 0 else { return nil }
+        let rowX = point + x
+        guard rowX >= starts[0] - gap / 2, rowX < starts[count - 1] + widths[count - 1] + gap / 2 else { return nil }
+        // The last chip whose share starts at or before `rowX` (its share starts mid-gap before it).
+        var low = 0, high = count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if gapCenter(before: mid) <= rowX { low = mid } else { high = mid - 1 }
+        }
+        return low
+    }
+
     /// The page a scroll offset shows, as a fraction between two pages (below 0 and past the
     /// last page while the strip rubber-bands at an end).
     func position(offset x: CGFloat) -> CGFloat {
@@ -103,12 +119,6 @@ struct StripPaging: Equatable {
             if starts[mid] > to { high = mid } else { low = mid + 1 }
         }
         return first..<max(first, low)
-    }
-
-    /// The chip under row coordinate `x`, nil in a gap or past either end (a tap there opens nothing).
-    func chip(at x: CGFloat) -> Int? {
-        let run = chips(from: x, to: x)
-        return run.first { starts[$0] <= x && x <= starts[$0] + widths[$0] }
     }
 
     /// The page a release settles on: one page at most from `start` (the page the drag began

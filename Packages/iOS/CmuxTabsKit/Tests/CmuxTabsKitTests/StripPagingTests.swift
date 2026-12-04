@@ -16,6 +16,29 @@ struct StripPagingTests {
         #expect(abs(paging.offset(2) - (paging.contentWidth - paging.viewport)) < 0.001)
     }
 
+    /// A tap finds the chip under it wherever the row sits; the gap splits between its two chips.
+    @Test func indexAtAPointIsTheChipUnderIt() {
+        for page in 0..<paging.count {
+            let x = paging.offset(page)
+            // The chip on the anchor is the page's own.
+            #expect(paging.index(at: paging.anchor, offset: x) == page)
+            for i in 0..<paging.count {
+                let center = paging.center(i) - x
+                #expect(paging.index(at: center, offset: x) == i)
+                #expect(paging.index(at: center - paging.widths[i] / 2 + 1, offset: x) == i)
+                #expect(paging.index(at: center + paging.widths[i] / 2 - 1, offset: x) == i)
+            }
+        }
+        // The gap between chips 0 and 1 at offset 0 (5 pt each side of its middle).
+        let gapMid = paging.center(0) + 176 / 2 + 5
+        #expect(paging.index(at: gapMid, offset: 0) == 1)
+        #expect(paging.index(at: gapMid - 0.5, offset: 0) == 0)
+        // Past either end of the row: no chip.
+        #expect(paging.index(at: paging.leadingPad - 6, offset: 0) == nil)
+        let last = paging.offset(2)
+        #expect(paging.index(at: paging.center(2) - last + 75 + 6, offset: last) == nil)
+    }
+
     @Test func positionIsFractionalBetweenPages() {
         #expect(paging.position(offset: paging.offset(1)) == 1)
         let mid = (paging.offset(1) + paging.offset(2)) / 2
@@ -116,22 +139,28 @@ struct StripPagingTests {
         for i in stride(from: 0, to: 60, by: 7) { #expect(abs(many.position(offset: many.offset(i)) - CGFloat(i)) < 0.001) }
     }
 
-    /// A tap the strip takes itself (a hold armed: `scrub`, `dock`) opens the chip under it: each
-    /// chip's whole width, either side of a pane's divider, and nothing in a gap or past an end.
-    @Test func aTapFindsTheChipUnderIt() {
+    /// A tap finds the chip under it across a pane's divider: each chip owns its width and half
+    /// of each gap beside it, the wider pane gap splitting at the divider; nothing past an end.
+    @Test func aTapFindsTheChipUnderItAcrossPanes() {
         for i in 0..<panes.count {
-            #expect(panes.chip(at: panes.starts[i]) == i)
-            #expect(panes.chip(at: panes.center(i)) == i)
-            #expect(panes.chip(at: panes.starts[i] + panes.widths[i]) == i)
+            #expect(panes.index(at: panes.starts[i], offset: 0) == i)
+            #expect(panes.index(at: panes.center(i), offset: 0) == i)
+            #expect(panes.index(at: panes.starts[i] + panes.widths[i], offset: 0) == i)
         }
-        #expect(panes.chip(at: panes.starts[1] + 80 + 5) == nil)
-        #expect(panes.chip(at: panes.gapCenter(before: 2)) == nil)
-        #expect(panes.chip(at: panes.starts[0] - 1) == nil)
-        #expect(panes.chip(at: panes.contentWidth + 10) == nil)
-        #expect(StripPaging(widths: [], gap: 10, anchor: 181, viewport: 362).chip(at: 181) == nil)
-        // A long row: the chip a screen and a half on, from the strip's scroll offset.
-        let many = StripPaging(widths: Array(repeating: 90, count: 60), gap: 10, anchor: 181, viewport: 362)
-        #expect(many.chip(at: many.offset(30) + many.anchor) == 30)
-        #expect(many.chip(at: many.offset(30) + many.anchor + 100) == 31)
+        // The pane gap (10 + 12 pt) splits at the divider.
+        let divider = panes.gapCenter(before: 2)
+        #expect(panes.index(at: divider - 0.5, offset: 0) == 1)
+        #expect(panes.index(at: divider, offset: 0) == 2)
+        #expect(panes.index(at: panes.starts[2] - 10, offset: 0) == 2)
+        #expect(panes.index(at: panes.starts[0] - 6, offset: 0) == nil)
+        #expect(panes.index(at: panes.contentWidth + 10, offset: 0) == nil)
+        #expect(StripPaging(widths: [], gap: 10, anchor: 181, viewport: 362).index(at: 181, offset: 0) == nil)
+        // A long row with a break every 5 chips: the chip a screen and a half on, from the
+        // strip's scroll offset.
+        let many = StripPaging(widths: Array(repeating: 90, count: 60), gap: 10, anchor: 181, viewport: 362,
+                               groupGap: 12, breaks: Set(stride(from: 5, to: 60, by: 5)))
+        #expect(many.index(at: many.anchor, offset: many.offset(30)) == 30)
+        #expect(many.index(at: many.anchor + 100, offset: many.offset(30)) == 31)
+        #expect(many.index(at: many.anchor - 100 - 12, offset: many.offset(30)) == 29)
     }
 }
