@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -52,6 +54,12 @@ class IosLiveLeaseOwner(unittest.TestCase):
         # This checkout's ios-live and host.sh, committed in a scratch repo and in the host's fleet mirror.
         repo = self.tmp / "repo"
         shutil.copytree(SRC, repo / "scripts" / "ios-live")
+        # The step a slot's test run runs: says it started, waits for FAKE_STEP_GO when set, exits FAKE_STEP_RC.
+        (repo / "scripts" / "ci").mkdir(parents=True)
+        (repo / "scripts" / "ci" / "cmux-next-ios-sim.sh").write_text(
+            '#!/usr/bin/env bash\necho "fake step: $*"\n[[ -z "${FAKE_STEP_STARTED:-}" ]] || : >"$FAKE_STEP_STARTED"\n'
+            'while [[ -n "${FAKE_STEP_GO:-}" && ! -e "$FAKE_STEP_GO" && -d "${FAKE_STEP_GO%/*}" ]]; do sleep 0.1; done\n'
+            'exit "${FAKE_STEP_RC:-0}"\n')
         genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
         mirror = self.tmp / "fleet-git" / "cmux.git"
@@ -164,6 +172,101 @@ class IosLiveLeaseOwner(unittest.TestCase):
         r = self.call("b", "lease", "take", IOS_LIVE_OWNER="d/x", **env)
         self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
+
+    # A slot test run that ends with no result. aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free, the run
+    # died, and writing tests/ID/rc failed too ("No space left on device"), so `ios-live test` polled for 30-60 min. Each
+    # of these hung the client before (or read a run that never tested as a test result); now the client stops with
+    # "died without a result", exit 3 (no verdict: `cmux ios verify` sends the shard to the fleet).
+    def start_test(self, **extra: str) -> tuple[subprocess.Popen, Path]:
+        sha = subprocess.run(["git", "-C", str(self.tmp / "repo"), "rev-parse", "HEAD"], check=True,
+                             capture_output=True, text=True).stdout.strip()
+        self.assertEqual(self.ok("a", "lease", "take").splitlines()[-1], "fakehost/1")
+        env = dict(self.env, IOS_LIVE_TEST_POLL="0.2", FAKE_STEP_STARTED=str(self.tmp / "started"),
+                   FAKE_STEP_GO=str(self.tmp / "go"), **extra)
+        client = subprocess.Popen(["bash", "-c", '"$0" "$@"', str(self.client), "test", "--ref", extra.pop("REF", sha),
+                                   "test"], cwd=self.checkouts["a"], env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(lambda: (self.tmp / "go").touch())  # a step left waiting ends with the test
+        self.addCleanup(self.stop_client, client)
+        return client, self.host_home / "ios-live" / "slots" / "1" / "tests"
+
+    def wait_started(self, client: subprocess.Popen) -> None:
+        for _ in range(300):
+            if (self.tmp / "started").exists():
+                return
+            self.assertIsNone(client.poll(), "the client ended before the step started")
+            time.sleep(0.1)
+        self.fail("the slot's test step never started")
+
+    @staticmethod
+    def stop_client(client: subprocess.Popen) -> None:
+        try:
+            os.killpg(client.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        client.communicate()
+
+    def finish(self, client: subprocess.Popen) -> tuple[int, str, str]:
+        try:
+            out, err = client.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.stop_client(client)
+            out, err = "", ""
+            self.fail(f"`ios-live test` still polled 30 s after its run ended with no result:\n{out}\n{err}")
+        return client.returncode, out, err
+
+    def test_a_run_whose_process_is_gone_without_an_rc_ends_the_poll(self) -> None:
+        client, tests = self.start_test()
+        self.wait_started(client)
+        # The run's own process (killed, a reboot): its pid is gone and it wrote no rc.
+        # The run is the top one of its processes (its step's subshell shows the same command line).
+        ps = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+        mine = {int(f[0]): int(f[1]) for f in (line.split(None, 2) for line in ps.splitlines())
+                if len(f) == 3 and "_test-run" in f[2] and str(tests) in f[2]}
+        runs = [pid for pid, ppid in mine.items() if ppid not in mine]
+        self.assertEqual(len(runs), 1, mine)
+        os.kill(runs[0], signal.SIGKILL)
+        rc, out, err = self.finish(client)
+        self.assertEqual(rc, 3, f"{out}\n{err}")
+        self.assertIn("ios-live: the test run on fakehost/1 died without a result (", err)
+        self.assertNotRegex(out, r"ios-live: test \S+ exit ")
+        self.assertFalse(any((d / "rc").exists() for d in tests.iterdir()))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes into a read-only folder")
+    def test_a_run_that_cannot_write_its_rc_ends_the_poll(self) -> None:
+        client, tests = self.start_test()
+        self.wait_started(client)
+        # The step ends, but its run cannot create rc there: the aws-m4pro-1 ENOSPC, as a folder that takes no new file.
+        (run,) = list(tests.iterdir())
+        run.chmod(0o555)
+        self.addCleanup(run.chmod, 0o755)
+        (self.tmp / "go").touch()
+        rc, out, err = self.finish(client)
+        self.assertEqual(rc, 3, f"{out}\n{err}")
+        self.assertIn("ios-live: the test run on fakehost/1 died without a result (ios-live: could not write ", err)
+        self.assertNotRegex(out, r"ios-live: test \S+ exit ")
+
+    def test_a_run_that_dies_before_its_step_is_no_result(self) -> None:
+        # Its checkout fails (here: a commit the host does not have), so no test ran: not the test's exit, as rc 70 was.
+        client, tests = self.start_test(REF="0" * 40)
+        rc, out, err = self.finish(client)
+        self.assertEqual(rc, 3, f"{out}\n{err}")
+        self.assertIn("died without a result (ios-live: no commit " + "0" * 40, err)
+        self.assertNotRegex(out, r"ios-live: test \S+ exit ")
+        self.assertFalse((self.tmp / "started").exists())
+        (run,) = list(tests.iterdir())
+        self.assertEqual((run / "rc").read_text().strip(), "died")
+
+    def test_a_finished_run_still_reports_its_exit(self) -> None:
+        client, tests = self.start_test(FAKE_STEP_RC="4")
+        self.wait_started(client)
+        (self.tmp / "go").touch()
+        rc, out, err = self.finish(client)
+        self.assertEqual(rc, 4, f"{out}\n{err}")
+        self.assertRegex(out, r"ios-live: test \S+ exit 4; waited ")
+        (run,) = list(tests.iterdir())
+        self.assertEqual((run / "rc").read_text().strip(), "4")
+        self.assertFalse((run / "rc.pending").exists())
 
     def test_preview_host_gets_warm_counts(self) -> None:
         # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.

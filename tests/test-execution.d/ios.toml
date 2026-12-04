@@ -198,6 +198,10 @@ path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_sim_enospc.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_sim_warm_dd.py"
 lane = "linux-guard"
 

@@ -133,6 +133,46 @@ below_floor() {
 # floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
 # may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
 floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
+
+# A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
+# the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
+# run died, and its EXIT trap could not write tests/ID/rc either (".../rc: No space left on device"). With no rc,
+# test-status said "running" for good and `ios-live test` polled for 30-60 min; three agents read it as a slot hung in
+# git rev-parse. Now:
+# - test-start records the run's pid in tests/ID/pid (before it answers) and fills tests/ID/rc.pending while it has room;
+# - _test-run's EXIT trap (test_run_end) writes rc, the step's exit code, or "died" when the run ended before its step
+#   gave one; when a new file cannot be written it rewrites rc.pending in place (its block is already there) and
+#   renames it;
+# - test-status answers "died LINE" (LINE: run.log's last line) when rc says died, or when there is no rc and the run's
+#   process is gone, which it reads with ps and needs no disk for. `ios-live test` stops there, as a host fault.
+# test_run_end: _test-run's EXIT trap ($tdir, $step_rc).
+test_run_end() {
+  local v="${step_rc:-died}"
+  if { printf '%s\n' "$v" >"$tdir/rc.tmp" && mv -f "$tdir/rc.tmp" "$tdir/rc"; } 2>/dev/null; then
+    rm -f "$tdir/rc.pending" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$tdir/rc.tmp" 2>/dev/null || true
+  # 1<>: opened for writing without truncating, so the bytes go into the block test-start's write allocated.
+  if { printf '%-15s\n' "$v" 1<>"$tdir/rc.pending" && mv -f "$tdir/rc.pending" "$tdir/rc"; } 2>/dev/null; then return 0; fi
+  echo "ios-live: could not write $tdir/rc (exit $v; is the disk full?); test-status reads the end from the run's pid" >&2 || true
+}
+# test_run_alive TDIR: the run's process (TDIR/pid) is still running that run. A run with no pid file (one an older
+# host.sh started) counts as alive, as every run did before.
+test_run_alive() {
+  local pid cmd
+  pid="$(tr -d '[:space:]' <"$1/pid" 2>/dev/null)" || return 0
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  cmd="$(ps -ww -o command= -p "$pid" 2>/dev/null)" || return 1
+  # The pid's own command, so a pid the system gave to another process since is not taken for the run.
+  [[ "$cmd" == *_test-run*"/tests/${1##*/}"* ]]
+}
+# test_run_last_line TDIR: run.log's last line, for "died LINE".
+test_run_last_line() {
+  local line
+  line="$(grep . "$1/run.log" 2>/dev/null | tail -n 1 | cut -c1-300)" || true
+  echo "${line:-run.log is empty}"
+}
 # The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
 # fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
 # tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
@@ -881,8 +921,14 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "$rc" == 0 ]]; then
       t1=$(now_ms); rc2=0
       id="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
-      while [[ "$rc2" == 0 && ! -f "$base_root/slots/$n/tests/$id/rc" ]]; do sleep 15; done
-      echo "$(date -u +%FT%TZ) warm slot $n: test tree build exit $(cat "$base_root/slots/$n/tests/$id/rc" 2>/dev/null || echo "$rc2") in $(( ($(now_ms) - t1) / 1000 )) s"
+      # Until the run is done or died (test-status): a run that died with no rc no longer holds the warm keeper for good.
+      st="test-start exit $rc2"
+      while [[ "$rc2" == 0 ]]; do
+        st="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-status "$id" 2>&1 | tail -n 1)" || true
+        [[ "$st" == running* ]] || break
+        sleep 15
+      done
+      echo "$(date -u +%FT%TZ) warm slot $n: test tree build: $st (in $(( ($(now_ms) - t1) / 1000 )) s)"
     fi
     IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
   slots)  # one line per slot: N, base, holder
@@ -965,21 +1011,39 @@ except Exception: print(0)' "$root/state.json")" ;;
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
+    # The run's end, written now while there is room (test_run_end rewrites it in place on a full disk).
+    printf '%-15s\n' died >"$tdir/rc.pending"
     # Runs older than a day go (their evidence was fetched or is not wanted).
     find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
-    # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it.
+    # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it. The run
+    # writes its pid (the same through with_lock's execs) to TDIR/pid before this answers, so test-status can tell a
+    # run that is gone from one still running.
     python3 -I -c 'import os, sys
-if os.fork(): sys.exit(0)
+tdir = sys.argv[1]
+r, w = os.pipe()
+if os.fork():
+    os.close(w)
+    sys.exit(0 if os.read(r, 32).strip().isdigit() else 1)  # nothing: the run could not record its pid, so did not start
+os.close(r)
 os.setsid()
-if os.fork(): sys.exit(0)
-fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+if os.fork(): os._exit(0)
+try:
+    with open(tdir + "/pid", "w") as f: f.write("%d\n" % os.getpid())
+except OSError as e:
+    sys.stderr.write("ios-live: the test run could not record its pid: %s\n" % e); os._exit(1)
+os.write(w, b"%d" % os.getpid()); os.close(w)
+fd = os.open(tdir + "/run.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
-os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$tdir"
+os.closerange(3, 1024)  # no descriptor of the caller (the reach session pipes) stays open for as long as the run
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
     echo "$id" ;;
   _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
     tdir="${1:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
-    trap 'echo "${rc:-70}" >"$tdir/rc"' EXIT
+    # rc gets the step's exit code (step_rc), set only once the step has run: a run that ends before it (a checkout that
+    # failed, a full disk) writes "died", never a test verdict (test_run_end, at the top).
+    step_rc=""
+    trap test_run_end EXIT
     t0=$(now_ms); echo "$t0" >"$tdir/start_ms"
     patch=""; [[ -f "$tdir/patch" ]] && patch="$tdir/patch"
     src="$root/test-src"  # checkout() works on $src: here the test tree, never the running app's
@@ -993,19 +1057,26 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
     (cd "$src" && env ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
+    step_rc="$rc"
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
     python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
 json.dump({"wait_s": round((t[1]-t[0])/1000,1), "run_s": round((int(sys.argv[2])-t[1])/1000,1), "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
       "$tdir" "$(now_ms)" "$rc" || true ;;
-  test-status)  # test-status ID: "running SECONDS" or "done RC WAIT_S RUN_S"
+  test-status)  # test-status ID: "running SECONDS", "done RC WAIT_S RUN_S", or "died LINE": the run ended with no exit
+    # code from its step (rc says died, or there is no rc and the run's process is gone; LINE is run.log's last line)
     tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
-    if [[ -f "$tdir/rc" ]]; then
+    # rc is read again after the pid: a run that wrote it and exited between the two reads is done, not died.
+    if [[ ! -f "$tdir/rc" ]] && ! test_run_alive "$tdir" && [[ ! -f "$tdir/rc" ]]; then
+      echo "died $(test_run_last_line "$tdir")"
+    elif [[ ! -f "$tdir/rc" ]]; then
+      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))"
+    elif ! [[ "$(tr -d '[:space:]' <"$tdir/rc")" =~ ^[0-9]+$ ]]; then
+      echo "died $(test_run_last_line "$tdir")"
+    else
       python3 -I -c 'import json,sys
 try: t=json.load(open(sys.argv[1]+"/timing.json"))
 except Exception: t={"wait_s":"?","run_s":"?"}
 print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' "$tdir"
-    else
-      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))"
     fi ;;
   test-summary)  # test-summary ID: the run's SUMMARY.md, else its step log's tail
     tdir="$root/tests/${1:?test-summary ID}"

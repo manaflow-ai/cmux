@@ -2122,6 +2122,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_sim_warm_dd.py
 
+      - name: Validate the iOS sim step's full-disk stop (no verdict, exit 75)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_sim_enospc.py
+
       - name: Validate the kit test width cap
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_kit_test_width.py

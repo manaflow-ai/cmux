@@ -856,10 +856,13 @@ fi
 xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
+enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
+simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
 cleanup() {
-  local result=$?
+  local result=$? enospc_line=""
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
+  if [[ -n "${enospc_watch:-}" ]]; then kill "$enospc_watch" 2>/dev/null || true; wait "$enospc_watch" 2>/dev/null || true; fi
   if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
     note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
     if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
@@ -925,6 +928,18 @@ cleanup() {
       (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip) || result=1
     fi
   fi
+  # A full disk is the host's, never the change's verdict (2026-12-04: on cmux10s-mac-mini a UI test's app install found
+  # no space and xcodebuild retried it for 3490 s with no test run). A failed step whose logs or simctl install say so,
+  # or whose volume is all but full (ios_sim_enospc.py: "No space left on device", ENOSPC, "App installation failed" for
+  # storage or space, under 64 MiB free; its watch, started below, stops the step at the first sign) exits 75, the
+  # no-verdict exit the SwiftPM fetch uses. The controller reads 75 as no verdict, and this line's "No space left on
+  # device" as the host's disk_full class (build-fleet's fleet_alerts.go infraSignatures): host evidence, so the step
+  # runs again on another host once that host is held. Guard: tests/test_ios_sim_enospc.py.
+  if [[ "$result" -ne 0 && -n "${work:-}" && -d "${work:-}" ]] && enospc_line="$(printf '%s\n' "${simctl_install_err:-}" |
+    python3 -I scripts/ci/ios_sim_enospc.py scan - "$work" 2>/dev/null)"; then
+    note "- host fault: the disk is full (No space left on device): $enospc_line. No verdict (exit 75): run it again on a host with room" || true
+    result=75
+  fi
   # try: a host that could not set up (exit 3) is no verdict on the head. cmux-next-ios-try-ahead.yml hands the
   # verdict to the controller (report_check.go), which posts 69 as neutral and 3 as failure, and the picker
   # (try.sh list) would then call a head that builds "failed".
@@ -936,12 +951,20 @@ cleanup() {
     python3 -I scripts/ci/cmux_next_screen_sharing_proof.py --finalize-cleanup --status "$result" --sims "$sims" --out "$out" || result=1
     exit "$result"
   fi
+  # An EXIT trap's return does not change the script's exit status; the full-disk verdict must be the step's.
+  [[ -z "$enospc_line" ]] || exit 75
   return "$result"
 }
 trap cleanup EXIT
 # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
 trap 'exit 143' TERM
 trap 'exit 130' INT
+# The full-disk watch (cleanup above): reads the step's logs in $work and its volume's free space every 5 s, and at the
+# first full-disk line (or two reads under 64 MiB free) stops the step's processes and the step (SIGTERM: exit 143, then
+# cleanup makes it 75), so a retry loop on a full disk (an xcodebuild app install, 3490 s) ends in seconds. It ends by
+# itself when the step does.
+python3 -I scripts/ci/ios_sim_enospc.py watch --dir "$work" --pid $$ &
+enospc_watch=$!
 
 # sim_create NAME DEVICE_TYPE RUNTIME [SET]: every simulator this step makes, printed as its UDID and
 # shut down. On a build fleet worker that offers it, $CMUX_CI_SIM_CREATE (hq
@@ -1122,6 +1145,14 @@ simctl() {
     display="$(sim_display "$2" "$sims")"
     xcrun simctl --set "$sims" io "$2" "$3" ${display:+"$display"} "${@:4}"
     return
+  fi
+  if [[ "${1-}" == install ]]; then
+    # Its stderr is kept for cleanup's full-disk scan ("App installation failed" for storage), in memory: a file in
+    # $work could not be written on the full disk it is there to name.
+    local status=0
+    simctl_install_err="$(xcrun simctl --set "$sims" "$@" 2>&1 >/dev/null)" || status=$?
+    [[ -z "$simctl_install_err" ]] || printf '%s\n' "$simctl_install_err" >&2
+    return "$status"
   fi
   xcrun simctl --set "$sims" "$@"
 }
