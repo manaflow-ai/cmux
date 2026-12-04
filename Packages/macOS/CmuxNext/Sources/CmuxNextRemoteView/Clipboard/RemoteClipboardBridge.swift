@@ -192,6 +192,8 @@ public final class RemoteClipboardBridge {
         guard count != seenChangeCount else { return }
         // Seen even while view only: a copy made then is not sent when control comes later.
         seenChangeCount = count
+        pendingRead?.cancel()
+        pendingRead = nil
         guard holdsControl() else { return }
         let text = pasteboard.text().flatMap { $0.isEmpty ? nil : $0 }
         guard channel.clipboardCarriesMedia else {
@@ -203,7 +205,6 @@ public final class RemoteClipboardBridge {
         guard urls.isEmpty else {
             // File reads and any TIFF→PNG fallback conversion run off the main thread; a newer copy wins.
             let channel = channel, pendingImage = captureImage(text: text), work = work
-            pendingRead?.cancel()
             // task-owner: one copy's file read; cancelled by the next copy or `stop()`
             pendingRead = Task { [weak self] in
                 guard let outcome = try? await work.run(.userVisible, mayBlock: .files, { () -> (RemoteClipboardFileReader.Read, RemoteClipboardItem?, Int?) in
@@ -234,7 +235,6 @@ public final class RemoteClipboardBridge {
             channel.offerClipboard(.png(png))
         case let .tiff(tiff):
             let channel = channel, work = work
-            pendingRead?.cancel()
             // task-owner: one copy's TIFF→PNG conversion (off main); cancelled by the next copy or `stop()`
             pendingRead = Task { [weak self] in
                 guard let resolved = try? await work.run(.userVisible, mayBlock: .cpu, {
@@ -280,6 +280,8 @@ public final class RemoteClipboardBridge {
     }
 
     private func apply(hostItem item: RemoteClipboardItem) {
+        pendingRead?.cancel()
+        pendingRead = nil
         // The write is the host's item, not a change to send back.
         switch item {
         case let .text(text):
@@ -289,22 +291,22 @@ public final class RemoteClipboardBridge {
                 seenChangeCount = pasteboard.setPNG(png)
                 return
             }
-            let work = work
-            pendingRead?.cancel()
+            let work = work, expectedCount = seenChangeCount
             // task-owner: one host image's PNG→TIFF conversion (off main); cancelled by the next copy or `stop()`
             pendingRead = Task { [weak self] in
                 let tiff = try? await work.run(.userVisible, mayBlock: .cpu) { SystemClipboardPasteboard.tiffFromPNG(png) }
-                guard !Task.isCancelled, let self, self.running else { return }
+                guard !Task.isCancelled, let self, self.running, self.seenChangeCount == expectedCount else { return }
+                self.pendingRead = nil
                 self.seenChangeCount = self.pasteboard.setPNG(png, tiff: tiff)
             }
         case let .files(files):
-            let stage = stage, work = work
-            pendingRead?.cancel()
+            let stage = stage, work = work, expectedCount = seenChangeCount
             // task-owner: one host copy's file write (off main); cancelled by the next copy or `stop()`
             pendingRead = Task { [weak self] in
                 do {
                     let urls = try await work.run(.userVisible, mayBlock: .files) { try stage.write(files) }
-                    guard !Task.isCancelled, let self, self.running else { return }
+                    guard !Task.isCancelled, let self, self.running, self.seenChangeCount == expectedCount else { return }
+                    self.pendingRead = nil
                     self.seenChangeCount = self.pasteboard.setFiles(urls)
                 } catch {
                     Self.logger.error("clipboard files from the host not written: \(error.localizedDescription)")

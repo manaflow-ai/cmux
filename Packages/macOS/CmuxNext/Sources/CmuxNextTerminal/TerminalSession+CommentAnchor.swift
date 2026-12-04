@@ -126,7 +126,7 @@ public nonisolated struct TerminalCommentAnchor {
     }
 }
 
-private extension Substring {
+private nonisolated extension Substring {
     func trimmingSuffix(_ suffix: String) -> Substring {
         hasSuffix(suffix) ? dropLast(suffix.count) : self
     }

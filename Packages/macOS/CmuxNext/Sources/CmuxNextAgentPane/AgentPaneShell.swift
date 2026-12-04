@@ -156,9 +156,9 @@ public final class AgentPaneShell {
         }
         resolvedShell = spawned.shell
         guard !closed else {
-            kill(-spawned.pid, SIGHUP)
-            kill(-spawned.pid, SIGCONT)
-            Darwin.close(spawned.readFD)
+            let pid = spawned.pid
+            kill(-pid, SIGHUP); kill(-pid, SIGCONT); Darwin.close(spawned.readFD)
+            DispatchQueue.global(qos: .utility).async { _ = Self.reap(pid) }
             throw .spawnFailed(ECANCELED)
         }
         let pid = spawned.pid
@@ -181,14 +181,7 @@ public final class AgentPaneShell {
                 continuation.yield(.closed)
             }
         }
-        DispatchQueue.global(qos: .utility).async {
-            var status: Int32 = 0
-            var result: pid_t
-            // wakeup-allow: a blocking wait for the child's exit, retried only when a signal interrupts it.
-            repeat { result = waitpid(pid, &status, 0) } while result == -1 && errno == EINTR
-            // ECHILD: someone else reaped it; the exit status is unknown.
-            continuation.yield(.exit(result == pid ? status : nil))
-        }
+        DispatchQueue.global(qos: .utility).async { continuation.yield(.exit(Self.reap(pid))) }
         // Reading ends once the run has both its exit and its EOF, or when the drain after exit
         // gives up on a pipe a background child keeps open; either way the pipe closes.
         run.stopReading = {
@@ -398,6 +391,13 @@ public final class AgentPaneShell {
         let pointers = strings.map { strdup($0) } + [nil]
         defer { for pointer in pointers { free(pointer) } }
         return body(pointers)
+    }
+
+    private nonisolated static func reap(_ pid: pid_t) -> Int32? {
+        var status: Int32 = 0, result: pid_t = 0
+        // wakeup-allow: a blocking wait for the child's exit, retried only when a signal interrupts it.
+        repeat { result = waitpid(pid, &status, 0) } while result == -1 && errno == EINTR
+        return result == pid ? status : nil // ECHILD: someone else reaped it; exit status is unknown.
     }
 
     /// A `waitpid` status: an exit code, or the signal that ended it.

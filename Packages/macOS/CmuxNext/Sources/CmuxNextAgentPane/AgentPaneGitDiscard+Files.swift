@@ -57,11 +57,15 @@ nonisolated extension AgentPaneGitDiscard {
         var failure: String?
         var notMoved: [String] = []
         for path in paths where !done.contains(path) && (untracked[path] != nil || newInIndex.contains(path)) {
+            guard !Task.isCancelled else { return partial(failure ?? CancellationError().localizedDescription, left()) }
             let message: String?
             if let work {
                 do {
                     message = try await work.run(.userBlocking, mayBlock: .files) { trash(path, in: repository, using: mover) }
                 } catch {
+                    guard !(error is CancellationError), !Task.isCancelled else {
+                        return partial(failure ?? error.localizedDescription, left())
+                    }
                     message = trash(path, in: repository, using: mover)
                 }
             } else {
@@ -70,6 +74,8 @@ nonisolated extension AgentPaneGitDiscard {
             if let message {
                 failure = failure ?? message
                 notMoved.append(path)
+            } else {
+                done.insert(path)
             }
         }
         if let failure { return partial(failure, notMoved) }

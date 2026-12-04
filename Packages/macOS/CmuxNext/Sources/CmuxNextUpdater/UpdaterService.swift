@@ -55,7 +55,7 @@ public final class UpdaterService {
     public internal(set) var installedNewerBuild: InstalledBuild?
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
     /// (``InstalledBuildRelaunch``); tests replace it.
-    @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }
+    @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = InstalledBuildRelaunch.makeAction(bundle: Bundle.main.bundleURL)
     /// Reads the build in this app's bundle on disk (replaced by tests).
     @ObservationIgnored var readInstalledBuild: () -> InstalledBuild? = { InstalledBuildWatch.read(bundleURL: Bundle.main.bundleURL) }
     /// The R114 install gate over ``indicatorPhase``.

@@ -131,7 +131,7 @@ public final class CloudPlaceFlows {
     /// Each chat's pending linger (``finished(_:)``); dropped once it fires.
     @ObservationIgnored private var lingers: [String: DemandTimer] = [:]
 
-    @ObservationIgnored private var editedLegacy: (modes: Set<String>, priorities: Set<String>, machines: Set<String>)?
+    @ObservationIgnored private var editedLegacy: (modes: Set<String>?, priorities: Set<String>?, machines: Set<String>?) = (nil, nil, nil)
     public init(defaults: UserDefaults = .standard, key: String = "cmux.cloud.placeModes", core: Core? = nil, clock: (@Sendable () -> UInt64)? = nil,
                 liveLinger: Duration = .milliseconds(2500)) {
         (self.defaults, self.liveLinger, modesKey) = (defaults, liveLinger, key)
@@ -144,14 +144,14 @@ public final class CloudPlaceFlows {
         if let kept = defaults.dictionary(forKey: key + ".lastMachine") as? [String: String] { lastMachines = kept }
         let raw = (defaults.data(forKey: key), defaults.data(forKey: key + ".priority"), defaults.data(forKey: key + ".lastMachine"))
         guard raw.0 != nil || raw.1 != nil || raw.2 != nil else { return }
-        editedLegacy = ([], [], [])
+        editedLegacy = (raw.0 == nil ? nil : Set(), raw.1 == nil ? nil : Set(), raw.2 == nil ? nil : Set())
         // task-owner: CloudPlaceFlows.init: one-time off-main decode of legacy JSON UserDefaults blobs.
         Task { @MainActor [weak self] in
             let kept = await Self.decodeLegacy(raw)
-            guard let self, let edited = editedLegacy else { return }; editedLegacy = nil
-            if raw.0 != nil { for (k, v) in kept.0 ?? [:] where !edited.modes.contains(k) { modes[k] = v }; defaults.set(modes, forKey: modesKey) }
-            if raw.1 != nil { for (k, v) in kept.1 ?? [:] where !edited.priorities.contains(k) { priorities[k] = v }; savePriorities() }
-            if raw.2 != nil { for (k, v) in kept.2 ?? [:] where !edited.machines.contains(k) { lastMachines[k] = v }; saveLastMachines() }
+            guard let self else { return }; let edited = editedLegacy; editedLegacy = (nil, nil, nil)
+            if let seen = edited.modes { for (k, v) in kept.0 ?? [:] where !seen.contains(k) { modes[k] = v }; defaults.set(modes, forKey: modesKey) }
+            if let seen = edited.priorities { for (k, v) in kept.1 ?? [:] where !seen.contains(k) { priorities[k] = v }; savePriorities() }
+            if let seen = edited.machines { for (k, v) in kept.2 ?? [:] where !seen.contains(k) { lastMachines[k] = v }; saveLastMachines() }
         }
     }
     @concurrent nonisolated private static func decodeLegacy(_ raw: (Data?, Data?, Data?)) async -> ([String: String]?, [String: UInt64]?, [String: String]?) {
@@ -181,7 +181,7 @@ public final class CloudPlaceFlows {
 
     public func setMode(_ mode: String, of session: String) {
         guard ["local", "cloud", "auto"].contains(mode), mode != "auto" || autoAllowed(), modes[session] != mode else { return }
-        editedLegacy?.modes.insert(session); modes[session] = mode; defaults.set(modes, forKey: modesKey)
+        modes[session] = mode; editedLegacy.modes?.insert(session); if editedLegacy.modes == nil { defaults.set(modes, forKey: modesKey) }
     }
 
     /// The chat's priority as the slot rule reads it: `high` with Keep Running on, else `normal`.
@@ -192,18 +192,19 @@ public final class CloudPlaceFlows {
         switch priority {
         case "high" where priorities[session] == nil: priorities[session] = nowMs
         case "normal" where priorities[session] != nil: priorities[session] = nil
+        case "normal": editedLegacy.priorities?.insert(session); return
         default: return
         }
-        editedLegacy?.priorities.insert(session); savePriorities()
+        editedLegacy.priorities?.insert(session); savePriorities()
     }
-    private func savePriorities() { defaults.set(priorities.mapValues(NSNumber.init(value:)), forKey: modesKey + ".priority") }
+    private func savePriorities() { if editedLegacy.priorities == nil { defaults.set(priorities.mapValues(NSNumber.init(value:)), forKey: modesKey + ".priority") } }
 
     // MARK: The machine a chat ran on
 
     /// A Bring Back of `session` (its id on this Mac) committed off `machineID`: kept for the chat's next move to Cloud.
     public func rememberMachine(_ machineID: String, for session: String) {
         guard lastMachines[session] != machineID else { return }
-        editedLegacy?.machines.insert(session); lastMachines[session] = machineID; saveLastMachines()
+        editedLegacy.machines?.insert(session); lastMachines[session] = machineID; saveLastMachines()
     }
 
     /// The machine `session` ran on before it was brought back, when it was.
@@ -211,10 +212,9 @@ public final class CloudPlaceFlows {
 
     /// The move ledger names the chat's machine again (a move to Cloud committed): this one is no longer needed.
     public func forgetMachine(of session: String) {
-        guard lastMachines.removeValue(forKey: session) != nil else { return }
-        editedLegacy?.machines.insert(session); saveLastMachines()
+        editedLegacy.machines?.insert(session); if lastMachines.removeValue(forKey: session) != nil { saveLastMachines() }
     }
-    private func saveLastMachines() { defaults.set(lastMachines, forKey: modesKey + ".lastMachine") }
+    private func saveLastMachines() { if editedLegacy.machines == nil { defaults.set(lastMachines, forKey: modesKey + ".lastMachine") } }
 
     // MARK: Reporting a move
 

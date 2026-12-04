@@ -35,11 +35,11 @@ extension WindowRootView {
                 }
                 return
             }
+            layoutSubtreeIfNeeded()
             let roots = contentAreaMotionRoots.allObjects
             contentAreaMotionRoots.removeAllObjects()
             for root in roots { root.contentAreaMotionDidChange(active: false) }
-            // Flush layout once at the landed width (including panes kept offscreen) before content hears settle.
-            layoutSubtreeIfNeeded()
+            if !roots.isEmpty { layoutSubtreeIfNeeded() }
             notifyPaneMotionSettled()
         }
     }

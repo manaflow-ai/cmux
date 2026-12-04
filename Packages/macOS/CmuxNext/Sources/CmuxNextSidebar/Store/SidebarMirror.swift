@@ -331,6 +331,7 @@ public nonisolated struct SidebarMirrorIntent: Hashable, Sendable, Encodable {
     /// Builds `{"idempotency_key":...,"ops":...}` by splicing the pre-encoded `ops` JSON array bytes directly,
     /// avoiding a `JSONDecoder` -> `AnyJSONValue` -> `JSONEncoder` round-trip on the main actor.
     func encodedRequest() -> Data? {
+        guard structuredOp != nil else { return try? JSONEncoder().encode(self) }
         let isWhitespace = { (byte: UInt8) in byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D }
         guard let start = ops.firstIndex(where: { !isWhitespace($0) }),
               let end = ops.lastIndex(where: { !isWhitespace($0) }),

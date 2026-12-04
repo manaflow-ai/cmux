@@ -195,10 +195,7 @@ import CmuxNextWakeups
 
     public func delivered() {
         inFlight = false
-        guard pending else {
-            loadedBefore = false
-            return
-        }
+        guard pending else { loadedBefore = false; if frameFallbackArmed { cancelFallback() }; return }
         let current = now()
         let since = current - lastCall + 1e-6 // a microsecond of rounding is a full frame
         let loaded = since < Self.frameInterval
@@ -342,6 +339,8 @@ import CmuxNextWakeups
             pending = true
             urgent = result.moreWaits
             if !inFlight { scheduleNextTurn() }
+        } else if !inFlight, frameFallbackArmed {
+            cancelFallback()
         }
     }
 

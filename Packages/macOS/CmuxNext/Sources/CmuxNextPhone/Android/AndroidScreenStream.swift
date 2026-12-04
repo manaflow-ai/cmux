@@ -38,17 +38,20 @@ final class AndroidScreenStream {
     /// Ends the stream: no adb process, no frames.
     func stop() {
         running = false
-        sampleContinuation?.finish()
-        sampleContinuation = nil
-        sampleTask?.cancel()
-        sampleTask = nil
+        clearSamples()
         if let process { launcher.terminate(process) }
         process = nil
     }
 
-    private func launch() {
+    private func clearSamples() {
         sampleContinuation?.finish()
+        sampleContinuation = nil
         sampleTask?.cancel()
+        sampleTask = nil
+    }
+
+    private func launch() {
+        clearSamples()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: adb)
         process.arguments = ["-s", serial, "exec-out", "screenrecord", "--output-format=h264", "--bit-rate", "8000000", "-"]
@@ -105,6 +108,7 @@ final class AndroidScreenStream {
     private func ended(_ finished: Process, status: Int32) {
         guard finished === process else { return }
         process = nil
+        clearSamples()
         guard running else { return }
         if status == 0 { launch() } else {
             running = false

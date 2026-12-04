@@ -75,6 +75,7 @@ nonisolated enum BuildHomeAdoption {
         let started = ContinuousClock.now
         // Resumed once: by the CLI's exit, by a failed start, or by the time limit (the app goes
         // on; the CLI keeps going and holds the moved homes' daemon locks until it ends).
+        var launchTask: Task<Void, Never>?
         let status: Int32? = await withCheckedContinuation { continuation in
             let resumed = OSAllocatedUnfairLock(initialState: false)
             let finish: @Sendable (Int32?) -> Bool = { status in
@@ -86,7 +87,7 @@ nonisolated enum BuildHomeAdoption {
                 return first
             }
             // task-owner: one adoption launch on `lane`'s system queue, resolved through `finish` right here
-            Task {
+            launchTask = Task {
                 let launched = (try? await lane.run(.userVisible, mayBlock: .system) { () -> Bool in
                     guard FileManager.checked.createFile(atPath: outputURL.path, contents: nil),
                           let output = try? FileHandle(forWritingTo: outputURL) else {
@@ -109,15 +110,19 @@ nonisolated enum BuildHomeAdoption {
                         return false
                     }
                 }) ?? false
-                guard launched else {
+                guard launched, !Task.isCancelled else {
                     _ = finish(nil)
                     return
                 }
-                deadline.schedule(after: limit) {
-                    if finish(nil) { logger.error("adoption still runs after \(limit, privacy: .public); the app goes on") }
+                resumed.withLock { done in
+                    guard !done, !Task.isCancelled else { return }
+                    deadline.schedule(after: limit) {
+                        if finish(nil) { logger.error("adoption still runs after \(limit, privacy: .public); the app goes on") }
+                    }
                 }
             }
         }
+        launchTask?.cancel()
         deadline.cancel()
         let readAndRemove: @Sendable () -> String = {
             defer { try? FileManager.checked.removeItem(at: outputURL) }

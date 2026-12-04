@@ -8,16 +8,32 @@ import Foundation
 /// is already installed on disk, where Sparkle has no installer to run (``UpdaterService/installedBuild``).
 /// Started only by the person's click.
 enum InstalledBuildRelaunch {
-    /// Starts the helper off the main thread and quits through the normal quit path (``NSApplication/terminate(_:)``), which keeps every session.
-    /// From a run-loop callout: `relaunchKeepSessions` calls this inside a main-actor Task (a `DemandTimer` fire),
-    /// and a terminate there never quit (the quit's reply needs the main queue that Task holds).
-    @MainActor static func relaunch(bundle: URL) -> Bool {
-        // task-owner: InstalledBuildRelaunch.relaunch: spawns the relaunch helper off main once, then terminates the app.
-        Task {
-            guard await start(bundle: bundle) else { return }
-            NSApplication.terminateFromRunLoop()
+    /// Holds the per-owner in-flight guard so rapid double-clicks do not spawn duplicate relaunch helpers.
+    @MainActor final class Launcher {
+        private var inFlight = false
+
+        /// Starts the helper off the main thread and quits through the normal quit path (``NSApplication/terminate(_:)``), which keeps every session.
+        /// From a run-loop callout: `relaunchKeepSessions` calls this inside a main-actor Task (a `DemandTimer` fire),
+        /// and a terminate there never quit (the quit's reply needs the main queue that Task holds).
+        func relaunch(bundle: URL) -> Bool {
+            guard !inFlight else { return false }
+            inFlight = true
+            // task-owner: InstalledBuildRelaunch.relaunch: spawns the relaunch helper off main once, then terminates the app.
+            Task {
+                guard await InstalledBuildRelaunch.start(bundle: bundle) else {
+                    self.inFlight = false
+                    return
+                }
+                NSApplication.terminateFromRunLoop()
+            }
+            return true
         }
-        return true
+    }
+
+    /// Returns a `@MainActor` relaunch action with its own in-flight guard (no global mutable static).
+    @MainActor static func makeAction(bundle: URL) -> () -> Void {
+        let launcher = Launcher()
+        return { _ = launcher.relaunch(bundle: bundle) }
     }
 
     /// Waits for `$1` (this app's pid) to exit, at most `$2` ticks (a refused quit never leaves

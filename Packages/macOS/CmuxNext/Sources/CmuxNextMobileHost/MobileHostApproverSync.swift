@@ -160,7 +160,8 @@ final class MobileHostApproverSync {
     nonisolated private static func decodeLine(_ data: Data) -> DecodedLine? {
         guard let value = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data),
               case .object = value,
-              let number = value["id"]?.doubleValue, number.isFinite else { return nil }
+              let number = value["id"]?.doubleValue,
+              number.isFinite, number >= Double(Int.min), number < Double(Int.max) else { return nil }
         return DecodedLine(id: Int(number), payload: value)
     }
 

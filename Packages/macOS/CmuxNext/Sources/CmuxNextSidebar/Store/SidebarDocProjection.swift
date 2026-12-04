@@ -271,51 +271,42 @@ extension SidebarDocStore {
     }
 
     /// `show(live:connectedRemotes:)`, with the reducer's projection (one Rust call, its JSON and the models: 100 ms
-    /// on a long sidebar) made off the main actor (RFD 0226); the main actor only installs it. When `version`
-    /// changes mid-projection, yields and recomputes latest-wins off the main actor instead of falling back to a
-    /// synchronous `project_main` stall; exits cleanly on cancellation (or once an explicit `attempts` cap runs out).
-    public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int? = nil) async {
-        var remaining = attempts
+    /// on a long sidebar) made off the main actor (RFD 0226). Retries up to `attempts` when `version` moves; on
+    /// cap expiry installs the newest off-main result at its snapshot `shownVersion` so `ObservationStream` catches up.
+    public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int = 3) async {
+        func tryFastPath() -> Bool {
+            guard isActive else { installShown(nil, live: live, connectedRemotes: connectedRemotes); return true }
+            guard let cached = projectionCache, cached.answers(version: version, live: live) else { return false }
+            installShown(cached.projection, live: live, connectedRemotes: connectedRemotes)
+            return true
+        }
+        var latest: (version: UInt64, projection: SidebarDocProjection)?
         var lastAttempted: UInt64?
-        while lastAttempted != version {
+        for _ in 0..<max(0, attempts) {
             guard !Task.isCancelled else { return }
-            guard isActive else {
-                installShown(nil, live: live, connectedRemotes: connectedRemotes)
-                return
-            }
-            if let cached = projectionCache, cached.answers(version: version, live: live) {
-                installShown(cached.projection, live: live, connectedRemotes: connectedRemotes)
-                return
-            }
-            if let left = remaining {
-                guard left > 0 else { return }
-                remaining = left - 1
-            }
+            if tryFastPath() { return }
+            guard lastAttempted != version else { break }
             let (at, job) = (version, projectionJob(live: live))
             lastAttempted = at
             // task-owner: awaited directly below and cancelled when the caller's task is cancelled.
             let detached = Task.detached(priority: .userInitiated) { () -> SidebarDocProjection? in
-                guard !Task.isCancelled else { return nil }
-                return job()
+                Task.isCancelled ? nil : job()
             }
-            let made = await withTaskCancellationHandler {
-                await detached.value
-            } onCancel: {
-                detached.cancel()
-            }
+            let made = await withTaskCancellationHandler { await detached.value } onCancel: { detached.cancel() }
             guard !Task.isCancelled else { return }
-            guard isActive else {
-                installShown(nil, live: live, connectedRemotes: connectedRemotes)
-                return
-            }
+            guard isActive else { installShown(nil, live: live, connectedRemotes: connectedRemotes); return }
             if at == version {
                 if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
                 installShown(made, live: live, connectedRemotes: connectedRemotes)
                 return
             }
+            if let made { latest = (at, made) }
             // Let burst updates already queued on the main actor coalesce before starting the next projection.
             await Task.yield()
         }
+        guard !Task.isCancelled, !tryFastPath(), let latest, latest.version > shownVersion || shown == nil else { return }
+        shownVersion = latest.version
+        if latest.projection != shown { shown = latest.projection }
     }
 
     /// Rebuilds `shown` over `live` (the App's observation of the
