@@ -223,8 +223,6 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
-        // `-cmux-mobile-refuse-next-tab`: the next tab request is refused like the live report's
-        // (the Mac's cwd policy), for the new-tab captures.
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode
@@ -259,9 +257,6 @@ final class ShellModel {
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
-        }
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-tab") {
-            mock.failNext = "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder"
         }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
