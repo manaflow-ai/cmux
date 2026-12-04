@@ -2862,9 +2862,17 @@ struct WorkspaceTabCard: View {
             case .agent:
                 let surface = source.surface(tab.id)
                 // A picture of the preview once drawn (`AgentCardRasterizer`), the live preview until then.
-                AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
-                             page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
-                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
+                let card = AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
+                                        page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
+                                        bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
+                if frozenPreview {
+                    // The dock's still is drawn off screen (`ImageRenderer`): its rows draw in SwiftUI,
+                    // as the grid's picture does, since a UIKit-backed row draws nothing there (fleet
+                    // run dc5753fe: agent stills came out blank).
+                    card.drawnAsStillPicture()
+                } else {
+                    card
+                }
             case .terminal:
                 source.terminal.card(for: tab, in: workspace)
                     // The page's own insets: a card laid out for the bottom bar (62 pt on top) put the
