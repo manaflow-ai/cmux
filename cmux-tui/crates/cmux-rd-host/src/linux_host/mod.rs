@@ -46,6 +46,7 @@
 // Consent is shared with `cmux-rd windows-host` (src/screen_host/).
 use crate::screen_host::consent;
 mod machine;
+mod pause_quiet;
 mod serving;
 mod setup;
 pub(crate) use setup::agent_display_xauthority;
@@ -1000,7 +1001,7 @@ fn stop_current(current: &Current) -> Option<String> {
 /// The hub does not replay a revocation, an end or sharing turned off that it pushed while
 /// the link was down, so a session must not outlive the link that would hear them (fail
 /// closed). The result of `hold` and the id of the session stopped.
-fn hold_link(current: &Current, hold: impl FnOnce() -> Res<()>) -> (Res<()>, Option<String>) {
+fn hold_link<T>(current: &Current, hold: impl FnOnce() -> Res<T>) -> (Res<T>, Option<String>) {
     let result = hold();
     (result, stop_current(current))
 }
@@ -1078,6 +1079,9 @@ fn run(args: &Args) -> Res<()> {
         stop_idle_display(display, current.clone());
     }
     let mut backoff = Duration::from_secs(1);
+    // The platform's pausing mark (pause_quiet.rs): a pause closes the hub socket until the resume.
+    let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
+    let mut pause = pause_quiet::PauseWatch::new(pausing);
     eprintln!(
         "linux-host: serving \"{}\" ({}){}",
         hub.device.name,
@@ -1087,7 +1091,16 @@ fn run(args: &Args) -> Res<()> {
     loop {
         let started = Instant::now();
         let (result, stopped) = hold_link(&current, || {
-            hold_socket(&hub, &dir, &runtime, &serve_args, &current, applies_input, &serving_as)
+            hold_socket(
+                &hub,
+                &dir,
+                &runtime,
+                &serve_args,
+                &current,
+                applies_input,
+                &serving_as,
+                &mut pause,
+            )
         });
         // The host keeps the identity invariant itself (serving.rs): a sign-in that changed or
         // went away, or a join that was replaced or left, ends the link, the session (above)
@@ -1100,7 +1113,18 @@ fn run(args: &Args) -> Res<()> {
             end_later(&hub, &id, "peer_offline");
         }
         match result {
-            Ok(()) => {}
+            Ok(Link::Paused) => {
+                // Closed for a VM pause: nothing is open for the hub to answer on while the guest
+                // is frozen. Dial again as soon as the machine runs, with no backoff.
+                let held = pause_quiet::wait_resume();
+                eprintln!(
+                    "linux-host: hub link closed for a pause; dialing again after {}s",
+                    held.as_secs()
+                );
+                backoff = Duration::from_secs(1);
+                continue;
+            }
+            Ok(Link::Ended) => {}
             Err(e) => {
                 if let Some(fatal) = Fatal::from_hub(&*e) {
                     return Err(fatal.into());
@@ -1173,7 +1197,16 @@ fn stop_idle_display(display: u32, current: Current) {
     }
 }
 
+/// How a hub socket ended without an error.
+enum Link {
+    /// It closed, or this desktop's identity changed (`run` reads which).
+    Ended,
+    /// This process closed it for a VM pause (pause_quiet.rs).
+    Paused,
+}
+
 /// Holds one User DO socket until it closes; handles its pushes.
+#[allow(clippy::too_many_arguments)]
 fn hold_socket(
     hub: &Arc<Hub>,
     dir: &std::path::Path,
@@ -1182,8 +1215,10 @@ fn hold_socket(
     current: &Current,
     applies_input: bool,
     serving_as: &serving::Serving,
-) -> Res<()> {
+    pause: &mut pause_quiet::PauseWatch,
+) -> Res<Link> {
     let mut ws = hub.user_socket()?;
+    let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
     let mut last_ping = Instant::now();
     let mut last_consent = Instant::now();
     let mut last_identity = Instant::now();
@@ -1191,7 +1226,7 @@ fn hold_socket(
         if last_identity.elapsed() >= serving::WATCH_EVERY {
             // No longer this desktop's identity: `run` stops the session and exits.
             if serving_as.changed(dir).is_some() {
-                return Ok(());
+                return Ok(Link::Ended);
             }
             last_identity = Instant::now();
         }
@@ -1206,12 +1241,20 @@ fn hold_socket(
             }
             last_consent = Instant::now();
         }
+        // The machine is about to pause: close the socket now, so its close is done before the
+        // guest freezes. A session being served keeps it (the app and its viewer are live).
+        if pause.fresh(pause_quiet::mark_at(pausing), std::time::SystemTime::now())
+            && current.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+        {
+            ws.close();
+            return Ok(Link::Paused);
+        }
         if last_ping.elapsed() >= PING_EVERY {
             // Exactly these bytes: the hub's auto-response matches them.
             ws.send_text(r#"{"type":"ping"}"#)?;
             last_ping = Instant::now();
         }
-        match ws.recv(Duration::from_secs(1))? {
+        match ws.recv(pause_quiet::LOOK_EVERY)? {
             None => {}
             Some(Message::Closed(code, reason)) => {
                 return match code {
