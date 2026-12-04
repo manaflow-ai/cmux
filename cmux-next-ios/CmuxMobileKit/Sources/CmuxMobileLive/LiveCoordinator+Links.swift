@@ -1381,28 +1381,41 @@ extension LiveCoordinator {
         case .signedOut:
             banner = .signedOut
         case .connected:
-            if everConnected, banner != nil, banner != .connected {
-                banner = .connected
-                bannerTask = Task { [weak self, clock] in
-                    do { try await clock.sleep(for: .milliseconds(1500)) } catch { return }
-                    self?.banner = nil
-                }
-            } else {
-                banner = nil
-            }
+            // Back: the banner just goes, with no "Connected" flash (the Mac says nothing either).
+            banner = nil
             everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
         case .connecting(_, let attempt):
             if attempt == 1, !everConnected {
-                banner = .connecting(to: name, identity: session.macID)
+                showAfterQuiet(.connecting(to: name, identity: session.macID), session)
             } else {
-                banner = .reconnecting(to: name, identity: session.macID)
+                showAfterQuiet(.reconnecting(to: name, identity: session.macID), session)
             }
         case .waiting(let transport, let attempt, let reason, _):
-            banner = Self.waitingBanner(
+            let state = Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
                 relayAvailable: relayAvailable, identity: session.macID)
+            // An offline Mac is its presence, not a link blip: it shows at once.
+            if state == .macOffline(name, identity: session.macID) { banner = state } else { showAfterQuiet(state, session) }
+        }
+    }
+
+    /// A dial, redial or backoff shows its banner only once the link has been down for the shared
+    /// quiet bound (``QuietStatusGate/threshold``, hq docs/handbook/connection-state-with-no-action-or-bound.md),
+    /// the bound the section header's status line already keeps: a blip, a foreground return or a cold
+    /// launch that links in time shows nothing. A banner already up follows the phase at once.
+    private func showAfterQuiet(_ state: ConnectionBannerState, _ session: MacSession) {
+        let down = session.linkDownSince.map { instants.now() - $0 } ?? .zero
+        guard banner == nil, down < QuietStatusGate.threshold else {
+            banner = state
+            return
+        }
+        bannerTask = Task { [weak self, weak session, clock] in
+            do { try await clock.sleep(for: QuietStatusGate.threshold - down) } catch { return }
+            guard let self, let session, !Task.isCancelled, session === self.focused,
+                  !session.link.phase.isConnected, session.link.phase != .idle else { return }
+            self.banner = state
         }
     }
 
