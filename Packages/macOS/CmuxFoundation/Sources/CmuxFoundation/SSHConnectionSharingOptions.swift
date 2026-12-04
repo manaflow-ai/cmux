@@ -30,6 +30,7 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// because its path is too long, but an old release path still must not be
     /// reused by that build.
     private let legacyGeneratedReleaseControlSocketDirectory: String?
+    private let buildSocketNamespace: String?
     private let authenticationLockDirectory: URL
     /// Private option key carrying a resolved route's identity, or `true`
     /// when the route is sensitive but no identity could be resolved.
@@ -73,7 +74,7 @@ public struct SSHConnectionSharingOptions: Sendable {
 
     /// Creates an option merger for the current local user, creating
     /// `~/.cmux/ssh` if needed. A cmux build other than the release app gets
-    /// its own subdirectory, so builds running side by side never share a
+    /// its own directory, so builds running side by side never share a
     /// master.
     ///
     /// - Parameter build: The cmux build this process is, read from the
@@ -89,6 +90,7 @@ public struct SSHConnectionSharingOptions: Sendable {
 
     init(home: String, userID: Int, build: SSHControlSocketBuildIdentity) {
         self.userID = userID
+        self.buildSocketNamespace = build.directoryName
         self.controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
             home: home,
             userID: userID,
@@ -121,15 +123,9 @@ public struct SSHConnectionSharingOptions: Sendable {
         authenticationLockDirectoryPath: String? = nil
     ) {
         self.userID = userID
-        self.legacyGeneratedReleaseControlSocketDirectory = controlSocketDirectoryPath.flatMap {
-            let directory = URL(fileURLWithPath: $0, isDirectory: true)
-            let releaseDirectory = directory.deletingLastPathComponent()
-            guard Self.isBuildDirectoryName(directory.lastPathComponent),
-                  releaseDirectory.lastPathComponent == "ssh",
-                  releaseDirectory.deletingLastPathComponent().lastPathComponent == ".cmux"
-            else { return nil }
-            return releaseDirectory.path
-        }
+        let build = controlSocketDirectoryPath.flatMap { Self.buildSocketDirectory(at: $0) }
+        self.buildSocketNamespace = build?.name
+        self.legacyGeneratedReleaseControlSocketDirectory = build?.releaseDirectory.path
         self.controlSocketDirectoryPath = controlSocketDirectoryPath.flatMap {
             SSHControlSocketDirectory.isUsable($0) ? $0 : nil
         }
@@ -164,17 +160,31 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// other than the release app keeps its sockets in a directory of its own. Named from the
     /// socket basename alone, one build's live workspace held the lock for another build's master
     /// of the same host, so that build waited on it, and its recovery of an inherited reverse
-    /// forward stayed deferred. A build with its own socket directory adds that directory's name;
+    /// forward stayed deferred. A build with its own socket directory adds its namespace;
     /// the release app's names do not change.
     public var lockNamePrefix: String {
-        guard let directory = controlSocketDirectoryPath else { return "cmux-ssh-\(userID)" }
-        let url = URL(fileURLWithPath: directory, isDirectory: true)
-        let name = url.lastPathComponent
-        guard url.deletingLastPathComponent().lastPathComponent == "ssh",
-              Self.isBuildDirectoryName(name) else {
+        guard controlSocketDirectoryPath != nil, let buildSocketNamespace else {
             return "cmux-ssh-\(userID)"
         }
-        return "cmux-ssh-\(userID)-\(name)"
+        return "cmux-ssh-\(userID)-\(buildSocketNamespace)"
+    }
+
+    /// Recognizes both the nested and compact directory layouts for tagged builds.
+    private static func buildSocketDirectory(at path: String) -> (name: String, releaseDirectory: URL)? {
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        let parent = directory.deletingLastPathComponent()
+        let component = directory.lastPathComponent
+        let compactPrefix = SSHControlSocketDirectory.compactBuildDirectoryPrefix
+        if component.hasPrefix(compactPrefix) {
+            let name = String(component.dropFirst(compactPrefix.count))
+            guard isBuildDirectoryName(name) else { return nil }
+            let releaseDirectory = parent.appendingPathComponent(".cmux", isDirectory: true)
+                .appendingPathComponent("ssh", isDirectory: true)
+            return (name, releaseDirectory)
+        }
+        guard isBuildDirectoryName(component), parent.lastPathComponent == "ssh",
+              parent.deletingLastPathComponent().lastPathComponent == ".cmux" else { return nil }
+        return (component, parent)
     }
 
     /// Whether `name` has the shape of ``SSHControlSocketBuildIdentity/directoryName``: eight

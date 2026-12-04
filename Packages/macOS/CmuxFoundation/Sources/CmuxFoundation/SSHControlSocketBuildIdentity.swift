@@ -46,12 +46,12 @@ public struct SSHControlSocketBuildIdentity: Sendable, Equatable {
         return String(format: "%016llx", fnv1a64("\(connectionHash)\u{1f}\(namespace)"))
     }
 
-    /// The directory under `~/.cmux/ssh` that holds this build's `cmux ssh` sockets, or `nil` for the
-    /// release app, which uses `~/.cmux/ssh` itself.
+    /// The namespace used for this build's `cmux ssh` socket directory and lock names, or `nil` for
+    /// the release app, which uses `~/.cmux/ssh` itself.
     ///
-    /// Eight lowercase hex characters, so a long tag cannot push the socket path past the AF_UNIX
-    /// limit: the nested directory costs nine bytes of a 103-byte path that already holds a
-    /// 40-character socket name and OpenSSH's 17-byte bind suffix.
+    /// Eight lowercase hex characters, so the length of the build tag does not add to the socket
+    /// path. The directory can sit directly in the home when nesting it under `~/.cmux/ssh` would
+    /// exceed the AF_UNIX limit.
     public var directoryName: String? {
         namespace.map { String(format: "%08llx", fnv1a64($0) & 0xffff_ffff) }
     }

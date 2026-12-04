@@ -11,6 +11,9 @@ enum SSHControlSocketDirectory {
     /// `%C` expands to a 40-character hex digest.
     static let socketNameLength = 40
 
+    /// Hidden home directory prefix for tagged builds that need a shorter socket path.
+    static let compactBuildDirectoryPrefix = ".cx"
+
     /// macOS caps an AF_UNIX `sun_path` at 104 bytes including the NUL.
     private static let maxUnixSocketPathLength = 103
 
@@ -25,7 +28,7 @@ enum SSHControlSocketDirectory {
     ///   or can't go into a `ControlPath` verbatim.
     ///
     /// - Parameter build: The cmux build these sockets belong to. The release app keeps
-    ///   `<home>/.cmux/ssh` itself; any other build gets a subdirectory of its own.
+    ///   `<home>/.cmux/ssh` itself; other builds get private directories of their own.
     static func prepare(
         home: String,
         userID: Int,
@@ -34,17 +37,31 @@ enum SSHControlSocketDirectory {
         guard home.hasPrefix("/") else { return nil }
         let cmuxDirectory = (home as NSString).appendingPathComponent(".cmux")
         let sharedDirectory = (cmuxDirectory as NSString).appendingPathComponent("ssh")
-        var directories = [cmuxDirectory, sharedDirectory]
-        if let directoryName = build.directoryName {
-            directories.append((sharedDirectory as NSString).appendingPathComponent(directoryName))
-        }
-        let socketDirectory = directories[directories.count - 1]
-        for directory in directories {
+        for directory in [cmuxDirectory, sharedDirectory] {
             if mkdir(directory, 0o700) != 0, errno != EEXIST { return nil }
         }
-        guard let resolved = resolvedPath(socketDirectory),
-              isUsable(resolved), isPrivate(resolved, userID: userID) else { return nil }
-        return resolved
+        guard let releaseDirectory = resolvedPath(sharedDirectory),
+              isPrivate(releaseDirectory, userID: userID) else { return nil }
+        guard let directoryName = build.directoryName else {
+            return isUsable(releaseDirectory) ? releaseDirectory : nil
+        }
+
+        let nestedDirectory = (releaseDirectory as NSString).appendingPathComponent(directoryName)
+        let socketDirectory: String
+        if isUsable(nestedDirectory) {
+            socketDirectory = nestedDirectory
+        } else {
+            guard let resolvedHome = resolvedPath(home) else { return nil }
+            socketDirectory = (resolvedHome as NSString).appendingPathComponent(
+                compactBuildDirectoryPrefix + directoryName
+            )
+            guard socketDirectory != releaseDirectory, isUsable(socketDirectory) else { return nil }
+        }
+        if mkdir(socketDirectory, 0o700) != 0, errno != EEXIST { return nil }
+        // A build's directory must not alias the release directory or another build's directory.
+        guard resolvedPath(socketDirectory) == socketDirectory,
+              isPrivate(socketDirectory, userID: userID) else { return nil }
+        return socketDirectory
     }
 
     static func resolvedPath(_ path: String) -> String? {
