@@ -117,12 +117,8 @@ struct ChatRowView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
-        case .prompt(let text, let attachments, let at, let isLast):
-            let turnID = row.turnID
-            UserBubble(prompt: text, attachments: attachments, promptAt: at, isLast: isLast,
-                       editAndResend: { context.editAndResend(turnID: turnID) },
-                       editEarlier: context.canEditEarlier(turnID: turnID) ? { context.editEarlier(turnID: turnID) } : nil,
-                       polish: ChatPolishMenuButtons(store: context.store, turnID: turnID, prompt: text))
+        case .prompt(let text, let attachments, _, _):
+            UserBubble(prompt: text, attachments: attachments)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
@@ -132,12 +128,11 @@ struct ChatRowView: View {
             if let incoming = message.incoming {
                 AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
             } else {
-                UserBubble(prompt: message.text, attachments: message.attachments, promptAt: message.at, isLast: false,
-                           editAndResend: {})
+                UserBubble(prompt: message.text, attachments: message.attachments)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-        case .block(let messageID, let block):
-            MarkdownBlockRow(block: block) { context.messageText(messageID) }
+        case .block(_, let block):
+            MarkdownBlockRow(block: block)
         case .thought(let text, let isLive):
             ThoughtRow(text: text, isLive: isLive, id: row.id)
         case .tool(let call):
@@ -210,7 +205,8 @@ struct ChatRowView: View {
             WhoElseCard(id: id, call: call, open: openWhoElse)
         case .actions(let turn, let isLast):
             AnswerActionRow(turn: turn, isLast: isLast, insetsTargets: false, retryWith: RetryModelChoice(store: store, turn: turn),
-                            polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil)) {
+                            polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil),
+                            prompt: PromptMenuButtons(turn: turn, isLast: isLast, context: context)) {
                 store.retry(turn)
             }
         }
@@ -227,19 +223,38 @@ struct ChatRowView: View {
     }
 }
 
-/// One block of an agent message. Copy and Share take the whole message, read when chosen.
+/// One block of an agent message. A hold selects its text; the message's Copy and Share are the
+/// answer's action row (no transcript row has a long-press menu, Aziz 2026-12-03).
 struct MarkdownBlockRow: View {
     let block: MarkdownBlock
-    let message: () -> String
 
     var body: some View {
         MarkdownBlockView(block: block, margin: 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message() }
-                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(message()) }
-                Button("Share", systemImage: "square.and.arrow.up") { ChatShare.present(message()) }
+            .textSelection(.enabled)
+    }
+}
+
+/// A prompt's rows in its answer's More menu: Edit and Resend (the newest prompt in the composer;
+/// an earlier one in its own sheet, sent in a copy of the chat forked before it), then Bookmark and
+/// Read Aloud. The native row's are `ChatNativeRowActions.promptRows`.
+struct PromptMenuButtons: View {
+    let turn: AgentTurn
+    let isLast: Bool
+    let context: ChatRowContext
+
+    /// Another agent's message has none (its card is not the person's prompt).
+    var hasRows: Bool { turn.incoming == nil }
+
+    var body: some View {
+        if hasRows {
+            if isLast {
+                Button("Edit and Resend", systemImage: "pencil") { context.editAndResend(turnID: turn.id) }
+            } else if context.canEditEarlier(turnID: turn.id) {
+                Button("Edit and Resend", systemImage: "pencil") { context.editEarlier(turnID: turn.id) }
             }
+            ChatPolishMenuButtons(store: context.store, turnID: turn.id, prompt: turn.prompt)
+        }
     }
 }
 
