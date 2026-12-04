@@ -6,6 +6,7 @@ import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextPalette
 @testable import CmuxNextSettings
+@testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
 import Observation
