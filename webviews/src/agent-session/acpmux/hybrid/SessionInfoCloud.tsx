@@ -3,6 +3,8 @@
 // app-wide switch in Settings; a chat no longer shows it. Rows of the Environment list: Keep
 // Running (the same switch as the composer's cloud button, with the plan's slots) and, in the
 // `where` look, where the chat is allowed to run.
+import { gatedPlaceModes } from "../autoCloudLab";
+import { useAutoCloudLab } from "../chatDisplay";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -196,6 +198,8 @@ export function SessionInfoCloudRows({
   const help = view.waiting ? t("hybrid.waiting") : t(view.lit ? "hybrid.keepRunning.help" : "hybrid.auto.help");
   const count = t("hybrid.slots", { used: view.used, total: view.total });
   const setLit = control.setLit;
+  // Runs On's choices: no Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
+  const pins = gatedPlaceModes(PINS, useAutoCloudLab());
   return (
     <>
       {setLit && (
@@ -250,7 +254,7 @@ export function SessionInfoCloudRows({
               className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu"
             >
               <MenuRadioGroup value={view.pin} onValueChange={(next) => control.setPin(next as HybridPin)}>
-                {PINS.map((pin) => (
+                {pins.map((pin) => (
                   <MenuRadioItem key={pin} value={pin} closeOnClick>
                     <span className="ui-menu-text">
                       <span className="ui-menu-label">{t(PIN_KEYS[pin])}</span>

@@ -378,7 +378,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// `old` (the store's in-place change), on the same Mac. O(changed rows) apart from moving a
     /// row inside its list: a busy Mac changes a few rows a frame, and a whole build ran for each.
     /// False (and `self` part-changed: patch a copy) when a change needs a whole build: a row of
-    /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order.
+    /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order, a
+    /// change of a row's workspace group (its fold, name or color too).
     /// `order`: each workspace's first position in the list, by id, as `init` reads it.
     /// What an update did beyond changing rows in place.
     struct PatchResult: Equatable {
@@ -403,7 +404,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
             // Not in scope: in no list before or after.
             guard scope.macID == nil || scope.macID == ws.macID, let mac = byID[ws.macID] else { continue }
             guard mac.isOnline else { return nil }
-            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group?.id != ws.group?.id { return nil }
+            // Any change of the row's group (another group, or its fold, name or color) builds whole:
+            // the group's header and the rows it shows read the section's group, not the rows', and
+            // a fold hides or shows rows. Swapping only the member rows left a tapped header on its
+            // old fold, so Collapse / Expand Workspace Group did nothing (2026-12-03).
+            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group != ws.group { return nil }
             let oldStatus = statuses[id]
             let matches = Self.matches(ws, macName: mac.name, query)
             var newStatus: WorkspaceStatus?

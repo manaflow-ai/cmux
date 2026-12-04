@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { translate } from "../i18n";
-import { liveReconnectingWords, liveTurnDownCause, liveTurnLinkDown } from "./reconnectingLine";
+import type { MachineLink } from "../machineLink";
+import {
+  LIVE_LINK_DEADLINE_MS,
+  liveLinkLine,
+  liveLinkWords,
+  liveReconnectingWords,
+  liveTurnDownCause,
+  liveTurnLinkDown,
+} from "./reconnectingLine";
 
 const base = {
   cloudAsleep: false,
@@ -91,9 +99,9 @@ test("a chat on this Mac reconnects only when a connect to its acpmux failed, an
 
 test("a chat on another machine says why it reconnects", () => {
   expect(liveTurnDownCause({ ...base, connection: "disconnected" })).toBe("linkLost");
-  expect(
-    liveTurnDownCause({ ...base, machineLink: { machine: "huge-blue", link: "offline", words: "Offline" } }),
-  ).toBe("linkLost");
+  expect(liveTurnDownCause({ ...base, machineLink: { machine: "huge-blue", link: "offline", words: "Offline" } })).toBe(
+    "linkLost",
+  );
   expect(liveTurnDownCause({ ...base, daemonWaitingSince: 1_000 })).toBe("notAnswering");
   expect(liveTurnDownCause({ ...base, chatAttached: undefined, tailMidTurn: true })).toBe("notAttached");
   expect(liveReconnectingWords("linkLost", "huge-blue", translate)).toBe(
@@ -105,4 +113,46 @@ test("a chat on another machine says why it reconnects", () => {
   expect(liveReconnectingWords("notAttached", "huge-blue", translate)).toBe(
     "Reconnecting to huge-blue… the chat is not attached yet",
   );
+});
+
+// cmux#74023: a Cloud chat said "Reconnecting to cloud-chats-11…" for hours while the app's link had
+// ended for good (its machine's daemon crashed at each attach) and nothing redialed.
+const cloud = (link: string, status?: string, extra: Partial<MachineLink> = {}): MachineLink => ({
+  machine: "vm_1",
+  link,
+  words: "",
+  ...(status ? { status } : {}),
+  ...extra,
+});
+const down = { ...base, connection: "disconnected" };
+
+test("a link the app ended says it cannot reach the machine, never that it reconnects", () => {
+  for (const status of ["failed", "disconnected", "unreachable"]) {
+    const line = liveLinkLine({ ...down, machineLink: cloud("offline", status, { detail: "parked_timeout" }) }, 0);
+    expect(line).toEqual({ kind: "failed", detail: "parked_timeout" });
+    expect(liveLinkWords(line!, "cloud-chats-11", translate)).toBe("Can't reach cloud-chats-11");
+  }
+  expect(liveLinkWords({ kind: "failed" }, undefined, translate)).toBe("Can't reach the machine");
+});
+
+test("a link on its way reconnects until the deadline, then says it cannot reach the machine", () => {
+  const state = { ...down, machineLink: cloud("connecting", "reconnecting") };
+  expect(liveLinkLine(state, 0)).toEqual({ kind: "reconnecting", cause: "linkLost" });
+  expect(liveLinkLine(state, LIVE_LINK_DEADLINE_MS - 1)).toEqual({ kind: "reconnecting", cause: "linkLost" });
+  expect(liveLinkLine(state, LIVE_LINK_DEADLINE_MS)).toEqual({ kind: "failed" });
+  // An offline link the app still redials on its own (no ended status) is not ended at once either.
+  expect(liveLinkLine({ ...down, machineLink: cloud("offline", "offline") }, 0)?.kind).toBe("reconnecting");
+});
+
+test("an asleep machine says nothing at rest and that it wakes once a send woke it", () => {
+  const asleep = { ...down, cloudAsleep: true, machineLink: cloud("paused", "pausedIdle") };
+  expect(liveLinkLine(asleep, 0)).toBeUndefined();
+  expect(liveLinkLine({ ...asleep, waking: true }, 0)).toEqual({ kind: "waking" });
+  expect(liveLinkLine({ ...down, machineLink: cloud("connecting", "resuming") }, 0)).toEqual({ kind: "waking" });
+  expect(liveLinkWords({ kind: "waking" }, "cloud-chats-11", translate)).toBe("cloud-chats-11 is asleep. Waking it…");
+});
+
+test("a chat on this Mac keeps its own reconnect words and never fails over to another machine's", () => {
+  const line = liveLinkLine({ ...thisMac, linkDown: true }, LIVE_LINK_DEADLINE_MS);
+  expect(line).toEqual({ kind: "reconnecting", cause: "thisMac" });
 });
