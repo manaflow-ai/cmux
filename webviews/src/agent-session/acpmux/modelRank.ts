@@ -8,10 +8,16 @@
 // that start the name's words, then words inside the name, then the id or harness name) and orders
 // versions among matches of one strength.
 //
+// With nothing typed, a harness's menu sets the order of its lines and each line's bigger version
+// takes the line's first place (Lawrence, later on Dec 3: Claude Code's menu named Fable 5.1, he
+// wants 5.2); the agent's Default stays where the menu put it.
+//
 // A line is the name's words that hold no digit ("Fable", "Claude Fable", "GPT Sol", "DeepSeek
 // Flash" of "DeepSeek V4.1 Flash"), so GPT-6.2 Astra never jumps ahead of GPT-6.1 Sol. Lines keep the
 // places they had in the list: only the models of one line trade places, so a harness's own order
 // of its lines (Opus before Fable) stands.
+
+import { isDefaultChoice } from "./defaultChoice";
 
 /// A snapshot date in a name ("2025-06-14", "2025-06", "20250614"): a release's date, never its version.
 const DATE = /(?<!\d)((?:19|20)\d{2})[-./]?(0[1-9]|1[0-2])(?:[-./]?(0[1-9]|[12]\d|3[01]))?(?!\d)/u;
@@ -150,6 +156,7 @@ export function newestFirst<T>(
   rows: readonly T[],
   nameOf: (row: T) => string,
   strength?: (row: T) => number,
+  fixed?: (row: T) => boolean,
 ): readonly T[] {
   if (rows.length < 2) return rows;
   const items = rows.map((row, index) => ({
@@ -163,6 +170,9 @@ export function newestFirst<T>(
   const numbered = new Set(items.filter((item) => item.key.version.length > 0).map((item) => item.key.line));
   const lines = new Map<string, number[]>();
   items.forEach((item, at) => {
+    // The agent's Default is no line's version, and a `fixed` row (one that can't be picked) never
+    // takes another's place: each stays in its own.
+    if (isDefaultChoice({ id: "", name: nameOf(item.row) }) || fixed?.(item.row)) return;
     const line = `${item.strength}\u0000${lineOf(item.key, numbered)}`;
     const places = lines.get(line);
     if (places) places.push(at);
@@ -199,4 +209,21 @@ export function newestFirstBySection<T>(
     start = end;
   }
   return changed ? out : rows;
+}
+
+/// A harness's list and its folded rest (More models) ordered as one list by `newestFirst`, then cut
+/// at the same count: a line's bigger version takes the place the harness gave the line, so the menu
+/// that names Fable 5.1 while 5.2 is folded shows 5.2 there and folds 5.1. A `fixed` row (one the
+/// person can't pick here) keeps its place, so a newer version nobody can run never takes a row.
+export function newestFirstInPlaces<T>(
+  shown: readonly T[],
+  more: readonly T[],
+  nameOf: (row: T) => string,
+  fixed?: (row: T) => boolean,
+): { shown: T[]; more: T[] } {
+  const all = [...shown, ...more];
+  const ordered = newestFirst(all, nameOf, undefined, fixed);
+  return ordered === all
+    ? { shown: [...shown], more: [...more] }
+    : { shown: ordered.slice(0, shown.length), more: ordered.slice(shown.length) };
 }

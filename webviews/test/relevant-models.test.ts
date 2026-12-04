@@ -27,6 +27,16 @@ test("the harness's menu orders its lines; within a line the bigger version goes
   expect(ids(relevantModelSections(catalog, ["fable-5-9", "fable-5-10"]).shown)).toEqual(["fable-5-10", "fable-5-9"]);
 });
 
+test("a bigger version the person can't pick never takes the menu's row", () => {
+  const catalog = [
+    { id: "fable-5-2", name: "Fable 5.2", unavailable: "Not on your plan" },
+    { id: "fable-5-1", name: "Fable 5.1" },
+  ];
+  const result = relevantModelSections(catalog, ["fable-5-1"]);
+  expect(ids(result.shown)).toEqual(["fable-5-1"]);
+  expect(ids(result.more)).toEqual(["fable-5-2"]);
+});
+
 test("the harness's menu order wins over catalog order across lines, without a fixed count", () => {
   const lines = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"].map((name) => ({
     id: name.toLowerCase(),

@@ -1,7 +1,11 @@
-// The harness owns its default menu. Preserve that list and its order when it reports one;
-// only a harness without a menu report falls back to its newest available model per family.
-// Provider duplicates have already been grouped. Current/recent selections never promote rows.
+// The harness owns its default menu: which lines it lists, and in which order. Within one line the
+// bigger version goes first and takes the place the menu gave the line (Lawrence 2026-12-03: "put
+// bigger numbers first since usually we want models with bigger numbers"; Claude Code's menu named
+// Fable 5.1 where he wants 5.2), modelRank.ts `newestFirstInPlaces`. Only a harness without a menu
+// report falls back to its newest available model per family. Provider duplicates have already been
+// grouped. Current/recent selections never promote rows.
 import currentFamilies from "../../../../web/data/model-catalog/current-families.json";
+import { newestFirstInPlaces } from "./modelRank";
 
 type Model = {
   id: string;
@@ -138,5 +142,10 @@ export function relevantModelSections<T extends Model>(
     );
     for (const model of ordered) chosen.add(model);
   }
-  return { shown: [...chosen], more: models.filter((model) => !chosen.has(model)) };
+  return newestFirstInPlaces(
+    [...chosen],
+    models.filter((model) => !chosen.has(model)),
+    (model) => model.name,
+    (model) => !available(model),
+  );
 }
