@@ -38,9 +38,14 @@ public struct KeyRowFade: Sendable {
     /// How far the last key's trailing edge lies past the scroller's trailing edge: the
     /// trailing counterpart of the content offset, so the mirrored fade begins only once the
     /// last key reaches the edge, as the leading one does with the first key (the trailing
-    /// content inset is a gap, as the leading one is; negative past the end).
-    public func trailingDistance(contentWidth: CGFloat, containerWidth: CGFloat, offset: CGFloat) -> CGFloat {
-        contentWidth - containerWidth - offset
+    /// content inset is a gap, as the leading one is: at the row's end this is minus that gap).
+    ///
+    /// `contentWidth` is `ScrollGeometry.contentSize`'s, which counts the content margins
+    /// (`margins`, leading plus trailing), and `offset` its raw content offset (minus the leading
+    /// margin at rest). Without taking the margins off, a 34 pt side inset left the band fully on
+    /// at the row's end (iPhone 17 Pro capture, 2026-12-04: the last key dimmed into Hide Keyboard).
+    public func trailingDistance(contentWidth: CGFloat, containerWidth: CGFloat, offset: CGFloat, margins: CGFloat) -> CGFloat {
+        contentWidth - margins - containerWidth - offset
     }
 }
 
@@ -131,7 +136,8 @@ struct KeyRowScrollEdges: ViewModifier {
                 // Only the clamped distances: the row updates while a band ramps, not per point.
                 let trailing = fade.trailingDistance(contentWidth: geometry.contentSize.width,
                                                      containerWidth: geometry.containerSize.width,
-                                                     offset: geometry.contentOffset.x)
+                                                     offset: geometry.contentOffset.x,
+                                                     margins: geometry.contentInsets.leading + geometry.contentInsets.trailing)
                 return Edges(leading: fade.tracked(distance: geometry.contentOffset.x),
                              trailing: trailingFade ? fade.tracked(distance: trailing) : 0)
             } action: { _, new in

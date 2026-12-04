@@ -333,20 +333,38 @@ import Testing
     /// by how far the last key lies past the edge. The row on an iPhone 17 Pro: 480 pt of
     /// keys, a 34 pt leading and 8 pt trailing inset, a 322 pt scroller (402 less Hide
     /// Keyboard's 80), so it scrolls from -34 to 166.
+    /// The browser row on an iPhone 17 Pro: 438 pt of keys with a 34 pt side inset and an 8 pt
+    /// gap before Hide Keyboard (`ScrollGeometry` counts both in its content width, 480), in a
+    /// 322 pt scroller. Its end is at offset 124 (438 + 8 - 322).
     @Test func trailingFadeFollowsTheKeysLeftPastTheEdge() {
         let fade = KeyRowFade()
         func alpha(at offset: CGFloat) -> Double {
-            fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: fade.trailingDistance(contentWidth: 480, containerWidth: 322, offset: offset)))
+            fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: fade.trailingDistance(
+                contentWidth: 480, containerWidth: 322, offset: offset, margins: 42)))
         }
         // At rest and in the middle more keys lie past Hide Keyboard: the full fade.
         #expect(alpha(at: -34) == 0)
-        #expect(alpha(at: 100) == 0)
-        // It eases out as the last key comes in, and is gone once it is whole, at the end and in
-        // the rubber band.
-        #expect(abs(alpha(at: 150) - 2.0 / 3.0) < 0.0001)
-        #expect(alpha(at: 158) == 1)
-        #expect(alpha(at: 166) == 1)
-        #expect(alpha(at: 180) == 1)
+        #expect(alpha(at: 60) == 0)
+        #expect(alpha(at: 92) == 0)
+        // It eases out over the last key's final 24 pt (8 pt left past the edge: two thirds of
+        // the key shows there), and is gone once the key is whole, at the end and in the rubber band.
+        #expect(abs(alpha(at: 108) - 2.0 / 3.0) < 0.0001)
+        #expect(alpha(at: 116) == 1)
+        #expect(alpha(at: 124) == 1)
+        #expect(alpha(at: 140) == 1)
+    }
+
+    /// The bug the iPhone 17 Pro capture showed: with the margins left in, the row's end still
+    /// counted 34 pt of keys past the edge, so the last key dimmed into Hide Keyboard.
+    @Test func theRowsEndHasNoTrailingFadeWhateverItsSideInset() {
+        let fade = KeyRowFade()
+        for side in [CGFloat(4), 16, 20, 34] {
+            let keys: CGFloat = 438, gap: CGFloat = 8, container: CGFloat = 322
+            let end = keys + gap - container
+            let distance = fade.trailingDistance(contentWidth: keys + side + gap, containerWidth: container,
+                                                 offset: end, margins: side + gap)
+            #expect(fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: distance)) == 1, "side \(side)")
+        }
     }
 }
 
