@@ -45,9 +45,7 @@ extension SidebarBridge {
         guard let colon = ref.firstIndex(of: ":") else { return nil }
         let session = String(ref[..<colon]), id = String(ref[ref.index(after: colon)...])
         for daemon in services.machines.daemons where daemon.store.registryID == session {
-            for pane in daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes) {
-                if let tab = pane.tabs.first(where: { $0.id == id }) { return (tab, pane) }
-            }
+            if let tab = daemon.store.tab(id: id), let pane = daemon.store.pane(holding: tab) { return (tab, pane) } // the index, no walk
         }
         return nil
     }

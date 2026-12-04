@@ -89,7 +89,7 @@ struct PersonalSidebarPlanner {
     /// The home workspace's personal row: a group never shows at or before it.
     var homeRow: Int? {
         let home = machines.local.store
-        guard let session = home.registryID, let key = home.workspaces.first(where: { $0.kind == SidebarMapping.homeKind })?.key
+        guard let session = home.registryID, let key = home.homeWorkspaceID.flatMap(home.workspace(indexedID:))?.key // the index, no walk
         else { return nil }
         return order.firstIndex(of: "\(session)/\(key.rawValue)")
     }

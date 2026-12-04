@@ -19,7 +19,11 @@ import Testing
 /// - the name is the next default number, and the name the op gives for the full list of names;
 /// - the row shows right below the current workspace (`workspaces.newPlacement` `afterCurrent`, the default), once;
 /// - the pin lookup answers the new workspace's room and an old workspace's daemon pin, before and after the create ends;
-/// - the create wakes as many observers in both sizes, and the pin expectation of a new key wakes none.
+/// - the create wakes as many observers in both sizes, and the pin expectation of a new key wakes none;
+/// - the window's sidebar runs one pass (`SidebarModel.setSections`) for the create in both sizes: the pass of the
+///   create's list write and a second redraw (as the forget runs it), which list the same rows, set nothing again;
+/// - a tracked reader of one old workspace (`DaemonStore.workspace(id:)`) is not woken by the create, and a tracked
+///   reader of the new workspace's id is woken once, when it comes.
 @MainActor @Suite(.serialized)
 struct NewWorkspaceCostDoesNotGrowWithSessionTests {
     static let sizes = [200, 1_200]
@@ -27,6 +31,8 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
     static let away = ProfileID(rawValue: "room-away")
     /// The old workspace the daemon pins to `away`.
     static let pinned = 3
+    /// The `line` the tracked readers of one workspace id are made at, so their wakes are found by site.
+    static let oldReaderSite: UInt = 900_001, newReaderSite: UInt = 900_002
 
     static func key(_ workspace: Int) -> String { "nw-ws-\(workspace)" }
 
@@ -65,7 +71,12 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
         var oldRoom: ProfileID?
         var newRoomAfterEnd: ProfileID?
         var oldRoomAfterEnd: ProfileID?
+        /// The window's sidebar passes (`SidebarModel.setSections`) the create ran, and the rows each walked.
+        var sidebarSets = 0
+        var rowsWalked = 0
         var total: Int { wakes.values.reduce(0, +) }
+        /// Wakes of the tracked reader made at `line` (``oldReaderSite``, ``newReaderSite``).
+        func wakes(at line: UInt) -> Int { wakes.filter { $0.key.hasSuffix(":\(line)") }.values.reduce(0, +) }
     }
 
     static func rows(_ controller: WindowController) -> [String] {
@@ -87,6 +98,15 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
             let workspaceKey = WorkspaceKey.generate(), made = ClientTransactionID.generate()
             let membership = { WindowProfiles.membership(services.machines) }
             var created = Created(key: workspaceKey.rawValue)
+            // Tracked readers of one id each: an old workspace, and the new one before any store lists it.
+            let old = key(2), new = workspaceKey.rawValue
+            let readers = [
+                Task { for await _ in ObservationStream({ store.workspace(id: old)?.id }, line: Self.oldReaderSite) {} },
+                Task { for await _ in ObservationStream({ store.workspace(id: new)?.id }, line: Self.newReaderSite) {} },
+            ]
+            defer { readers.forEach { $0.cancel() } }
+            await LargeSessionWindowFixture.drainMain()
+            let setsBefore = controller.sidebar.rows.setMemo.sets, walkedBefore = SidebarPerfCounters.count(.rowsWalked)
 
             let wakes = ObservationWakes(), pinWakes = ObservationWakes()
             try ObservationWakes.$current.withValue(wakes) {
@@ -105,11 +125,16 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
                 let first = ProvisionalTab().terminal(TerminalID.generate(), cwd: nil)
                 store.intend(.createWorkspace(provisional: ProvisionalWorkspace(key: workspaceKey, name: created.name, tab: first), index: nil),
                              transaction: made)
+                // The redraw the create's forget runs once the window lists its workspace in the row's place (the offline
+                // store never confirms the create, so it runs here as `PendingWorkspaceRows.forget` runs it): same rows.
+                PendingWorkspaceRows.shared.redraws.run()
                 created.rowsAtPress = rows(controller)
                 try #require(store.workspace(id: workspaceKey.rawValue) != nil, "fixture: the create intent listed no stand-in workspace")
             }
             await ObservationWakes.$current.withValue(wakes) { await LargeSessionWindowFixture.drainMain() }
             created.rowsAfter = rows(controller)
+            created.sidebarSets = controller.sidebar.rows.setMemo.sets - setsBefore
+            created.rowsWalked = SidebarPerfCounters.count(.rowsWalked) - walkedBefore
             created.wakes = wakes.bySite
             created.pinWakes = pinWakes.count
             created.newRoom = membership()?.pinned(.init(session: session, key: workspaceKey.rawValue))
@@ -143,6 +168,12 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
                         "\(count) \(moment): the new row is not right below the current workspace: \(rows.prefix(3))")
             }
 
+            print("NewWorkspace \(count): sidebar passes \(created.sidebarSets), rows walked \(created.rowsWalked)")
+            #expect(created.sidebarSets == 1, "\(count): the create ran \(created.sidebarSets) sidebar passes (setSections), not 1")
+            #expect(created.wakes(at: Self.oldReaderSite) == 0,
+                    "\(count): the create woke a reader of old workspace \(Self.key(2)) \(created.wakes(at: Self.oldReaderSite)) times")
+            #expect(created.wakes(at: Self.newReaderSite) == 1,
+                    "\(count): the reader of the new workspace's id woke \(created.wakes(at: Self.newReaderSite)) times, not once")
             #expect(created.pinWakes == 0, "\(count): the pin expectation of a new key woke \(created.pinWakes) observers")
             #expect(created.newRoom == .defaultProfile, "\(count): the new workspace reads as in \(created.newRoom?.rawValue ?? "no room")")
             #expect(created.oldRoom == Self.away, "\(count): the pinned old workspace reads as in \(created.oldRoom?.rawValue ?? "no room")")

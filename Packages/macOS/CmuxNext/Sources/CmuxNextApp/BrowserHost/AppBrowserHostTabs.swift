@@ -238,7 +238,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         } else {
             let state = window.state
             guard state.machineID == MachineRegistry.localID, let id = state.workspaceID,
-                  let workspace = services.daemon.store.workspaces.first(where: { $0.id == id }) else { throw .noPane }
+                  let workspace = services.daemon.store.workspace(id: id) else { throw .noPane }
             let screen = workspace.screens.first { $0.id == state.activeScreenID } ?? workspace.screens.first
             guard let model = screen.flatMap({ $0.defaultPane.flatMap($0.pane) ?? $0.panes.first }) else { throw .noPane }
             pane = model
