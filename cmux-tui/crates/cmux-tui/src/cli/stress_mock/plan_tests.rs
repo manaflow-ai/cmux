@@ -51,7 +51,7 @@ fn prompts_are_what_a_person_types() {
     let mut rng = Rng::new(3);
     let prompts: Vec<String> = (0..400).map(|_| prompt(&mut rng)).collect();
     assert!(prompts.iter().all(|p| !p.to_lowercase().contains("mock")), "a prompt names the mock");
-    assert!(prompts.iter().collect::<std::collections::HashSet<_>>().len() > 5);
+    assert!(prompts.iter().collect::<HashSet<_>>().len() > 5);
 }
 
 #[test]
