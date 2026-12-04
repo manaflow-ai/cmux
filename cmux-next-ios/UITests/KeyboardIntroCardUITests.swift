@@ -19,7 +19,9 @@ final class KeyboardIntroCardUITests: XCTestCase {
 
         let field = app.textViews["terminal.composer.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "composer field\n\(app.debugDescription)")
-        field.tap()
+        // The first keyboard comes from a tap on the terminal itself, as in keyboard-P0's cell c1, where the card
+        // covered it (2026-12-04).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard opens")
         // Give the card the time it takes to slide in over the keys.
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 2)
@@ -35,7 +37,8 @@ final class KeyboardIntroCardUITests: XCTestCase {
             XCTAssertFalse(root.buttons["Continue"].exists, "the slide-to-type card's Continue button is up")
         }
 
-        // A key tap reaches the field, not a card.
+        // A key tap reaches the composer, not a card.
+        field.tap()
         app.keyboards.firstMatch.keys["a"].tap()
         XCTAssertTrue((field.value as? String ?? "").contains("a"), "the key tap typed into the composer: \(field.value ?? "nil")")
     }
