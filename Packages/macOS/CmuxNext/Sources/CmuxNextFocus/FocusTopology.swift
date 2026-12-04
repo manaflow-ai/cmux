@@ -74,15 +74,11 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     /// them (close-focus.md). Empty means one screen with one column
     /// holding `panes` in order.
     public var screens: [[Column]]
-    /// Each screen's panes that its zoom hides, parallel to `screens` (none: empty). They exist and are not shown: in
-    /// no column, not in `panes`, never a focus target; the reducer's focus history keeps them (close-focus.md, "Zoom").
-    public var hidden: [[String]]
 
-    public init(workspace: String? = nil, panes: [Pane] = [], screens: [[Column]] = [], hidden: [[String]] = []) {
+    public init(workspace: String? = nil, panes: [Pane] = [], screens: [[Column]] = []) {
         self.workspace = workspace
         self.panes = panes
         self.screens = screens
-        self.hidden = hidden
     }
 
     public func pane(_ id: String) -> Pane? { panes.first { $0.id == id } }
@@ -96,7 +92,6 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     public func removing(pane id: String) -> FocusTopology {
         var topology = self
         topology.panes.removeAll { $0.id == id }
-        topology.hidden = hidden.map { $0.filter { $0 != id } }
         topology.screens = screens.map { columns in
             columns.compactMap { column in
                 var column = column

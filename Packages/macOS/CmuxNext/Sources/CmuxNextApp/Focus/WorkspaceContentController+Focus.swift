@@ -49,9 +49,9 @@ extension WorkspaceContentController {
         }
     }
 
-    /// Panes in layout order (every screen, in screen order), and each zoomed screen's hidden panes (a flagged column the
-    /// reducer reads from the re-pinned release on). A pane whose controller exists reports its strip; others report the
-    /// daemon tabs and the remembered selection.
+    /// Panes in layout order (every screen, in screen order). A pane whose
+    /// controller exists reports its strip; others report the daemon tabs
+    /// and the remembered selection.
     func focusTopology() -> FocusTopology {
         var panes: [FocusTopology.Pane] = []
         for id in layoutModel.screens.flatMap(\.panes) {
@@ -72,7 +72,7 @@ extension WorkspaceContentController {
                 screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: $0.trees)) }
             }
         }
-        return FocusTopology(workspace: workspace.id, panes: panes, screens: screens, hidden: LayoutMapping.hiddenByZoom(in: workspace, shown: layoutModel.screens))
+        return FocusTopology(workspace: workspace.id, panes: panes, screens: screens)
     }
 
     /// The shown workspace's focus history, newest first (focus.md 4a).

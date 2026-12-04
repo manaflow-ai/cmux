@@ -75,14 +75,6 @@ the strip's scroll function (column-scroll.md).
   when it was the last (`WindowRegistryStore.repairSelection` with the window manager's
   `WindowCloseSelection`). A row's group or section is not read.
 - A rejected close (the tab or pane comes back) does not move focus back.
-- Zoom: Toggle Pane Zoom shows one pane of a screen alone and hides the others, floating panes
-  too (`LayoutMapping.map` drops them while zoomed); it closes none. The app sends a zoomed
-  screen's hidden panes as one column flagged `reserved = 1` (`LayoutMapping.hiddenByZoom`,
-  `FocusMachine`). The reducer keeps them in the focus history, never focuses them, and leaves
-  them out of its recent-panes list. So Cmd-W on a zoomed pane goes to the pane used last, as with
-  no zoom. A zoomed pane's close sends no predicted topology (`LayoutModel.closableScreen`): the
-  daemon's unzoomed echo decides. Known limit: under `previousNeighbor`, a close during a zoom
-  still picks from the zoomed topology.
 
 Scroll (strip and sidebar):
 
