@@ -7,9 +7,9 @@
 # A just-made iPhone can lose the write: a stock iPhone 17 Pro made fresh for a step's UI tests read back 0
 # right after it, and the step failed before any test ran. So the write and its read-back repeat until the
 # read gives 1, at most sim_reduce_motion_attempts times, sim_reduce_motion_pause seconds apart; a first read
-# of 1 returns at once, as before. A late 1 and a failure (with the attempts and the last value) are reported
-# on stderr.
-sim_reduce_motion_attempts=10
+# of 1 returns at once, as before. Each missed attempt, a late 1 and a failure (with the attempts, the last
+# value and the whole domain as the simulator has it) are reported on stderr.
+sim_reduce_motion_attempts=15
 sim_reduce_motion_pause=2
 sim_reduce_motion() {
   local udid=$1 set=${2:-} value="" attempt=0 status
@@ -38,6 +38,8 @@ sim_reduce_motion() {
   done
   printf "sim_reduce_motion: ReduceMotionEnabled never read back 1 in %s: %s attempts (write, then read back), %s s apart; last value: '%s'\n" \
     "$udid" "$attempt" "$sim_reduce_motion_pause" "$value" >&2
+  printf 'sim_reduce_motion: com.apple.Accessibility in %s now: %s\n' "$udid" \
+    "$("${c[@]}" spawn "$udid" defaults read com.apple.Accessibility 2>&1 | tr '\n' ' ' | head -c 2000 || true)" >&2
   printf '%s\n' "$value"
   return 1
 }

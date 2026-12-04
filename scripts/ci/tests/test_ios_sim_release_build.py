@@ -413,11 +413,11 @@ class ReduceMotionTests(unittest.TestCase):
         self.assertEqual(len(self.calls_of(self.WRITE)), 3)
         self.assertEqual(len(self.calls_of(self.READ)), 3)
         self.assertEqual(self.calls_of("sleep 2"), ["sleep 2", "sleep 2"])
-        self.assertIn("read back 1 on attempt 3 of 10", p.stderr)
+        self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
         # Each attempt that misses says what it read.
-        self.assertIn("attempt 1 of 10: ReduceMotionEnabled read back '0'", p.stderr)
-        self.assertIn("attempt 2 of 10: ReduceMotionEnabled read back '0'", p.stderr)
-        self.assertNotIn("attempt 3 of 10: ReduceMotionEnabled read back", p.stderr)
+        self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '0'", p.stderr)
+        self.assertIn("attempt 2 of 15: ReduceMotionEnabled read back '0'", p.stderr)
+        self.assertNotIn("attempt 3 of 15: ReduceMotionEnabled read back", p.stderr)
         # Each pause is followed by a fresh write, never by a bare re-read.
         calls = self.calls.read_text().splitlines()
         for i, call in enumerate(calls):
@@ -431,25 +431,28 @@ class ReduceMotionTests(unittest.TestCase):
                       write_fails=2)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 1))
-        self.assertIn("read back 1 on attempt 3 of 10", p.stderr)
+        self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
         self.calls.unlink()
         p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', write_fails=99)
         self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
-        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (10, 0))
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (15, 0))
         self.assertIn("last value: 'defaults write exited 7'", p.stderr)
 
-    def test_a_read_back_other_than_1_fails_after_10_attempts(self):
+    def test_a_read_back_other_than_1_fails_after_15_attempts(self):
         for read_back in ("0", "", "The domain/default pair does not exist"):
             with self.subTest(read_back=read_back):
                 self.calls.unlink(missing_ok=True)
                 p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', read_back)
                 self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
                 self.assertIn(f"failed with {read_back}\n", p.stdout)
-                self.assertEqual(len(self.calls_of(self.WRITE)), 10)
-                self.assertEqual(len(self.calls_of(self.READ)), 10)
-                self.assertEqual(len(self.calls_of("sleep 2")), 9)
-                self.assertIn(f"never read back 1 in UDID1: 10 attempts (write, then read back), 2 s apart; "
+                self.assertEqual(len(self.calls_of(self.WRITE)), 15)
+                self.assertEqual(len(self.calls_of(self.READ)), 15)
+                self.assertEqual(len(self.calls_of("sleep 2")), 14)
+                self.assertIn(f"never read back 1 in UDID1: 15 attempts (write, then read back), 2 s apart; "
                               f"last value: '{read_back}'", p.stderr)
+                self.assertIn("com.apple.Accessibility in UDID1 now:", p.stderr)
+                self.assertEqual(self.calls_of("spawn UDID1 defaults read com.apple.Accessibility"),
+                                 ["simctl spawn UDID1 defaults read com.apple.Accessibility"])
 
     def test_the_app_must_report_true(self):
         for log, verdict, status in (
