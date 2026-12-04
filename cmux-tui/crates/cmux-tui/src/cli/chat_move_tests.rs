@@ -88,3 +88,14 @@ fn wait_waits_for_the_persons_answer() {
         Parsed::Run { session: "s-1".into(), on: "cloud".into(), reason: None, wait: true }
     );
 }
+
+#[test]
+fn every_spelling_of_auto_is_autocloud_behind_the_labs_flag() {
+    for on in ["auto", "AutoCloud", "auto-cloud", "auto_cloud"] {
+        assert!(is_auto(on), "{on}");
+    }
+    for on in ["local", "cloud", "here", "mac"] {
+        assert!(!is_auto(on), "{on}");
+    }
+    assert!(!USAGE.contains("auto"), "the usage offers only local and cloud");
+}

@@ -37,11 +37,14 @@ public enum CmuxMobilePreferences {
         /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
         /// slide, `TabsKitQuickSlide`'s raw values): `off`, `rail`, `scrub`, `drop`, `fling`, `dock`.
         public static let quickSlide = "devswitch.tabs.quickSlide"
+        /// Developer switch: how the dock's preview card becomes the page at the lift
+        /// (`TabsKitQuickSlideLanding`'s raw values): `snapshot`, `early`, `live`.
+        public static let quickSlideLanding = "devswitch.tabs.quickSlideLanding"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
         /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
-        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back, the grid's New and
-        /// Done in its top row). `bottom`: the thumb row at the bottom edge, as before.
+        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back). `bottom`: the dock
+        /// at the bottom edge, as before. The grid's bottom bar (+, N Tabs, Done) stays in both.
         public static let toolbarPlacement = "devswitch.shell.toolbarPlacement"
     }
 
@@ -72,6 +75,8 @@ public enum CmuxMobilePreferences {
     #else
     public static let defaultQuickSlide = "off"
     #endif
+    /// The dock's landing a build starts with (I22: the one the frame traces picked).
+    public static let defaultQuickSlideLanding = "snapshot"
 
     /// Whether a workspace's top bar shows the paged strip of its pane's tabs.
     public static func horizontalTabs(_ defaults: UserDefaults = .standard) -> Bool {

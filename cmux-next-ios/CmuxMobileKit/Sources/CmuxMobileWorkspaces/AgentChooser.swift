@@ -47,11 +47,16 @@ struct AgentChooser: View {
     private var content: some View {
         switch phase {
         case .loading:
-            CmuxSpinner(label: Text("Loading agents…"))
+            // The plain spinner at the system's full-page size, no words beside it (Aziz, I37:
+            // "the spinner is too close to the text, just use a normal native spinner"). The shared
+            // spinner turns at every cmux spinner's speed (NoSystemSpinnerTests); VoiceOver says what loads.
+            // placeholder-ok: the chooser reads this Mac's agents as it opens; nothing kept can stand in.
+            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: "exclamationmark.circle")
+                Label("Couldn't load the agents", systemImage: TaskComposerPhase.pickerErrorSymbol)
             } description: {
                 Text(message)
             } actions: {
