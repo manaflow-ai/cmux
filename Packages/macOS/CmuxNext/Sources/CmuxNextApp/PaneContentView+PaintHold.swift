@@ -42,8 +42,7 @@ extension PaneContentView {
     }
 
     var keptView: NSView? { paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil } } // what a hold keeps on screen here
-    /// Whether ``show(_:)`` of `view` keeps what shows until `view` paints; asked before the strip syncs, whose cell then waits
-    /// for the hold's end too (one hold, one release: the cell and the page's first frame in one transaction).
+    /// Whether ``show(_:)`` of `view` keeps what shows until it paints; the strip's cell then waits for the hold's end too.
     func holdsForPaint(_ view: NSView?) -> Bool { !isBandActive && PanePaintHold.holds(view, replacing: keptView ?? content.flatMap { $0.superview === contentHost ? $0 : nil }) }
     /// `incoming` stays invisible until it paints; `outgoing` and the strip's cells stay shown until then.
     /// A strip that hides with this swap stays, and `outgoing` keeps its place under it (cx-f6i7).
@@ -61,8 +60,7 @@ extension PaneContentView {
             // The strip (its cell for the shown tab too), ring and corners change with the swap, in its transaction.
             guard let self else { return }
             if stripView.window != nil { stripView.syncFromModel(withContent: true) }; BenchSpans.mark((content as? AgentPaneView)?.model.hasPainted == false ? "pane.holdEnd.unpainted" : "pane.holdEnd.painted")
-            let keptStrip = holdKeepsStrip
-            holdKeepsStrip = false
+            let keptStrip = holdKeepsStrip; holdKeepsStrip = false
             refreshContentFrame()
             refreshNativeToolOwner()
             guard keptStrip else { return }
