@@ -217,9 +217,49 @@ extension PaneCommitMotionTests {
         switch acts {
         case "close, then close": return (screen(["a", "b", "c", "d"]), screen(["a", "c", "d"]), screen(["a", "d"]), ["b", "c"])
         case "split, then close": return (screen(["a", "c"]), screen(["a", "b", "c"]), screen(["a", "c"]), ["b"])
-        // A split's pass hides the panes that a close before took out (`PaneZoomDim.hidesDeparted`): none stays under.
-        default: return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), [])
+        // A split takes no pane out, so its pass hides none (`hideSnapDeparted`): the pane that the close took out stays
+        // under the panes that move in the split, which cut it.
+        case "close, then split": return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), ["b"])
+        // A strip, a close, then a new column past the view's edge that the focus shows: the camera moves the panes.
+        default: return (Commit.strip([1, 2, 3]), Commit.strip([1, 3]), Commit.strip([1, 3, 4]), ["p2"])
         }
+    }
+
+    /// Expects each hole's move of each act to have the spring, the time and the start of that act's move of the pane
+    /// that cuts the hole (or of the pane under, for an act that moves only that one): the hole goes with its pane at
+    /// each moment, not only at the start and the end. Returns how many moves it compared.
+    @discardableResult
+    static func expectHolesMoveWithTheirPanes(on screen: ScreenContentView, _ name: String, sourceLocation: SourceLocation = #_sourceLocation) -> Int {
+        let shown = Array(hosts(of: screen).values)
+        let start = { (move: CAAnimation, layer: CALayer) in move.beginTime == 0 ? 0 : layer.convertTime(move.beginTime, to: nil) }
+        var compared = 0
+        for host in shown {
+            guard let clip = host.clipView.layer, let under = host.layer else { continue }
+            for mask in holeMasks(of: clip).masks {
+                guard let cutter = shown.first(where: { ObjectIdentifier($0) == mask.cutter }), let over = cutter.layer else { continue }
+                for part in mask.sublayers ?? [] {
+                    for key in part.animationKeys() ?? [] {
+                        guard let move = part.animation(forKey: key) as? CASpringAnimation, let act = act(of: key) else { continue }
+                        let own = { (layer: CALayer) in (layer.animationKeys() ?? []).filter { Self.act(of: $0) == act }.compactMap { layer.animation(forKey: $0) as? CASpringAnimation }.first }
+                        guard let pane = own(over) ?? own(under) else {
+                            Issue.record("\(name): the hole of \(cutter.pane) in \(host.pane) moves in \(act), and neither pane does", sourceLocation: sourceLocation)
+                            continue
+                        }
+                        let layer = own(over) == nil ? under : over
+                        if compared == 0 {
+                            print("PROBE \(name): one tick after the act, a hole's move starts at \(start(move, part)) and its pane's at \(start(pane, layer)) (as stored: \(move.beginTime), \(pane.beginTime))")
+                        }
+                        let same = move.mass == pane.mass && move.stiffness == pane.stiffness && move.damping == pane.damping
+                            && move.initialVelocity == pane.initialVelocity && abs(move.duration - pane.duration) < 1e-9
+                        #expect(same && abs(start(move, part) - start(pane, layer)) < 1e-6,
+                                "\(name): the hole of \(cutter.pane) in \(host.pane), \(act): spring \(move.stiffness)/\(move.damping), \(move.duration) s from \(start(move, part)); its pane: \(pane.stiffness)/\(pane.damping), \(pane.duration) s from \(start(pane, layer))",
+                                sourceLocation: sourceLocation)
+                        compared += 1
+                    }
+                }
+            }
+        }
+        return compared
     }
 
     /// Two acts back to back: a second key while the first act's panes move (the second close two frames after the
@@ -227,21 +267,47 @@ extension PaneCommitMotionTests {
     /// is where its pane is at every place of both acts' moves (the from values of the masks' animations against the
     /// moves of the panes that cut them, and of the pane under), so no point shows two panes. The frame that ends the
     /// motion takes every hole away.
-    @Test(arguments: ["close, then close", "split, then close", "close, then split"])
+    ///
+    /// Each hole's move has its pane's spring and start (``expectHolesMoveWithTheirPanes(on:_:sourceLocation:)``), also
+    /// for an act before whose move the hole copies. The screen's layer has a time offset: a pane host's time is then not
+    /// the time of a hole's part, which hangs in a mask with no superlayer, so a start copied in the wrong time shows.
+    ///
+    /// A split that moves the camera (a new column past the view's edge): the camera moves the panes through their
+    /// places on each frame, but not the pane that the close took out, which is in no layout. That pane hides in the
+    /// frame that shows the split, and stays hidden in the frames after it: no hole lags the pane over it.
+    @Test(arguments: ["close, then close", "split, then close", "close, then split", "close, then a new column that the camera shows"])
     func aSecondActInTheMotionKeepsOnePictureAtEachPoint(_ acts: String) throws {
-        let (start, first, second, leaving) = Self.twoActs(acts)
-        let (harness, screen) = try Self.resting(start, focused: "a")
+        let (start, first, second, leaving) = Self.twoActs(acts), camera = acts.contains("camera")
+        let (harness, screen) = try Self.resting(start, focused: camera ? "p1" : "a", rows: camera)
         defer { harness.window.closeAfterTest() }
+        screen.layer?.timeOffset = 7
         Self.show(first, in: harness, frames: 2)
+        CATransaction.flush()
         try #require(Self.inFlight(screen), "SETUP: the first act shows in one frame")
         let gone = leaving.compactMap { Self.hosts(of: screen)[$0] ?? harness.root.context.hosts[$0] }
+        try #require(gone.count == leaving.count && gone.allSatisfy { !$0.isHidden }, "SETUP: a pane that the first act took out does not show under the others")
+        if camera {
+            harness.model.apply(screens: second)
+            // The focus goes to the new column, as the key that makes it moves it: the camera starts to show it.
+            harness.model.focus("p4", notify: false)
+            harness.root.syncWithModel()
+            for _ in 0..<3 { _ = harness.root.advanceFrame(Self.dt) }
+            try #require(Self.inFlight(screen) && screen.hasMotion, "SETUP: the new column shows in one frame, or no camera moves")
+            #expect(gone.allSatisfy { $0.isHidden }, "three frames into a split that moves the camera, the pane that the close took out still shows: its holes lag the camera")
+            Self.expectOnePicture(on: screen, acts)
+            Self.expectNoHoleAtTheEnd(harness, screen, gone)
+            return
+        }
         Self.show(second, in: harness)
         try #require(Self.inFlight(screen), "SETUP: the second act ends the motion")
         let shown = Self.hosts(of: screen).values
-        try #require(gone.count == leaving.count && gone.allSatisfy { host in shown.contains { $0 === host } },
-                     "SETUP: a pane that a close took out does not show under the others")
+        // A split takes no pane out: its pass hides none, so the pane that the close took out still shows.
+        try #require(gone.allSatisfy { host in !host.isHidden && shown.contains { $0 === host } },
+                     "SETUP: a pane that a close took out does not show under the others (hidden: \(gone.map(\.isHidden)))")
         let read = Self.expectOnePicture(on: screen, acts)
         #expect(read >= 9, "SETUP: \(read) mixes: the two acts' moves are not both in flight")
+        CATransaction.flush()
+        #expect(Self.expectHolesMoveWithTheirPanes(on: screen, acts) > 0, "SETUP: no hole moves")
         Self.expectNoHoleAtTheEnd(harness, screen, gone)
     }
 

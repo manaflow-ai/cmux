@@ -112,7 +112,7 @@ final class PaneCommitMotion {
     var lastFrame: NSView?
     /// The host that an unzoom put above the other panes, with the `zPosition` that its layer had.
     var raised: (host: PaneHostView, z: CGFloat)?
-    /// The hosts under the moving pane that show only outside it until the motion's end (`PaneCommitMotion+Under`).
+    /// The hosts under other panes that show only outside them until the motion's end (`PaneCommitMotion+Cut`).
     var cuts: [ObjectIdentifier: PaneHostView] = [:]
     /// The contents of the moving panes that heard the move begin (``PaneCommitMotionRiding/paneCommitMotionDidBegin()``),
     /// by view: each hears its end in ``finish()``, once, also when its pane left the screen meanwhile.

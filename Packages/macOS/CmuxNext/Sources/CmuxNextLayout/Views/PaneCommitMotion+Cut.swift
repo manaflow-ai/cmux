@@ -27,7 +27,14 @@ extension PaneCommitMotion {
     /// a pane under the others that draws over it. A pane that is under no pane now loses its holes. Work: the shown panes of the screen, for each pane under. The caller
     /// disables implicit actions; this act's moves are not on the panes' layers yet.
     func cut(_ under: [PaneHostView], by movers: [Change], still: Bool, _ token: MotionSpring) {
-        let kept = self.under.map(\.host).filter { host in !host.isHidden && !under.contains { $0 === host } }
+        var kept = self.under.map(\.host).filter { host in !host.isHidden && !under.contains { $0 === host } }
+        // A camera's move (a split that scrolls the view) moves the panes through their places on each frame, but not
+        // a pane that a close took out, which is in no layout: its holes would lag the panes over it by the camera's
+        // travel. Such a pane goes now, as at the motion's end (`keepsDeparted`).
+        if still, token == .scroll, let screen = kept.first?.superview as? ScreenContentView {
+            if screen.context.hideRetiredShown(of: screen.screenID) { screen.context.afterCommit { [weak screen] in screen?.releaseDeparted() } }
+            kept = []
+        }
         let lower = under + (still ? kept : [])
         let ids = Set(lower.map(ObjectIdentifier.init))
         for (id, host) in cuts where !ids.contains(id) { Self.uncut(host) }
@@ -55,7 +62,8 @@ extension PaneCommitMotion {
             let top = clip.mask.flatMap { $0.name == Self.clipMaskName ? $0 : nil } ?? clip
             let size = CGRect(origin: .zero, size: clip.bounds.size)
             var masks: [PaneHoleMaskLayer] = []
-            for change in movers + placed + above where change.host !== host {
+            // In the order of the panes' ids: a probe reads the holes in the same order on each run.
+            for change in (movers + placed + above).sorted(by: { $0.host.pane.rawValue < $1.host.pane.rawValue }) where change.host !== host {
                 guard let over = change.host.layer else { continue }
                 // The hole's moves: the pane's own, less the pane under's, act by act (the keys of one act are one key).
                 var moves = Self.shifts(of: over)
@@ -167,7 +175,9 @@ extension PaneCommitMotion {
     }
 
     /// Every place of `rect` in `moves`: each move starts its offset away and ends at none, on a spring that does not
-    /// pass its end, so each edge stays between its rest and its rest plus the sum of the offsets on its side.
+    /// pass its end, so each edge stays between its rest and its rest plus the sum of the offsets on its side. That
+    /// holds for a damping of 1 or more: every layout spring has 1, and a Debug Settings override cannot go under 1
+    /// (`TunableKind.springDampingRange`).
     static func reach(of rect: CGRect, _ moves: some Sequence<Shift>) -> CGRect {
         var low = CGPoint(x: rect.minX, y: rect.minY), high = CGPoint(x: rect.maxX, y: rect.maxY)
         for move in moves {
