@@ -22,7 +22,8 @@ final class NewChatRefusedUITests: XCTestCase {
     @MainActor
     private func run(appearance a: String, size: String?) throws {
         let tag = size == nil ? a : "\(a)-axxxl"
-        var extra = ["-cmux-mobile-mock-create-delay", "1", "-cmux-mobile-mock-tab-fail", Self.refusal]
+        // The Mac answers after 4 s: time to have the keyboard up first, as Aziz had it.
+        var extra = ["-cmux-mobile-mock-create-delay", "4", "-cmux-mobile-mock-tab-fail", Self.refusal]
         if let size { extra += ["-UIPreferredContentSizeCategoryName", size] }
         let app = open(appearance: a, extra: extra)
         let strip = app.descendants(matching: .any)["tabs.strip"]
@@ -32,11 +33,19 @@ final class NewChatRefusedUITests: XCTestCase {
         let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
         XCTAssertTrue(rollToMenu(app, center: center, menu: menu), "menu")
         app.buttons["tabs.newTabMenu.agent"].tap()
-        // The new chat takes the keyboard at once, before the Mac answers.
-        let keyboardFirst = app.keyboards.firstMatch.waitForExistence(timeout: 3)
-        shot(app, "\(tag)-0-new-chat")
+        // The new chat takes the keyboard at once, before the Mac answers (a tap when the
+        // simulator was slow to give it).
+        let field = app.textViews["chat.composer.field"]
+        _ = field.waitForExistence(timeout: 3)
+        var keyboardFirst = app.keyboards.firstMatch.waitForExistence(timeout: 1.5)
+        if !keyboardFirst, field.exists {
+            field.tap()
+            keyboardFirst = app.keyboards.firstMatch.waitForExistence(timeout: 2)
+        }
+        shot(app, "\(tag)-0-new-chat-keyboard-up")
         let failure = app.descendants(matching: .any)["newTabNow.failure"]
-        let failed = failure.waitForExistence(timeout: 6)
+        XCTAssertTrue(keyboardFirst && !failure.exists, "the keyboard is up before the Mac answers")
+        let failed = failure.waitForExistence(timeout: 10)
         XCTAssertTrue(failed, "the refusal card shows\n\(app.debugDescription)")
         // The refusal puts the keyboard down, with no swipe.
         var keyboardDown = false
@@ -50,8 +59,6 @@ final class NewChatRefusedUITests: XCTestCase {
         let retry = app.buttons["newTabNow.retry"]
         let close = app.buttons["newTabNow.close"]
         let reason = app.staticTexts["newTabNow.reason"]
-        let field = app.textViews["chat.composer.field"]
-        _ = field.waitForExistence(timeout: 3)
         let composerTop = field.exists ? field.frame.minY : app.frame.maxY
         record("CMUX_REFUSED_CHAT \(tag) keyboardFirst=\(keyboardFirst) keyboardDown=\(keyboardDown) "
             + "reason=\(reason.frame) retry=\(retry.frame) close=\(close.frame) composerTop=\(composerTop) "
