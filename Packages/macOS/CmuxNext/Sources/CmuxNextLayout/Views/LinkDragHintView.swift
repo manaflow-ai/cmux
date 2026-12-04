@@ -42,21 +42,21 @@ final class LinkDragHintView: NSView {
 
     var text: String { label.stringValue }
 
-    /// Shows `text` centered on `target`, kept inside `bounds` (both in the superview's coordinates), at once.
-    func show(_ text: String, centeredIn target: CGRect, within bounds: CGRect) {
+    /// Shows `text` centered on `target`, kept inside `container` (both in the superview's coordinates), at once.
+    func show(_ text: String, centeredIn target: CGRect, within container: CGRect) {
         generation &+= 1
         if label.stringValue != text {
             label.stringValue = text
             setAccessibilityLabel(text)
         }
-        let width = min(max(160, ceil(label.intrinsicContentSize.width) + Metrics.space2 * 4), max(1, bounds.width - 16))
+        let width = min(max(160, ceil(label.intrinsicContentSize.width) + Metrics.space2 * 4), max(1, container.width - 16))
         let size = CGSize(width: width, height: Self.height)
-        let origin = CGPoint(x: min(max(target.midX - width / 2, bounds.minX + 8), max(bounds.minX + 8, bounds.maxX - width - 8)),
-                             y: min(max(target.midY - size.height / 2, bounds.minY + 8), max(bounds.minY + 8, bounds.maxY - size.height - 8)))
+        let origin = CGPoint(x: min(max(target.midX - width / 2, container.minX + 8), max(container.minX + 8, container.maxX - width - 8)),
+                             y: min(max(target.midY - size.height / 2, container.minY + 8), max(container.minY + 8, container.maxY - size.height - 8)))
         let frame = CGRect(origin: origin, size: size).integral
         if self.frame != frame {
             self.frame = frame
-            glass.frame = bounds
+            glass.frame = CGRect(origin: .zero, size: size)
             let textHeight = label.intrinsicContentSize.height
             label.frame = CGRect(x: Metrics.space2 * 2, y: (size.height - textHeight) / 2, width: size.width - Metrics.space2 * 4, height: textHeight)
         }

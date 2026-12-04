@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextWakeups
 import QuartzCore
 
 /// Shift-drag a link into a split (Lawrence 2026-12-03: "if i drag a chrome link, i want to be able to hold shift to
@@ -19,7 +20,6 @@ import QuartzCore
 extension LayoutRootView {
     override public func hitTest(_ point: NSPoint) -> NSView? {
         let found = super.hitTest(point)
-        if let event = NSApp.currentEvent, Self.pressTypes.contains(event.type) { linkWatch.pressed(event) }
         guard linkDropHandler != nil, found != nil, let url = linkWatch.liveLink() else { return found }
         return linkDragHit(url, at: convert(point, from: superview), found: found)
     }
@@ -41,7 +41,7 @@ extension LayoutRootView {
         guard let active = model.activeScreenID, let view = screenViews[active],
               let hit = view.dropTarget(at: view.convert(local, from: self), previous: tabDropHit) else { return nil }
         if case .pane(_, .center) = hit.target { return nil }
-        guard linkDropHandler?(url, hit.target, false) == true else { return nil }
+        guard linkTakes(url, at: hit.target) else { return nil }
         return hit.target
     }
 
@@ -64,13 +64,12 @@ extension LayoutRootView {
     /// drag stops reaching this layout.
     func noteLinkDrag(_ url: URL, at local: CGPoint, shift: Bool) {
         linkShift.seen = CACurrentMediaTime()
-        armLinkHintDeadline()
-        guard !shift, let pane = linkHintPane(at: local), linkHintTakes(url, pane: pane), let rect = frame(of: pane) else {
+        defer { armLinkHintDeadline() }
+        guard !shift, let pane = linkHintPane(at: local), linkTakes(url, at: .pane(pane, .right)), let rect = frame(of: pane) else {
             linkHint.hide()
             return
         }
         linkHint.show(LayoutStrings.linkDragHoldShift, centeredIn: rect, within: bounds)
-        installLinkHintMonitor()
     }
 
     /// The pane under `local`, nil over a column gap or a band.
@@ -81,12 +80,13 @@ extension LayoutRootView {
         return pane
     }
 
-    /// Whether the App opens `url` at an edge of `pane` (asked once per link).
-    private func linkHintTakes(_ url: URL, pane: PaneID) -> Bool {
-        if let answer = linkShift.answer, answer.url == url { return answer.takes }
-        let takes = linkDropHandler?(url, .pane(pane, .right), false) == true
-        linkShift.answer = (url, takes)
-        return takes
+    /// Whether the App opens `url` at `target`, asked once per link and target (hit tests run on every move).
+    private func linkTakes(_ url: URL, at target: DropTarget) -> Bool {
+        if linkShift.url != url { linkShift.url = url; linkShift.takes = [:] }
+        if let answer = linkShift.takes[target] { return answer }
+        let answer = linkDropHandler?(url, target, false) == true
+        linkShift.takes[target] = answer
+        return answer
     }
 
     /// How long the hint outlives the drag's last hit test here: AppKit hit-tests on every move and on its periodic
@@ -102,27 +102,24 @@ extension LayoutRootView {
         }
     }
 
-    private func installLinkHintMonitor() {
-        guard linkShift.monitor == nil else { return }
-        linkShift.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                                                      .mouseMoved, .keyDown]) { [weak self] event in
-            self?.endLinkDragHint()
-            return event
+    /// The layout's event monitor (``handleMonitored(_:)``): a press anywhere in the App starts a new baseline for the
+    /// drag pasteboard, and the first press, move or key after a drag hides the hint (a drag session takes those).
+    func noteMonitoredForLinkDrag(_ event: NSEvent) {
+        if Self.pressTypes.contains(event.type) { linkWatch.pressed(event) }
+        if linkHint.isShowing, [.leftMouseDown, .rightMouseDown, .otherMouseDown, .mouseMoved, .keyDown].contains(event.type) {
+            endLinkDragHint()
         }
     }
 
     /// The drag ended (a drop, a cancel, the pointer left): the hint fades out.
     func endLinkDragHint() {
         linkHint.hide()
-        linkShift.answer = nil
+        linkShift.url = nil
+        linkShift.takes = [:]
         linkShift.timer.cancel()
-        if let monitor = linkShift.monitor {
-            NSEvent.removeMonitor(monitor)
-            linkShift.monitor = nil
-        }
     }
 
-    /// Hit-tested presses: a drag pasteboard written before one belongs to an earlier drag (``LinkDragWatch``).
+    /// Presses: a drag pasteboard written before one belongs to an earlier drag (``LinkDragWatch``).
     static let pressTypes: Set<NSEvent.EventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
 
     /// Hit tests a Shift link drag took for the layout, cumulative.
@@ -136,13 +133,12 @@ extension LayoutRootView {
     }
 }
 
-/// A ``LayoutRootView``'s Shift link drag state: the hint's last sighting and its deadline, the monitor that hides it
-/// at the first press, release, move or key after the drag (a drag session takes those itself), the App's answer for
-/// the link, and the hit tests Shift took.
+/// A ``LayoutRootView``'s Shift link drag state: the hint's last sighting and its deadline, the App's answers for the
+/// dragged link by target, and the hit tests Shift took.
 struct LinkShiftDragState {
     let timer: DemandTimer
     var seen: CFTimeInterval = 0
-    var monitor: Any?
-    var answer: (url: URL, takes: Bool)?
+    var url: URL?
+    var takes: [DropTarget: Bool] = [:]
     var captures = 0
 }

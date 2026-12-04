@@ -232,7 +232,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         overlayPlane.addSubview(highlight)
         overlayPlane.addSubview(linkHint)
         addSubview(overlayPlane)
-        registerForDraggedTypes([LayoutTabDrag.pasteboardType, .URL])
+        registerForDraggedTypes([LayoutTabDrag.pasteboardType, .URL, .string])
         sync(snapshot())
         observe()
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -251,7 +251,6 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         MainActor.assumeIsolated {
             observationTask?.cancel()
             if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-            if let monitor = linkShift.monitor { NSEvent.removeMonitor(monitor) }
             for token in keyWindowObservers { NotificationCenter.default.removeObserver(token) }
             driver.detach()
         }
@@ -753,7 +752,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
             if !deferredScreens.isEmpty { mountDeferredScreensWhenIdle() }
             if screenViews.values.contains(where: { $0.hasMotion || $0.activeDrag?.waiting == true }) { driver.start() }
             eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .mouseMoved]) { [weak self] event in
-                self?.handleMonitored(event) ?? event
+                self?.noteMonitoredForLinkDrag(event); return self?.handleMonitored(event) ?? event
             }
         }
         updateVisibility()

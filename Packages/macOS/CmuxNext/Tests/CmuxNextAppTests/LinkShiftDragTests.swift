@@ -174,6 +174,31 @@ struct LinkShiftDragTests {
         #expect(opened.2)
     }
 
+    /// Shift pressed after the drag entered the layout (over its tab bar, say) still opens the targets.
+    @Test func shiftPressedAfterTheDragEnteredOpensTheTargets() throws {
+        let f = Fixture()
+        defer { f.close() }
+        f.drag { $0.setString("https://example.com/later", forType: .string) }
+        let at = try f.rightEdge("p2")
+        let drag = Drag(f.board, at: at)
+        #expect(f.root.draggingEntered(drag) == [])
+        f.flags = .shift
+        #expect(f.root.draggingUpdated(drag) == .copy)
+        #expect(f.root.performDragOperation(drag))
+        #expect(f.asked.last?.0.absoluteString == "https://example.com/later")
+    }
+
+    /// The hint is drawn at its own size: its glass never spreads over the layout.
+    @Test func theHintsGlassIsThePillsSize() throws {
+        let f = Fixture()
+        defer { f.close() }
+        f.dragLink()
+        _ = try f.hit(f.point("p2", x: 0.5))
+        #expect(f.root.linkHint.isShowing)
+        #expect(f.root.linkHint.frame.width < 400)
+        #expect(f.root.linkHint.subviews.allSatisfy { $0.frame.width <= f.root.linkHint.bounds.width && $0.frame.height <= f.root.linkHint.bounds.height })
+    }
+
     /// Shift released over the page's edge gives the drag back: no target, no drop.
     @Test func shiftReleasedMidDragGivesTheDragBack() throws {
         let f = Fixture()
@@ -187,7 +212,6 @@ struct LinkShiftDragTests {
         #expect(f.root.draggingUpdated(drag) == [])
         #expect(!f.root.dropHighlightShowing)
         #expect(f.hit(at) === f.provider.pages["p2"])
-        #expect(!f.root.performDragOperation(drag))
         #expect(!f.asked.contains { $0.2 })
         // Pressed again: the targets come back.
         f.flags = .shift
@@ -225,10 +249,17 @@ struct LinkShiftDragTests {
         f.drag { $0.setString("  https://example.com/selected-url \n", forType: .string) }
         #expect(f.hit(edge) === f.root)
         #expect(f.root.linkShiftCaptures == 1)
+        // The layout takes the selection's drop (it registers plain text) and opens the address at that edge.
+        #expect(f.root.registeredDraggedTypes.contains(.string))
+        let drag = Drag(f.board, at: edge)
+        #expect(f.root.draggingEntered(drag) == .copy)
+        #expect(f.root.performDragOperation(drag))
+        #expect(f.asked.last?.0.absoluteString == "https://example.com/selected-url")
+        #expect(f.asked.last?.1 == .pane("p2", .right))
     }
 
-    /// A press here after the drag pasteboard was written (a click, a text selection, a tab drag that tracks the
-    /// mouse itself) is no link drag, and neither is a pointer with no button down.
+    /// A press in the App after the drag pasteboard was written (a click, a text selection, a tab drag that tracks the
+    /// mouse itself) is no link drag, and neither is a pointer with no button down or a drag a release ended.
     @Test func noDragAfterAPressHereOrWithNoButtonDown() throws {
         let f = Fixture()
         defer { f.close() }
@@ -240,7 +271,10 @@ struct LinkShiftDragTests {
         f.dragLink()
         f.buttons = 0
         #expect(f.hit(edge) === f.provider.pages["p2"])
+        // A release ended that drag: the button down again with the same pasteboard is a click, not a drag.
         f.buttons = 1
+        #expect(f.hit(edge) === f.provider.pages["p2"])
+        f.dragLink()
         #expect(f.hit(edge) === f.root)
         // The pasteboard is read once per drag, not per move.
         let reads = f.root.linkWatch.reads
