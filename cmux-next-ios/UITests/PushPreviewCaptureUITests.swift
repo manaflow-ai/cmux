@@ -2,8 +2,8 @@ import XCTest
 
 /// Every kind of cmux push as a person sees it outside the app (I63, push previews): the
 /// collapsed notification in Notification Center, a stack of one thread, the banner over the
-/// app, the lock screen and each one's long look (the content extension), in the appearance
-/// the test names. The pushes are the decrypted form the service extension opens from a sealed
+/// app, the lock screen as they arrive on it and each one's long look (the content extension),
+/// in the appearance the test names. The pushes are the decrypted form the service extension opens from a sealed
 /// push (the v2 `cmuxMobile` payload the Mac's host seals, `context` included), posted by the
 /// DEBUG simulator stand-in (`SimulatedServiceExtension`), which runs the extension's own chain
 /// and writes the banner with `PushBanner`, so the text is what a phone shows. Each fixture
@@ -160,13 +160,14 @@ final class PushPreviewCaptureUITests: XCTestCase {
                        "folder": "phone-app", "branch": "fix/onboarding"]),
     ] }
 
-    static var batches: [(String, [Push], [String])] { [
-        ("asks", asks, asks.map(\.find)),
-        ("done", done, done.map(\.find)),
-        ("others", others, others.map(\.find)),
-        ("generic", generic, generic.map(\.find)),
-        // The stack is one thread: its newest is found by its workspace; then the two edges.
-        ("edges", edges, ["grouped", "design-system", "phone-app"]),
+    /// Each batch, and the pushes whose long look is captured (one thread's newest stands for its stack).
+    static var batches: [(String, [Push], [Push])] { [
+        ("asks", asks, asks),
+        ("done", done, done),
+        ("others", others, others),
+        // Chief's reply shows no banner over the app's Home, where its chat is: no long look from a banner.
+        ("generic", generic, generic.filter { $0.id != "chief" }),
+        ("edges", edges, Array(edges.dropFirst(2))),
     ] }
 
     static func json(_ pushes: [Push]) -> String {
@@ -176,6 +177,9 @@ final class PushPreviewCaptureUITests: XCTestCase {
 
     // MARK: Capture
 
+    /// Seconds out the lock screen's pushes are scheduled: long enough to lock the phone first.
+    static let lockDelay: UInt32 = 10
+
     @MainActor
     private func capture(_ appearance: XCUIDevice.Appearance) {
         let look = appearance == .dark ? "dark" : "light"
@@ -184,25 +188,43 @@ final class PushPreviewCaptureUITests: XCTestCase {
         sleep(2)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let app = XCUIApplication()
-        for (index, (group, pushes, finds)) in Self.batches.enumerated() {
-            launch(app, pushes: pushes, springboard: springboard, first: index == 0)
+        guard primeNotifications(app, springboard, look: look) else { return }
+        for (group, pushes, looks) in Self.batches {
             // The banner of the newest, over the app (it presents banners for a chat that is not open).
+            launch(app, pushes: pushes)
             let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").firstMatch
-            if banner.waitForExistence(timeout: 6) { attach("push~~\(group)~~banner~~\(look)") }
-            sleep(3)
+            if banner.waitForExistence(timeout: 10) {
+                // The batch lands half a second apart: the newest on top.
+                sleep(UInt32(pushes.count / 2 + 1))
+                attach("push~~\(group)~~banner~~\(look)")
+            } else {
+                attach("push~~\(group)~~banner~~\(look)~~missing")
+                XCTFail("no banner over the app for the \(group) batch (\(look))")
+            }
+            sleep(2)
             XCUIDevice.shared.press(.home)
             sleep(1)
             app.terminate()
             sleep(1)
-            if index == 0 { lockScreen("push~~\(group)~~lock~~\(look)") }
+            // The lock screen: the batch arrives while the phone is locked.
+            launch(app, pushes: pushes, delay: Self.lockDelay)
+            sleep(2)
+            XCUIDevice.shared.press(.home)
+            sleep(1)
+            lockScreen("push~~\(group)~~lock~~\(look)", wait: Self.lockDelay + UInt32(pushes.count) + 3)
+            app.terminate()
+            sleep(1)
+            // Notification Center: the same batch as a list.
             openCenter(springboard)
             attach("push~~\(group)~~center~~\(look)")
             note(springboard, "\(group)-center-\(look)")
-            for find in finds {
-                longLook(springboard, find: find, name: "push~~\(group)~~\(Self.slug(find))~~\(look)")
-            }
             XCUIDevice.shared.press(.home)
             sleep(1)
+            // Each one's long look (the content extension): the app in front posts it alone and its
+            // banner is pulled down, the way a person opens it.
+            for push in looks {
+                longLook(app, springboard, push: push, name: "push~~\(group)~~\(Self.slug(push.find))~~\(look)")
+            }
         }
     }
 
@@ -211,24 +233,57 @@ final class PushPreviewCaptureUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ app: XCUIApplication, pushes: [Push], springboard: XCUIApplication, first: Bool) {
+    private func launch(_ app: XCUIApplication, pushes: [Push], delay: UInt32? = nil) {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_PUSH_ACCOUNT"] = "capture-user"
         app.launchEnvironment["CMUX_MOBILE_DEV_PUSH_CLEAR"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.json(pushes)
+        app.launchEnvironment["CMUX_MOBILE_DEV_PUSH_DELAY"] = delay.map(String.init) ?? ""
         app.launchArguments = ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
         app.launch()
-        // The stand-in posts once notifications are allowed: on a new simulator the first
-        // launch asks, and a cold first launch can take a while to show the alert.
-        let allow = springboard.alerts.buttons["Allow"].firstMatch
-        if allow.waitForExistence(timeout: first ? 30 : 3) { allow.tap() }
     }
 
-    /// The lock screen with the batch on it: locked, then woken (not unlocked).
+    /// Notifications allowed and reaching the screen before anything is captured: the first
+    /// launch on a new simulator asks (Allow is tapped whenever it shows), and a probe push's
+    /// banner must show over the app. A run where it never does fails here, with its frames,
+    /// instead of passing with empty captures (the dark run at 8f2e2bf7 delivered nothing).
     @MainActor
-    private func lockScreen(_ name: String) {
+    private func primeNotifications(_ app: XCUIApplication, _ springboard: XCUIApplication, look: String) -> Bool {
+        let probe = Self.push("probe", kind: "completed", agent: "Claude Code", workspace: "probe-run", tab: "s99",
+                              category: "CMUX_MOBILE_TERMINAL", extra: ["state": "finished", "replyable": false],
+                              context: ["action": "finished", "folder": "probe-run"])
+        let allow = springboard.alerts.buttons["Allow"].firstMatch
+        let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "probe-run")).firstMatch
+        for attempt in 1...3 {
+            launch(app, pushes: [probe])
+            let deadline = Date().addingTimeInterval(45)
+            var shown = false
+            while Date() < deadline, !shown {
+                if allow.exists { allow.tap(); sleep(1) }
+                shown = banner.exists
+                if !shown { usleep(500_000) }
+            }
+            if !shown {
+                attach("push~~prime~~attempt\(attempt)~~\(look)")
+                note(springboard, "prime-\(attempt)-\(look)")
+            }
+            XCUIDevice.shared.press(.home)
+            sleep(1)
+            app.terminate()
+            sleep(2)
+            if shown { return true }
+        }
+        XCTFail("no cmux notification reached the screen in 3 launches (\(look)): frames push~~prime~~attempt*")
+        return false
+    }
+
+    /// The lock screen as the batch arrives on it: locked, the pushes land, then woken (not unlocked);
+    /// then unlocked to the home screen.
+    @MainActor
+    private func lockScreen(_ name: String, wait: UInt32) {
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        sleep(2)
+        sleep(wait)
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
         sleep(3)
         attach(name)
@@ -252,23 +307,27 @@ final class PushPreviewCaptureUITests: XCTestCase {
         }
     }
 
-    /// The long look of the notification whose text holds `find`, from Notification Center.
+    /// The long look of `push`: the app in front posts it alone, and its banner is pulled down
+    /// (ApprovalNotificationCaptureUITests opens the approval card the same way).
     @MainActor
-    private func longLook(_ springboard: XCUIApplication, find: String, name: String) {
-        let match = NSPredicate(format: "label CONTAINS[c] %@", find)
-        let platter = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch
-        if !platter.waitForExistence(timeout: 4) || !platter.isHittable {
-            openCenter(springboard)
-        }
-        guard platter.waitForExistence(timeout: 4) else {
+    private func longLook(_ app: XCUIApplication, _ springboard: XCUIApplication, push: Push, name: String) {
+        launch(app, pushes: [push])
+        let match = NSPredicate(format: "label CONTAINS[c] %@", push.find)
+        let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch
+        if banner.waitForExistence(timeout: 12) {
+            let from = banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let to = banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 6.0))
+            from.press(forDuration: 0.2, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+            sleep(3)
+            attach(name)
+        } else {
             attach(name + "~~missing")
-            return
+            note(springboard, name + "-missing")
+            XCTFail("no banner for \(push.id) over the app: \(name)~~missing")
         }
-        if !platter.isHittable { springboard.swipeUp(); sleep(1) }
-        platter.press(forDuration: 1.2)
-        sleep(3)
-        attach(name)
         XCUIDevice.shared.press(.home)
+        sleep(1)
+        app.terminate()
         sleep(1)
     }
 
