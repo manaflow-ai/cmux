@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBridge
+import CmuxNextLayout
 import Foundation
 import Observation
 import os
