@@ -136,6 +136,8 @@ pub(crate) struct ConversationStore {
     /// Each conversation's summary as [`Self::list`] last built it, with the
     /// head's stamp it was built at ([`SummaryStamp`]).
     summaries: HashMap<String, (SummaryStamp, Summary)>,
+    /// The Home list order last read for a window (`home_window`).
+    home_order_cache: home_window::HomeOrderCache,
 }
 
 /// What every committed change of a conversation moves: each op bumps `rev`
@@ -147,8 +149,6 @@ struct SummaryStamp {
     rev: i64,
     last_seq: i64,
     updated_at: String,
-    /// The Home list order last read for a window (`home_window`).
-    home_order_cache: home_window::HomeOrderCache,
 }
 
 impl std::fmt::Debug for ConversationStore {
