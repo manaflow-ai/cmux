@@ -181,7 +181,7 @@ final class AgentPageChats {
         }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            return await services.runCloudEnvironment(request)
+            return await services.cloudPlatformAccess.run(request)
         }
         tabs.pageChats.cloudSnapshotList = { [weak services] request in await CloudStartOptions.listReply(request, refusal: services.map { $0.registry.disabledFeatures.contains(.cloud) || !$0.cloud.mayCallCloud ? "cloud_disabled" : $0.cloud.isSignedIn ? nil : "not_signed_in" } ?? "cloud_disabled", activeTeam: services?.cloud.auth.teamID, appOps: services?.cloud.appOps ?? CloudStartOptions.noAppOps, teamOps: { team in services.map { CloudPersonCreate.ops($0.cloud.sessionCall(team: team), after: {}) } ?? CloudStartOptions.noAppOps }) { (($0 as? CloudAppOpFailure)?.code, CloudStrings.errorText($0)) } }; tabs.pageChats.cloudSpareWarm = { [weak services] request in if let services { CloudStartChat.warmSpare(services, size: request.size) } } // the composer's Cloud options' snapshots and size pre-warm
         notices.start()
@@ -236,18 +236,13 @@ final class AgentPageChats {
 }
 
 extension AppServices {
-    /// One Cloud environment editor request (`cloud.environment.list/get/update/create/derive`) for the
-    /// composer's Environment chip and Settings > Cloud > Cloud Environments alike: the local daemon sends it to
-    /// the platform's `/v1/cloud-environments` with this app's install token for the signed-in team, so both
-    /// edit the same environments, the account's Default among them (the image and setup new Cloud
-    /// machines start from). Refused, with nothing sent, while Cloud is off or not signed in.
-    @MainActor
-    func runCloudEnvironment(_ request: AgentPaneCloudEnvironmentRequest) async -> [String: Any] {
-        await request.run(
-            allowed: !registry.disabledFeatures.contains(.cloud) && cloud.mayCallCloud && cloud.isSignedIn,
-            connection: machines.local.connection, platform: cloud.configuration.artifactsAPIBaseURL()) { [cloud] in
-                let team = try await cloud.auth.accessTokenTeam(requested: nil)
-                return (try await cloud.installIdentity.accessToken(team: team)).accessToken
-            }
+    /// The signed-in team's platform calls (``CloudPlatformAccess``) for the composer's and Settings' Cloud environments
+    /// and vault: refused, with nothing sent, while Cloud is off or not signed in.
+    @MainActor var cloudPlatformAccess: CloudPlatformAccess {
+        CloudPlatformAccess(
+            allowed: { [weak self] in self.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false },
+            connection: { [weak self] in self?.machines.local.connection }, platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() },
+            accessToken: { [weak self] in guard let cloud = self?.cloud else { throw DaemonError.notConnected }
+                return try await cloud.installIdentity.accessToken(team: try await cloud.auth.accessTokenTeam(requested: nil)).accessToken })
     }
 }

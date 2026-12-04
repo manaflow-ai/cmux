@@ -45,7 +45,6 @@ final class SettingsPageProvider: PageProvider {
     var environments: CloudEnvironmentsSettings?
     /// Settings > Environment (RFD 0222): CmuxNextDaemon's `SettingsVault`, JSON in and out; nil in tests without an app.
     var vault: (state: @MainActor () async -> Data, run: @MainActor (Data) async -> Data)?
-    /// Settings > Cloud > Compute (``CloudAllotmentPage``): only the read; `cmux.settings.cloud.allotment.set` stays unknown here.
     var allotment: CloudAllotmentPage?, cloudPlan: (@MainActor () -> JSONValue)?
     var devicesRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Privacy > Shared Links (``SettingsSharedLinks``): this Mac's chat shares, and Revoke.
