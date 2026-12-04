@@ -276,7 +276,12 @@ async function closeCard() {
 /// The card's other routes of the shown family: its launch entries and transports.
 async function routeItems(): Promise<HTMLElement[]> {
   const opened = await openCard();
-  return [...(opened?.querySelectorAll<HTMLElement>('[role="button"].acpmux-cols-row:not(.acpmux-cols-add)') ?? [])];
+  // The card's Harness section lists the shown route too, checked (#72133): only the others are routes to pick.
+  return [
+    ...(opened?.querySelectorAll<HTMLElement>(
+      '[role="button"].acpmux-cols-row:not(.acpmux-cols-add):not([aria-current="true"])',
+    ) ?? []),
+  ];
 }
 const routeNames = async () => (await routeItems()).map(nameOf);
 /// The route the card is about (its head), when the family has several: the shown one.

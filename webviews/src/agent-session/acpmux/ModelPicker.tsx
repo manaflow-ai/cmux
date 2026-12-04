@@ -1606,7 +1606,8 @@ export function ModelPicker(props: ModelPickerProps) {
     if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
     if (state === "unsupported" || state === "disconnected") return;
     const owner = allHarnesses.find((entry) => entry.id === id);
-    if (owner && (needsSetup(owner) || staleHere(owner))) return;
+    // A failed probe's stale models start nothing, but a named launch setup still starts from its tab (staleHere above).
+    if (owner && (needsSetup(owner) || (staleHere(owner) && !launchSuffix(owner.id)))) return;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
       // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.
