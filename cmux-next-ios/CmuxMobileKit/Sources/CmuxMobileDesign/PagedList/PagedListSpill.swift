@@ -2,6 +2,12 @@ import Foundation
 import os
 import Synchronization
 
+/// How a spill's answer gets to the main thread: `DispatchQueue.main.async` (the default, the app's).
+/// A test whose body runs on the main actor turns the main run loop itself, where Core Foundation
+/// doesn't drain the main queue (a run loop nested in a main-queue job), so it passes one that posts
+/// to the main run loop instead (PagedListCodeScrollWindowTests).
+typealias PagedListDeliver = @Sendable (@escaping @Sendable () -> Void) -> Void
+
 /// Where a bounded ``PagedListModel`` keeps the rows it holds out of memory (verify/paged-list.md,
 /// "Memory"): one append-only file per list in the app's caches, read back by offset through an
 /// index in memory (id → offset, length; a few dozen bytes a row). The file belongs to its model and
@@ -27,8 +33,11 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     private let decoder = JSONDecoder()
     private static var log: Logger { Logger(subsystem: "dev.cmux.mobile", category: "PagedListSpill") }
 
-    init() {
+    private let deliver: PagedListDeliver
+
+    init(deliver: @escaping PagedListDeliver = { DispatchQueue.main.async(execute: $0) }) {
         url = PagedListSpillBudget.shared.directory.appendingPathComponent("\(UUID().uuidString).spill")
+        self.deliver = deliver
     }
 
     deinit {
@@ -84,7 +93,8 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
                     found[id] = item
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(found) } }
+            let answer = found
+            deliver { MainActor.assumeIsolated { done(answer) } }
         }
     }
 
@@ -92,7 +102,7 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     func stats(_ done: @escaping @MainActor @Sendable (_ onDisk: Int, _ inOverflow: Int, _ fileBytes: Int) -> Void) {
         queue.async { [self] in
             let counts = (index.count, overflow.count, Int(end))
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(counts.0, counts.1, counts.2) } }
+            deliver { MainActor.assumeIsolated { done(counts.0, counts.1, counts.2) } }
         }
     }
 
