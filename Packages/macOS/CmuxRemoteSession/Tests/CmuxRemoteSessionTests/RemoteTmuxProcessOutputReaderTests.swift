@@ -113,18 +113,20 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func processExitDrainsEveryByteToASlowConsumer() async throws {
         let pipe = Pipe()
+        let (pauseStream, pauseContinuation) = AsyncStream<Void>.makeStream()
         let reader = RemoteTmuxProcessOutputReader(
             label: "remote-tmux-process-output-reader-slow-drain-test",
             maxPendingChunks: 2,
-            maxPendingBytes: 1000
+            maxPendingBytes: 1000,
+            onPause: { pauseContinuation.yield() }
         )
         reader.attach(to: pipe.fileHandleForReading)
+        let held = HeldOutputChunks()
         let capture = Task.detached {
             var data = Data()
             for await chunk in reader.stream {
                 data.append(chunk)
-                try? await Task.sleep(for: .milliseconds(2))
-                reader.release(chunk)
+                if held.holdOrRelease(chunk) { reader.release(chunk) }
             }
             return data
         }
@@ -136,7 +138,10 @@ import Testing
 
         let payload = Data((0..<10_000).map { UInt8(truncatingIfNeeded: $0 &* 13) })
         try pipe.fileHandleForWriting.write(contentsOf: payload)
+        var pauses = pauseStream.makeAsyncIterator()
+        #expect(await pauses.next() != nil)
         reader.processDidExit()
+        for chunk in held.stopHolding() { reader.release(chunk) }
 
         #expect(await capture.value == payload)
     }
