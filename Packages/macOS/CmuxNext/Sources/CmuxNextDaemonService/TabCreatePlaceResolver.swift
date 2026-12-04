@@ -22,7 +22,8 @@ public import CmuxNextDaemon
 /// Resolves a client-side tab anchor (`TabModel`) into a `tab-create-place-v1`
 /// ``TabPlace`` value that both the optimistic ``DaemonStore`` overlay and
 /// cmux-tui `tab_place` understand identically.
-@MainActor public enum TabCreatePlaceResolver {
+@MainActor public struct TabCreatePlaceResolver {
+    public init() {}
     /// Resolves `target` into `(place, legacy)` for `pane` on `daemon`.
     /// When `daemon` serves `tab-create-place-v1`, returns `(place, nil)` so no post-create
     /// `TabMoves.move` runs; older daemons (or an unplaceable interior stand-in) fall back
