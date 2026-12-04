@@ -483,7 +483,11 @@ public struct DaemonTree: Sendable {
     }
 
     static func agentName(_ harness: String) -> String {
-        HarnessName.display(harness) ?? ""
+        switch harness {
+        case "claude": "Claude"
+        case "codex": "Codex"
+        default: harness.prefix(1).uppercased() + harness.dropFirst()
+        }
     }
 
     /// `~/` for paths under a home directory (`/Users/<name>/`).

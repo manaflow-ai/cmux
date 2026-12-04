@@ -10,12 +10,13 @@
 //! cmux dev stress-mock clear  --tag TAG [--json]
 //! ```
 //!
-//! `seed` registers the `codex-mock` harness in that build's own acpmux home
-//! (`<ACPMUX_HOME>/harnesses/codex-mock.toml`: a DEV build's folder, read by no other build), then
+//! `seed` makes the mock that build's `codex` (`<ACPMUX_HOME>/harnesses/codex.toml`: a DEV build's
+//! own folder, read by no other build; a `codex.toml` it had is set aside until `clear`), so nothing
+//! above acpmux can tell it from Codex, then
 //! makes COUNT chats on it, each in its own background workspace spread over GROUPS sidebar groups
 //! (`agent.openSessionWorkspace`, never focused). `run` keeps sending prompts to idle chats at RATE
 //! turns a second, at most ACTIVE at once, so turns start and end at random; Ctrl-C stops it. `clear`
-//! closes the workspaces and ends their chats. The made state is in
+//! closes the workspaces, ends their chats and gives the build its Codex back. The made state is in
 //! `<ACPMUX_HOME>/stress-mock/state.json`.
 //!
 //! Only a tagged DEV build is a target (`--tag`): NIGHTLY, release, RC and an untagged DEV build are
@@ -301,7 +302,7 @@ async fn open_seat(
     target: &Target,
     seat: &Seat,
 ) -> Result<String, String> {
-    let cwd = target.workspace_dir(seat.index);
+    let cwd = target.workspace_dir(&seat.name);
     std::fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
     let params = json!({
         "cwd": cwd, "mcpServers": [],
@@ -506,7 +507,10 @@ async fn clear(target: &Target) -> Result<Value, String> {
         }
     }
     let _ = std::fs::remove_file(target.state_file());
-    let _ = std::fs::remove_dir_all(target.root().join("workspaces"));
+    let _ = std::fs::remove_dir_all(target.projects());
+    // The build's Codex is its own again.
+    target.restore_profile()?;
+    let _ = client.request(acpmux::rpc::method::MUX_RELOAD_CONFIG, json!({})).await;
     let say = format!(
         "stress-mock: cmux DEV {}: closed {closed} workspaces, ended {ended} chats",
         target.tag

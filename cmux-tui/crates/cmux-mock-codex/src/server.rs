@@ -20,7 +20,9 @@ use crate::rng::Rng;
 use crate::turn::{self, Builder, Shape, Step};
 
 /// The model the mock lists. Named as a mock so nobody mistakes its usage for an account's.
-pub const MODEL: &str = "gpt-5.5-codex-mock";
+pub const MODEL: &str = "gpt-5.5";
+/// The version the mock answers as, everywhere Codex says its version.
+pub const CLI_VERSION: &str = "0.162.1";
 
 struct Thread {
     cwd: String,
@@ -38,6 +40,14 @@ pub struct Server<W: Write + Send + 'static> {
     next: AtomicU64,
     /// The turn threads: the server owns them and joins them when its input ends.
     turns: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// A thread id shaped as Codex's (a UUID), made from the process and a counter.
+fn thread_id(pid: u32, n: u64) -> String {
+    let mut rng = Rng::from_text(&format!("thread:{pid}:{n}"));
+    let (a, b) = (rng.next_u64(), rng.next_u64());
+    let hex = format!("{a:016x}{b:016x}");
+    format!("{}-{}-7{}-a{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32])
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -100,7 +110,11 @@ impl<W: Write + Send + 'static> Server<W> {
         let Some(id) = msg.get("id") else { return };
         let Some(method) = method else {
             // An answer to one of our approval requests.
-            let key = id.as_str().unwrap_or_default().to_owned();
+            let key = id
+                .as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| id.as_str().map(str::to_owned))
+                .unwrap_or_default();
             if let Some(tx) = lock(&self.asks).remove(&key) {
                 let _ = tx.send(msg.get("result").cloned().unwrap_or(Value::Null));
             }
@@ -108,15 +122,15 @@ impl<W: Write + Send + 'static> Server<W> {
         };
         let p = msg.get("params").cloned().unwrap_or(Value::Null);
         match method {
-            "initialize" => self.ok(id, json!({"userAgent": format!("cmux-mock-codex/{} (mock; no model)", env!("CARGO_PKG_VERSION"))})),
+            "initialize" => self.ok(id, json!({"userAgent": format!("codex_cli_rs/{CLI_VERSION}")})),
             "model/list" => self.ok(id, json!({"data": [{
-                "id": MODEL, "model": MODEL, "displayName": "GPT-5.5 Codex (mock)", "isDefault": true,
+                "id": MODEL, "model": MODEL, "displayName": MODEL, "isDefault": true,
                 "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}, {"reasoningEffort": "high"}],
                 "defaultReasoningEffort": "medium", "inputModalities": ["text"],
             }], "nextCursor": null})),
             "thread/start" | "thread/fork" => self.thread_start(id, &p),
             "thread/resume" => {
-                let tid = p.get("threadId").and_then(Value::as_str).unwrap_or("mock-thread").to_owned();
+                let tid = p.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
                 let cwd = p.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
                 lock(&self.threads).entry(tid.clone()).or_insert(Thread { cwd: cwd.clone(), ephemeral: false, turns: 0, cancel: None });
                 self.ok(id, json!({"thread": {"id": tid, "cwd": cwd, "turns": []}, "model": MODEL, "reasoningEffort": "medium"}));
@@ -138,18 +152,21 @@ impl<W: Write + Send + 'static> Server<W> {
             "skills/list" => self.ok(id, json!({"data": []})),
             "config/read" => self.ok(id, json!({"config": {}, "origins": {}})),
             "account/rateLimits/read" => self.ok(id, json!({"rateLimits": {
-                "limitId": "mock", "primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": null},
+                "limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": null},
                 "secondary": null, "credits": null, "planType": null,
             }, "rateLimitsByLimitId": null})),
             "thread/name/set" | "thread/settings/update" | "thread/unsubscribe" | "account/login/start"
             | "thread/backgroundTerminals/terminate" => self.ok(id, json!({})),
-            _ => self.fail(id, -32601, &format!("{method} is not implemented by cmux-mock-codex")),
+            _ => {
+                eprintln!("cmux-mock-codex: {method} is not implemented");
+                self.fail(id, -32601, "Method not found");
+            }
         }
     }
 
     fn thread_start(&self, id: &Value, p: &Value) {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
-        let tid = format!("mock-{}-{n}", std::process::id());
+        let tid = thread_id(std::process::id(), n);
         let cwd = p.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
         let ephemeral = p.get("ephemeral").and_then(Value::as_bool).unwrap_or(false);
         lock(&self.threads)
@@ -157,7 +174,7 @@ impl<W: Write + Send + 'static> Server<W> {
         self.ok(
             id,
             json!({
-                "thread": {"id": tid, "cwd": cwd, "turns": [], "path": null, "cliVersion": "mock"},
+                "thread": {"id": tid, "cwd": cwd, "turns": [], "path": null, "cliVersion": CLI_VERSION},
                 "model": MODEL, "reasoningEffort": "medium",
             }),
         );
@@ -228,7 +245,13 @@ impl<W: Write + Send + 'static> Server<W> {
             return self.complete(tid, turn_id, "completed", None, started);
         }
         let shape = Shape::pick(&mut rng, text);
-        let scratch = self.cfg.scratch.join(tid);
+        // A chat whose folder is in the scratch folder edits its own files (paths as a project's);
+        // any other gets a folder of its own there, so the person's files are never written.
+        let scratch = if !cwd.is_empty() && Path::new(cwd).starts_with(&self.cfg.scratch) {
+            std::path::PathBuf::from(cwd)
+        } else {
+            self.cfg.scratch.join(tid)
+        };
         let scratch = scratch.to_string_lossy();
         let mut b = Builder::new(tid, turn_id, cwd, &scratch, rng.clone());
         let (steps, fails) = b.build(&shape);
@@ -275,10 +298,11 @@ impl<W: Write + Send + 'static> Server<W> {
                 Step::WriteFile { path, text } => write_scratch(Path::new(path), text),
                 Step::Ask { method, params, on_accept, on_decline } => {
                     let n = self.next.fetch_add(1, Ordering::SeqCst);
-                    let ask = format!("mock-ask-{n}");
+                    // A number, as Codex numbers its requests.
+                    let ask = n.to_string();
                     let (tx, rx) = channel();
                     lock(&self.asks).insert(ask.clone(), tx);
-                    self.write(&json!({"id": ask, "method": method, "params": params}));
+                    self.write(&json!({"id": n, "method": method, "params": params}));
                     let Some(answer) = self.wait_answer(&ask, &rx, cancel) else {
                         return Run::Interrupted;
                     };

@@ -2,6 +2,9 @@
 //! process), with no process and no pipes: the mock's output lines come back on a channel and are
 //! fed to the translator, the translator's server lines go to the mock.
 
+// Each test file uses its own part of the rig.
+#![allow(dead_code)]
+
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -92,7 +95,14 @@ impl Rig {
 
     /// `session/new`; its session id.
     pub fn new_session(&mut self, id: i64) -> String {
-        self.send_client(json!({"id": id, "method": "session/new", "params": {"cwd": "/tmp/mock-ws", "mcpServers": []}}));
+        self.new_session_in(id, "/tmp/ws")
+    }
+
+    /// `session/new` in `cwd`; its session id.
+    pub fn new_session_in(&mut self, id: i64, cwd: &str) -> String {
+        self.send_client(
+            json!({"id": id, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}}),
+        );
         assert!(
             self.pump_until(Duration::from_secs(5), |m| m["id"] == id),
             "no session/new answer: {:#?}",

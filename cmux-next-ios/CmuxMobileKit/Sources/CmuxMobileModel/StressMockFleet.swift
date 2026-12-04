@@ -1,13 +1,16 @@
-// DEBUG and Demo builds only: the phone's own mock Codex fleet.
+// DEBUG and Demo builds only: the phone's own stress fleet.
 #if DEBUG
 import Foundation
 import Observation
 
-/// Seeds, drives and clears the phone's mock Codex workspaces (``StressMockPlan``) in an
+/// Seeds, drives and clears the phone's stress workspaces of Codex chats (``StressMockPlan``) in an
 /// ``AppStore``: Settings > Developer > Stress while the `stress.mockAgents` switch is on, and the
 /// launch environment `CMUX_MOBILE_STRESS_MOCK=N` (UI tests). Activity goes through
 /// `updateWorkspaces(macID:rows:)`, the path a busy Mac's changes take. A paired phone's busy Mac
 /// comes from `cmux dev stress-mock` on that Mac instead (the Mac's list replaces these rows).
+/// The chats themselves come over acpmux's protocol from the stress peer (CmuxMobileLive
+/// `StressCodexMac`), which is told of the rows through ``onSeed`` and reports a chat's turns
+/// back through ``chatStatus(tabID:status:)``.
 @MainActor
 @Observable
 public final class StressMockFleet {
@@ -22,6 +25,10 @@ public final class StressMockFleet {
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private var driver: Task<Void, Never>?
     @ObservationIgnored private var rng = StressRandom(seed: 1)
+    /// Told the rows each seed (the stress peer lists their chats), and nothing on clear.
+    @ObservationIgnored public var onSeed: (@MainActor ([Workspace]) -> Void)?
+    /// Tabs whose chat runs its own turns (open on screen): the random ticks leave them be.
+    @ObservationIgnored public var chatDriven: Set<String> = []
 
     /// Whether the switch is on.
     public static func enabled(_ defaults: UserDefaults = .standard) -> Bool {
@@ -34,6 +41,7 @@ public final class StressMockFleet {
         let rows = StressMockPlan.workspaces(count: count, groups: groups, seed: UInt64(ticks) &+ 1, now: now)
         store.workspaces = store.workspaces.filter { !StressMockPlan.isSeeded($0.id) } + rows
         seeded = rows.count
+        onSeed?(rows)
         restart()
     }
 
@@ -43,6 +51,23 @@ public final class StressMockFleet {
         driver = nil
         if let store { store.workspaces = store.workspaces.filter { !StressMockPlan.isSeeded($0.id) } }
         seeded = 0
+        chatDriven = []
+        onSeed?([])
+    }
+
+    /// A seeded chat's turn started, stopped on an approval or ended (nil): its row says so, as a
+    /// Mac's tree reports its agent.
+    public func chatStatus(tabID: String, status: WorkspaceTab.AgentStatus?, now: Date = Date()) {
+        guard let store, var row = store.workspaces.first(where: { ws in ws.tabs.contains { $0.id == tabID } }),
+              let index = row.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        let was = row.tabs[index].agentStatus
+        row.tabs[index].agentStatus = status
+        row.tabs[index].waitingFor = status == .waiting ? .permission : nil
+        row.isWorking = status == .working
+        row.needsAttention = status == .waiting
+        if was == .working, status == nil { row.hasUnread = true }
+        row.lastActivityAt = now
+        store.updateWorkspaces(macID: row.macID, rows: [row])
     }
 
     public func setRate(_ rate: Double) {
@@ -53,7 +78,9 @@ public final class StressMockFleet {
     /// One change: a random seeded row moves on (``StressMockPlan/tick``).
     public func step(now: Date = Date()) {
         guard let store else { return }
-        let rows = store.workspaces.filter { StressMockPlan.isSeeded($0.id) }
+        let rows = store.workspaces.filter { ws in
+            StressMockPlan.isSeeded(ws.id) && !ws.tabs.contains { chatDriven.contains($0.id) }
+        }
         guard !rows.isEmpty else { return }
         let next = StressMockPlan.tick(rows[rng.below(rows.count)], rng: &rng, now: now)
         store.updateWorkspaces(macID: next.macID, rows: [next])

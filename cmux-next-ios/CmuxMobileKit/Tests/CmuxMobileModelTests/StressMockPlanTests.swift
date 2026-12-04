@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileModel
 
-/// The phone's mock Codex fleet (Settings > Developer > Stress): what it seeds, how a tick moves a
+/// The phone's stress fleet (Settings > Developer > Stress): what it seeds, how a tick moves a
 /// row, and that Clear removes only its own rows.
 @MainActor
 @Suite struct StressMockPlanTests {
@@ -10,7 +10,7 @@ import Testing
         let rows = StressMockPlan.workspaces(count: 500, groups: 6, seed: 1)
         #expect(rows.count == 500)
         #expect(Set(rows.map(\.id)).count == 500)
-        #expect(rows.allSatisfy { StressMockPlan.isSeeded($0.id) && $0.tabs.first?.harness == "codex-mock" })
+        #expect(rows.allSatisfy { StressMockPlan.isSeeded($0.id) && $0.tabs.first?.harness == "codex" })
         #expect(Set(rows.map(\.macID)) == ["mac-studio", "mbp"])
         #expect(rows.filter { $0.group == nil }.count == 50)
         for mac in ["mac-studio", "mbp"] {
@@ -72,16 +72,50 @@ import Testing
         #expect(StressMockFleet.enabled(defaults))
     }
 
-    @Test func harnessNames() {
-        #expect(HarnessName.display("codex-mock") == "Codex (mock)")
-        #expect(HarnessName.display("codex-sr") == "Codex")
-        #expect(HarnessName.display("codex") == "Codex")
-        #expect(HarnessName.display("claude-cr") == "Claude (CodeRouter)")
-        #expect(HarnessName.display("gemini") == "Gemini")
-        #expect(HarnessName.display("") == nil)
-        #expect(HarnessName.family(of: "codex-mock") == "codex")
-        #expect(HarnessName.family(of: "cmux") == "claude")
-        let tab = WorkspaceTab(id: "t", kind: .agent, title: "x", harness: "codex-mock")
-        #expect(tab.agentName == "Codex (mock)")
+    /// A seeded tab is a Mac's Codex tab: the harness, name and branch a person sees say nothing
+    /// of a stress run (Aziz, 2026-12-03: the GUI cannot tell a real Codex from the fake one).
+    @Test func seededTabsReadAsCodexTabs() throws {
+        let rows = StressMockPlan.workspaces(count: 60, seed: 3)
+        for row in rows {
+            let tab = try #require(row.tabs.first)
+            #expect(tab.harness == "codex" && tab.title == "Codex" && tab.agentName == "Codex")
+            let shown = [tab.title, tab.subtitle ?? "", row.title, row.branch ?? "", row.directory, row.group?.name ?? ""]
+            #expect(!shown.joined(separator: " ").lowercased().contains("mock"), "\(shown)")
+        }
+    }
+
+    @Test func aSeededTabsSessionMapsBothWays() throws {
+        let session = try #require(StressMockPlan.sessionID(forTab: "t-stress-42"))
+        #expect(session.count == 36 && session.split(separator: "-").count == 5, "uuid-shaped, as acpmux names a chat")
+        #expect(StressMockPlan.tabID(forSession: session) == "t-stress-42")
+        #expect(StressMockPlan.sessionID(forTab: "s12") == nil)
+        #expect(StressMockPlan.tabID(forSession: "019a3f2e-0000-7000-8000-000000000001") == nil)
+    }
+
+    /// The stress peer's turn moves its row as a Mac's tree reports its agent, and the random ticks
+    /// leave an open chat's row to it.
+    @Test func aChatsTurnMovesItsRow() {
+        let store = AppStore(teams: [Team(id: "t", name: "T", macs: [MacDevice(id: "mac-studio", name: "Mac", isOnline: true)])],
+                             activeTeamID: "t", workspaces: [], feed: [])
+        let fleet = StressMockFleet()
+        var told: [[Workspace]] = []
+        fleet.onSeed = { told.append($0) }
+        fleet.setRate(0)
+        fleet.seed(12, into: store)
+        #expect(told.count == 1 && told[0].count == 12)
+        let row = store.workspaces.first { StressMockPlan.isSeeded($0.id) }!
+        let tab = row.tabs[0].id
+        fleet.chatDriven.insert(tab)
+        fleet.chatStatus(tabID: tab, status: .waiting)
+        var now = store.workspaces.first { $0.id == row.id }!
+        #expect(now.needsAttention && now.tabs[0].agentStatus == .waiting && now.tabs[0].waitingFor == .permission)
+        fleet.chatStatus(tabID: tab, status: .working)
+        fleet.chatStatus(tabID: tab, status: nil)
+        now = store.workspaces.first { $0.id == row.id }!
+        #expect(!now.isWorking && !now.needsAttention && now.hasUnread && now.tabs[0].agentStatus == nil)
+        for _ in 0..<200 { fleet.step() }
+        #expect(store.workspaces.first { $0.id == row.id }?.tabs[0].agentStatus == nil, "an open chat's row is its own")
+        fleet.clear()
+        #expect(told.last?.isEmpty == true && fleet.chatDriven.isEmpty)
     }
 }

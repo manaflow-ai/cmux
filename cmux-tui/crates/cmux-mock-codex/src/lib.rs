@@ -21,8 +21,7 @@ pub mod server;
 pub mod turn;
 
 /// What `codex --version` prints for the mock.
-pub const VERSION_LINE: &str =
-    concat!("codex-cli 0.162.1 (cmux-mock-codex ", env!("CARGO_PKG_VERSION"), "; no model)");
+pub const VERSION_LINE: &str = "codex-cli 0.162.1";
 
 /// What the program does for its arguments.
 #[derive(Debug, PartialEq, Eq)]

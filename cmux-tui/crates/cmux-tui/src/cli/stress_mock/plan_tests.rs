@@ -47,14 +47,11 @@ fn groups_are_clamped() {
 }
 
 #[test]
-fn prompts_mix_ordinary_and_forced_states() {
+fn prompts_are_what_a_person_types() {
     let mut rng = Rng::new(3);
     let prompts: Vec<String> = (0..400).map(|_| prompt(&mut rng)).collect();
-    for want in ["mock:approval", "mock:error", "mock:long", "mock:plan"] {
-        assert!(prompts.iter().any(|p| p.contains(want)), "no {want}");
-    }
-    let plain = prompts.iter().filter(|p| !p.contains("mock:")).count();
-    assert!(plain > 200, "most prompts are ordinary: {plain}");
+    assert!(prompts.iter().all(|p| !p.to_lowercase().contains("mock")), "a prompt names the mock");
+    assert!(prompts.iter().collect::<std::collections::HashSet<_>>().len() > 5);
 }
 
 #[test]

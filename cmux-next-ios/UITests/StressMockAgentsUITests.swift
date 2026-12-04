@@ -1,6 +1,6 @@
 import XCTest
 
-/// The phone's mock Codex fleet (Settings > Developer > Stress, the `stress.mockAgents` switch):
+/// The phone's stress fleet (Settings > Developer > Stress, the `stress.mockAgents` switch):
 /// 500 seeded workspaces over two Macs' lists and their sidebar groups, kept busy, then one of
 /// their chats: a waiting approval, a transcript of Codex turns (reasoning, commands, edits with
 /// diffs, web searches, a plan, a failed turn) that keeps running turns of its own, in light and
@@ -9,8 +9,8 @@ import XCTest
 final class StressMockAgentsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
-    @MainActor func testFiveHundredMockCodexWorkspacesLight() { listAndChat("light") }
-    @MainActor func testFiveHundredMockCodexWorkspacesDark() { listAndChat("dark") }
+    @MainActor func testFiveHundredCodexWorkspacesLight() { listAndChat("light") }
+    @MainActor func testFiveHundredCodexWorkspacesDark() { listAndChat("dark") }
     @MainActor func testSettingsSeedsAndClearsLight() { settings("light") }
     @MainActor func testSettingsSeedsAndClearsDark() { settings("dark") }
 
@@ -72,7 +72,7 @@ final class StressMockAgentsUITests: XCTestCase {
         }
         XCTAssertTrue(asking.exists, "a waiting row\n\(app.debugDescription)")
         asking.tap()
-        let yes = app.buttons["Yes"].firstMatch
+        let yes = app.buttons["Allow once"].firstMatch
         XCTAssertTrue(yes.waitForExistence(timeout: 30), "the chat's approval\n\(app.debugDescription)")
         pause(1.5)
         edgeShot(app, "STRESS-\(appearance)-chat-approval")
@@ -113,7 +113,7 @@ final class StressMockAgentsUITests: XCTestCase {
         edgeShot(app, "STRESS-\(appearance)-settings-empty")
         seed.tap()
         let status = app.descendants(matching: .any)["settings.stress.status"].firstMatch
-        XCTAssertTrue(waitFor(status, containing: "500 mock Codex workspaces"), "seeded\n\(app.debugDescription)")
+        XCTAssertTrue(waitFor(status, containing: "500 stress workspaces"), "seeded\n\(app.debugDescription)")
         pause(2)
         edgeShot(app, "STRESS-\(appearance)-settings-seeded")
         app.buttons["settings.stress.clear"].tap()

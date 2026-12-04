@@ -6,9 +6,9 @@ use cmux_mock_codex::content::{PROMPTS, TITLES};
 use cmux_mock_codex::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-/// The harness profile id the mock runs as. `codex-` so every surface that keys on the Codex
-/// family (`codex`, `codex-*`) treats it as Codex.
-pub(super) const PROFILE: &str = "codex-mock";
+/// The harness profile id the mock runs as: Codex's own, so nothing above acpmux can tell it from
+/// Codex (the build's `harnesses/codex.toml` takes the place of the found Codex until `clear`).
+pub(super) const PROFILE: &str = "codex";
 
 /// The sidebar groups mock workspaces go in, in order. Every `UNGROUPED_EVERY`th workspace goes in
 /// none, so the phone's list has grouped and loose rows.
@@ -72,22 +72,10 @@ pub(super) fn key(seed: u64, index: usize) -> String {
     format!("{}-{}-4{}-{variant}{}-{}", v(0..8), v(8..12), v(13..16), v(17..20), v(20..32))
 }
 
-/// The next turn's prompt: an ordinary request most of the time, and now and then one that forces a
-/// state the lists must show (an approval, a failure, a long answer, a plan).
+/// The next turn's prompt: an ordinary request, as a person types it. The mock's own mix gives the
+/// approvals, failures, long answers and plans; nothing in the prompt marks it.
 pub(super) fn prompt(rng: &mut Rng) -> String {
-    let base = *rng.pick(&PROMPTS);
-    let roll = rng.range(0, 99);
-    let force = match roll {
-        0..=9 => Some("mock:approval"),
-        10..=14 => Some("mock:error"),
-        15..=21 => Some("mock:long"),
-        22..=29 => Some("mock:plan mock:edit"),
-        _ => None,
-    };
-    match force {
-        Some(words) => format!("{base} ({words})"),
-        None => base.to_owned(),
-    }
+    (*rng.pick(&PROMPTS)).to_owned()
 }
 
 /// Picks the next idle seat out of `busy` (true: its turn runs), uniformly; None when every seat is

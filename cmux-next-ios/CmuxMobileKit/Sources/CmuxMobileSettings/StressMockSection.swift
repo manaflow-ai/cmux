@@ -5,8 +5,9 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Settings > Developer > Stress (the `stress.mockAgents` switch): seeds N mock Codex workspaces
-/// over the mock Macs and sidebar groups, sets how busy they are, and clears them.
+/// Settings > Developer > Stress (the `stress.mockAgents` switch): seeds N workspaces of Codex chats
+/// (replayed over acpmux's protocol, `StressCodexMac`) over the mock data's Macs and sidebar
+/// groups, sets how busy they are, and clears them.
 struct StressMockSection: View {
     let store: AppStore
     @State private var fleet = StressMockFleet.shared
@@ -51,8 +52,8 @@ struct StressMockSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: fleet.seeded > 0
-                     ? "\(fleet.seeded) mock Codex workspaces, \(fleet.ticks) changes so far."
-                     : "Mock Codex chats on this phone: no model, no network, no usage.")
+                     ? "\(fleet.seeded) stress workspaces of Codex chats, \(fleet.ticks) changes so far."
+                     : "Recorded Codex turns replayed on this phone: no model, no network, no usage.")
                     .accessibilityIdentifier("settings.stress.status")
                 Text(verbatim: "Paired with a DEV Mac: run `cmux dev stress-mock seed --tag TAG` there instead.")
                     .foregroundStyle(theme.colors.label3)

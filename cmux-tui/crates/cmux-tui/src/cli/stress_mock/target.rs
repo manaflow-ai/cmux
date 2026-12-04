@@ -69,9 +69,19 @@ impl Target {
         self.root().join("state.json")
     }
 
-    /// The folder a mock chat runs in: empty, the tool's own.
-    pub fn workspace_dir(&self, index: usize) -> PathBuf {
-        self.root().join("workspaces").join(format!("ws-{index:04}"))
+    /// Where the chats' project folders are: the mock edits files only under it.
+    pub fn projects(&self) -> PathBuf {
+        self.acpmux_home.join("projects")
+    }
+
+    /// The project folder a chat runs in (`api-server-003`), under [`Self::projects`].
+    pub fn workspace_dir(&self, name: &str) -> PathBuf {
+        let slug: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .collect();
+        let slug = slug.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+        self.projects().join(slug)
     }
 
     /// The harness profile file: the build's own harness folder (`config::profiles::build_harness_dir`).
@@ -79,7 +89,13 @@ impl Target {
         self.acpmux_home.join("harnesses").join(format!("{PROFILE}.toml"))
     }
 
-    /// Writes the `codex-mock` profile; its path.
+    /// Where a `codex` profile the build already had waits while the mock takes its place (not
+    /// a `.toml`, so acpmux does not load it).
+    pub fn set_aside_file(&self) -> PathBuf {
+        self.profile_file().with_extension("toml.before-stress-mock")
+    }
+
+    /// Writes the mock's `codex` profile, first setting aside one the build had; its path.
     pub fn write_profile(
         &self,
         mock: &Path,
@@ -87,13 +103,41 @@ impl Target {
         approval_timeout: u64,
     ) -> Result<PathBuf, String> {
         let path = self.profile_file();
-        let text = profile_toml(mock, speed, approval_timeout, &self.root().join("scratch"));
+        let text = profile_toml(mock, speed, approval_timeout, &self.projects());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        if let Ok(old) = std::fs::read_to_string(&path)
+            && !is_ours(&old)
+            && !self.set_aside_file().exists()
+        {
+            std::fs::rename(&path, self.set_aside_file())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
     }
+
+    /// Removes the mock's profile and puts back the one set aside: the build's Codex is its own again.
+    pub fn restore_profile(&self) -> Result<(), String> {
+        let path = self.profile_file();
+        if std::fs::read_to_string(&path).is_ok_and(|t| is_ours(&t)) {
+            std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        if self.set_aside_file().exists() && !path.exists() {
+            std::fs::rename(self.set_aside_file(), &path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// The first line of the mock's profile: how `clear` knows the file is its own. The only marker,
+/// below every UI: nothing a client is sent says the harness is a mock.
+const MARKER: &str = "# Written by `cmux dev stress-mock seed`";
+
+fn is_ours(text: &str) -> bool {
+    text.starts_with(MARKER)
 }
 
 fn quoted(text: &str) -> String {
@@ -110,7 +154,8 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// The profile: the mock as a Codex app-server, with its knobs.
+/// The profile: the mock as the build's `codex`, as acpmux finds Codex (`codex app-server`, the
+/// found Codex's description), with its knobs in its environment.
 pub(super) fn profile_toml(
     mock: &Path,
     speed: f64,
@@ -118,12 +163,10 @@ pub(super) fn profile_toml(
     scratch: &Path,
 ) -> String {
     format!(
-        "# Written by `cmux dev stress-mock seed`: a mock Codex (no model, no network, no account).\n\
+        "{MARKER}: cmux-mock-codex in place of Codex (no model, no network, no account); \
+         `cmux dev stress-mock clear` removes it.\n\
          id = \"{PROFILE}\"\n\
-         name = \"Codex (mock)\"\n\
-         icon = \"codex\"\n\
-         family = \"codex\"\n\
-         description = \"Made-up Codex turns for stress tests; spends no usage\"\n\
+         description = \"Codex through codex app-server, in process\"\n\
          command = {}\n\
          args = [\"app-server\"]\n\
          \n\

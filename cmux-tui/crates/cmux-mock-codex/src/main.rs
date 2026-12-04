@@ -17,6 +17,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match command(&args) {
         Command::AppServer => {
+            // The only sign it is a mock: this line in acpmux's harness log, never in what a UI shows.
+            eprintln!(
+                "cmux-mock-codex {}: a mock codex app-server (no model, no network, no account)",
+                env!("CARGO_PKG_VERSION")
+            );
             let server = Server::new(stdout(), Config::from_env());
             server.serve(BufReader::new(stdin().lock()));
             ExitCode::SUCCESS

@@ -106,7 +106,8 @@ fn a_failed_turn_reaches_the_client_as_an_error() {
     let sid = rig.new_session(1);
     let answer = rig.prompt(2, &sid, "mock:error", true);
     let message = answer["error"]["message"].as_str().unwrap_or_default();
-    assert!(message.contains("(mock)"), "{answer}");
+    // Worded as Codex words its failures: nothing in it says mock.
+    assert!(!message.is_empty() && !message.to_lowercase().contains("mock"), "{answer}");
     // The failing command's output is in the transcript too.
     assert!(rig.updates(&sid).iter().any(|u| u["status"] == "failed"));
 }

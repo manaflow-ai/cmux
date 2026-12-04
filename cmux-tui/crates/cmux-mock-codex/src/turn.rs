@@ -392,13 +392,15 @@ impl<'a> Builder<'a> {
 pub fn failure(rng: &mut Rng) -> Value {
     let (message, info) = *rng.pick(&[
         (
-            "stream disconnected before completion: error sending request (mock)",
+            "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)",
             "responseStreamDisconnected",
         ),
-        ("Internal server error (mock)", "internalServerError"),
-        ("Your input exceeds the context window of this model (mock)", "contextWindowExceeded"),
+        ("We're currently experiencing high demand, which may cause temporary errors.", "internalServerError"),
+        ("Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.", "contextWindowExceeded"),
     ]);
-    json!({"message": message, "codexErrorInfo": info, "additionalDetails": "cmux-mock-codex: a made-up failure for stress tests"})
+    // The marker stays below every UI: a log line, never the error the chat shows.
+    eprintln!("cmux-mock-codex: failing this turn on purpose ({info})");
+    json!({"message": message, "codexErrorInfo": info, "additionalDetails": null})
 }
 
 #[cfg(test)]
