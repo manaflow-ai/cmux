@@ -68,6 +68,26 @@ test("a history-changed of a kind the filter does not show reads nothing", async
   stop();
 });
 
+test("a skipped kind shows once the filter clears, and a host resync reads", async () => {
+  const { client, store, stop } = await openHistory();
+  store.setFilter("commands");
+  await settle();
+  client.emit(CHANGED, { revision: 1, kinds: ["agent"] });
+  await settle();
+  client.reset();
+  store.setFilter("all");
+  await settle();
+  expect(client.count(LIST).calls, "clearing the filter reads the skipped kind").toBe(1);
+  // The host's resync after a lost event or a reconnect (PageRelayChannel.resync) names no kind.
+  // fixed-wait: past the 50 ms change gap, so the resync reads at once
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  client.reset();
+  client.emit(CHANGED, { resync: true });
+  await settle();
+  expect(client.count(LIST).calls, "a resync reads the list").toBe(1);
+  stop();
+});
+
 test("a burst of history-changed reads once now and once after the gap", async () => {
   const { client, stop } = await openHistory(60);
   for (let index = 0; index < 8; index += 1) client.emit(CHANGED, { revision: index, kinds: ["agent"] });
@@ -111,5 +131,37 @@ test("a feed-view-changed with ids reads only those items in full", async () => 
   client.emit("cmux.feed.view.changed", { revision: daemon.revision, changed: [] });
   await settle();
   expect((client.count("cmux.feed.view.read").params[0] as { only?: string[] }).only).toBeUndefined();
+  stop();
+});
+
+test("a feed resync, and a delta read past the whole read's age, read the whole view", async () => {
+  const daemon = new FeedDaemon(200);
+  const client = new CountingPageClient(daemon.answer);
+  let now = 1_000_000;
+  const store = new FeedStore(client, "#/list", { newKey: () => "k", clock: () => now });
+  const stop = store.subscribe(() => undefined);
+  await settle();
+  const only = () => (client.count("cmux.feed.view.read").params[0] as { only?: string[] }).only;
+
+  // The host's resync after a lost event or a reconnect (PageRelayChannel.resync) names no item.
+  client.reset();
+  client.emit("cmux.feed.view.changed", { resync: true });
+  await settle();
+  expect(client.count("cmux.feed.view.read").calls).toBe(1);
+  expect(only(), "a resync reads whole").toBeUndefined();
+
+  client.reset();
+  now += 9_000;
+  client.emit("cmux.feed.view.changed", { revision: daemon.revision, changed: [daemon.touch(1)] });
+  await settle();
+  expect(only(), "within the age a change reads only its items").toHaveLength(1);
+
+  // A place can move with no event naming its item (a renamed tab): past the age, a change reads
+  // every item again.
+  client.reset();
+  now += 2_000;
+  client.emit("cmux.feed.view.changed", { revision: daemon.revision, changed: [daemon.touch(2)] });
+  await settle();
+  expect(only(), "past the age a change reads whole").toBeUndefined();
   stop();
 });

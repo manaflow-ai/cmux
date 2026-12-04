@@ -41,3 +41,33 @@ fn a_delayed_command_clear_keeps_a_command_started_after_its_click() {
     drop(registry);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The History page reads command rows on a committed reader, not under the
+/// registry lock (history_ops/commands.rs). The append commits before it
+/// returns, and the command-history worker tells pages after it
+/// (mux/command_history.rs), so a reader opened after the event sees the row.
+#[test]
+fn a_committed_reader_sees_a_command_once_the_append_returns() {
+    let root = std::env::temp_dir()
+        .join(format!("cmux-command-committed-read-{}", crate::workspace_registry::new_uuid_v4()));
+    let mut registry = WorkspaceRegistry::open(&root, "command-committed-read").unwrap();
+    let path = registry.database_path().unwrap().to_path_buf();
+    let reader = crate::workspace_registry::open_registry_database_read_only(&path).unwrap();
+    let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap();
+    let rows = |reader: &rusqlite::Connection| {
+        crate::state::command_history_store::terminal_command_rows(reader, None, 10, now_ms)
+            .unwrap()
+            .commands
+            .into_iter()
+            .filter_map(|row| row.command)
+            .collect::<Vec<_>>()
+    };
+    assert!(rows(&reader).is_empty());
+    registry
+        .append_terminal_commands(&[("term_a".to_owned(), finished("first", now_ms - 10))], now_ms)
+        .unwrap();
+    assert_eq!(rows(&reader), ["first"], "the reader sees the committed append");
+    drop(reader);
+    drop(registry);
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -127,6 +127,10 @@ export class FeedStore {
   /** A whole read is on its way (a route or filter change, a change without ids): every read until
    * it lands is whole, so a delta read never fills from a view for other params. */
   private wholeWanted = true;
+  /** When the last whole read was sent. An item's place (its workspace and tab names) can move with
+   * no `feed-view-changed` naming it (a tab or workspace renamed), so a delta read past
+   * `WHOLE_READ_MAX_AGE_MS` of it reads whole: a rename shows by the next change after that. */
+  private lastWholeAt = Number.NEGATIVE_INFINITY;
   /** Each report's last reply that was not sent: sent again, it keeps its id. */
   private readonly unsent = new Map<string, ReportReply>();
   readonly notices: NoticeQueue = createNoticeQueue();
@@ -340,8 +344,13 @@ export class FeedStore {
   async reload(mode: "whole" | "delta" = "whole"): Promise<void> {
     if (!this.client) return;
     const generation = ++this.generation;
+    const sentAt = this.clock();
     const only =
-      mode === "delta" && !this.wholeWanted && this.snapshot.view && this.changedSince.size <= MAX_DELTA_ITEMS
+      mode === "delta" &&
+      !this.wholeWanted &&
+      this.snapshot.view &&
+      this.changedSince.size <= MAX_DELTA_ITEMS &&
+      sentAt - this.lastWholeAt < WHOLE_READ_MAX_AGE_MS
         ? [...this.changedSince]
         : undefined;
     if (!only) this.wholeWanted = true;
@@ -362,6 +371,7 @@ export class FeedStore {
         for (const id of only) this.changedSince.delete(id);
       } else {
         this.wholeWanted = false;
+        this.lastWholeAt = sentAt;
         this.changedSince.clear();
       }
       // The first Inbox read: GitHub is the first tab when it is connected. Read it before drawing,
@@ -731,6 +741,10 @@ export function rejectOf(error: unknown): FeedReject {
 
 /** The most ids one delta read asks for; past it the page reads the whole view. */
 const MAX_DELTA_ITEMS = 64;
+
+/** The oldest whole read a delta read fills from; a change after it reads the whole view, so a
+ * place that moved with no event (a renamed tab or workspace) is read again. */
+const WHOLE_READ_MAX_AGE_MS = 10_000;
 
 const isSame = (item: ViewItem | FeedItemSame): item is FeedItemSame => (item as FeedItemSame).same === true;
 

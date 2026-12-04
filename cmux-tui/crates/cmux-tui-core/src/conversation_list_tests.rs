@@ -55,6 +55,28 @@ fn a_list_after_one_change_reads_only_that_conversation() {
     assert_eq!(store.list().unwrap(), listed, "the same summaries as a list from nothing");
 }
 
+/// Detector: a change that adds no message (a read cursor, a title) still
+/// moves the stamp (every op bumps `rev`), so the list never keeps an old
+/// unread count or name.
+#[test]
+fn a_read_cursor_or_title_change_reads_that_conversation_again() {
+    let mut store = ConversationStore::open(None).unwrap();
+    let id = store.create("create-a", LOCAL_USER, "before", &people()).unwrap().summary.id;
+    store.create("create-b", LOCAL_USER, "other", &people()).unwrap();
+    store.apply_op(&id, "send-1", LOCAL_USER, &send("send-1")).unwrap();
+    store.list().unwrap();
+    reads();
+    store.apply_op(&id, "cursor-1", LOCAL_USER, &Op::ReadCursorSet { seq: 1 }).unwrap();
+    let listed = store.list().unwrap();
+    assert_eq!(reads(), 1, "the read cursor moved the stamp");
+    let row = listed.iter().find(|summary| summary.id == id).unwrap();
+    assert_eq!(row.read_cursors.get(LOCAL_USER), Some(&1));
+    store.apply_op(&id, "title-1", LOCAL_USER, &Op::TitleSet { title: "after".into() }).unwrap();
+    let listed = store.list().unwrap();
+    assert_eq!(reads(), 1, "the title moved the stamp");
+    assert_eq!(listed.iter().find(|summary| summary.id == id).unwrap().title, "after");
+}
+
 /// Bench at Leo's scale: a list after one conversation changed, with the
 /// cache (after) and with it cleared before each list, which is every
 /// conversation read as before (before). Run on the fleet:
