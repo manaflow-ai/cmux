@@ -75,6 +75,8 @@ final class FeedReturnProbe {
         stage("3 window top")
         await deep(round: 2)
         await windowTop()
+        stage("3 feed top")
+        await feedTop()
         stage("1 pill back")
         await pill(round: 2)
         stage("4 filter")
@@ -111,11 +113,58 @@ final class FeedReturnProbe {
     /// (its id and top) and the offset. A move is the reader's row moving; a return is the first row
     /// becoming another without a touch.
     private func windowTop() async {
-        guard let table else { return }
-        table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
+        guard let table, let store = list?.context.store else { return }
+        let how: String
+        if spillCounts().newer != nil {
+            // The head: the window's first row (the list's offset top while deep).
+            table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
+            how = "window-first-row"
+        } else if let row = store.visibleItems.firstIndex(where: { $0.id == Self.windowTopEvent }) {
+            // The base holds every event: the same event as the head's window top, at the top of the screen.
+            table.scrollToRow(at: IndexPath(row: row, section: 1), at: .top, animated: false)
+            how = "same-event-row-\(row)"
+        } else {
+            how = "missing-\(Self.windowTopEvent)"
+        }
         await pause(0.2)
         guard let start = first() else {
-            note("MEMCAP-WINDOWTOP no-first-row \(spillLabel())")
+            note("MEMCAP-WINDOWTOP \(how) no-first-row \(spillLabel())")
+            return
+        }
+        note("MEMCAP-WINDOWTOP-AT \(how) first=\(start.id) offsetFromTop=\(Int(table.contentOffset.y - topOffset))")
+        var rowSlide: CGFloat = 0, offsetSlide: CGFloat = 0, changes: [String] = []
+        var last = start.id
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 3 {
+            await pause(1.0 / 60)
+            offsetSlide = max(offsetSlide, abs(table.contentOffset.y - topOffset))
+            if let y = y(of: start.id) { rowSlide = max(rowSlide, abs(y - start.y)) }
+            if let now = first()?.id, now != last {
+                changes.append("\(String(format: "%.2f", Date().timeIntervalSince(t0))):\(now)")
+                last = now
+            }
+        }
+        note("MEMCAP-WINDOWTOP first=\(start.id)@\(String(format: "%.1f", start.y)) rowSlide=\(String(format: "%.1f", rowSlide))pt offsetSlide=\(String(format: "%.1f", offsetSlide))pt firstRowChanges=\(changes.count) [\(changes.joined(separator: " "))] \(spillLabel())")
+    }
+
+    /// The event at the head's window top in the last head round (c2ac5378: `stress-1017`); the base
+    /// rests there for the same reader depth.
+    private static let windowTopEvent = "stress-1017"
+
+    /// Up to the Feed's true top a screen at a time (the head reads its newer pages on the way), then 3 s
+    /// of the first row and the offset there, as at the window's top: live arrivals land here.
+    private func feedTop() async {
+        guard let table else { return }
+        var steps = 0
+        while steps < 600 {
+            table.setContentOffset(CGPoint(x: 0, y: max(topOffset, table.contentOffset.y - table.bounds.height * 1.5)), animated: false)
+            steps += 1
+            await pause(0.3)
+            if abs(table.contentOffset.y - topOffset) < 1, (spillCounts().newer ?? 0) == 0 { break }
+        }
+        await pause(1)
+        guard let start = first() else {
+            note("MEMCAP-FEEDTOP no-first-row \(spillLabel())")
             return
         }
         var rowSlide: CGFloat = 0, offsetSlide: CGFloat = 0, changes: [String] = []
@@ -130,7 +179,7 @@ final class FeedReturnProbe {
                 last = now
             }
         }
-        note("MEMCAP-WINDOWTOP first=\(start.id)@\(String(format: "%.1f", start.y)) rowSlide=\(String(format: "%.1f", rowSlide))pt offsetSlide=\(String(format: "%.1f", offsetSlide))pt firstRowChanges=\(changes.count) [\(changes.joined(separator: " "))] \(spillLabel())")
+        note("MEMCAP-FEEDTOP steps=\(steps) first=\(start.id)@\(String(format: "%.1f", start.y)) rowSlide=\(String(format: "%.1f", rowSlide))pt offsetSlide=\(String(format: "%.1f", offsetSlide))pt firstRowChanges=\(changes.count) [\(changes.joined(separator: " "))] \(spillLabel())")
     }
 
     /// The top on screen of the row `id` when it is on screen.
@@ -151,8 +200,12 @@ final class FeedReturnProbe {
         store.filter = .finished
         await pause(1.5)
         note("MEMCAP-FILTER finished at-top first=\(first()?.id ?? "none") visible=\(store.visibleItems.count) \(spillLabel())")
-        var steps = 0, still = 0, deepestSeen = deepest()
-        while steps < 600, still < 6 {
+        func lastRow() -> Int { (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row).max() ?? 0 }
+        func lastOnScreen() -> String {
+            (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted().last.flatMap { id(at: $0) } ?? "none"
+        }
+        var steps = 0, still = 0, deepestSeen = lastRow()
+        while steps < 2400, still < 8 {
             for _ in 0..<4 {
                 let bottom = max(topOffset, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
                 table.setContentOffset(CGPoint(x: 0, y: min(bottom, table.contentOffset.y + table.bounds.height * 1.5)), animated: false)
@@ -160,10 +213,10 @@ final class FeedReturnProbe {
                 await pause(0.05)
             }
             await pause(0.4)
-            let d = deepest()
+            let d = lastRow()
             if d > deepestSeen { deepestSeen = d; still = 0 } else { still += 1 }
         }
-        note("MEMCAP-FILTER finished end deepest=#\(deepestSeen) last=\(store.visibleItems.last?.id ?? "none") visible=\(store.visibleItems.count) steps=\(steps) \(spillLabel())")
+        note("MEMCAP-FILTER finished end lastRow=\(deepestSeen) lastOnScreen=\(lastOnScreen()) last=\(store.visibleItems.last?.id ?? "none") visible=\(store.visibleItems.count) steps=\(steps) \(spillLabel())")
         table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
         await pause(1)
         store.filter = .errors
@@ -323,7 +376,27 @@ final class FeedReturnProbe {
         var landed: TimeInterval?
         var path: [String] = []
         var nextMark = 0.0
+        // Settled, the same on both sides: the first frame (from the action) with the Feed's newest as
+        // the first row at the top and the offset unchanged for the next 3 frames.
+        func newestAtTop() -> Bool {
+            guard abs(table.contentOffset.y - topOffset) < 1, let id = first()?.id else { return false }
+            return (Self.live(id) ?? -1) >= known
+        }
+        var settled: TimeInterval?, candidate: TimeInterval?, stable = 0
+        var previous = table.contentOffset.y
+        func sampleSettle() {
+            let y = table.contentOffset.y
+            if newestAtTop(), abs(y - previous) < 0.5 {
+                if stable == 0 { candidate = Date().timeIntervalSince(t0) }
+                stable += 1
+                if stable >= 3, settled == nil { settled = candidate }
+            } else {
+                stable = 0
+            }
+            previous = y
+        }
         while Date().timeIntervalSince(t0) < 60 {
+            sampleSettle()
             let t = Date().timeIntervalSince(t0)
             if t >= nextMark {
                 path.append("\(String(format: "%.1f", t)):\(Int(table.contentOffset.y - topOffset))")
@@ -352,6 +425,7 @@ final class FeedReturnProbe {
             let t = Date().timeIntervalSince(s0)
             if t >= 20 || (newestAt.map { t - $0 >= 3 } ?? false) { break }
             await pause(1.0 / 60)
+            sampleSettle()
             samples += 1
             let at = Date().timeIntervalSince(s0)
             if atTopAt == nil, list.control.atTop { atTopAt = at }
@@ -374,7 +448,7 @@ final class FeedReturnProbe {
         }
         func f(_ v: TimeInterval?) -> String { v.map { String(format: "%.2f", $0) } ?? "no" }
         let firstLabel = "\(start.id)@\(String(format: "%.1f", start.y))"
-        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s newestShownAfter=\(f(newestAt))s atTopAfter=\(f(atTopAt))s knownNewest=stress-live-\(known) after=[\(spillLabel())] maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
+        note("MEMCAP-SLIDE \(label) settled=\(f(settled))s landed=\(String(format: "%.2f", landed))s newestShownAfter=\(f(newestAt))s atTopAfter=\(f(atTopAt))s knownNewest=stress-live-\(known) after=[\(spillLabel())] maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
         await pause(1)
     }
 }
