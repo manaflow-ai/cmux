@@ -147,8 +147,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
-          sparse-checkout-cone-mode: true
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/github_token_pace.py
+            scripts/ci/app_spend_mark.py
+          sparse-checkout-cone-mode: false
 
       - name: Wait through GitHub API rate limits in this job's gh calls
         run: bash scripts/ci/gh_budget_wait.sh --install
