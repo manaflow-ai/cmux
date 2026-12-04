@@ -141,7 +141,7 @@ jobs:
       - name: Install Claude Code
         # A per-job prefix: the one-shot VMs' /opt/node is root-owned (EACCES on mkdir lib/node_modules).
         run: |
-          npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284
+          npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.335
           echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
       - name: Paste every prompt into a cold agent on the model stub
         timeout-minutes: 30
