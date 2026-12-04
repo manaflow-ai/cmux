@@ -83,6 +83,16 @@ class SelectTargets(unittest.TestCase):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
             self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
 
+    def test_nightly_compilers_keep_the_explicit_runner_on_retry(self):
+        label = "cmux-owned-build-x64-64vcpu"
+        legs = matrix(TARGET_SET="linux-macos-arm64", DARWIN_BUILDER="linux", LTO="fat",
+                      PACKAGE_NPM="false", PACKAGE_PYPI="false", REPO_OWNER="manaflow-ai",
+                      NIGHTLY_RUNNER="true", LINUX_FAT_RUNNER_LABEL=label)
+        self.assertEqual({leg["target"] for leg in legs}, {
+            "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin",
+        })
+        self.assertTrue(all(leg["runner"] == label and leg["own_vm"] for leg in legs))
+
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
         # runner plan-build would have (the highmem VM), not the owned build slot default.

@@ -261,7 +261,8 @@ reason = "Unit test of a fleet bench's arm logic (no app): its owner runs it wit
 
 [[test]]
 path = "tests/test_cmux_next_ios_test_notes_retry.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_ios_test_notes_retry.py"
 
 [[test]]
 path = "tests/test_cmux_next_kill_switches.py"

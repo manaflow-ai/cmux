@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.agentIntegrations.offer.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When an agent without hooks starts in a terminal, cmux asks once to add them, so it resumes after a crash or restart."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "عندما يبدأ وكيل بلا خطافات في طرفية، يسأل cmux مرة واحدة لإضافتها حتى يُستأنف بعد تعطل أو إعادة تشغيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kada se agent bez kukica pokrene u terminalu, cmux jednom pita da ih doda, pa se nastavlja nakon pada ili ponovnog pokretanja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Når en agent uden hooks starter i en terminal, spørger cmux én gang om at tilføje dem, så den genoptages efter et nedbrud eller en genstart."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Startet ein Agent ohne Hooks in einem Terminal, fragt cmux einmal, ob sie hinzugefügt werden, damit er nach einem Absturz oder Neustart weiterläuft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cuando un agente sin hooks se inicia en un terminal, cmux pregunta una vez si añadirlos, para que se reanude tras un fallo o un reinicio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quand un agent sans hooks démarre dans un terminal, cmux propose une fois de les ajouter, pour qu’il reprenne après un plantage ou un redémarrage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quando un agente senza hook si avvia in un terminale, cmux chiede una volta di aggiungerli, così riprende dopo un arresto anomalo o un riavvio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "フックのないエージェントがターミナルで起動すると、cmux が一度だけ追加するか確認します。これでクラッシュや再起動のあとも再開できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "នៅពេលភ្នាក់ងារគ្មាន hooks ចាប់ផ្ដើមក្នុងស្ថានីយ cmux សួរម្ដងដើម្បីបន្ថែមវា ដើម្បីឱ្យវាបន្តបន្ទាប់ពីគាំង ឬចាប់ផ្ដើមឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "훅이 없는 에이전트가 터미널에서 시작되면 cmux가 한 번 훅 추가 여부를 묻습니다. 그러면 충돌이나 재시작 후에도 이어집니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Når en agent uten kroker starter i en terminal, spør cmux én gang om å legge dem til, så den fortsetter etter et krasj eller en omstart."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gdy agent bez hooków uruchomi się w terminalu, cmux raz zapyta o ich dodanie, aby wznawiał się po awarii lub ponownym uruchomieniu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quando um agente sem hooks inicia em um terminal, o cmux pergunta uma vez se deve adicioná-los, para que ele volte após uma falha ou reinício."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Когда агент без хуков запускается в терминале, cmux один раз предлагает добавить их, чтобы агент возобновлялся после сбоя или перезапуска."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เมื่อเอเจนต์ที่ไม่มีฮุกเริ่มในเทอร์มินัล cmux จะถามหนึ่งครั้งเพื่อเพิ่มฮุก เพื่อให้ทำต่อได้หลังขัดข้องหรือรีสตาร์ต"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kancası olmayan bir ajan terminalde başladığında cmux bunları eklemeyi bir kez sorar; böylece çökme ya da yeniden başlatmadan sonra devam eder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Коли агент без хуків запускається в терміналі, cmux один раз пропонує додати їх, щоб агент відновлювався після збою чи перезапуску."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Khi một agent không có hook khởi động trong terminal, cmux hỏi một lần để thêm chúng, để agent tiếp tục sau khi gặp sự cố hoặc khởi động lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "没有钩子的代理在终端中启动时，cmux 会询问一次是否添加钩子，让它在崩溃或重启后能恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "沒有掛鉤的代理在終端機中啟動時，cmux 會詢問一次是否加入掛鉤，讓它在當機或重新啟動後能恢復。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
