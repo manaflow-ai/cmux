@@ -26,6 +26,8 @@ export function fakeGithub(clock: () => number) {
   const minted = new Map<string, { installation: number; repos: string[] | null }>();
   const calls: string[] = [];
   let n = 0;
+  // GitHub's device sign-in: pending until the test approves (or denies) it.
+  const device = { state: "pending" as "pending" | "approved" | "denied", token: "ghp_person" };
 
   const appAuth = (h: Headers) => {
     const [head, payload, sig] = (h.get("authorization") ?? "").replace("Bearer ", "").split(".");
@@ -43,6 +45,13 @@ export function fakeGithub(clock: () => number) {
     const bearer = (h.get("authorization") ?? "").replace("Bearer ", "");
     const body = init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : {};
     calls.push(`${method} ${url.pathname}`);
+    if (url.origin === WEB && url.pathname === "/login/device/code") {
+      return body.client_id === "Iv1.client" ? j({ device_code: "dc_1", user_code: "WDJB-MJHT", verification_uri: `${WEB}/login/device`, expires_in: 900, interval: 5 }) : j({ error: "unauthorized_client" });
+    }
+    if (url.origin === WEB && url.pathname === "/login/oauth/access_token" && body.grant_type === "urn:ietf:params:oauth:grant-type:device_code") {
+      if (body.client_id !== "Iv1.client" || body.device_code !== "dc_1") return j({ error: "incorrect_device_code" });
+      return device.state === "approved" ? j({ access_token: device.token, token_type: "bearer" }) : j({ error: device.state === "denied" ? "access_denied" : "authorization_pending" });
+    }
     if (url.origin === WEB && url.pathname === "/login/oauth/access_token") {
       return body.client_id === "Iv1.client" && body.client_secret === "shh" && body.code === "good-code" ? j({ access_token: "ghu_person" }) : j({ error: "bad_verification_code" });
     }
@@ -90,7 +99,7 @@ export function fakeGithub(clock: () => number) {
     }
     return j({ message: `fake GitHub has no ${method} ${url.pathname}` }, 404);
   }
-  return { fetch: fetchFake, installations, calls, count: (c: string) => calls.filter((x) => x === c).length };
+  return { fetch: fetchFake, installations, people, device, calls, count: (c: string) => calls.filter((x) => x === c).length };
 }
 
 export const ENV = {
@@ -99,3 +108,58 @@ export const ENV = {
   CLOUD_TS_GITHUB_API_URL: API,
   CLOUD_TS_GITHUB_WEB_URL: WEB,
 };
+
+/**
+ * A private git host over smart HTTP (`git http-backend`), for clones and pushes through the
+ * machine's credential helper. Repositories live at `<root>/<owner>/<name>.git`; every request
+ * needs Basic auth that `allow(repo, password)` accepts, else 401 (git then asks its helpers).
+ * `seen` records each authenticated request's repo, service and password.
+ */
+export function fakeGitHost(root: string, allow: (repo: string, password: string) => boolean) {
+  const seen: { repo: string; service: string; password: string }[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      const m = /^\/([^/]+\/[^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(url.pathname);
+      if (!m) return new Response("not found", { status: 404 });
+      const repo = m[1]!;
+      const [, password = ""] = Buffer.from((req.headers.get("authorization") ?? "").replace(/^Basic /, ""), "base64").toString().split(/:(.*)/s);
+      if (!password || !allow(repo, password)) return new Response("auth", { status: 401, headers: { "www-authenticate": 'Basic realm="fake"' } });
+      const service = url.searchParams.get("service") ?? m[2]!;
+      seen.push({ repo, service, password });
+      const p = Bun.spawn(["git", "http-backend"], {
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          GIT_PROJECT_ROOT: root,
+          GIT_HTTP_EXPORT_ALL: "1",
+          PATH_INFO: `/${repo}.git/${m[2]}`,
+          REQUEST_METHOD: req.method,
+          QUERY_STRING: url.search.slice(1),
+          CONTENT_TYPE: req.headers.get("content-type") ?? "",
+          HTTP_CONTENT_ENCODING: req.headers.get("content-encoding") ?? "",
+          REMOTE_USER: "fake",
+          REMOTE_ADDR: "127.0.0.1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+        stdin: new Uint8Array(await req.arrayBuffer()),
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      const out = Buffer.from(await new Response(p.stdout).arrayBuffer());
+      await p.exited;
+      const split = out.indexOf("\r\n\r\n");
+      const head = out.subarray(0, split).toString();
+      const headers = new Headers();
+      let status = 200;
+      for (const line of head.split("\r\n")) {
+        const [k, v = ""] = line.split(/:\s*(.*)/s);
+        if (k!.toLowerCase() === "status") status = Number(v.split(" ")[0]);
+        else if (k) headers.set(k, v);
+      }
+      return new Response(out.subarray(split + 4), { status, headers });
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
+}

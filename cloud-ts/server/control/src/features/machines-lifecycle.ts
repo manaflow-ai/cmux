@@ -15,6 +15,7 @@ import type {
 } from "@cloud-ts/protocol/ext/lifecycle";
 import { visibleTo } from "../control.ts";
 import { perControl } from "./per-control.ts";
+import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, MachineAdmission, RequestCtx, RouteHandler, RouteRequest, Routes } from "./types.ts";
 
 // Machine lifecycle: paused spares, resize, snapshots (list, create from, fork, restore),
@@ -188,7 +189,7 @@ export function machinesLifecycle(): MachinesLifecycle {
 
   const takeSnapshot = async (m: MachineInfo, name: string | undefined, p: Principal | null): Promise<SnapshotInfo> => {
     if (!ctx.driver.capabilities.snapshot) throw new HttpError(501, `the ${ctx.driver.name} driver has no snapshots`);
-    const { snapshotId } = await ctx.control.snapshotMachine(m.id);
+    const { snapshotId } = await snapshotMachine(ctx, m.id);
     const s: SnapshotInfo = {
       id: snapshotId,
       machineId: m.id,

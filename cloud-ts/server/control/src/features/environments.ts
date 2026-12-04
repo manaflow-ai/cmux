@@ -14,6 +14,7 @@ import {
 import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
 import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
+import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
 
 // Environments: a named repo + setup script (+ env vars). A build boots a machine, clones the
@@ -345,7 +346,7 @@ class Envs {
       }
 
       this.step(b, "snapshotting");
-      const { snapshotId } = await control.snapshotMachine(m.id);
+      const { snapshotId } = await snapshotMachine(ctx, m.id);
       const cur = this.get(e.id);
       if (!cur) {
         await this.deleteSnapshot(snapshotId);
