@@ -406,7 +406,7 @@ import SwiftUI
 
     /// A page's link that opens a new tab or window (`rb.open_tab`): a browser tab beside the
     /// page, shown at once (a background tab stays behind with a toast); one the Mac refuses
-    /// says why and gives the page no tab. The browser page menu has Hard Reload and Open in
+    /// gives the page no tab and shows nothing. The browser page menu has Hard Reload and Open in
     /// Safari only for a page that can do them.
     @Test func aPageLinkOpensABrowserTabBesideIt() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)
@@ -424,9 +424,11 @@ import SwiftUI
         #expect(source.activeTabID == "t-docs" && other != id && source.toastText == "Opened in a new tab.")
 
         backend.failNext = "no such pane"
+        source.clearNotice()
         #expect(await source.openLinkTab(shown, from: "t-docs") == nil)
         #expect(source.tabs.count == count + 2)
-        #expect(source.toastText?.hasPrefix("Couldn't") == true)
+        // A refused new tab shows no toast (I37); the Mac's reason goes to the log.
+        #expect(source.toastText == nil)
 
         let docs = try #require(source.tabs.first { $0.id == "t-docs" })
         let rows = source.pageMenu(for: docs).flatMap { $0 }.map(\.title)

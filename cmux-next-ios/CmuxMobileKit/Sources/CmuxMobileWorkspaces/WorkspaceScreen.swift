@@ -109,13 +109,13 @@ public struct WorkspaceScreen: View {
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {
-                    WorkspaceGridHeader(source: source, placement: toolbarPlacement).transition(.opacity.animation(.easeOut(duration: 0.2).unlessReduceMotion))
+                    WorkspaceGridHeader(source: source).transition(.opacity.animation(.easeOut(duration: 0.2).unlessReduceMotion))
                 }
             }
             // The workspace's own toast (TabsKit's is never fed: it covers the title and
             // Back), placed by `ToastPlacement`: on a page at the top, under the status bar,
             // where a page has no controls and the keyboard never reaches; in the grid just
-            // above its bottom controls (at the bottom edge with them in its top row).
+            // above its bottom controls.
             .overlay { toast }
             // The Mac created the tab (+ in the grid or the page menu): open it.
             .onChange(of: source.openedTab) { _, id in
@@ -219,8 +219,7 @@ public struct WorkspaceScreen: View {
     }
 
     private var toast: some View {
-        // With the grid's controls in its top row there is no bottom bar to clear.
-        let placement = ToastPlacement(screen: showsGrid ? .grid : .page, gridControls: toolbarPlacement == .top ? 0 : 56)
+        let placement = ToastPlacement(screen: showsGrid ? .grid : .page)
         return ZStack(alignment: showsGrid ? .bottom : .top) {
             if let title = source.pendingTabTitle {
                 // A tab on its way: the grid keeps its cards until the Mac lists it.
@@ -388,9 +387,6 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
 /// on a Mac publish, not the workspace screen and the tabs under it.
 struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
-    /// `top`: TabsKit puts New and Done on this row's trailing side (two circles, not More's one),
-    /// so the centered title leaves room for them, and the subtitle carries the grid's count.
-    var placement: WorkspaceToolbarPlacement = .bottom
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
     private let metrics = TabsKitTheme.mobile.metrics
 
@@ -398,15 +394,15 @@ struct WorkspaceGridHeader: View {
         ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
+                    // UI tests wait on it to know the grid is up (ToolbarPlacement, TopScrollEdge, GridBottomBar).
+                    .accessibilityIdentifier("workspace.grid.title")
                 Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
             // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
-            // and push Back off the row New, Done and More sit on (VoiceOver still reads it whole).
+            // and push Back off the row More sits on (VoiceOver still reads it whole).
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .frame(maxWidth: 220)
-            // Clear of the trailing group on both sides, so it stays centered: Back is 48 pt, New and Done 104.
-            .padding(.horizontal, placement == .top ? 2 * metrics.overviewTopControl + 8 + 8 : 0)
             HStack {
                 Button {
                     source.exit()
