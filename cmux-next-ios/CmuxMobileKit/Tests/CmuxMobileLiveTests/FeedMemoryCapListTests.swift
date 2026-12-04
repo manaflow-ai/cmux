@@ -56,15 +56,73 @@ import UIKit
         try await rig.jump { rig.control.scrollToTop() }
     }
 
-    /// The status bar from deep: the newest go in above the window, then the same animated scroll to
-    /// the top as UIKit's, which the list starts itself once the insert's table update has ended (an
-    /// update ending stops a scroll begun with it), to the Feed's newest.
+    /// The status bar from deep is UIKit's own scroll (its curve, as shipped): the newest go in above the
+    /// window with the reader's row kept, and nothing of the list's sets the offset while UIKit moves it
+    /// (fleet 776f834e: a place kept for an arrival stopped the scroll mid-list), a live event landing
+    /// meanwhile included; at the top it lands on the newest. UIKit's scroll is played here a frame at a
+    /// time (its tap path is not public): the offset it sets each frame must be the one the list keeps.
     @Test func theStatusBarScrollsWithUIKitToTheNewest() async throws {
         let rig = try await Rig.deep()
         defer { rig.close() }
         let table = rig.table
+        let before = try #require(rig.reader())
+        #expect(rig.list.scrollViewShouldScrollToTop(table), "the list refused UIKit's scroll to the top")
+        #expect(rig.store.showsHead, "the status bar did not bring the newest in")
+        #expect(rig.place(of: before.id).map { abs($0 - before.y) <= 0.5 } == true, "the head's insert moved the reader's row")
+        // The insert's table update ends (a turn or two later): the reader's row is still where it was.
+        for _ in 0..<2 {
+            try? await Task.sleep(for: .milliseconds(16))
+            rig.window.layoutIfNeeded()
+        }
+        #expect(rig.place(of: before.id).map { abs($0 - before.y) <= 0.5 } == true,
+                "the end of the head's insert moved the reader's row to \(rig.place(of: before.id).map { "\($0)" } ?? "gone")")
+        let top = -table.adjustedContentInset.top
+        let start = table.contentOffset.y
+        var frame = 0, moved: [String] = []
+        while true {
+            frame += 1
+            // UIKit's scroll to the top approaches it as a deceleration does (fleet 4fee59ad's frames).
+            let left = (start - top) * exp(-Double(frame) / 60 / 0.1)
+            let y = left < 0.5 ? top : top + left
+            table.contentOffset.y = y
+            rig.window.layoutIfNeeded()
+            if frame == 3 {
+                rig.store.insert(FeedReadBackPillTests.item(3000), atTop: true)
+            }
+            rig.update()
+            rig.window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16))
+            if abs(table.contentOffset.y - y) > 0.5 { moved.append("\(frame): \(Int(y))->\(Int(table.contentOffset.y))") }
+            // UIKit's own offset again (as its next frame sets it), so one move does not end the scroll.
+            table.contentOffset.y = y
+            if y == top { break }
+        }
+        #expect(moved.isEmpty, "the list moved the offset under UIKit's scroll: \(moved.prefix(5))")
+        rig.list.scrollViewDidScrollToTop(table)
+        rig.list.scrollViewDidEndScrollingAnimation(table)
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, !(rig.atOffsetTop && rig.store.newerOnDisk == 0 && !rig.store.isLoadingNewer && !rig.list.hasPendingWork) {
+            try? await Task.sleep(for: .milliseconds(16))
+            rig.update()
+            rig.window.layoutIfNeeded()
+        }
+        await rig.quiet()
+        #expect(rig.atOffsetTop, "the list left the top: y=\(Int(table.contentOffset.y - top))")
+        #expect(FeedReadBackPillTests.topRow(table) == "e3000", "the top shows \(FeedReadBackPillTests.topRow(table) ?? "none"), not the newest")
+        #expect(rig.control.atTop)
+        #expect(!rig.store.showsHead, "the return to the newest never finished")
+        #expect(rig.control.newAbove + rig.store.unseenNewIDs.count == 0, "the pill's count stayed at the top")
+        #expect(rig.store.rowsHeld() <= FeedStore.memoryCap)
+    }
+
+    /// The net under the status bar's scroll from deep: if UIKit's scroll stops short of the top (the
+    /// list moves no more after the tap), the list scrolls the rest of the way to the newest itself.
+    @Test func aStatusBarScrollThatStopsShortStillReachesTheNewest() async throws {
+        let rig = try await Rig.deep()
+        defer { rig.close() }
+        let table = rig.table
         try await rig.jump {
-            #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's scroll would start with the insert's update and stop")
+            #expect(rig.list.scrollViewShouldScrollToTop(table), "the list refused UIKit's scroll to the top")
         }
     }
 
