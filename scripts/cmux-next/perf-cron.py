@@ -447,7 +447,7 @@ PARTS = [
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
     # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
-    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
+    # 46295522453, cmux-owned-build-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
     # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
     # third run finished the build about 18 minutes in, some 78 minutes of building in all.
     {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",

@@ -15,7 +15,7 @@ there (teamleaderleo/glaeda scripts/glaeda-cmux-runner-hook TRUSTED_NEXT_SIGNING
 2. Any other event or ref (a dispatch, main's schedule) takes the same route: glaeda admits only the exact
    nightly-next push on the signer, so such a job is refused and fails closed rather than reaching a shared mini.
    republish-nightly-deltas is the exception (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED): on any ref
-   but nightly-next (classic, RC) it takes the owned one-job JIT VM label cmux-gcp-nightly-jit-x64 (GitHub-hosted
+   but nightly-next (classic, RC) it takes the owned one-job JIT VM label cmux-owned-build-x64 (GitHub-hosted
    Ubuntu until 2026-11-21, which starts nothing in manaflow-ai: Leo, "the ci must flow"), so their rate-limit waits
    never hold the signer. A one-job JIT VM is deleted after its job, so it is no shared or persistent runner.
 3. One-mini mode (vars.CI_NIGHTLY_MINI set, tests/test_nightly_one_mini.py) overrides 2: Lawrence,
@@ -27,7 +27,7 @@ there (teamleaderleo/glaeda scripts/glaeda-cmux-runner-hook TRUSTED_NEXT_SIGNING
 5. The GitHub-release upload (publish-nightly-next-github) is no signing job: it holds the release App key and
    signs nothing, and on the signer it held cmux15 whole while the next signs waited (run 41900945757; 289-406 s a
    build in runs 42547726872-42563930397). Leo, 2026-11-08: "no. if this is still a good idea, we can still do
-   it." It runs on an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64, every attempt; GitHub-hosted Ubuntu until
+   it." It runs on an ephemeral one-job JIT VM (cmux-owned-build-x64, every attempt; GitHub-hosted Ubuntu until
    2026-11-21) in release-next, as publish-release-notes does with the same key, and never on a mini, shared or not.
 """
 

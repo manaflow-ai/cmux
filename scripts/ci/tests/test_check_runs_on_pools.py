@@ -128,7 +128,7 @@ class HostedLabelTests(unittest.TestCase):
     flow")."""
 
     def test_hosted_fallbacks_are_hits(self):
-        jit = "'cmux-gcp-nightly-jit-x64'"
+        jit = "'cmux-owned-build-x64'"
         self.assertEqual(hosted.hosted_labels(f"${{{{ {FORK_REPO} || github.run_attempt == 1 && {jit} || 'ubuntu-24.04' }}}}"),
                          ["ubuntu-24.04"])
         self.assertEqual(hosted.hosted_labels("${{ vars.X == 'macos-26' && 'macos-26' || 'glaeda-trusted-next-signing' }}"),
@@ -138,13 +138,13 @@ class HostedLabelTests(unittest.TestCase):
 
     def test_a_hosted_entry_in_a_selector_list_is_a_hit(self):
         text = (f"${{{{ {FORK_REPO} || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\"]'), "
-                "vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'cmux-gcp-gate-jit-x64' }}")
+                "vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'cmux-owned-ci-x64' }}")
         self.assertEqual(hosted.hosted_labels(text), ["ubuntu-24.04"])
 
     def test_owned_labels_fork_branches_and_comparisons_pass(self):
-        for text in (f"${{{{ {FORK_REPO} || 'cmux-gcp-nightly-jit-x64' }}}}", "cmux-fleet-linux-x64",
+        for text in (f"${{{{ {FORK_REPO} || 'cmux-owned-build-x64' }}}}", "cmux-fleet-linux-x64",
                      "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-                     "${{ vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || 'x' }}",
+                     "${{ vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-owned-build-x64' || 'x' }}",
                      "blacksmith-6vcpu-macos-26 # macos-26 named in a comment"):
             self.assertEqual(hosted.hosted_labels(text), [], text)
 

@@ -193,7 +193,7 @@ else:
     runs_on = workflow_jobs.single_runs_on(dispatch)
     # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
     # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
-    if "blacksmith" in runs_on.lower() or "cmux-gcp-nightly-jit-x64" not in runs_on:
+    if "blacksmith" in runs_on.lower() or "cmux-owned-build-x64" not in runs_on:
         failures.append("dispatch-published-in runs on the dedicated nightly JIT runner, never Blacksmith")
 if TEXT.count("-f nightly_next_post_publish=") > 1:
     failures.append("only dispatch-published-in dispatches a tail run")

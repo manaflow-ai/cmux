@@ -461,7 +461,7 @@ def _sweep(runs_on: str, floor: bool, floor_dir: str = "floor/", jobs: tuple[str
     return "\n".join(text) + "\n"
 
 
-JIT = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"
+JIT = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}"
 
 
 class WorkflowTwins(unittest.TestCase):
@@ -484,7 +484,7 @@ class WorkflowTwins(unittest.TestCase):
         self.assertIn("ui-proof-stale-sweep.yml job sweep", lines[0])
         self.assertIn("runs-on", lines[0])
         self.assertIn("floor", lines[0])
-        self.assertIn("cmux-gcp-secret-jit-x64", lines[0])
+        self.assertIn("cmux-owned-ci-x64", lines[0])
 
     def test_matching_copies_pass_wherever_each_checks_out_the_floor(self) -> None:
         main = self.tree({"ui-proof-stale-sweep.yml": _sweep(JIT, True, floor_dir="floor/")})
@@ -625,7 +625,7 @@ class MainTwinsAgree(unittest.TestCase):
                  "{floor}      - run: python3 sweep.py\n")
         floor = "      - run: python3 scripts/ci/job_token_floor.py ui-proof-stale-sweep/sweep\n"
         main = sweep.format(runs_on="${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                                    "'cmux-gcp-secret-jit-x64' }}", floor=floor)
+                                    "'cmux-owned-ci-x64' }}", floor=floor)
         feat = sweep.format(runs_on="cmux-linux", floor="")
         self.assertEqual(twin_drift(main, main), [])
         drift = twin_drift(main, feat)

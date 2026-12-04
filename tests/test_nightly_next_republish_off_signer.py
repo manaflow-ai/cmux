@@ -24,7 +24,7 @@ def job_block(name: str) -> str:
 class RepublishOffSigner(unittest.TestCase):
     def test_nightly_next_route_prefers_linux_with_off_switch(self) -> None:
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
-        linux = runs_on.index("vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && 'cmux-gcp-nightly-jit-x64'")
+        linux = runs_on.index("vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && 'cmux-owned-build-x64'")
         self.assertLess(linux, runs_on.index("'glaeda-trusted-next-signing'"))
 
     def test_generate_stays_on_signer(self) -> None:

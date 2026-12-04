@@ -71,8 +71,8 @@ class VerdictTests(unittest.TestCase):
         self.assertTrue(testing([job("queued", minutes_ago=5, labels=("anything",))], pool=""))
 
     def test_a_pool_list_counts_each_label(self):
-        pools = "cmux-gcp-lane-build-x64,blacksmith-8vcpu-ubuntu-2404"
-        for label in ("cmux-gcp-lane-build-x64", "blacksmith-8vcpu-ubuntu-2404"):
+        pools = "cmux-owned-build-x64,blacksmith-8vcpu-ubuntu-2404"
+        for label in ("cmux-owned-build-x64", "blacksmith-8vcpu-ubuntu-2404"):
             with self.subTest(label=label):
                 self.assertTrue(testing([job("queued", minutes_ago=5, labels=(label,))], pool=pools))
                 # The 20-minute cutoff still holds on either label.
@@ -119,9 +119,9 @@ class WiringTests(unittest.TestCase):
         # The nightly path takes the one-job JIT label; anything else takes cmux-linux. #66718 dropped the
         # overflow variable from this job's runs-on, so the pool the deferral reads names the same labels.
         runs_on = gate_runs_on(self.WORKFLOW)
-        self.assertTrue(runs_on.endswith("&& 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("&& 'cmux-owned-build-x64' || 'cmux-linux' }}"), runs_on)
         pool = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}")
+                "format('{0},cmux-owned-build-x64', 'cmux-linux') }}")
         pools = [line.strip() for line in self.WORKFLOW.splitlines() if line.lstrip().startswith("DAEMON_POOL: ")]
         self.assertEqual(pools, [f"DAEMON_POOL: {pool}"] * 2)
 

@@ -72,7 +72,7 @@ jobs:
       contents: write
       statuses: read
       pull-requests: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }} # ephemeral-required: trusted pull-request-write token
     # Up to 45 min for a compile still running at the merge, 15 min for an ack, then the revert.
     timeout-minutes: 100
     steps:

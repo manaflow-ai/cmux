@@ -661,7 +661,7 @@ jobs:
     # one-job 31 GiB VM, never a one-shot (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL, hq#40217): pull requests may not name the
     # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
     # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-build-x64' || 'cmux-owned-build-x64' }}
     timeout-minutes: 25
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
@@ -877,7 +877,7 @@ jobs:
     # one-job 31 GiB VM, never a one-shot (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL, hq#40217): pull requests may not name the
     # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
     # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-build-x64' || 'cmux-owned-build-x64' }}
     # 40 min on a pull request; 70 off one (the nightly path above: its own one-job VM, no pool slot held).
     # That VM starts with an empty target dir and its workspace path keys an R2 entry nothing had saved, so the
     # build ran cold (18m 03s in job 141178581159), the tests ran into the 40-minute budget (stopped at 1781 s,
@@ -1447,7 +1447,7 @@ jobs:
     # The same route as acpmux-tests: --features sim compiles the whole acpmux lib (its lib test rustc peaks at 18.3 GB at
     # CARGO_BUILD_JOBS=1). On a cmux-linux slot (8 GiB memory.max, run 47021425691) the kernel SIGKILLed the sim
     # build's acpmux rustc and the job read as a compile error on feat-cmux-next.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-build-x64' || 'cmux-owned-build-x64' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

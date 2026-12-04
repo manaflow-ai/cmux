@@ -423,7 +423,7 @@ class WorkflowTests(unittest.TestCase):
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
         # It detects a Blacksmith outage, so it never runs on Blacksmith (review of #46492, F1), and GitHub-hosted
         # starts nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow"): a one-job owned JIT VM.
-        self.assertIn("runs-on: cmux-gcp-repair-jit-x64 #", self.text)
+        self.assertIn("runs-on: cmux-owned-ci-x64 #", self.text)
         names = set(switch.SWITCHED_VARIABLES) | {switch.RECORD_VARIABLE, switch.OVERRIDES_VARIABLE,
                                                   "CMUX_CI_XCODE_APP_PR"}
         for name in names:

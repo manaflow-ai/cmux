@@ -192,7 +192,7 @@ jobs:
           RUN_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
-          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
+          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-owned-build-x64' }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -317,8 +317,8 @@ jobs:
       # nightly JIT VM's 28 GiB MemAvailable cargo-groups.sh ran them one at a time and core waited 318 s. A
       # highmem-8 (62-64 GB, hq runner_pool.py HIGHMEM_JIT_LABEL) holds both. CMUX_CHANNEL_X86_64_RUNNER switches it
       # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before.
-      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
-      linux_retry_runner: cmux-gcp-build-jit-x64
+      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-owned-build-x64' }}
+      linux_retry_runner: cmux-owned-build-x64
 
   build-aarch64:
     # Shows as "build-machine-channel aarch64 lane N / build TARGET" on a push, as build-x86_64.

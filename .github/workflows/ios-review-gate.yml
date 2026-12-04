@@ -1064,7 +1064,7 @@ jobs:
     # (ios-internal-submit.yml), not a Blacksmith Mac (CI v2 step 10). A pull
     # request never runs this job; its runs-on still resolves off the
     # reserved nightly label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'cmux-linux' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'cmux-linux' || 'cmux-owned-build-x64' }}
     timeout-minutes: 20
     env:
       ASC_APP_ID: ${{ needs.plan.outputs.lane == 'internal-submission' && vars.IOS_INTERNAL_APP_ID || vars.IOS_APPSTORE_APP_ID }}

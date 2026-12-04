@@ -32,11 +32,11 @@
       "what": "Persistent runner registrations of the glaeda daemon on the owned Macs (cmuxterm-hq build-fleet/mini-fleet.json): pool labels (glaeda-*-xcode-*), the nightly-only and signing labels, capability labels such as glaeda-ios-sim.",
       "runs_on": ["owned Macs: glaeda's launchd service on each mini"]
     },
-    "gcp-lane-build-runners": {
+    "owned-linux-boxes": {
       "kind": "runner-set",
-      "serves": ["cmux-gcp-lane-build-x64", "cmux-gcp-nightly-x64"],
-      "what": "Persistent ghrun runners on the owned GCP lane VMs (cmuxterm-hq build-fleet/swift-linux-builder/lane-build-runners).",
-      "runs_on": ["owned GCP lane VMs: systemd runner units under ghrun"]
+      "serves": ["cmux-owned-ci-x64", "cmux-owned-build-x64"],
+      "what": "Our own Linux boxes (hetzner, ovh, scw, cherry, datapacket; cmuxterm-hq build-fleet/owned-ci and skills/infra/linux-runner-pool): cmux-owned-ci-x64 is one fresh container per job with a single-use JIT config (owned-ci), the one-job route for jobs that hold a secret; cmux-owned-build-x64 is the persistent slots with 24G+ memory (pool.sh owned_build_label), the heavy-build route. They replaced the cmux-gcp-* labels on 2026-12-03 (GCP CI at zero; Leo: \"we can just use our own servers\").",
+      "runs_on": ["owned Linux boxes: systemd units cmux-owned-ci@N and cmux-runner-pool slots"]
     },
     "ci-controller-mac-grants": {
       "kind": "reconciler",

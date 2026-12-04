@@ -82,7 +82,7 @@ jobs:
     if: ${{ needs.due.outputs.due == 'true' }}
     # The lab's own label: cargo-build-r2 keys on the checkout path and cargo's fingerprints hold absolute paths
     # (the target dir and CARGO_HOME), so a seed built on another runner type would rebuild every unit there.
-    runs-on: cmux-gcp-perf-jit-x64 # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; the lab reads this build on the same VM type
+    runs-on: cmux-owned-build-x64 # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; the lab reads this build on the same VM type
     timeout-minutes: 80
     permissions:
       contents: read

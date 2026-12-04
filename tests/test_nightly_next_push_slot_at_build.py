@@ -268,7 +268,7 @@ else:
     runs_on = workflow_jobs.single_runs_on(wake)
     # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
     # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
-    if "blacksmith" in runs_on.lower() or "cmux-gcp-nightly-jit-x64" not in runs_on:
+    if "blacksmith" in runs_on.lower() or "cmux-owned-build-x64" not in runs_on:
         failures.append("wake-nightly-next-tick runs on the dedicated nightly JIT runner, never Blacksmith")
     # The wait for the promotion moved off the signing Mac: a nightly-next-one that left before nightly-next moved
     # (left_pending) gets the loop's retry of its commit from here, unless nightly-next moved meanwhile.

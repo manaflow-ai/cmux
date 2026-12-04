@@ -386,7 +386,7 @@ jobs:
       # never a persistent pool runner), not cmux-linux: a pool VM runs four slots of whatever CI is queued, and run
       # 45901305500's parts there read the bench's calibration canary at 102-191 ms across measurements against 55-58 ms
       # on blacksmith-8vcpu. vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER names another label without a code change.
-      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: a bench needs its VM to itself
+      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-owned-build-x64' }} # owned-pool-unfit: a bench needs its VM to itself
     steps:
       # The branch tip with the trees of its recent commits (the cmux-tui tree key of each candidate)
       # and no blobs beyond the scripts.

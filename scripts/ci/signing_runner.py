@@ -98,7 +98,7 @@ ENABLED_VALUE = "1"
 # (its `name:` or id; a matrix adds " (...)"). The one copy in this repository: tests/test_ci_signing_owned_mac.py
 # reads it (picker_signing_jobs) and fails on any job that reads this script's owned pick and is not here.
 # publish-nightly-next-github is not one: it uploads on GitHub-hosted Ubuntu and never takes an owned Mac. Nor is
-# keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-gcp-nightly-jit-x64), off the signer.
+# keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-owned-build-x64), off the signer.
 # nightly-next-hedge (#63757) signs nothing, yet compiles on the other signer Mac behind the same claim gate, so glaeda
 # gives it the whole mini like nightly-next-one and the cap counts the mini it holds.
 SIGNING_JOBS = {

@@ -45,7 +45,7 @@ FORK_ONLY = re.compile(
 
 # (workflow file name, job id) -> why the job keeps a literal Linux label. Keep it small. GitHub-hosted labels
 # are never an exception: they start nothing in manaflow-ai (check_no_hosted_runs_on.py; Leo, 2026-11-21: "the ci
-# must flow"), so the nightly's secret-holding Linux jobs take the one-job cmux-gcp-nightly-jit-x64 label.
+# must flow"), so the nightly's secret-holding Linux jobs take the one-job cmux-owned-build-x64 label.
 EXCEPTIONS: dict[tuple[str, str], str] = {
     # .github/language-boundaries.toml: a PR that changes this workflow fails the check unless Leo labels it (the boundaries
     # are his call), so its fallback label moves only in a PR he approves.

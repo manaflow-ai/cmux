@@ -228,7 +228,7 @@ jobs:
     # from the host's MemAvailable, starved two slots' runners. Every part is also a bench: each cell takes a one-job
     # n2d-standard-8 VM (32 GB), as cmux-next-perf-budgets.yml's Linux parts do, so a p95 measures one machine type
     # and no other slot's CI.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-owned-build-x64' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
     timeout-minutes: 150
     permissions:
       contents: read

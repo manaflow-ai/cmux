@@ -13,8 +13,8 @@ one-job GCP JIT label (cmuxterm-hq runner_pool.py JIT_ONLY_LABELS: no persistent
 label's own switch variable; `=1` puts the job back on the Blacksmith selector after it, which is the overflow.
 
 Where the switch is written out (goal linux-pickers-gone: no Linux `runs-on` reads a variable), the job names one
-one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-gcp-secret-jit-x64 for a
-token or key, cmux-gcp-pr-control-jit-x64 for untrusted input, cmux-gcp-queue-jit-x64 for the queue-management jobs
+one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-owned-ci-x64 for a
+token or key, cmux-owned-ci-x64 for untrusted input, cmux-owned-ci-x64 for the queue-management jobs
 only. A literal is never a persistent-pool label.
 """
 from __future__ import annotations
@@ -30,13 +30,13 @@ FORK_PR = re.compile(r"(?:github\.event_name == 'pull_request' && )?github\.even
                      r"!= github\.repository && 'blacksmith-[0-9]+vcpu-ubuntu-2404' \|\| ")
 # switch variable -> the one JIT label it may turn off
 SWITCHES = {
-    "CI_REPAIR_SKIP_FLEET": "cmux-gcp-repair-jit-x64",
-    "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
+    "CI_REPAIR_SKIP_FLEET": "cmux-owned-ci-x64",
+    "CI_PR_CONTROL_SKIP_FLEET": "cmux-owned-ci-x64",
 }
 # A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
 # label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
 LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
-QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
+QUEUE_LABEL = "cmux-owned-ci-x64"
 QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                "github.repository && 'ubuntu-24.04' || ")
@@ -118,7 +118,7 @@ class WriteTokenJitLabelTests(unittest.TestCase):
 
     def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
         self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
-        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-gcp-secret-jit-x64' }}") or ""))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-owned-ci-x64' }}") or ""))
 
 
 if __name__ == "__main__":

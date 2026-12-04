@@ -684,7 +684,7 @@ request() { # <sha>
 # push runs have a first job that has waited past CMUX_TREE_RUN_STARVED_MIN
 # (default 30) minutes with no runner. Such a run counts as no run: it is not
 # building the tree, and the rescue dispatch must not wait on it (2026-11-19:
-# 40+ feat-cmux-next preflights queued since 04:21Z on cmux-gcp-lane-build-x64
+# 40+ feat-cmux-next preflights queued since 04:21Z on cmux-owned-build-x64
 # with every runner busy, and no tip got its tree). Only push runs: a
 # workflow_dispatch run is the rescue itself, so each tip is rescued at most
 # once. A read that fails counts nothing starved (the old, careful answer).

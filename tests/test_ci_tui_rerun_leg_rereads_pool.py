@@ -19,9 +19,9 @@ from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 CALLER = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 RETRY_MAC = "glaeda-side-std-xcode-26.6"
-RETRY_LINUX = "cmux-gcp-nightly-x64"
+RETRY_LINUX = "cmux-owned-build-x64"
 # The build legs' retry: the nightly's on-demand one-job JIT label, off the spot pool (cmuxterm-hq#36618).
-RETRY_LINUX_BUILD = "cmux-gcp-nightly-jit-x64"
+RETRY_LINUX_BUILD = "cmux-owned-build-x64"
 
 
 def runs_on() -> str:
@@ -77,7 +77,7 @@ class BuildLegRunner(unittest.TestCase):
 
     def test_a_leg_on_its_own_build_vm_keeps_it_on_a_retry(self) -> None:
         # The retry label one-shots beside busy pool slots: the darwin cross leg built cold for 90-103 min there
-        # (jobs 141527503601, 141527532506) against 13-23 min on a cmux-gcp-build-jit-x64 VM.
+        # (jobs 141527503601, 141527532506) against 13-23 min on a cmux-owned-build-x64 VM.
         for target, on_linux in (
             ("x86_64-unknown-linux-musl", False),
             ("aarch64-unknown-linux-musl", False),
@@ -86,7 +86,7 @@ class BuildLegRunner(unittest.TestCase):
             for attempt in (1, 2, 3):
                 with self.subTest(target=target, attempt=attempt):
                     kw = {"darwin_on_linux": on_linux, "linux_retry": RETRY_LINUX_BUILD, "own_vm": True}
-                    self.assertEqual(label(attempt, "cmux-gcp-build-jit-x64", target, **kw), "cmux-gcp-build-jit-x64")
+                    self.assertEqual(label(attempt, "cmux-owned-build-x64", target, **kw), "cmux-owned-build-x64")
 
     def test_nightly_callers_name_the_reserved_linux_retry_label(self) -> None:
         lines = CALLER.read_text(encoding="utf-8").splitlines()

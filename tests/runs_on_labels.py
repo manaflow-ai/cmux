@@ -50,11 +50,11 @@ OVERFLOW_HOSTED_LINUX = "ubuntu-24.04"
 OVERFLOW_LINUX_VALUES = frozenset({"blacksmith-16vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"})
 
 GCP_FLEET_LINUX = "cmux-fleet-linux-x64"
-GCP_LANE_BUILD_LINUX = "cmux-gcp-lane-build-x64"
-GCP_NIGHTLY_LINUX = "cmux-gcp-nightly-x64"
+GCP_LANE_BUILD_LINUX = "cmux-owned-build-x64"
+GCP_NIGHTLY_LINUX = "cmux-owned-build-x64"
 # The nightly lane's one-job JIT VMs (tests/test_ci_nightly_labels_reserved.py RESERVED): #65532 moved the
 # cmux_next_ daemon tests' push and dispatch path there, off a 14 GiB pool slot.
-GCP_NIGHTLY_JIT_LINUX = "cmux-gcp-nightly-jit-x64"
+GCP_NIGHTLY_JIT_LINUX = "cmux-owned-build-x64"
 # The Freestyle Linux rung's label (main's pr_runner_pool.OWNED_FREESTYLE_LINUX): an 8 vCPU Freestyle VM per queued
 # same-repository job. The linux, linux_2 and linux_8 pools list it after the GCP lead, so a full GCP pool overflows
 # to it before Blacksmith (Leo, 2026-11-19: "stop ... relying on [Blacksmith]. [...] We could use Freestyle").

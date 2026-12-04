@@ -1823,7 +1823,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
-        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-build-x64' }}")
         self.assertEqual(job["environment"], "release")
         self.assertEqual(job["needs"], "check")
         steps = job["steps"]

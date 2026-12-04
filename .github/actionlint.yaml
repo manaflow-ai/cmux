@@ -34,22 +34,22 @@ self-hosted-runner:
     - blacksmith-32vcpu-ubuntu-2404
     - cmux-fleet-linux-x64
     # Literal runner labels for the PR control and CI repair JIT pools.
-    - cmux-gcp-pr-control-jit-x64
+    - cmux-owned-ci-x64
     # The one owned Linux label (runners.json `owned`, scripts/ci/one_linux_label.py). Most jobs reach it
     # inside an expression, which actionlint does not check; base-only jobs name it bare (#55036 and after).
     - cmux-linux
     - cmux-owned-build-x64-64vcpu
     # The nightly GCP Linux pool's label, named bare by cmux-machine-channel-thin.yml's profiles job.
-    - cmux-gcp-nightly-x64
+    - cmux-owned-build-x64
     # One-job JIT VMs that cmuxterm-hq gha-runners makes for CI repair jobs only
     # (runner_pool.py REPAIR_JIT_LABEL, JIT_POOLS in its README); the other
     # cmux-gcp-*-jit-x64 labels appear only inside expressions, which
     # actionlint does not check.
-    - cmux-gcp-repair-jit-x64
+    - cmux-owned-ci-x64
     # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
-    - cmux-gcp-nightly-jit-x64
+    - cmux-owned-build-x64
     # The perf GCP JIT pool, named bare by cmux-next-degenerate-lab-seed.yml's seed job (#70366): the lab builds on it.
-    - cmux-gcp-perf-jit-x64
+    - cmux-owned-build-x64
     # The fleet gateway runners (RFD 0185's unified mac-* labels, #61222): thin cmux-ci client jobs only;
     # cmux-next-split-table.yml's measure-fleet names it bare (frozen-label: CI_EVAL_STEP_GATEWAY).
     - mac-gateway

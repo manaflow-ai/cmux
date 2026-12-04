@@ -79,7 +79,7 @@ class SupersededGateTest(unittest.TestCase):
         self.assertEqual(gate["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && "
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-                         "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == "
+                         "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-build-x64' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                          "'ubuntu-24.04' || 'cmux-linux' }}")
         self.assertNotIn("environment", gate, "the gate must hold no secret")

@@ -8,6 +8,7 @@ never live; a new label goes in the checked-in set only with a live runner or co
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -46,6 +47,71 @@ class RunsOnLiveSet(unittest.TestCase):
             self.assertIn(dead, dead_labels({dead: {"x.yml j runs-on"}}, live_set() | {"blacksmith-4vcpu-ubuntu-2404"}
                                             if dead.startswith("blacksmith-4") else live_set()))
         self.assertEqual(dead_labels({"cmux-linux": {"x"}}, live_set()), {})
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GCP_LABEL = re.compile(r"(?<![\w*-])cmux-gcp-[a-z0-9-]+")
+COMMENT = re.compile(r"(^\s*#|\s#(\s|$))")
+# Files no PR may touch without Leo's word (.github/classic-frozen.txt, scope `all`). Each still names a GCP label;
+# delete its line when the file moves to an owned label.
+FROZEN_GCP = {".github/workflows/classic-frozen-guard.yml": "classic-frozen (all): moves with Leo's leo-approved label"}
+
+
+def code_of(line: str) -> str:
+    """LINE without its YAML comment (a `#` at the start or after a space)."""
+    m = COMMENT.search(line)
+    return line[:m.start()] if m else line
+
+
+def gcp_or_hosted_defaults(root: Path = ROOT) -> list[str]:
+    """`path:line: why` for each workflow or runner-config line whose code (not its comment) names a cmux-gcp-* label,
+    or ubuntu-latest without a `github-hosted-required:` reason on the line."""
+    out = []
+    files = sorted((root / ".github" / "workflows").glob("*.yml")) + [root / ".github" / "runners.json",
+                                                                       root / ".github" / "actionlint.yaml"]
+    for path in files:
+        if not path.exists():
+            continue
+        rel = path.relative_to(root).as_posix()
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = code_of(line) if path.suffix in (".yml", ".yaml") else line
+            if GCP_LABEL.search(code) and rel not in FROZEN_GCP:
+                out.append(f"{rel}:{n}: names {GCP_LABEL.search(code).group(0)}")
+            if "ubuntu-latest" in code and "github-hosted-required:" not in line:
+                out.append(f"{rel}:{n}: names ubuntu-latest with no `# github-hosted-required: why`")
+    return out
+
+
+class NoGcpOrHostedDefault(unittest.TestCase):
+    """2026-12-03: GCP CI goes to zero (Leo: "we can just use our own servers"), and the org's GitHub-hosted runners
+    refuse every job ("recent account payments have failed", cmuxterm-hq run 47289836811). A job whose default is a
+    cmux-gcp-* label waits for a runner that never comes (the machine channel's x86_64 build sat on
+    cmux-gcp-highmem-jit-x64 from 07:08Z). Every default and fallback names an owned label: cmux-linux,
+    cmux-owned-ci-x64 (one fresh container per job) or cmux-owned-build-x64 (24G+ slots)."""
+
+    def test_no_workflow_defaults_to_gcp_or_hosted(self):
+        self.assertEqual(gcp_or_hosted_defaults(), [])
+
+    def test_the_live_set_has_no_gcp_label(self):
+        self.assertEqual(sorted(l for l in live_set() if l.startswith("cmux-gcp-")), [])
+
+    def test_the_frozen_exemptions_are_still_needed(self):
+        for rel in FROZEN_GCP:
+            self.assertRegex((ROOT / rel).read_text(encoding="utf-8"), GCP_LABEL, f"{rel} moved off GCP: drop it")
+
+    def test_the_lint_catches_a_gcp_default_and_a_bare_hosted_label(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp, ".github", "workflows")
+            wf.mkdir(parents=True)
+            (wf / "a.yml").write_text(
+                "jobs:\n  a:\n    runs-on: ${{ vars.X || 'cmux-gcp-build-jit-x64' }}\n"
+                "  b:\n    runs-on: ubuntu-latest\n"
+                "  c:\n    runs-on: ubuntu-latest # github-hosted-required: npm provenance\n"
+                "  d:\n    runs-on: cmux-linux # was cmux-gcp-lane-x64 until 2026-12-03\n", encoding="utf-8")
+            self.assertEqual(gcp_or_hosted_defaults(Path(tmp)),
+                             [".github/workflows/a.yml:3: names cmux-gcp-build-jit-x64",
+                              ".github/workflows/a.yml:5: names ubuntu-latest with no `# github-hosted-required: why`"])
 
 
 if __name__ == "__main__":

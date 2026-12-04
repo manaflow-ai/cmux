@@ -214,7 +214,7 @@ jobs:
     name: first run decisions post
     needs: [app-fleet, walk]
     if: ${{ !cancelled() && needs.app-fleet.outputs.pr != '' && needs.walk.result == 'success' && needs.walk.outputs.count != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 10
     permissions:
       contents: read

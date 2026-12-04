@@ -4,7 +4,7 @@
 Leo asked for "ci for linux/related improvements and consolidation (nightlies
 publishing is a consequence)" and, earlier, "why isn't nightly getting priority
 then? on the linux things". The fix gave nightly and release work two reserved
-Linux labels: cmux-gcp-nightly-x64, and cmux-gcp-nightly-jit-x64, which only
+Linux labels: cmux-owned-build-x64, and cmux-owned-build-x64, which only
 one-job VMs that are kept warm serve. The reservation holds only while no job a
 pull request or the merge queue starts can route to them.
 
@@ -45,7 +45,7 @@ from test_ci_tui_routes_avoid_nightly_label import LIVE_VARS, _value, route  # n
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-RESERVED = ("cmux-gcp-nightly-x64", "cmux-gcp-nightly-jit-x64")
+RESERVED = ("cmux-owned-build-x64", "cmux-owned-build-x64")
 PR_EVENTS = ("pull_request", "pull_request_target", "merge_group")
 UPSTREAM = "manaflow-ai"
 FORK = "someone-else"
@@ -78,7 +78,7 @@ PRODUCER_EXEMPTIONS: dict[tuple[str, str], str] = {}
 # (PR workflow, file) -> why. Only the file is exempt: the producer's own text and every other file it names are
 # still checked.
 NAMED_FILE_EXEMPTIONS: dict[tuple[str, str], str] = {
-    # nightly.yml's hosted tail jobs take cmux-gcp-nightly-jit-x64 on attempt 1 (Leo, 2026-11-19, ask-b3e8183722:
+    # nightly.yml's hosted tail jobs take cmux-owned-build-x64 on attempt 1 (Leo, 2026-11-19, ask-b3e8183722:
     # "why isn't nightly getting priority then? on the linux things"; test_nightly_trusted_routing.JIT_ARM_JOBS).
     # ci.yml's `changes` names the file only as a changed-path case pattern that sets remote_daemon=true; no step
     # runs or reads it, and nightly.yml has no PR or merge-queue trigger.
@@ -465,7 +465,7 @@ def test_reusable_build_package_stays_off_the_nightly_labels() -> None:
 
 
 def test_cmux_next_jit_arm_is_push_only() -> None:
-    # cmux-next.yml names cmux-gcp-nightly-jit-x64 (when a sibling change has landed) only behind
+    # cmux-next.yml names cmux-owned-build-x64 (when a sibling change has landed) only behind
     # github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1.
     document = _document("cmux-next.yml")
     assert pr_triggers(document) == {"pull_request"}
@@ -474,19 +474,19 @@ def test_cmux_next_jit_arm_is_push_only() -> None:
 
 
 def test_the_guard_catches_a_leak() -> None:
-    leak = "${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'ubuntu-24.04' }}"
+    leak = "${{ github.run_attempt == 1 && 'cmux-owned-build-x64' || 'ubuntu-24.04' }}"
     context = next(c for c in contexts("cmux-next.yml", {"pull_request"}) if c["github.run_attempt"] == 1)
-    assert reserved_in(evaluate(leak, context)) == "cmux-gcp-nightly-x64"
-    assert route(leak, context) == "cmux-gcp-nightly-x64"
+    assert reserved_in(evaluate(leak, context)) == "cmux-owned-build-x64"
+    assert route(leak, context) == "cmux-owned-build-x64"
     on_retry = dict(context, **{"github.run_attempt": 2})
     assert reserved_in(evaluate(leak, on_retry)) is None
     # A whole synthetic workflow: the leak shows up as a finding from the same walk the real workflows take.
     synthetic = yaml.safe_dump({
         "on": {"pull_request": {}},
         "jobs": {"build": {"runs-on": leak, "steps": [{"run": "true"}]},
-                 "list": {"runs-on": ["self-hosted", "cmux-gcp-nightly-jit-x64"], "steps": [{"run": "true"}]},
+                 "list": {"runs-on": ["self-hosted", "cmux-owned-build-x64"], "steps": [{"run": "true"}]},
                  "call": {"uses": "./.github/workflows/cmux-tui-build-package.yml",
-                          "with": {"windows_runner": "cmux-gcp-nightly-x64"}}},
+                          "with": {"windows_runner": "cmux-owned-build-x64"}}},
     })
     name = "__synthetic_leak__.yml"
     original = _document
@@ -497,16 +497,16 @@ def test_the_guard_catches_a_leak() -> None:
     findings = []
     for context in contexts(name, {"pull_request"}):
         findings += _leaks_with(fake, name, context)
-    assert any("jobs.build.runs-on -> cmux-gcp-nightly-x64" in f for f in findings), findings[:5]
-    assert any("jobs.list.runs-on -> cmux-gcp-nightly-jit-x64" in f for f in findings), findings[:5]
-    assert any("jobs.call.with.windows_runner -> cmux-gcp-nightly-x64" in f for f in findings), findings[:5]
+    assert any("jobs.build.runs-on -> cmux-owned-build-x64" in f for f in findings), findings[:5]
+    assert any("jobs.list.runs-on -> cmux-owned-build-x64" in f for f in findings), findings[:5]
+    assert any("jobs.call.with.windows_runner -> cmux-owned-build-x64" in f for f in findings), findings[:5]
     # The input reaches the reusable workflow's Windows jobs.
     assert any("cmux-tui-build-package.yml <- " + name in f for f in findings), findings[:5]
     # A needs output whose producer prints the label is caught although the runner reads as ''.
     producer = workflow_jobs.document(yaml.safe_dump({
         "on": {"pull_request": {}},
         "jobs": {"pick": {"runs-on": "ubuntu-24.04", "outputs": {"runner": "${{ steps.p.outputs.runner }}"},
-                          "steps": [{"id": "p", "run": "echo runner=cmux-gcp-nightly-x64 >> \"$GITHUB_OUTPUT\""}]},
+                          "steps": [{"id": "p", "run": "echo runner=cmux-owned-build-x64 >> \"$GITHUB_OUTPUT\""}]},
                  "use": {"needs": "pick", "runs-on": "${{ needs.pick.outputs.runner }}", "steps": [{"run": "true"}]}},
     }))
     assert _producer_findings(name, producer, "use", _output_reads("use", producer["jobs"]["use"]))

@@ -42,7 +42,7 @@ jobs:
     environment:
       name: cmux-pr-autofix
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a write token for an autofix branch
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }} # ephemeral-required: holds a write token for an autofix branch
     timeout-minutes: 10
     permissions:
       contents: read
