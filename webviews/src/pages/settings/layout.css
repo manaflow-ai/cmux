@@ -1155,7 +1155,7 @@
 }
 
 .section-menu-button .section-name {
-  font-weight: 500;
+  font-weight: var(--look-weight-medium);
 }
 
 /* Chief Pet (ChiefPetCard): the pet's own page, after ChatGPT's Mini & Pets. */
