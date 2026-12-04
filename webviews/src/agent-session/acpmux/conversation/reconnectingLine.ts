@@ -5,7 +5,7 @@
 // A chat on this Mac never says it reconnects to this Mac (Leo, 2026-12-04: "idk why Reconnecting to
 // [this Mac]... is appearing"): its acpmux is a local socket, so a slow attach or a request the busy
 // daemon answers late is not a reconnect. Only a connect to this Mac's acpmux that really failed
-// (`linkDown`) is, and the line names acpmux on this Mac and why.
+// (`linkDown`) is, and the line names cmux on this Mac and why.
 import { createContext } from "react";
 import { useLinkDownSaid } from "../afterDelay";
 import { reconnectingWordsKey } from "../composerStatusModel";

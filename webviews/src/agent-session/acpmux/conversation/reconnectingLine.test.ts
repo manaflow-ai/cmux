@@ -85,7 +85,7 @@ test("a chat on this Mac never reconnects while its acpmux is up, however slow",
 test("a chat on this Mac reconnects only when a connect to its acpmux failed, and says so", () => {
   expect(liveTurnDownCause({ ...thisMac, linkDown: true })).toBe("thisMac");
   const words = liveReconnectingWords("thisMac", "this-mac", translate);
-  expect(words).toBe("Reconnecting to acpmux on this Mac… the connection failed");
+  expect(words).toBe("Reconnecting to cmux on this Mac… the connection failed");
   expect(words).not.toContain("this-mac");
 });
 
