@@ -191,7 +191,8 @@ extension WorkspaceTabsSource {
     }
 
     /// Fork Conversation…: a copy of the chat at `destination`. In this workspace it comes to the
-    /// front, as on the Mac; in a new workspace the toast says where it went.
+    /// front, as on the Mac; in a new workspace it is listed there, with no toast (the Mac says
+    /// nothing either).
     public func fork(_ id: TabsKitTab.ID, to destination: ChatForkDestination) async {
         forkingTab = nil
         if destination == .tab { return await fork(id) }
@@ -204,8 +205,6 @@ extension WorkspaceTabsSource {
                 activate(copy.id)
                 openedTab = copy.id
             } else {
-                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabs.contains { $0.id == copy.id } }
-                show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").")
                 CmuxMobileTheme.standard.haptics.success()
             }
         }

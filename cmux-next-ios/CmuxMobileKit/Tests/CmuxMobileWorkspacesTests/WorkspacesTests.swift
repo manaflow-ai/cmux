@@ -586,15 +586,18 @@ import SwiftUI
         #expect(source.workspace?.screenLabel(ofTab: ids[0]) == nil)
     }
 
-    /// Fork Conversation to a new workspace: the toast names the workspace on this chat's Mac,
-    /// even when another Mac lists a tab with the same surface id first.
-    @Test func forkToANewWorkspaceNamesThisMacsWorkspace() async throws {
+    /// Fork Conversation to a new workspace: the copy is listed in that workspace on this chat's
+    /// Mac, this page stays on the chat, and no toast says so (the Mac says nothing either).
+    @Test func forkToANewWorkspaceStaysOnThisPageQuietly() async throws {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         let backend = ForkToWorkspaceBackend(store: store)
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", creator: WorkspaceCreator(store: store, backend: backend))
-        let chat = try #require(source.workspaceTab("t-claude"))
+        source.activate("t-claude")
         await source.fork("t-claude", to: .workspace)
-        #expect(source.toastText == "Forked \(chat.title) to Forked Here.")
+        #expect(store.workspace(id: "ws-forked")?.tabs.contains { $0.id == "s41" } == true)
+        #expect(source.workspace?.tabs.contains { $0.id == "s41" } == false)
+        #expect(source.activeTabID == "t-claude")
+        #expect(source.toastText == nil)
     }
 
     @Test func forkArchiveAndDuplicateAChat() async throws {
