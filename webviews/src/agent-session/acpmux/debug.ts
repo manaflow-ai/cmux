@@ -236,10 +236,10 @@ export function createAcpmuxDebug(
                 ? workedTurnPageRows(Date.now() - 60_000)
                 : fixture === "incoming"
                   ? incomingRows(Date.now() - 120_000)
-                  : fixture === "link" || fixture === "github-link"
-                    ? linkRows(Date.now() - 30_000, fixture === "link" ? undefined : LINKED_GITHUB_PULL_REQUEST)
-                    : fixture === "link-kinds"
+                  : fixture === "link" || fixture === "github-link" || fixture === "link-kinds"
+                    ? fixture === "link-kinds"
                       ? linkKindRows(Date.now() - 30_000)
+                      : linkRows(Date.now() - 30_000, fixture === "link" ? undefined : LINKED_GITHUB_PULL_REQUEST)
                     : fixture === "selection"
                       ? selectionRows(Date.now() - 60_000)
                       : fixture === "mermaid"
