@@ -35,6 +35,8 @@ public struct CodeCard: View {
                 Text(CodeHighlightCache.shared.highlighted(code, language: language))
                     .font(.system(size: codeSize, design: .monospaced))
                     .lineSpacing(codeSize * 0.46)
+                    // A hold selects the code; no transcript row has a long-press menu (Aziz, 2026-12-03).
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: !wrapCode, vertical: true)
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
@@ -67,14 +69,6 @@ public struct CodeCard: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
         }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { copy() }
-            Button("Select Text", systemImage: "selection.pin.in.out") { SelectableTextView(code, monospaced: true).present() }
-            Button("Copy as Markdown", systemImage: "text.document") {
-                UIPasteboard.general.string = "```\(language ?? "")\n\(code)\n```"
-            }
-            ShareLink(item: code) { Label("Share", systemImage: "square.and.arrow.up") }
-        }
     }
 
     private var header: some View {
@@ -91,7 +85,7 @@ public struct CodeCard: View {
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 15))
-                    .contentTransition(.symbolEffect(.replace))
+                    .copyMorphTransition()
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
                     .padding(-6)
@@ -103,7 +97,9 @@ public struct CodeCard: View {
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .frame(height: 40)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in new }
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
+            new && CmuxMobileTheme.standard.haptics.isEnabled
+        }
     }
 
     private var isShell: Bool {
@@ -120,10 +116,11 @@ public struct CodeCard: View {
 
     private func copy() {
         UIPasteboard.general.string = code
-        withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = true }
+        // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+        withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = false }
+            try? await Task.sleep(for: CopyMorph.hold)
+            withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
         }
     }
 }

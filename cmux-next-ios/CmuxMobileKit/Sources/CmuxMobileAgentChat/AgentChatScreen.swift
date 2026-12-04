@@ -970,11 +970,8 @@ struct StreamingMarkdown: View {
         // blocks keep their ids: only the last block's inline markers change).
         MarkdownView(MarkdownDocument(blocks: parse.blocks(markdown, isStreaming: isStreaming)), isStreaming: isStreaming,
                      animatesBlocks: animatesBlocks, marks: findMarks)
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = markdown }
-                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(markdown) }
-                ShareLink(item: markdown) { Label("Share", systemImage: "square.and.arrow.up") }
-            }
+            // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
     }
 }
 
@@ -988,17 +985,11 @@ final class StreamParseBox {
     }
 }
 
-/// SPEC 4.4 user bubble with a timestamp-headed context menu and select-text sheet.
+/// SPEC 4.4 user bubble. A hold selects its text; its Edit and Resend, Bookmark and Read Aloud
+/// are in its answer's More menu (no transcript row has a long-press menu, Aziz 2026-12-03).
 struct UserBubble: View {
     let prompt: String
     let attachments: [AgentAttachment]
-    let promptAt: Date
-    let isLast: Bool
-    let editAndResend: () -> Void
-    /// Edit and Resend of an earlier prompt (a fork before it), when the chat offers it.
-    var editEarlier: (() -> Void)?
-    /// Bookmark and Read Aloud.
-    var polish: ChatPolishMenuButtons?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -1010,20 +1001,7 @@ struct UserBubble: View {
                 .padding(.vertical, 11)
                 .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
                 .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu {
-                    Section(AgentTurn.menuTimestamp(promptAt)) {
-                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = prompt }
-                        Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(prompt) }
-                        if isLast {
-                            Button("Edit and Resend", systemImage: "pencil") { editAndResend() }
-                        } else if let editEarlier {
-                            Button("Edit and Resend", systemImage: "pencil") { editEarlier() }
-                        }
-                        ShareLink(item: prompt) { Label("Share", systemImage: "square.and.arrow.up") }
-                        polish
-                    }
-                }
+                .textSelection(.enabled)
         }
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1293,6 +1271,8 @@ struct AnswerActionRow: View {
     var retryWith: RetryModelChoice?
     /// Pin and Read Aloud.
     var polish: ChatPolishMenuButtons?
+    /// The prompt's Edit and Resend, Bookmark and Read Aloud (its bubble has no long-press menu).
+    var prompt: PromptMenuButtons?
     let retry: () -> Void
     @State private var copied = false
 
@@ -1300,10 +1280,11 @@ struct AnswerActionRow: View {
         HStack(spacing: 0) {
             IconAction(copied ? "checkmark" : "doc.on.doc", label: "Copy") {
                 UIPasteboard.general.string = turn.answerMarkdown
-                withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = true }
+                // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+                withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
                 Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = false }
+                    try? await Task.sleep(for: CopyMorph.hold)
+                    withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
                 }
             }
             .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
@@ -1322,6 +1303,9 @@ struct AnswerActionRow: View {
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)
                     retryWith?.menu
                     polish
+                }
+                if let prompt, prompt.hasRows {
+                    Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt }
                 }
             } label: {
                 IconActionLabel("ellipsis")
