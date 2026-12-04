@@ -660,9 +660,11 @@ final class WorkspacesVolatilityRig: NSObject {
 
     // MARK: Viewport drift
 
-    /// The row being read and the rows after it last frame: where each was laid out (its top in
-    /// content space) and the offset then.
+    /// The rows around the one being read last frame (up to 3 above it, it, and up to 3 after it):
+    /// where each was laid out (its top in content space) and the offset then. `readerAt` is the
+    /// reader's place among them.
     private var anchorIDs: [String] = []
+    private var readerAt = 0
     private var anchorY: [String: CGFloat] = [:]
     private var anchorOffset: CGFloat = 0
     private var currentReader: String?
@@ -674,9 +676,12 @@ final class WorkspacesVolatilityRig: NSObject {
 
     /// How far the row being read moved on screen beyond what moved the list (the rig's step, or a
     /// finger's drag), each frame: the first of last frame's reader and the rows after it that is
-    /// still listed and kept its order among them (a row that itself left, into Needs You, is not
-    /// followed; the list keeps the next one in place). As `ListReaderWatch`, but from the visible
-    /// rows alone (no copy of a 5,000-row snapshot each frame).
+    /// still listed and kept its order among the reader's neighbours, above and below (a row that
+    /// itself left, into Needs You, broke its order with the rows above it and is not followed; the
+    /// list keeps the next one in place). As `ListReaderWatch`, but from the visible rows alone (no
+    /// copy of a 5,000-row snapshot each frame). Rows after the reader alone are not enough: a reader
+    /// that jumps up into Needs You is still before them, so it looked kept and its jump counted as
+    /// drift (14,845 pt in burst-545 on the 2026-12-04 baseline).
     private func measureDrift(_ list: UICollectionView) {
         guard let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
         let offset = list.contentOffset.y
@@ -724,7 +729,7 @@ final class WorkspacesVolatilityRig: NSObject {
                 source.indexPath(for: id).flatMap { starts.indices.contains($0.section) ? starts[$0.section] + $0.item : nil }
             }
             let kept = ListReaderWatch.keptOrder(places)
-            for (at, id) in anchorIDs.enumerated() where kept.contains(at) {
+            for (at, id) in anchorIDs.enumerated() where at >= readerAt && kept.contains(at) {
                 guard let before = anchorY[id], let now = laid(id) else { continue }
                 let moved = (now - offset) - (before - anchorOffset)
                 let shift = Double(abs(moved - expected))
@@ -734,22 +739,42 @@ final class WorkspacesVolatilityRig: NSObject {
                 break
             }
         }
-        // This frame's reader: the first row at least half below the top bars, and the next rows.
+        // This frame's reader: the first row at least half below the top bars, the 3 rows before it
+        // (above the bars, or Needs You's) and the 3 after it.
         anchorIDs = []
         anchorY = [:]
         anchorOffset = offset
+        readerAt = 0
         currentReader = nil
         let top = offset + inset.top
         guard top > 0.5 else { return }
+        var above: [(String, CGFloat)] = []
+        var reader: Int?
         for path in list.indexPathsForVisibleItems.sorted() {
             guard let id = source.itemIdentifier(for: path), id.hasPrefix("ws."),
                   let frame = list.layoutAttributesForItem(at: path)?.frame else { continue }
-            if anchorIDs.isEmpty, frame.midY <= top { continue }
+            if reader == nil, frame.midY <= top {
+                above.append((id, frame.minY))
+                continue
+            }
+            if reader == nil {
+                for (id, y) in above.suffix(3) {
+                    anchorIDs.append(id)
+                    anchorY[id] = y
+                }
+                reader = anchorIDs.count
+            }
             anchorIDs.append(id)
             anchorY[id] = frame.minY
-            if anchorIDs.count == 4 { break }
+            if let reader, anchorIDs.count - reader == 4 { break }
         }
-        currentReader = anchorIDs.first
+        guard let reader else {
+            anchorIDs = []
+            anchorY = [:]
+            return
+        }
+        readerAt = reader
+        currentReader = anchorIDs[reader]
     }
 
     // MARK: Moving the list
