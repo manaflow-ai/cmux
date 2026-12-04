@@ -129,7 +129,8 @@ import Testing
         #expect(Self.looseOrder(in: docStore) == ["ws_archived", "ws_a"])
         #expect(docStore.shown?.archived.contains("itm_archived") == false)
         await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { !remote.applied.isEmpty }
-        let ops = try #require(JSONSerialization.jsonObject(with: try #require(remote.applied.first)) as? [[String: Any]])
+        let firstApplied = try #require(remote.applied.first)
+        let ops = try #require(JSONSerialization.jsonObject(with: firstApplied) as? [[String: Any]])
         #expect(ops.map { $0["op"] as? String } == ["unarchive", "move"])
     }
 
@@ -156,20 +157,25 @@ import Testing
         """#
         let (docStore, remote, machines) = try await Self.loadDoc(json, stores: [store])
 
+        let wsPin = try #require(store.workspace(id: "ws_pin"))
+        let wsGPin = try #require(store.workspace(id: "ws_gpin"))
+        let wsG2 = try #require(store.workspace(id: "ws_g2"))
+        let wsUnplaced = try #require(store.workspace(id: "ws_unplaced"))
         // Pinned workspace in Pinned band and pinned-in-group workspace stay put.
-        #expect(!machines.moveToTop(workspace: try #require(store.workspace(id: "ws_pin")), session: Self.session))
-        #expect(!machines.moveToTop(workspace: try #require(store.workspace(id: "ws_gpin")), session: Self.session))
+        #expect(!machines.moveToTop(workspace: wsPin, session: Self.session))
+        #expect(!machines.moveToTop(workspace: wsGPin, session: Self.session))
         // Grouped member moves to first unpinned slot inside its group.
-        #expect(machines.moveToTop(workspace: try #require(store.workspace(id: "ws_g2")), session: Self.session))
+        #expect(machines.moveToTop(workspace: wsG2, session: Self.session))
         #expect(Self.groupMembers("grp_1", in: docStore) == ["ws_gpin", "ws_g2", "ws_g1"])
         // Already first unpinned member in its group is a no-op.
-        #expect(!machines.moveToTop(workspace: try #require(store.workspace(id: "ws_g2")), session: Self.session))
+        #expect(!machines.moveToTop(workspace: wsG2, session: Self.session))
         // Unplaced workspace adopts and moves to index 0 of its machine section in one apply.
         let beforeApplied = remote.applied.count
-        #expect(machines.moveToTop(workspace: try #require(store.workspace(id: "ws_unplaced")), session: Self.session))
+        #expect(machines.moveToTop(workspace: wsUnplaced, session: Self.session))
         #expect(Self.looseOrder(in: docStore).first == "ws_unplaced")
         await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { remote.applied.count > beforeApplied }
-        let ops = try #require(JSONSerialization.jsonObject(with: try #require(remote.applied.last)) as? [[String: Any]])
+        let lastApplied = try #require(remote.applied.last)
+        let ops = try #require(JSONSerialization.jsonObject(with: lastApplied) as? [[String: Any]])
         #expect(ops.map { $0["op"] as? String } == ["adopt", "move"])
     }
 
