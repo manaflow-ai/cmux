@@ -887,14 +887,25 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// under the bar; nil at the top of the list (there a new row shows at the top). After an
     /// apply, the first one still listed that did not move keeps its place: nothing off screen,
     /// and no row the reader is not looking at, moves what the reader sees.
+    /// Also while the list is out of the window (another tab shown, a workspace pushed over it): it
+    /// keeps applying what the Mac sends, and the person comes back to the rows they left. Then the
+    /// rows are the layout's in the list's bounds (it lays out there but draws no cells).
     func readingAnchor() -> ReadingAnchor? {
-        guard let collectionView, let dataSource, collectionView.window != nil else { return nil }
+        guard let collectionView, let dataSource, collectionView.bounds.height > 0 else { return nil }
         let offset = collectionView.contentOffset.y
         let top = offset + collectionView.adjustedContentInset.top
         guard top > 0.5 else { return nil }
         var reading: [(id: String, delta: CGFloat)] = []
         var peeking: [(id: String, delta: CGFloat)] = []
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+        let shown: [IndexPath]
+        if collectionView.window != nil {
+            shown = collectionView.indexPathsForVisibleItems
+        } else {
+            collectionView.layoutIfNeeded()
+            shown = (collectionView.collectionViewLayout.layoutAttributesForElements(in: collectionView.bounds) ?? [])
+                .filter { $0.representedElementCategory == .cell }.map(\.indexPath)
+        }
+        for indexPath in shown.sorted() {
             guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame, frame.maxY > top,
                   let id = dataSource.itemIdentifier(for: indexPath) else { continue }
             if frame.midY > top { reading.append((id, frame.minY - offset)) } else { peeking.append((id, frame.minY - offset)) }
