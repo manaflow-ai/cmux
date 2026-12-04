@@ -335,14 +335,25 @@ public final class AgentChatSurface {
     }
 
     public func scrollToBottom(animated: Bool = true) {
-        following = true
         if let scroller {
+            // The transcript resumes the follow itself, after laying out where the reader is.
             scroller.scrollTranscript(toTop: false, animated: animated)
-        } else if animated, !UIAccessibility.isReduceMotionEnabled {
+            return
+        }
+        following = true
+        if animated, !UIAccessibility.isReduceMotionEnabled {
             withAnimation(.smooth(duration: 0.35).unlessReduceMotion) { position.scrollTo(edge: .bottom) }
         } else {
             position.scrollTo(edge: .bottom)
         }
+    }
+
+    /// A prompt was sent from the composer: a reader scrolled up is brought to it with Jump to
+    /// bottom's motion (the Mac's `scrollToBottomOnSend`, on by default); a following reader's
+    /// transcript rises to it on the follow (I57).
+    func sentPrompt() {
+        guard !following else { return }
+        scrollToBottom()
     }
 
     /// The transcript as Markdown (Share transcript).
@@ -376,10 +387,11 @@ public final class AgentChatSurface {
                 text = ""
             }
         case .chatScroll(let toTop):
-            following = !toTop
             if let scroller {
+                // The transcript sets the follow itself, after laying out where the reader is (I57).
                 scroller.scrollTranscript(toTop: toTop, animated: true)
             } else {
+                following = !toTop
                 withAnimation(.smooth(duration: 0.9).unlessReduceMotion) { position.scrollTo(edge: toTop ? .top : .bottom) }
             }
         case .chatPermission(let kind):
@@ -597,7 +609,7 @@ public struct AgentChatTranscript: View {
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
             // Both placements: the controller hosts the circle at a fixed
             // size, 4 pt above the stack's top (verify/jump-button.md).
-            jump: AnyView(AgentChatJumpButton(store: store, surface: surface))
+            jump: AnyView(AgentChatJumpButton(surface: surface))
         )
         // UIKit owns the safe areas and the keyboard (the controller docks
         // the stack to the keyboard layout guide).
@@ -712,7 +724,7 @@ struct AgentChatLoadingState: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            CmuxSpinner()
+            CmuxSpinner(role: .page)
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -731,21 +743,26 @@ struct AgentChatConnectionLine: View {
 
     var body: some View {
         if let line = store.connectionLine {
-            Text(verbatim: line)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("agentChat.connectionLine")
-                .allowsHitTesting(false)
-                .transition(.opacity)
+            HStack(spacing: 6) {
+                CmuxSpinner(.inline, role: store.summary.status == .disconnected ? .connecting : .inline)
+                Text(verbatim: line)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier("agentChat.connectionLine")
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 }
 
-/// The jump-to-bottom circle (SPEC 6.5).
+/// The jump-to-bottom circle (SPEC 6.5): the arrow alone, whatever the agent is doing. The
+/// transcript's own working row already shows a running turn, so a spinner badge on the circle
+/// said it twice (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners as
+/// they're redundant").
 struct AgentChatJumpButton: View {
-    let store: AgentChatStore
     let surface: AgentChatSurface
     private let metrics = CmuxMobileTheme.standard.metrics
 
@@ -764,16 +781,6 @@ struct AgentChatJumpButton: View {
                         .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         // The 36 pt disc in a 44 pt target.
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
-                        .overlay(alignment: .topTrailing) {
-                            if store.isRunning {
-                                CmuxSpinner(tint: .primary)
-                                    .controlSize(.mini)
-                                    .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
-                                    .background(Color.cmuxMobileBackground, in: .circle)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                         .contentShape(.circle)
                 }
                 // The interactive glass disc is the press; a wash here drew a square around it.
@@ -935,6 +942,8 @@ public struct AgentChatBottomStack: View {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() }
             }
         }
+        // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
     }
 }
 

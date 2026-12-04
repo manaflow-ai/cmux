@@ -118,7 +118,9 @@ final class PagedTabLandingUITests: XCTestCase {
         let picks = probePicks(app).count
         let tapped = Date()
         app.buttons["tabs.newTabMenu.agent"].tap()
-        let field = app.textViews["chat.composer.field"]
+        // The new chat's composer, the one with the keyboard: a neighboring agent tab's page is
+        // live beside it (`tabs.liveNeighbors`) with a composer of its own.
+        let field = app.textViews.matching(NSPredicate(format: "identifier == 'chat.composer.field' AND hasKeyboardFocus == true")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 2), "the new chat's composer")
         let prompt = "typed before the Mac made this chat"
         field.typeText(prompt)
@@ -236,7 +238,8 @@ final class PagedTabLandingUITests: XCTestCase {
     /// Flings past the last tab until the New Tab chip's menu shows.
     private func rollToMenu(_ app: XCUIApplication, center: XCUICoordinate, menu: XCUIElement) -> Bool {
         var tries = 0
-        while !menu.exists, tries < 10 {
+        // Every pane's tabs come before the New Tab chip (nine, and each pick adds one).
+        while !menu.exists, tries < 16 {
             _ = fling(center)
             _ = menu.waitForExistence(timeout: 1.2)
             tries += 1
@@ -263,10 +266,13 @@ final class PagedTabLandingUITests: XCTestCase {
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
         let region = CGRect(x: 0, y: strip.frame.maxY + 8, width: app.frame.width, height: app.frame.height * 0.72 - strip.frame.maxY)
 
-        // Each tab of the first pane in turn: agent, agent, terminal, page, terminal.
-        let order = ["t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
+        // Each tab in turn, across the three panes: agent, agent, terminal, page, terminal, then the
+        // second pane's terminal and the third pane's two.
+        let order = ["t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long",
+                     "t-strip-solo", "t-strip-tests", "t-strip-git"]
         let kinds = ["t-strip-ho": "agent", "t-strip-greeting": "agent", "t-strip-zsh": "terminal",
-                     "t-strip-docs": "browser", "t-strip-long": "terminal"]
+                     "t-strip-docs": "browser", "t-strip-long": "terminal", "t-strip-solo": "terminal",
+                     "t-strip-tests": "terminal", "t-strip-git": "terminal"]
         for (step, id) in order.enumerated() {
             let released = fling(center)
             let settle = measureSettle(app, region: region, from: released)
@@ -293,7 +299,10 @@ final class PagedTabLandingUITests: XCTestCase {
         // current tab, but once we roll to the new tab chip, the new tab chip surfaces a menu").
         let lastTab = activeID(app)
         let lower = CGRect(x: 0, y: app.frame.height * 0.52, width: app.frame.width, height: app.frame.height * 0.3)
-        let still = isStill(app, region: lower)
+        // The last tab is the third pane's terminal, which may still be playing its scripted
+        // session (ls, git log, a build): wait for it to finish, so only the strip's own effect
+        // on the page is measured.
+        let still = waitStill(app, region: lower, timeout: 12)
         let before = XCUIScreen.main.screenshot().image
         let released = fling(center)
         var frames: [UIImage] = []
@@ -458,10 +467,23 @@ final class PagedTabLandingUITests: XCTestCase {
     }
 
     /// The region shows the same thing twice 0.3 s apart (no scripted output playing in it).
-    private func isStill(_ app: XCUIApplication, region: CGRect) -> Bool {
-        let one = gray(XCUIScreen.main.screenshot().image, region: region)
-        pause(0.3)
-        return difference(gray(XCUIScreen.main.screenshot().image, region: region), one) <= 0.02
+    /// Waits until `region` stops changing for a second (up to `timeout`).
+    private func waitStill(_ app: XCUIApplication, region: CGRect, timeout: TimeInterval) -> Bool {
+        let start = Date()
+        var stillSince: Date?
+        var last = gray(XCUIScreen.main.screenshot().image, region: region)
+        while Date().timeIntervalSince(start) < timeout {
+            pause(0.25)
+            let now = gray(XCUIScreen.main.screenshot().image, region: region)
+            if difference(now, last) <= 0.02 {
+                if stillSince == nil { stillSince = Date() }
+                if let since = stillSince, Date().timeIntervalSince(since) >= 1.0 { return true }
+            } else {
+                stillSince = nil
+            }
+            last = now
+        }
+        return false
     }
 
     private func waitGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
