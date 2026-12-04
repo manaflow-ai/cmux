@@ -9,27 +9,27 @@
     "agent.message.list": {
       "source": "local",
       "class": "read",
-      "digest": "e4c8176f7466db5a"
+      "digest": "1b24439be68dcb5f"
     },
     "agent.message.mark": {
       "source": "local",
       "class": "mutation",
-      "digest": "8008ce1b1816be72"
+      "digest": "9cbaa2ccdec664ee"
     },
     "agent.message.release": {
       "source": "local",
       "class": "mutation",
-      "digest": "9692d30760979d6d"
+      "digest": "835a76eee77331f6"
     },
     "agent.message.send": {
       "source": "local",
       "class": "mutation",
-      "digest": "b496446690a0b99f"
+      "digest": "60efe71f732ebf8f"
     },
     "agent.message.unsend": {
       "source": "local",
       "class": "mutation",
-      "digest": "6e67617868ff9c7e"
+      "digest": "871a3e0188b55524"
     },
     "agent.report": {
       "source": "local",

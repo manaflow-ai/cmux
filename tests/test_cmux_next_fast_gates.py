@@ -68,6 +68,7 @@ GATE_SCRIPTS = {
     "entry logs": "scripts/ci/entry_logs.py",
     "huge files": "scripts/ci/check_huge_files.py",
     "test struct literals": "scripts/ci/check_test_struct_literals.py",
+    "access levels": "scripts/ci/access_levels.py",
     "settings catalog keys": "scripts/ci/settings_catalog_keys.py",
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
@@ -1867,6 +1868,7 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(calls["entry logs"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["huge files"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["test struct literals"]["argv"][2:], ["check", "--base", base, "--head", merge])
+        self.assertEqual(calls["access levels"]["argv"][:5], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["settings catalog keys"]["argv"][0], "--root")
         self.assertEqual(calls["settings catalog keys"]["argv"][-2:], ["--base-rev", base])  # a base red is a note
         self.assertEqual(calls["egress gate"]["argv"][:4], ["--base", base, "--head", merge])
