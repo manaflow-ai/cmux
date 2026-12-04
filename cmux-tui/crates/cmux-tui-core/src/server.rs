@@ -3293,6 +3293,10 @@ mod agent_session_attach_tests;
 mod agent_session_start_phone_tests;
 
 #[cfg(all(test, unix))]
+#[path = "server/agent_session_start_app_tab_tests.rs"]
+mod agent_session_start_app_tab_tests;
+
+#[cfg(all(test, unix))]
 #[path = "server/agent_session_credentials_tests.rs"]
 mod agent_session_credentials_tests;
 
