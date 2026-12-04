@@ -41,7 +41,10 @@ on and only one UI suite per step; cold-launch suites (`*ColdUITests`) are refus
 
 - A pixel differs when a channel moves more than 16 of 255 (the simulator's antialiasing noise, measured for
   `ios_gate_screen_diff.py`).
-- A state passes when at most 0.5% of its unmasked pixels differ.
+- A state passes when at most 0.5% of its unmasked pixels differ. Measured noise (2026-12-03): two runs of the
+  same Workspaces tree on two hosts differed by at most 0.43% (insert-above, dark), all of it the working rows'
+  spinner and "is working" shimmer, which run on the clock; other states 0 to 0.35%. Raise the tolerance only
+  with a control run that shows why.
 - The status bar (top 62 pt) is masked and overridden to 9:41 on both runs. Add a mask for a caret or a clock
   with `--mask X,Y,W,H` (points) in `scripts/ci/ios_ux_parity.py`.
 - Device: a standard iPhone only, iPhone 17 Pro by default (`device=iPhone,17,Pro,Max`, `iPhone,16e` or the SE
