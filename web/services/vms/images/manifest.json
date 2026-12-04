@@ -27719,7 +27719,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "sm",
         "cpu": 2,
@@ -27756,7 +27756,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "md",
         "cpu": 4,
@@ -27793,7 +27793,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "lg",
         "cpu": 8,
@@ -27830,7 +27830,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "lgx",
         "cpu": 12,
@@ -27866,7 +27866,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "xl",
         "cpu": 16,
@@ -27903,7 +27903,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "2xl",
         "cpu": 32,
@@ -27940,7 +27940,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "sm",
         "cpu": 2,
@@ -27948,7 +27948,7 @@
         "storageMb": 16384,
         "freestyleBase": "freestyle/ubuntu-sm"
       },
-      "defaultForLocalDev": true
+      "defaultForLocalDev": false
     },
     {
       "provider": "freestyle",
@@ -27978,7 +27978,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "md",
         "cpu": 4,
@@ -28015,7 +28015,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "lg",
         "cpu": 8,
@@ -28052,7 +28052,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "lgx",
         "cpu": 12,
@@ -28088,7 +28088,7 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
-      "defaultForKind": true,
+      "defaultForKind": false,
       "size": {
         "name": "xl",
         "cpu": 16,
@@ -28125,6 +28125,449 @@
       "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon 344e34c3c2, identity bound to the instance id, no create-time bootstrap. Validated 2026-11-30 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-cebf513cd31749e6957c449711f44afc, md=sh-9037ecf775274b8197f6cd3ed73eabca, lg=sh-5adc48508c4d49efae323ba530f67c23, 2xl=sh-c88cd19760384cecb87dadb2e5804a66, lgx=sh-c84e136698a34ac7b8968cb2a8fe5639, xl=sh-afb31e46409d490b8d25808ac5070867.",
       "cmuxTuiCommit": "344e34c3c21bf3dda4a1ffcbd6e3e41989414d42",
       "cmuxTuiSha256": "96111f3653f7a0c1ae8bf3a889f923dfef397166bcf482d1a337f92afe51e21d",
+      "defaultForKind": false,
+      "size": {
+        "name": "2xl",
+        "cpu": 32,
+        "memoryMb": 65536,
+        "storageMb": 131072,
+        "freestyleBase": "freestyle/ubuntu-2xl"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-sm",
+      "imageId": "sh-e2d87b8e8d2049a681945fa6a004bf72",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "desktop",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "sm",
+        "cpu": 2,
+        "memoryMb": 4096,
+        "storageMb": 16384,
+        "freestyleBase": "freestyle/ubuntu-sm"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-md",
+      "imageId": "sh-b08285d9630d4e89ad26d5eb7819b205",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "desktop",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "md",
+        "cpu": 4,
+        "memoryMb": 8192,
+        "storageMb": 32768,
+        "freestyleBase": "freestyle/ubuntu"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-lg",
+      "imageId": "sh-9024574613a341fc96d400971e960aca",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "desktop",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "lg",
+        "cpu": 8,
+        "memoryMb": 16384,
+        "storageMb": 65536,
+        "freestyleBase": "freestyle/ubuntu-lg"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-lgx",
+      "imageId": "sh-d0df11b25dd045e1a28423166b7c313e",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "desktop",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "lgx",
+        "cpu": 12,
+        "memoryMb": 24576,
+        "storageMb": 98304
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-xl",
+      "imageId": "sh-c6ea9d4cec8149118b9c641cee9dde6c",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "desktop",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "xl",
+        "cpu": 16,
+        "memoryMb": 32768,
+        "storageMb": 131072,
+        "freestyleBase": "freestyle/ubuntu-xl"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-2xl",
+      "imageId": "sh-47a65f98f1b24b44a69605e1231271aa",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "desktop",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "2xl",
+        "cpu": 32,
+        "memoryMb": 65536,
+        "storageMb": 131072,
+        "freestyleBase": "freestyle/ubuntu-2xl"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-sm-base",
+      "imageId": "sh-e2d87b8e8d2049a681945fa6a004bf72",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "base",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "sm",
+        "cpu": 2,
+        "memoryMb": 4096,
+        "storageMb": 16384,
+        "freestyleBase": "freestyle/ubuntu-sm"
+      },
+      "defaultForLocalDev": true
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-md-base",
+      "imageId": "sh-b08285d9630d4e89ad26d5eb7819b205",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "base",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "md",
+        "cpu": 4,
+        "memoryMb": 8192,
+        "storageMb": 32768,
+        "freestyleBase": "freestyle/ubuntu"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-lg-base",
+      "imageId": "sh-9024574613a341fc96d400971e960aca",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "base",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "lg",
+        "cpu": 8,
+        "memoryMb": 16384,
+        "storageMb": 65536,
+        "freestyleBase": "freestyle/ubuntu-lg"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-lgx-base",
+      "imageId": "sh-d0df11b25dd045e1a28423166b7c313e",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "base",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "lgx",
+        "cpu": 12,
+        "memoryMb": 24576,
+        "storageMb": 98304
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-xl-base",
+      "imageId": "sh-c6ea9d4cec8149118b9c641cee9dde6c",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "base",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
+      "defaultForKind": true,
+      "size": {
+        "name": "xl",
+        "cpu": 16,
+        "memoryMb": 32768,
+        "storageMb": 131072,
+        "freestyleBase": "freestyle/ubuntu-xl"
+      }
+    },
+    {
+      "provider": "freestyle",
+      "version": "freestyle-cmux-devbox-ci-202612040125-27d7875b1f-9085496b02b2-2xl-base",
+      "imageId": "sh-47a65f98f1b24b44a69605e1231271aa",
+      "envVar": "FREESTYLE_SANDBOX_SNAPSHOT",
+      "kind": "base",
+      "cmuxdRemoteCommit": "none-cmux-tui",
+      "cmuxRemoteAuth": "trusted-carrier",
+      "repoCommit": "27d7875b1ff82ac3325019d5604275781f550641",
+      "epoch": "2026-10-14-r1",
+      "devboxSource": {
+        "layers": "desktop",
+        "digest": "cf16c10d8dd430e909237be3d7bdcb8e866c008000c4809e3ae532541aad90a9",
+        "schema": 3
+      },
+      "builtAt": "2026-12-04T01:32:35.187Z",
+      "builderScriptVersion": "ae1fb831d317c58a56866cda47c2f8435db14a7c1f24a5d538b1be3f3f0e08c1",
+      "agentToolResolvedVersions": {
+        "@anthropic-ai/claude-code": "2.1.299",
+        "@openai/codex": "0.162.1",
+        "opencode-ai": "1.19.0",
+        "@earendil-works/pi-coding-agent": "1.2.0",
+        "agent-browser": "0.39.1"
+      },
+      "validationStatus": "passed",
+      "notes": "cmux devbox epoch 2026-10-14-r1 Devbox on the Freestyle public platform (api.freestyle.sh) from freestyle/ubuntu-sm: the base's Node/Bun/Python/uv/Docker plus pinned agents, devtools, Chrome + cua-driver, ble.sh devshell, cmux login banner, and the desktop layer (openbox/TigerVNC 5901, noVNC 6901, Ghostty, Chrome, Thunar) run by the cmux-desktop systemd unit as cmux; cmux (uid 1000, NOPASSWD sudo) is the work user and the daemon's session user, so terminals are non-root; hostname cmux (static, live, 127.0.1.1 alias; SSH host keys regenerated under it; journal reset); baked cmux-tui daemon c172bce82e, identity bound to the instance id, no create-time bootstrap. Validated 2026-12-04 with verify-devbox-image.ts by promote-devbox-image.ts (toolchain, agent pins, daemon contract, desktop on 5901/6901). Sizes derived and re-booted by derive-devbox-sizes.ts: sm=sh-e2d87b8e8d2049a681945fa6a004bf72, xl=sh-c6ea9d4cec8149118b9c641cee9dde6c, md=sh-b08285d9630d4e89ad26d5eb7819b205, lgx=sh-d0df11b25dd045e1a28423166b7c313e, 2xl=sh-47a65f98f1b24b44a69605e1231271aa, lg=sh-9024574613a341fc96d400971e960aca.",
+      "cmuxTuiCommit": "c172bce82ef8b609ddd5ff257d569fd6130a50ed",
+      "cmuxTuiSha256": "fce245a1fb8908878074ff75f726874268f1c1c7db9f4e049921513c04f97767",
       "defaultForKind": true,
       "size": {
         "name": "2xl",
