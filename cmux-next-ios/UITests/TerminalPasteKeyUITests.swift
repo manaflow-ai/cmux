@@ -35,6 +35,11 @@ final class TerminalPasteKeyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        // The clipboard holds text before the app starts, as after a copy in
+        // another app: the control comes up enabled. (Written while the app
+        // runs, it reaches the app only when the app next becomes active, so
+        // the control would stay dimmed.)
+        UIPasteboard.general.string = "echo \(Self.marker)"
         app.launch()
         defer { app.terminate() }
 
@@ -42,9 +47,6 @@ final class TerminalPasteKeyUITests: XCTestCase {
         let shift = app.buttons["terminal.key.shift"]
         XCTAssertTrue(paste.waitForExistence(timeout: 30), "\(look): Paste in the key row\n\(app.debugDescription)")
         XCTAssertTrue(shift.waitForExistence(timeout: 5), "\(look): Shift beside it")
-        // The clipboard holds text, as after a copy in another app: the
-        // control shows itself enabled.
-        UIPasteboard.general.string = "echo \(Self.marker)"
         Thread.sleep(forTimeInterval: 2)
 
         // A glyph key's slot and line. The control itself is centred on a
