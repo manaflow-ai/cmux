@@ -16,7 +16,7 @@ import Testing
 @MainActor
 @Suite struct ChatDisplayPlanParityTests {
     /// The simulated transcripts (`sim/scenarios.ts`): the phone must draw exactly the Mac's plan.
-    static let strict = [
+    nonisolated static let strict = [
         "sim-basic", "sim-codex-turn", "sim-failed-turn", "sim-long-turn-messages", "sim-parallel-tools",
         "sim-permission-wait", "sim-steer-mid-turn", "sim-stopped-turn", "sim-think-then-answer", "sim-thought-only-turn",
     ]
