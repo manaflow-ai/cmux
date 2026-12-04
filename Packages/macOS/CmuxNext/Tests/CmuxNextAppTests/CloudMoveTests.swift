@@ -234,8 +234,8 @@ struct CloudMoveTests {
             let error = await move.run()
             #expect(error != nil, "the move did not report that it stopped")
             #expect(move.services.locateTab(move.tabID, onMachine: move.services.machines.local.machineID) != nil, "this Mac's tab closed though its chat is not on the machine")
-            let calls = move.calls()
-            #expect(calls.count == 2, "\(calls)")
+            let calls = move.calls(), stops = stop == .teamMachine || stop == .unavailable // refused before the chat moved: the push's folder server ends
+            #expect(calls.count == (stops ? 3 : 2) && (!stops || calls.last == ["link", "project", "stop", "--at", calls[0].last ?? ""]), "\(calls)")
             let retry = move.services.cloud.moveRetries[move.key]
             switch stop {
             case .teamMachine:
@@ -405,7 +405,7 @@ struct CloudMoveTests {
         try await Self.withMove(mode) { move in
             let error = try #require(await move.run(), "the move did not report the older machine")
             #expect(error.message == CloudMoveStrings.outdatedMachine("Move VM"), "\(error.message)")
-            #expect(move.calls().count == (mode == "syncOutdated" ? 1 : 2), "\(move.calls())")
+            #expect(move.calls().map { $0.prefix(3) } == (mode == "syncOutdated" ? [["link", "seed", "push"]] : [["link", "seed", "push"], ["link", "agent", "move"], ["link", "project", "stop"]]), "\(move.calls())")
             #expect(move.services.locateTab(move.tabID, onMachine: move.services.machines.local.machineID) != nil, "this Mac's tab closed though its chat did not move")
             #expect(move.services.cloud.moveRetries[move.key] == .update(machineID: "vm-move"))
         }
@@ -439,7 +439,7 @@ struct CloudMoveTests {
                 // action holds reports no work; the CLI's ran the move.
                 for task in work { _ = await task.value }
                 let ran = move.calls().dropFirst(before).map { Array($0.prefix(3)) }
-                if origin == .cli { #expect(ran == [["link", "seed", "push"], ["link", "agent", "move"]], "\(ran)") }
+                if origin == .cli { #expect(ran == [["link", "seed", "push"], ["link", "agent", "move"], ["link", "project", "stop"]], "\(ran)") }
             }
             #expect(performed.contains(.cli), "the CLI's invocation never ran: \(performed)")
             #expect(!move.calls().contains { $0.prefix(3) == ["link", "machine", "update"] }, "an update ran: \(move.calls())")
@@ -470,7 +470,7 @@ struct CloudMoveTests {
             #expect(move.services.registry.perform(CloudMove.action, invocation: invocation))
             let moved = try await move.read()
             let calls = moved.calls.map { Array($0.prefix(3)) }
-            #expect(calls == [["link", "seed", "push"], ["link", "agent", "move"], ["link", "machine", "update"], ["link", "seed", "push"], ["link", "agent", "move"]],
+            #expect(calls == [["link", "seed", "push"], ["link", "agent", "move"], ["link", "project", "stop"], ["link", "machine", "update"], ["link", "seed", "push"], ["link", "agent", "move"]],
                     "\(moved.calls)")
             #expect(moved.machineTab?.agentSession?.session == "chat-on-vm", "the chat did not move after the update")
             #expect(!moved.macStillHasTab)
