@@ -114,10 +114,17 @@ fn every_built_in_density_is_written_and_duplicated_by_its_id() {
             ]),
             "{id}"
         );
-        let copy = call("densities.duplicate", &json!({"base": active, "name": "My Tight", "existing": []}))
-            .unwrap()
-            .unwrap_or_else(|error| panic!("{id}: {error:?}"))["value"]
+        let copy = call(
+            "densities.duplicate",
+            &json!({"base": active, "name": "My Tight", "existing": []}),
+        )
+        .unwrap()
+        .unwrap_or_else(|error| panic!("{id}: {error:?}"))["value"]
             .clone();
-        assert_eq!((copy["id"].as_str(), copy["basedOn"].as_str()), (Some("my-tight"), Some(id)), "{id}");
+        assert_eq!(
+            (copy["id"].as_str(), copy["basedOn"].as_str()),
+            (Some("my-tight"), Some(id)),
+            "{id}"
+        );
     }
 }
