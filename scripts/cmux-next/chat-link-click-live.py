@@ -90,7 +90,7 @@ def click_link(pane, href, name):
     where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": 'a[href="%s"]' % href}) if PAGE_ID else {}
     if not where.get("hovered"):
         # A path chip is no anchor: its chip's own selector.
-        where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": '.cv-link.is-path[title*="%s"], .cv-link.is-path' % os.path.basename(href)})
+        where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": '[data-path="%s"], [data-path$="%s"]' % (href, os.path.basename(href))})
     check("%s: the link is on the page" % name, where.get("hovered") and "x" in where, json.dumps({"query": found, "hover": where})[:400])
     # The hover card a hover opens covers nothing at the link's center; the press goes to the link.
     return rpc("debug.mouse", {"target": "page", "pane": pane, "x": where.get("x", 0), "y": where.get("y", 0)})
