@@ -1,4 +1,5 @@
 #if os(iOS)
+import enum CmuxMobileModel.HarnessName
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileArtifacts
 import CmuxMobileDesign
@@ -637,7 +638,7 @@ struct AgentGlyph: View {
     }
 
     private var symbol: String {
-        switch harness {
+        switch HarnessName.family(of: harness) {
         case "claude": "asterisk"
         case "codex": "chevron.left.forwardslash.chevron.right"
         case "cursor": "cursorarrow.rays"

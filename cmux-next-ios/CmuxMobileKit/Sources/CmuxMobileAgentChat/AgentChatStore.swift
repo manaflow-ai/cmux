@@ -839,10 +839,7 @@ public final class AgentChatStore {
 
     /// The harness family acpmux forks by: Claude Code's profiles (`claude-sr`, `cmux`) are Claude's.
     nonisolated static func family(of harness: String) -> String {
-        let id = harness.lowercased()
-        if id == "claude" || id.hasPrefix("claude-") || id == "cmux" { return "claude" }
-        if id == "codex" || id.hasPrefix("codex-") { return "codex" }
-        return id
+        HarnessName.family(of: harness)
     }
 
     /// Resume (the Mac's Resume over a paused queue): acpmux runs the held prompts again.

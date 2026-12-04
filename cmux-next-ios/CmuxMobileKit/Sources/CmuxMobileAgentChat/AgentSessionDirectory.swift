@@ -20,6 +20,10 @@ public final class AgentSessionDirectory {
     private var generation = 0
     public var makeSource: (AgentSessionSummary) -> any AgentSessionSource = { summary in
         #if DEBUG
+        if summary.harness == StressMockPlan.harness {
+            // The stress fleet's mock Codex chats (Settings > Developer > Stress).
+            return MockCodexSession(summary: summary)
+        }
         if DeveloperOptions.mockContentEnabled {
             // Tabs made on the phone ("New session") start empty.
             return MockAgentSession(summary: summary, richFirstTurn: summary.harness == "claude", history: summary.name != "New session")

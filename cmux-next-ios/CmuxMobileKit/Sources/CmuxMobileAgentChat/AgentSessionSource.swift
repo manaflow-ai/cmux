@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxMobileArtifacts
+import enum CmuxMobileModel.HarnessName
 import Foundation
 
 /// What a session looks like in lists and the toolbar (acpmux `SessionSummary` subset).
@@ -27,14 +28,7 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     /// The harness as people name it ("Claude", "Codex", "OpenCode"), never a raw id: the
     /// composer's model menu nests the models under it, as the Mac's does.
     public var harnessDisplayName: String {
-        switch harness.lowercased() {
-        case "claude": "Claude"
-        case "claude-cr": "Claude (CodeRouter)"
-        case "codex": "Codex"
-        case "opencode": "OpenCode"
-        case "": "Agent"
-        default: harness.prefix(1).uppercased() + harness.dropFirst()
-        }
+        HarnessName.display(harness) ?? "Agent"
     }
 
     public init(

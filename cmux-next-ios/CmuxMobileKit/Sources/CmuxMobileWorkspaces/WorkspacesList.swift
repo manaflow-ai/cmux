@@ -2283,11 +2283,7 @@ struct NewWorkspaceButton: View, Equatable {
     }
 
     static func agentName(_ harness: String) -> String {
-        switch harness {
-        case "claude": "Claude"
-        case "codex": "Codex"
-        default: harness.prefix(1).uppercased() + harness.dropFirst()
-        }
+        HarnessName.display(harness) ?? ""
     }
 
     private func openFolder() {

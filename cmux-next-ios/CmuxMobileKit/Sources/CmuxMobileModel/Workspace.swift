@@ -279,12 +279,7 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
 
     /// "Claude", "Codex", else the harness capitalized, else "Agent".
     public var agentName: String {
-        switch harness {
-        case "claude": "Claude"
-        case "codex": "Codex"
-        case let other? where !other.isEmpty: other.prefix(1).uppercased() + other.dropFirst()
-        default: "Agent"
-        }
+        harness.flatMap(HarnessName.display) ?? "Agent"
     }
 
     /// What the agent works on, for a status line: the tab's title unless it

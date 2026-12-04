@@ -69,6 +69,10 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // Settings > Developer > Stress: seed, drive and clear N mock Codex workspaces (`StressMockFleet`).
+        DevSwitch("stress.mockAgents", title: "Mock Agent Stress", default: "off", [
+            "off": "Off", "on": "On",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
