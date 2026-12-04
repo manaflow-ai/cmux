@@ -140,8 +140,9 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         // Show: every frame through the keyboard's rise and the Mac's answer.
         tap(keyboard)
         let shown = burst(seconds: 1.6)
-        check(shown, page: page, top: top, label: "\(mode) show")
+        // Attached first: a failing frame stays in the result.
         attachEvery(shown, "\(mode)-2-show")
+        check(shown, page: page, top: top, label: "\(mode) show")
         pause(0.6)
         attach(XCUIScreen.main.screenshot(), "\(mode)-3-keyboard-up")
 
@@ -163,8 +164,8 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         // Hide: the same, the other way.
         tap(done)
         let hidden = burst(seconds: 1.6)
-        check(hidden, page: page, top: top, label: "\(mode) hide")
         attachEvery(hidden, "\(mode)-4-hide")
+        check(hidden, page: page, top: top, label: "\(mode) hide")
         pause(0.6)
         attach(XCUIScreen.main.screenshot(), "\(mode)-5-after")
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the Keyboard button came back")

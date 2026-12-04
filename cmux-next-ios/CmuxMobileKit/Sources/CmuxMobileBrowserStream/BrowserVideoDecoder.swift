@@ -47,13 +47,16 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
 
     /// Draws a picture on the layer once the host has laid the layer out for it.
     public typealias Draw = @Sendable () -> Void
-    /// A picture of a new pixel size is ready (on the decode queue): the host lays the layer
-    /// out for it on the main thread, then calls `draw` there, in the same turn, so the
+    /// A picture of a new pixel size is ready (on the decode queue): the host calls `draw` on
+    /// the main thread and lays the layer out for the new size in that same turn, so the
     /// picture never shows in the frame laid out for the previous size (I30: the old
     /// picture fitted, shrunk in both dimensions, into the keyboard-shortened page).
+    /// `pictureSize` becomes the new size only in `draw`: a layout before it (the keyboard's
+    /// rise lays the page out every frame) keeps the frame of the picture still on the layer.
     public typealias PictureResize = @Sendable (_ pixels: CGSize, _ draw: @escaping Draw) -> Void
     private struct Shared {
         var resize: PictureResize?
+        /// The picture on the layer (set as it draws).
         var size: CGSize?
     }
     private let shared = OSAllocatedUnfairLock(initialState: Shared())
@@ -65,6 +68,8 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// (only the newest), so none reaches the layer before the layout.
     private var awaitingLayout = false
     private var waitingPixels: CVPixelBuffer?
+    /// The newest picture's size drawn or handed to the host (decode queue).
+    private var offeredSize: CGSize?
 
     public init(layer: AVSampleBufferDisplayLayer = AVSampleBufferDisplayLayer()) {
         self.layer = layer
@@ -258,16 +263,19 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
             return
         }
         let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
-        let resize: PictureResize? = shared.withLock { state in
-            guard state.size != size else { return nil }
-            state.size = size
-            return state.resize
-        }
-        guard let resize else { return enqueue(pixels) }
-        awaitingLayout = true
+        guard size != offeredSize else { return enqueue(pixels) }
+        offeredSize = size
         let picture = Picture(pixels: pixels)
-        resize(size) { [self] in
+        // The layer's picture is this size from its draw on, not before (the host may lay the
+        // layer out meanwhile, for the picture still on it).
+        let draw: Draw = { [self] in
+            shared.withLock { $0.size = size }
             enqueue(picture.pixels)
+        }
+        guard let resize = shared.withLock({ $0.resize }) else { return draw() }
+        awaitingLayout = true
+        resize(size) { [self] in
+            draw()
             queue.async { [self] in
                 awaitingLayout = false
                 guard let next = waitingPixels else { return }

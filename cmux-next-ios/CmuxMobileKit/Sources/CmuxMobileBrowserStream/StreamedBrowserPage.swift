@@ -378,12 +378,13 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         clipsToBounds = true
         video.removeFromSuperlayer()
         layer.addSublayer(video)
-        // A picture of a new size (the Mac answered a new page size): the layer is laid out
-        // for it before it draws, in one main-thread turn.
+        // A picture of a new size (the Mac answered a new page size): it draws and the layer
+        // is laid out for it in one main-thread turn. Until then every layout keeps the frame
+        // of the picture still on the layer (`pictureSize`).
         model.decoder.setPictureResize { [weak self] _, draw in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.placeVideo() }
                 draw()
+                MainActor.assumeIsolated { self?.placeVideo() }
             }
         }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
