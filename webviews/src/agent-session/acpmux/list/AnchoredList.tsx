@@ -170,7 +170,9 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   useLayoutEffect(() => {
     engine.listen({
       placed: (top) => minimapPlaced.current?.(top),
-      nearTop: (rising, fill) => onLoadOlder?.(fill, rising),
+      // `near`: rows not reaching the view's top leave the band above in sight, so the page is for rows in sight,
+      // not read-ahead (VirtualTranscript `onLoadOlder`, https://github.com/manaflow-ai/cmux/issues/73317).
+      nearTop: (rising, fill) => onLoadOlder?.(fill, rising, fill),
       rested: (place) => onAnchor?.(place),
     });
   }, [engine, onLoadOlder, onAnchor]);

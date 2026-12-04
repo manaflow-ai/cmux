@@ -28,6 +28,29 @@ public struct KeyBarClipping: Sendable {
     }
 }
 
+/// The key row's leading fade, classic cmux iOS's (`AccessoryEdgeFadeScrollView`,
+/// #11271): over the scroller's first `width` points keys dissolve as they
+/// slide toward the pinned keys. Invisible at rest, it ramps in with the first
+/// points of scroll and is full once the row has scrolled a whole band.
+public struct KeyRowFade: Sendable {
+    /// The band, and the scroll over which the fade ramps in (about one key).
+    public static let width: CGFloat = 24
+
+    public init() {}
+
+    /// Opacity of a key at the scroller's leading edge after `scrolled`
+    /// points: 1 at rest and in the rubber band, 0 from `width` on.
+    public func leadingEdgeAlpha(scrolled: CGFloat) -> Double {
+        Double(1 - min(1, max(0, scrolled / Self.width)))
+    }
+
+    /// The band's width in a scroller `viewportWidth` wide: never more than
+    /// the scroller itself.
+    public func bandWidth(viewportWidth: CGFloat) -> CGFloat {
+        max(0, min(Self.width, viewportWidth))
+    }
+}
+
 /// What the bottom dock shows (classic cmux iOS's dock): the key row is
 /// always there, keyboard up or down; the composer is open by default and can
 /// be closed with the compose key; Hide Toolbar takes both away (and the

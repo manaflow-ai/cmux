@@ -85,7 +85,7 @@ extension DebugCloudMove {
             // Whether each dismissed offer still matches its tab's Retry (a new Retry offers again).
             "dismissed": .array(dismissed.keys.sorted().map { tab in
                 .object(["tab": .string(tab),
-                         "matches_retry": .bool(cloud.moveRetries[tab].map(\.fingerprint) == dismissed[tab])])
+                         "matches_retry": .bool(cloud.moveRetries[tab]?.fingerprint == dismissed[tab])])
             }),
         ])
     }

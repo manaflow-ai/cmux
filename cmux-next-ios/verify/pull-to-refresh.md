@@ -34,17 +34,22 @@ Variants tried on the same rig:
 
 ## The fix
 
-`ListPullToRefresh` (CmuxMobileDesign) replaces `UIRefreshControl` on the Workspaces list. It
-keeps its wheel in the list, under the search field, with the numbers UIKit's control uses when
-it stays in a list (the always-shown drawer variant): 8 ticks, 30 pt across, that fill in
-clockwise as the list is pulled; a refresh at 186 pt of pull; a 60 pt slot held under the field
-while it runs; then the slot closes and the wheel shrinks away. The slot opens when the finger
-lifts: changing the inset under a finger restarts UIKit's rubber band from the new top, and the
-rows jump. It closes frame by frame on the theme's smooth spring with the list held at its top:
-removing it at once lets UIKit clamp the offset in one frame, and scrolling the rows up over it
-reads to the navigation bar as scrolling into the list, which collapses the search drawer
-(measured: the drawer shrank from 54 to 0 pt, then the rows jumped 54 pt). VoiceOver's
-three-finger scroll at the top still refreshes.
+`ListPullToRefresh` (CmuxMobileDesign) replaces `UIRefreshControl` on the Workspaces list (and on
+every list that pulls to refresh: Home's Chiefs list, PagedList). It keeps its wheel in the list, under
+the search field. The pull uses the numbers UIKit's control uses when it stays in a list (the
+always-shown drawer variant): 8 ticks, 30 pt across, that fill in clockwise as the list is
+pulled, and a refresh at 186 pt of pull. VoiceOver's three-finger scroll at the top still
+refreshes.
+
+The refresh never moves the rows. Once it starts, the wheel turns on a 40 pt glass circle,
+`overlayCenter` (30 pt) under the search field, over the rows. When the finger lifts, the rows spring
+back to their own top under it. It stays there while the list scrolls, then shrinks away where
+it is.
+
+Until 2026-12-03 the refresh held a 60 pt slot open above the rows while it ran, as UIKit's own
+control does. That moved every row down 60 pt when the finger lifted, and back up, on a spring,
+when the refresh ended. Aziz's iPhone recording that day ("there's always a weird loading spinner
+at the top") showed the rows shifting under it on every refresh.
 
 ## Rig
 
@@ -67,9 +72,11 @@ xcrun simctl spawn "$UDID" log show --last 1m --info --predicate 'category == "f
 ```
 
 Pass: `search=` never changes during a pull or a refresh, the wheel's centre is below the field
-(field top + field height + 30 while refreshing), and the offset changes by no more than a
-frame's worth of motion at the refresh's start and end.
+(field top + field height + 30 while refreshing), and the list's top inset (`inset=`) is the same
+before, during and after the refresh.
 
-The regression test is `WorkspacesPullToRefreshTests` (CmuxMobileWorkspacesTests): in a
+The regression tests are `WorkspacesPullToRefreshTests` (CmuxMobileWorkspacesTests). In a
 navigation controller with an inline title and a collapsible search drawer, the list's refresh
-UI is in the list and none of it is in the navigation bar.
+UI is in the list and none of it is in the navigation bar. A refresh never changes the list's
+inset or offset. The wheel stays at one place on screen while the rows spring back under it.
+`HomePullToRefreshUITests` checks the same on Home's Chiefs list.

@@ -41,6 +41,9 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
+    /// bottom inset follows that zoom (`TranscriptZoomHold`).
+    @ObservationIgnored public var zoomCardScale: CGFloat?
     /// Bumped to apply what arrived while held, in one reload (the grid's
     /// card refresh, at most once a second after a change).
     private(set) var heldRefresh = 0
@@ -415,6 +418,12 @@ public struct AgentChatScreen: View {
         self.store = store
     }
 
+    /// A chat on a surface its host prepared (the DEBUG gallery's draft, attachments and open rows).
+    init(store: AgentChatStore, surface: AgentChatSurface) {
+        self.store = store
+        _surface = State(initialValue: surface)
+    }
+
     public var body: some View {
         // The transcript hosts the composer itself, docked to the keyboard
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
@@ -634,7 +643,9 @@ extension AgentChatTranscript {
     }
 }
 
-/// Centered in the space between the header and the composer.
+/// Centered in the space between the header and the composer: the title and the subtitle only,
+/// no glyph above them (Aziz, I51: the terminal mark "doesn't fit here"). The host centers it on
+/// the open area by its own height (``ChatEmptyStateFit``).
 struct AgentChatEmptyState: View {
     let store: AgentChatStore
 
@@ -645,15 +656,12 @@ struct AgentChatEmptyState: View {
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
             VStack(spacing: 12) {
-                // The agent's own mark (the Claude or Codex logo), not a generic glyph.
-                AgentBrandMark(agent: store.summary.harness, size: 24, style: .brand)
-                    .frame(width: 48, height: 48)
-                    .background(Color.cmuxMobileSurfaceRaised, in: .circle)
                 Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
                 Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("agentChat.emptyState")
         }
     }
 }

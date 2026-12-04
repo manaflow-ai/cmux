@@ -350,7 +350,8 @@
               "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
-              "agentPane.display.changesPill"
+              "agentPane.display.changesPill",
+              "agentPane.display.framesPreview"
             ]},
             {"title": {"key": "settings.pageGroup.senderIconsRail", "text": "Sender Icons and Prompt Rail"}, "note": "Out of Chat Layout so it stays under max_rows_per_card.", "keys": [
               "agentPane.display.senderIcon.lead", "agentPane.display.senderIcon.badge", "agentPane.display.senderIcon.corner", "agentPane.display.rail.side", "agentPane.display.rail.show", "agentPane.display.rail.control"

@@ -14,8 +14,6 @@ public import AppKit
 /// AppKit also sets a frame-based subview's frame from its autoresizing-mask constraints in the superview's own
 /// layout pass, which declining `resize(withOldSuperviewSize:)` does not stop (#72708 review).
 open class LiveResizeHoldingView: NSView {
-    nonisolated deinit {}
-
     /// Whether the view keeps its size through a live resize now: parked (``ParkingContainer``) and not hidden.
     open var holdsSizeInLiveResize: Bool { (self as? any ParkingContainer)?.isParkedOffScreen == true && !isHidden }
 
@@ -37,6 +35,10 @@ open class LiveResizeHoldingView: NSView {
     override open var autoresizingMask: AutoresizingMask {
         didSet { heldMask = nil }
     }
+
+    // Not isolated, so a subclass may declare a `nonisolated deinit` (cx-t7hu). WorkspaceContentView no longer needs one
+    // (its task is an OwnedTask) since #72807's revert of this line broke the NEXT nightly's Release build (run 47262057604).
+    nonisolated deinit {}
 
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {

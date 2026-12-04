@@ -98,11 +98,15 @@ public struct BrowserTabSplitCommand: Sendable {
                 store.noteSettledAtNextSnapshot(transaction)
             }
             let cancelled = store.creations.wasCancelled(transaction)
-            if let sizing { if cancelled { layout?.cancelSplitSizing(sizing) } else { layout?.commitSplitSizing(sizing) } }
-            if cancelled { handOver?(tab.id, nil); return nil }
-            // The reply can come before the pane's events: the next open beside this pane must find the
-            // daemon's pane, not the provisional one (a create aimed at it is refused), as the move did.
+            if cancelled {
+                if let sizing { layout?.cancelSplitSizing(sizing) }
+                handOver?(tab.id, nil)
+                return nil
+            }
+            // The reply can come before the pane's events: wait for the daemon's pane to arrive before
+            // committing split sizing or handing over so handles never see a stale stand-in (`PaneNotReady`).
             let made = await Self.listed(surface, in: store) ? surface : nil
+            if let sizing { if made != nil { layout?.commitSplitSizing(sizing) } else { layout?.cancelSplitSizing(sizing) } }
             handOver?(tab.id, made)
             return made
         }

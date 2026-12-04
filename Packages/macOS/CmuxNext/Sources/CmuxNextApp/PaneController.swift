@@ -161,8 +161,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.closeGoneLocalTabs(in: daemon.store)
         currentTabKey = nil
         DebugTabSwitch.forget(self)
-        view.dropParked()
-        view.detachContent()
+        view.dropParked(keepsClosed: true)
+        view.detachContent(keepsClosed: true)
         view.browserChrome.drop()
         services.surfaceInvariant.noteChange()
     }
