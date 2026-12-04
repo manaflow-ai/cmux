@@ -9,9 +9,9 @@
   "dependencies": {
     "@opentui/core": "^0.1.106",
     "prosemirror-commands": "^1.7.1",
-    "prosemirror-model": "1.25.11",
+    "prosemirror-model": "1.25.13",
     "prosemirror-state": "^1.4.4",
-    "prosemirror-view": "1.42.4",
+    "prosemirror-view": "1.44.1",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
