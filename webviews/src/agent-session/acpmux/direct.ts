@@ -380,6 +380,7 @@ import {
   withRecipient,
 } from "./direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
+import { SealedPages, type SealedPageAsk } from "./direct/sealedPages";
 import {
   queuedEntry,
   withSystem,
@@ -1696,6 +1697,8 @@ export class AcpmuxDirectClient {
   /// Indexed rail-jump pages, keyed by generation (no cross-journal reuse); promises coalesce
   /// click and scrub.
   private indexedPages = new Map<string, Promise<EventRecord[]>>();
+  /// Older pages that cannot change, kept across switches (`direct/sealedPages.ts`).
+  private sealedPages = new SealedPages();
   /// Index-named prompts missing from a sparse page: hold rail geometry until real rows land.
   private indexedPlaceholders = new Map<string, AcpmuxRow>();
   /// Gaps below an indexed page (`mergeIndexedPage`), newest first, filled a page at a time
@@ -4328,6 +4331,7 @@ export class AcpmuxDirectClient {
   /// count: a read asked before it drops its answer (`rewindEpoch`).
   private noteRewind(sessionId: string, generation: number, end: number): number {
     this.rewindEpoch += 1;
+    this.sealedPages.dropChat(sessionId);
     this.lastRewind = { sessionId, generation, end, epoch: this.rewindEpoch };
     return this.rewindEpoch;
   }
@@ -17331,8 +17335,7 @@ export class AcpmuxDirectClient {
     const after = Math.max(0, seq - INDEXED_PAGE_RADIUS);
     const before = seq + INDEXED_PAGE_RADIUS + 1;
     const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
-    const read = this.typed(
-      "_acpmux/events",
+    const read = this.sealedEvents(
       {
         sessionId,
         afterSeq: after,
@@ -17659,6 +17662,16 @@ export class AcpmuxDirectClient {
   private olderKey(sessionId: string, pagingEpoch: number): string {
     return `${sessionId}\u0000${this.selectionGeneration}\u0000${this.historyEpoch}\u0000${pagingEpoch}`;
   }
+  /// `_acpmux/events` for an older page: a page read before that cannot change answers from
+  /// memory (`sealedPages`), else it is read and kept if it cannot change.
+  private sealedEvents(ask: SealedPageAsk & { kinds: string[] }, deadline?: number): Promise<any> {
+    const kept = this.sealedPages.get(ask);
+    if (kept) return Promise.resolve(kept);
+    return this.typed("_acpmux/events", ask, deadline).then((result: any) => {
+      this.sealedPages.note(ask, result);
+      return result;
+    });
+  }
   /// Older page before `before`: read-ahead, else a read (`rest`: OLDER_REST_PAGE_BYTES).
   private olderPage(sessionId: string, before: number, pagingEpoch: number, rest = false): Promise<any> {
     const ahead = this.olderAhead;
@@ -17667,7 +17680,7 @@ export class AcpmuxDirectClient {
       ahead!.pages.delete(before);
       return kept;
     }
-    return this.typed("_acpmux/events", {
+    return this.sealedEvents({
       sessionId,
       beforeSeq: before,
       limit: rest ? OLDER_REST_PAGE_RECORDS : OLDER_PAGE_RECORDS,
