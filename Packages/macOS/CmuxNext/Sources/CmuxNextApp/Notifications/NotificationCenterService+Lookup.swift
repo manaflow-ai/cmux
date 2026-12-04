@@ -6,6 +6,7 @@ import CmuxNextBridge
 import CmuxNextSettings
 import CmuxNextFocus
 import CmuxNextNotifications
+import CmuxNextTabs
 
 /// Tab lookups, the dock badge and the pane attention marks.
 extension NotificationCenterService {
@@ -62,8 +63,7 @@ extension NotificationCenterService {
         return CloudFrontedNotificationRouter.frontingWorkspace(workspaceID: workspace.id, machine: machine, fronts: services.agentTabs.frontedChats) { services.machines.daemon(machine: $0)?.store }
     }
     func frontedCloudTab(of tab: TabModel) -> (tab: TabModel, daemon: DaemonService)? {
-        guard let services, let fronted = CloudFrontedChats.shown(by: tab, services: services) else { return nil }
-        return (fronted, services.machines.daemon(forTab: fronted))
+        guard let services, let fronted = CloudFrontedChats.shown(by: tab, services: services) else { return nil }; return (fronted, services.machines.daemon(forTab: fronted))
     }
 
     func locate(surface: SurfaceID, in store: DaemonStore) -> LocatedTab? {

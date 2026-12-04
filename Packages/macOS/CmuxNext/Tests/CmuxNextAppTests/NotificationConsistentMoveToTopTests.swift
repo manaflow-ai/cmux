@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextNotifications
 @testable import CmuxNextSidebar
