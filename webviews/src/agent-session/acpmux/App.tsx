@@ -588,6 +588,7 @@ import {
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
+  useAutoCloudLab,
   useChangesPillOn,
   useChatDisplay,
   useChatMinimap,
@@ -604,8 +605,9 @@ import { ChangesPill, EnvironmentCard } from "./session-info/EnvironmentCard";
 import { environmentCardFits, useCardBranch, usePaneWidth } from "./session-info/environmentCardModel";
 import { useChangeCounts } from "./session-info/changeCounts";
 import { usePullRequestAction } from "../../diff-viewer/PullRequestAction";
-import { useChatDetail } from "./conversation/chatDetailChoice";
-import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
+import { useChatDetail, useVerboseToggleCommand } from "./conversation/chatDetailChoice";
+import { presentationOfDetail, showsHooks, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
+import { withHookRuns } from "./conversation/hookRun";
 import { PresentationContext } from "./conversation/presentationContextModel";
 import { thinkingVerbsFor, ThinkingVerbsContext } from "./conversation/thinkingVerbs";
 import { useStatusVerbConfig } from "./statusVerbs";
@@ -2543,9 +2545,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's detail level (chatDetail.ts): Messages draws bubbles only; Normal, Thinking and
   // Verbose draw the transcript, opening more.
   const chatDetail = useChatDetail(shownSessionId);
+  // Show Verbose Transcript (palette): this chat to Verbose and back.
+  useVerboseToggleCommand(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
   // Normal (default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
   const chatThoughts = showsThoughts(chatDetail);
+  // Verbose draws each hook's run (conversation/hookRun.ts); the other levels leave them out.
+  const chatHooks = showsHooks(chatDetail);
   // Leo's alternate -ing verbs need the explicit Rotate setting; otherwise this context stays
   // empty and the live line is the bare translated Thinking label.
   const statusVerbConfig = useStatusVerbConfig();
@@ -2755,11 +2761,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
     return shapeThoughts(
-      oneRecap(rows, () => recapsDismissed),
+      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
       rowsWorking,
       chatThoughts,
     );
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts, recapsDismissed]);
+  }, [
+    snapshot.rows,
+    snapshot.permissionGroups,
+    individualPermission,
+    rowsWorking,
+    chatThoughts,
+    recapsDismissed,
+    chatHooks,
+  ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
@@ -2952,6 +2966,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnRowsShownFrom({
         chatPresentation,
         chatThoughts,
+        chatHooks,
         childRows,
         sourceRows,
         panelAsks,
@@ -2987,6 +3002,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [
       chatPresentation,
       chatThoughts,
+      chatHooks,
       childRows,
       sourceRows,
       started,
@@ -4712,7 +4728,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  const autoOffered = cloudOfferable && !onOtherMachinePage;
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
+  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  const autoCloudLab = useAutoCloudLab();
+  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage;
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);

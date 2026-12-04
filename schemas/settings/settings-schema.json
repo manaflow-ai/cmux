@@ -75556,7 +75556,9 @@
         "thoughts",
         "reasoning",
         "tool output",
-        "tools"
+        "tools",
+        "hooks",
+        "ctrl+o"
       ],
       "kind" : "choice",
       "page_hidden" : false,
