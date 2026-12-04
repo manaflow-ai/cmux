@@ -45,11 +45,12 @@ const standing = (patch: Partial<PoolStanding> = {}): PoolStanding => ({
 });
 
 describe("pool (RFD 0081 spend limit)", () => {
-  test("the switch is off by default and follows the host's attribute over the URL", () => {
-    expect(spendLimitEnabled({ dataset: {} }, "")).toBe(false);
+  test("the switch is on by default and follows the host's attribute over the URL", () => {
+    expect(spendLimitEnabled({ dataset: {} }, "")).toBe(true);
+    expect(spendLimitEnabled({ dataset: {} }, "?spendLimit=0")).toBe(false);
     expect(spendLimitEnabled({ dataset: {} }, "?spendLimit=1")).toBe(true);
     expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "off" } }, "?spendLimit=1")).toBe(false);
-    expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "on" } }, "")).toBe(true);
+    expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "on" } }, "?spendLimit=0")).toBe(true);
   });
 
   test("hours are counted on the 4 vCPU machine: Plus is 375 hours, $0.08 an hour past it", () => {

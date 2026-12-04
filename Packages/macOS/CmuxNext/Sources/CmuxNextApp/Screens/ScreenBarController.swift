@@ -47,6 +47,11 @@ final class ScreenBarController {
         view.setAccessibilityLabel(ScreenStrings.barAccessibility)
         model.intentHandler = { [weak self] intent in self?.handle(intent) }
         view.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
+        // A rest on another screen's tab attaches its shown terminals ahead (plans/cmux-next/workspace-prewarm-DESIGN.md).
+        view.onHoverTab = { [weak content] id in
+            guard let content, !content.isParked else { return }
+            content.services.windows.controller(for: content.state.id)?.prewarm.noteScreen(id?.rawValue)
+        }
         apply(Self.snapshot(content, emojiIcons: emojiIcons))
         observation = Task { [weak self] in
             guard let content = self?.content, let emojiIcons = self?.emojiIcons else { return }

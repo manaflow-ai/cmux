@@ -384,6 +384,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &verifier-sparse |
             /scripts/ci/ci_receipt.py
+            /scripts/ci/ci_scratch.py
             /scripts/ci/github_refusal.py
             /scripts/ci/deadline_http.py
             /scripts/ci/cmux_next_fast_gates.py
@@ -545,6 +546,10 @@ jobs:
           for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do
             git show "$BASE:scripts/ci/$file" > "$verifier/$file"
           done
+          # ci_scratch.py (#71187): ci_receipt.py and cmux_next_fast_gates.py import it; a base from before it does not.
+          if git cat-file -e "$BASE:scripts/ci/ci_scratch.py" 2>/dev/null; then
+            git show "$BASE:scripts/ci/ci_scratch.py" > "$verifier/ci_scratch.py"
+          fi
           # gh_http.py (the verifier's retried GitHub read) is copied when the base has it; a base from before it
           # has a verifier that does not import it.
           if git cat-file -e "$BASE:scripts/ci/gh_http.py" 2>/dev/null; then
@@ -677,6 +682,16 @@ jobs:
             /agent-chat/public/app.css
             /backend/bun.lock
             /backend/apps/api/
+            # The verify-local and static capabilities gates (#70786) run these files, or the checks they select read
+            # them; without them every CmuxNext Swift pull request went red on FileNotFoundError while BASE (no Swift
+            # change, so neither check selected) stayed green: cmux#71052, run 46610782492. The detector is
+            # tests/test_fast_gates_sparse_covers_check_inputs.py (verify-local inputs, gate scripts).
+            /cmux.xcworkspace/contents.xcworkspacedata
+            /tests/test_cmux_next_static_capability_runtime_only.py
+            /tests/test_normalize_pbxproj.py
+            /tests/test_ci_pbxproj_test_wiring.sh
+            /agent-chat/adapters/claude-environment-policy.generated.ts
+            /backend/db/migrations/
             *.xcstrings
 
       - name: "Pool mirror: checkout"
@@ -1006,7 +1021,8 @@ jobs:
   compile-swift:
     name: compile (Swift app, build fleet)
     needs: [compile-route, resolve]
-    if: ${{ !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
+    # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 25
     permissions:
@@ -1095,7 +1111,8 @@ jobs:
   compile-swift-tests:
     name: compile (Swift test targets, build fleet)
     needs: [compile-route, resolve]
-    if: ${{ !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
+    # A pull request does not ask the fleet to compile Swift test targets. A dispatch still reads the verdict.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:

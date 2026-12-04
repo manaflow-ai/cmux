@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "cmux-next-ios" / "scripts" / "asc_review_package.py"
@@ -164,17 +165,15 @@ class NotesTests(FakeAscCase):
                       '"Delete your cmux account?"', "Settings", '"Account"', '"Not now"'):
             self.assertIn(label, self.TEMPLATE)
 
-    def test_template_says_where_the_subscriptions_are_and_how_to_restore(self):
-        # App Review could not locate the in-app purchases (2026-11-07): the notes name
-        # the Plan row, the products, the Sandbox, Restore Purchases, Manage Subscription
-        # and the 3.1.2 renewal terms, and never claim the app sells nothing.
+    def test_template_promises_no_purchase_while_billing_is_off(self):
+        # Billing is off in v1 (BillingGate.billingEnabled = false, app_review_gate.py
+        # iap.review-notes): the notes send the reviewer to no plan, purchase or restore.
         notes = self.rendered()
-        for phrase in ('Settings > "Plan"', '"Plans"', "cmux Go", "cmux Pro", "cmux Max", "monthly", "Sandbox",
-                       '"Restore Purchases"', '"Manage Subscription"', '"Terms of Use"', '"Privacy Policy"', "3.1.2",
-                       "until cancelled"):
+        self.assertIn("This version sells nothing: it offers no purchase, no subscription and no external purchase link.", notes)
+        for phrase in ('"Plan"', '"Plans"', '"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox",
+                       "cmux Go", "cmux Pro", "cmux Max", "In-app purchases"):
             with self.subTest(phrase=phrase):
-                self.assertIn(phrase, notes)
-        self.assertNotRegex(notes, r"(?i)sells? (no|nothing)|no digital goods")
+                self.assertNotIn(phrase, notes)
         self.assertLessEqual(len(pkg.render_notes(self.TEMPLATE, {**self.DETAIL,
                              "demoAccountName": "cmux-rev-0e6ba145@mailinator.com",
                              "contactEmail": "a-long-review-contact@example.com", "contactPhone": "+1 415 555 0100"},
@@ -393,11 +392,11 @@ class InternalNotesTests(FakeAscCase):
         self.assertEqual(pkg.NOTES_TEMPLATES["AppStore"], pkg.DEFAULT_NOTES_TEMPLATE)
         self.assertEqual(pkg.NOTES_TEMPLATES["TestFlight"].name, "review-notes-asc-internal.txt")
 
-    def test_the_notes_show_the_plan_and_promise_no_purchase(self):
+    def test_the_notes_promise_no_purchase(self):
+        # Billing is off in every build (BillingGate): no Plan row to name either.
         notes = pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV)
-        self.assertIn('Settings > "Plan" shows the account\'s current plan.', notes)
-        self.assertIn("This version offers no purchase, no subscription and no external purchase link.", notes)
-        for phrase in ('"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "cmux Pro"):
+        self.assertIn("This version sells nothing: it offers no purchase, no subscription and no external purchase link.", notes)
+        for phrase in ('"Plan"', '"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "cmux Pro"):
             self.assertNotIn(phrase, notes)
         self.assertIn("Launch cmux INTERNAL", notes)
         self.assertLessEqual(len(notes), pkg.NOTES_LIMIT)
@@ -420,7 +419,8 @@ class InternalNotesTests(FakeAscCase):
         self.assertEqual(pkg.main(["--app", APP, "--config", "TestFlight", "sync-notes", "--version", VERSION]), 0)
         self.assertIn("offers no purchase", fake.detail["notes"])
         self.assertEqual(pkg.main(["--app", APP, "sync-notes", "--version", VERSION]), 0)
-        self.assertIn('"Restore Purchases"', fake.detail["notes"], "the AppStore default is unchanged")
+        self.assertIn("Launch cmux and", fake.detail["notes"], "the AppStore default writes the App Store notes")
+        self.assertNotIn("cmux INTERNAL", fake.detail["notes"])
 
 
 class CheckoutTests(unittest.TestCase):

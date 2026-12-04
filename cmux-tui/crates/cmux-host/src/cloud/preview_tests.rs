@@ -96,15 +96,20 @@ fn preview_inventory_from_another_machine_or_with_invalid_shape_is_refused() {
 #[test]
 fn preview_transport_and_policy_failures_return_actionable_refusals() {
     let url = ask(PreviewOperation::Url, Some(3000));
-    let unreachable = answer(&url, MACHINE, TEAM, |_, _, _| Answer::Transport);
+    let mut sends = 0;
+    let unreachable = answer(&url, MACHINE, TEAM, |_, _, _| {
+        sends += 1;
+        Answer::Transport
+    });
+    assert!(sends > 1, "a refresh with no answer is sent again before it reads as unanswered");
     assert_eq!(unreachable["error"]["code"], "preview.unreachable");
-    assert!(unreachable["error"]["message"].as_str().unwrap().contains("Retry"));
+    assert!(unreachable["error"]["message"].as_str().unwrap().contains("did not answer"));
     let denied = answer(&url, MACHINE, TEAM, |_, _, _| Answer::Http {
         status: 403,
         body: json!({"error":{"code":"policy.denied","message":"internal detail"}}),
     });
     assert_eq!(denied["error"]["code"], "policy.denied");
-    assert!(denied["error"]["message"].as_str().unwrap().contains("retry"));
+    assert!(denied["error"]["message"].as_str().unwrap().contains("could not be refreshed"));
     assert!(!denied.to_string().contains("internal detail"));
 }
 

@@ -159,9 +159,9 @@ fn effort_value(effort: &str) -> &str {
 }
 
 mod model_ids;
-pub use model_ids::model_id;
 #[cfg(test)]
 pub(crate) use model_ids::init_model;
+pub use model_ids::model_id;
 
 /// The Reasoning select's value for a session effort: Ultracode runs at xhigh.
 fn shown_level(effort: &str) -> &str {

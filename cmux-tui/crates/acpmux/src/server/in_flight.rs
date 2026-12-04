@@ -32,6 +32,9 @@ struct Entry {
     id: Id,
     generation: u64,
     method: String,
+    /// When it was read: a request running longer than a restart waits is a long one (a wait,
+    /// a stream), [`InFlight::recent_methods`].
+    began: std::time::Instant,
     /// Its key among requests sent on two paths (`dual_requests.rs`): a cancel stops whichever
     /// copy runs.
     dual: Option<super::dual_requests::Key>,
@@ -157,6 +160,7 @@ impl InFlight {
                 id: id.clone(),
                 generation,
                 method: method.to_owned(),
+                began: std::time::Instant::now(),
                 dual,
                 cancel: tx,
                 _slot: slot,
@@ -170,6 +174,22 @@ impl InFlight {
             _slot: None,
             refused: false,
         }
+    }
+
+    /// The methods of this connection's requests in flight that began less than `within` ago,
+    /// but `except` (`shutdown_drain::holding_a_restart`).
+    pub(crate) fn recent_methods(
+        &self,
+        within: std::time::Duration,
+        except: &[&str],
+    ) -> Vec<String> {
+        let map = self.map();
+        map.values()
+            .filter(|entry| {
+                entry.began.elapsed() < within && !except.contains(&entry.method.as_str())
+            })
+            .map(|entry| entry.method.clone())
+            .collect()
     }
 
     /// The daemon stops: take every request in flight as a cancel takes it (its slot freed, its

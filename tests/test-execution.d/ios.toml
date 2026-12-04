@@ -14,6 +14,11 @@ path = "tests/test_ios_app_review_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_billing_gate.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_billing_gate.py"
+
+[[test]]
 path = "tests/test_ios_appstore_ensure_signing.py"
 lane = "linux-guard"
 
@@ -47,6 +52,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_ffi_cache.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_flow_manifest_suites.py"
 lane = "linux-guard"
 
 [[test]]
@@ -88,10 +97,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_kit_sim_test_without_building.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ios_sim_kit_build_test_split.py"
 lane = "linux-guard"
 
 [[test]]
@@ -150,11 +155,19 @@ path = "tests/test_ios_selected_test_execution.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_ffi_xcode_default.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_sim_bundles.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_sim_create.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_kit_build_test_split.py"
 lane = "linux-guard"
 
 [[test]]
@@ -177,8 +190,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_sim_warm_dd.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_warm_dd.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_snappy.py"

@@ -83,16 +83,3 @@ export type UsageExportTotals = UsageExportMeasures & {
 
 /// One slice of a drill-down: the rows of `group` = `key`.
 export type UsageDrillStep = { group: UsageGroup; key: string; label?: string };
-
-/// What a read asks for: the audit's params plus a drill-down's slice. Only an export read sends
-/// `where`; the audit refuses unknown groupings and never gets one.
-export type UsageReadParams = {
-  since: string;
-  until: string;
-  groupBy: UsageGroup;
-  format: "json" | "csv";
-  where?: Record<string, string>;
-};
-
-/// What the export answers per row and in total, over the audit's fields.
-export type UsageRowFields = TeamAuditTotals & UsageExportMeasures;

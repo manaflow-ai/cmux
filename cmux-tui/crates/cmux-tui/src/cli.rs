@@ -117,6 +117,7 @@ mod cloud_machine_auth;
 mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
+#[cfg(unix)]
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
@@ -140,6 +141,8 @@ mod cloud_secret;
 mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
+#[cfg(unix)]
+mod cloud_web_session;
 #[cfg(unix)]
 mod cloud_wire_watch;
 #[cfg(unix)]
@@ -313,6 +316,11 @@ pub(crate) use remote_host::confirm_allow_agents;
 pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
+mod agent_card_cmd;
+#[cfg(unix)]
+mod cloud_scope;
+mod idempotency;
+use idempotency::{apply_idempotency_key, idempotency_key};
 #[cfg(unix)]
 mod machine_doctor;
 #[cfg(unix)]
@@ -323,6 +331,8 @@ mod machine_keep_warm;
 mod machine_link;
 #[cfg(unix)]
 mod machine_list_reads;
+#[cfg(unix)]
+mod machine_preview;
 mod machine_request;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -817,7 +827,7 @@ pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 /// refusal names the right form. `device` keeps its own handling
 /// (devices::device_args).
 /// The typed words as dispatch reads them: `help X` as `X --help`, acpmux's list spellings
-/// (`chat ls`, `agents ls`, `sessions`: chat_start.rs `list_spellings`), then a leading
+/// (`chat ls`, `agents ls`: chat_start.rs `list_spellings`), then a leading
 /// `--json` after its scope. The list spellings go before the hoist, which moves `--json` past
 /// the scope word they read.
 pub(crate) fn normalize_args(args: &mut Vec<String>) {
@@ -978,21 +988,6 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
     None
 }
 
-fn agent_card_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = parse_globals(args).ok()?;
-    let json_flag = command.iter().any(|w| w == "--json");
-    let words: Vec<&str> = command.iter().map(String::as_str).filter(|w| *w != "--json").collect();
-    let what = match words.as_slice() {
-        ["capabilities"] => "capabilities",
-        ["machine", "info"] => "machine",
-        _ => return None,
-    };
-    let json = json_flag || matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    println!("{}", acpmux::agent_card::cli(what, json, &cwd));
-    Some(0)
-}
-
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
     if let Ok((_, command)) = parse_globals(args) {
         vm_words::activate_for(&command);
@@ -1014,9 +1009,15 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = completion::run_if_requested(args) {
         return code;
     }
+    // An agent chat on a cmux Cloud machine: only what cmux-host's `cloud/agent_scope.rs` lists.
+    // Cloud machines are Linux: Windows has no scope to apply.
+    #[cfg(unix)]
+    if let Some(code) = cloud_scope::run_if_refused(args) {
+        return code;
+    }
     // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
     // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
-    if let Some(code) = agent_card_if_requested(args) {
+    if let Some(code) = agent_card_cmd::run_if_requested(args) {
         return code;
     }
     #[cfg(unix)]
@@ -1256,8 +1257,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_wire_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
+        .or_else(|| cloud_web_session::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
         .or_else(|| machine_keep_warm::run_if_requested(args))
+        .or_else(|| machine_preview::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
@@ -1872,31 +1875,6 @@ fn has_help_option(args: &[String]) -> bool {
         index += if option_takes_value(value) { 2 } else { 1 };
     }
     false
-}
-
-fn idempotency_key(value: &str) -> Result<String, UsageError> {
-    cmux_tui_core::resource::validate_idempotency_key(value)
-        .map_err(|error| UsageError::new(error.message))?;
-    Ok(value.to_owned())
-}
-
-/// Moves a global `--idempotency-key` onto the one daemon mutation the
-/// command sends. Anything else has no key to reuse.
-fn apply_idempotency_key(plan: &mut CommandPlan, key: Option<&str>) -> Result<(), UsageError> {
-    let Some(key) = key else { return Ok(()) };
-    match plan {
-        CommandPlan::Protocol(request)
-            if request.operation.class() == cmux_tui_core::resource::OperationClass::Mutation =>
-        {
-            request.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        CommandPlan::AgentMessage(message) => {
-            message.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        _ => Err(UsageError::new("--idempotency-key is accepted only for mutations")),
-    }
 }
 
 fn global_value(args: &[String], index: usize, flag: &str) -> Result<String, UsageError> {
