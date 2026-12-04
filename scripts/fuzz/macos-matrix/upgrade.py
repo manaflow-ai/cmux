@@ -181,6 +181,10 @@ class Upgrade(Basics):
             bits[name] = (r.stdout + r.stderr)[-4000:]
         return bits
 
+    def expected_build(self) -> str | None:
+        # Before the swap the path holds the older build; after it, the build under test.
+        return self.result.get("app_version") if self.result["steps"].get("swap", {}).get("ok") else None
+
     def finish(self) -> None:
         super().finish()
         # Basics.finish judges basics' steps; judge this suite's own list.

@@ -219,6 +219,10 @@ class Basics:
     def launch(self) -> bool:
         return self.g.launch(LAUNCH_DEADLINE, exit_file=self.exit_file)
 
+    def expected_build(self) -> str | None:
+        """The CFBundleVersion the app's path must hold at the end (None: nothing to check)."""
+        return self.result.get("app_version") or None
+
     # --- the checks -------------------------------------------------------------------------
     def run(self) -> None:
         g = self.g
@@ -479,6 +483,13 @@ class Basics:
                       "'(process CONTAINS \"cmux\") AND (messageType == fault)' 2>/dev/null | tail -500", timeout=120)
         open(os.path.join(self.out, "faults.ndjson"), "w").write(faults.stdout)
         self.result["faults"] = sum(1 for line in faults.stdout.splitlines() if line.startswith("{"))
+        # The bundle at the app's path must still be the build under test: an updater that swapped it mid-run
+        # (fuzz.py's CMUX_DISABLE_AUTO_UPDATE prevents it) makes every later check judge another build.
+        expected = self.expected_build()
+        if expected:
+            now = g.sh(f"/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "
+                       f"{shlex.quote(g.app + '/Contents/Info.plist')}").stdout.strip()
+            self.result["steps"]["same_build"] = {"ok": now == expected, "detail": {"expected": expected, "now": now}}
         failed = [name for name, s in self.result["steps"].items() if not s["ok"]]
         missing = [name for name in REQUIRED_STEPS if name not in self.result["steps"]]
         crashes = [r for r in reports if r["kind"] == "crash"]

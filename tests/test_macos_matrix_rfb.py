@@ -156,5 +156,33 @@ class InputCheck(unittest.TestCase):
         self.assertFalse(r["ok"], r)
 
 
+class BuildUnderTestStays(unittest.TestCase):
+    """14.5, 15.2, 15.3.2, 15.6 upgrade: an older NIGHTLY launched with its updater on fetched the newest build
+    and relaunched as it (no automation socket, or a half-replaced bundle). The build under test must stay put."""
+
+    def test_the_harness_launches_with_the_updater_off(self) -> None:
+        fuzz = load_fuzz()
+        g = fuzz.Guest("admin@127.0.0.1", "/Applications/cmux.app", [])
+        self.assertIn("CMUX_DISABLE_AUTO_UPDATE=1", g.env.split())
+        self.assertIn("CMUX_NEXT_SOCKET_MODE=automation", g.env.split())
+
+    def test_upgrade_checks_the_bundle_version_only_after_its_swap(self) -> None:
+        sys.path.insert(0, str(FUZZ.parent))
+        try:
+            import upgrade  # noqa: E402
+        finally:
+            sys.path.remove(str(FUZZ.parent))
+        u = upgrade.Upgrade.__new__(upgrade.Upgrade)
+        u.result = {"app_version": "4727772471501", "steps": {}}
+        self.assertIsNone(u.expected_build())
+        u.result["steps"]["swap"] = {"ok": False}
+        self.assertIsNone(u.expected_build())
+        u.result["steps"]["swap"] = {"ok": True}
+        self.assertEqual(u.expected_build(), "4727772471501")
+        b = sys.modules["basics"].Basics.__new__(sys.modules["basics"].Basics)
+        b.result = {"app_version": "4727772471501", "steps": {}}
+        self.assertEqual(b.expected_build(), "4727772471501")
+
+
 if __name__ == "__main__":
     unittest.main()

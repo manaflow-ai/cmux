@@ -97,7 +97,11 @@ class Guest:
         self.target, self.app = target, app
         self.cli = f"{app}/Contents/Resources/bin/cmux"
         self.binary = ""
-        self.env = "CMUX_NEXT_SOCKET_MODE=automation"
+        # CMUX_DISABLE_AUTO_UPDATE: the build under test must stay the build under test. With the updater on, an
+        # older NIGHTLY can fetch the newest one, quit to install it and relaunch without the automation socket
+        # (suspected in the upgrade suite's new_launch failures on 14.5, 15.2, 15.3.2 and 15.6). basics.py also
+        # fails a run whose bundle version changed under it (same_build).
+        self.env = "CMUX_NEXT_SOCKET_MODE=automation CMUX_DISABLE_AUTO_UPDATE=1"
         self.socket = ""
         # The ControlMaster socket on this host: in a mkdtemp dir (short, under /tmp), never a guessable name
         # another account could bind first and so answer this run's ssh.
