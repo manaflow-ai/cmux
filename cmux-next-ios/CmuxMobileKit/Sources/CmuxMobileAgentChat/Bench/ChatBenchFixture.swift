@@ -181,6 +181,9 @@ enum ChatBenchFixture {
         """
     }
 
+    /// What the bench types into the composer (`composerGrow`): wraps to four lines on an iPhone 16e.
+    static let composerText = "The dialer should retry with backoff, capped at thirty seconds, and a new network path resets the count so a phone back on Wi-Fi links at once"
+
     // MARK: The streamed turn
 
     /// One step of the streamed turn.

@@ -146,6 +146,15 @@ final class ListStressRig: NSObject {
             store.workspaces = store.workspaces.map { $0.id == ws.id ? opened : $0 }
             shell.tab = .workspaces
             try? await Task.sleep(for: .seconds(settings.openDelay))
+            if ChatBenchSettings.shared.enabled {
+                // The chat engines bench measures the push from its first frame: wait until the app is on
+                // screen and active (a UI test's launch returns seconds after the rig starts; a display link
+                // made before that never fired, and the open phase recorded no frames), then let it settle.
+                for _ in 0..<300 where UIApplication.shared.applicationState != .active {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
             FrameIntervalLog.shared.begin("\(screen)-open")
             // The chat engines bench (`CMUX_MOBILE_CHAT_BENCH=1`) measures from the push.
             ChatBenchRecorder.startIfRequested()

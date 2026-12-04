@@ -106,7 +106,13 @@ enum ChatBench {
     static var store: AgentChatStore? { chat.store }
     static var surface: AgentChatSurface? { chat.surface }
 
+    /// The pager keeps neighbour chats laid out beside the one on screen, and each registers as it
+    /// renders: only the bench chat's (`ChatBenchFixture.isBenchChat`) counts, so the streamed prompt and the
+    /// composer the recorder clears are the bench chat's, never a neighbour's.
     static func showing(store: AgentChatStore, surface: AgentChatSurface) {
+        #if DEBUG
+        guard ChatBenchFixture.isBenchChat(store.summary.id) else { return }
+        #endif
         chat.store = store
         chat.surface = surface
     }

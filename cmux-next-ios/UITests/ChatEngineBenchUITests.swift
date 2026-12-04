@@ -50,14 +50,24 @@ final class ChatEngineBenchUITests: XCTestCase {
         defer {
             app.terminate()
             try? FileManager.default.removeItem(atPath: out)
-            try? FileManager.default.removeItem(atPath: out + ".state")
+            for suffix in [".state", ".log", ".stalls"] { try? FileManager.default.removeItem(atPath: out + suffix) }
         }
         let composer = try XCTUnwrap(waitForComposer(app), "the bench chat opens (engine \(engine))\n\(app.debugDescription)")
         // The open phase ends by itself a second after the rows settle (8 s at most).
-        pause(9)
+        waitForState(out, timeout: 20) { $0.contains("ended=open") }
         shot(app, "\(engine)-1-open")
-        // A chat with turns shows the collapsed "Reply to" capsule; a tap expands and focuses it.
-        let fieldPoint = center(composer)
+        // A chat with turns shows the collapsed "Reply to" capsule; a tap expands and focuses it. Its top edge:
+        // the composer's frame can reach under the keyboard's top row once that is up.
+        let fieldPoint = CGVector(dx: composer.midX, dy: composer.minY + min(14, composer.height / 3))
+        // Warm-up, unmeasured: a fresh simulator covers its first keyboard with a "slide to type" tip, and the
+        // first keyboard of a launch loads its process. Raise it once, dismiss the tip, and end editing.
+        tap(app, fieldPoint)
+        let tip = app.buttons["Continue"].firstMatch
+        if tip.waitForExistence(timeout: 3) { tip.tap() }
+        pause(0.6)
+        signal("clear")
+        signal("endEditing")
+        pause(1.5)
 
         // Streaming, followed at the bottom; then the reader drags up and holds still.
         signal("stream")
@@ -70,7 +80,7 @@ final class ChatEngineBenchUITests: XCTestCase {
         pause(3)
 
         // Jump to Bottom (the button is found before the phase: a query costs the app frames).
-        if let jump = waitForFrame(app.buttons["Jump to bottom"].firstMatch, in: app, timeout: 5) {
+        if let jump = waitForOnScreen(app.buttons.matching(identifier: "Jump to bottom"), label: "Jump to bottom", in: app, timeout: 5) {
             let point = center(jump)
             signal("jump")
             tap(app, point)
@@ -86,10 +96,10 @@ final class ChatEngineBenchUITests: XCTestCase {
         signal("keyboardOpen")
         tap(app, fieldPoint)
         pause(1.5)
+        // The recorder types the text (ChatBenchFixture.composerText, four lines), as a person would: XCTest's typeText
+        // snapshots the app between keys, on the main thread the phase measures.
         signal("composerGrow")
-        // Long enough to wrap to four lines (no return key: a hardware keyboard's return sends).
-        app.typeText("The dialer should retry with backoff, capped at thirty seconds, and a new network path resets the count so a phone back on Wi-Fi links at once")
-        pause(1)
+        pause(3.5)
         signal("idle")
         shot(app, "\(engine)-4-composer")
         signal("keyboardClose")
@@ -113,16 +123,19 @@ final class ChatEngineBenchUITests: XCTestCase {
         signal("idle")
         shot(app, "\(engine)-5-flung")
 
-        // Older pages landing under a still reader.
+        // Older pages landing under a still reader. The bench moves the transcript to its oldest loaded row
+        // (`nearTop`, no finger), the engine asks for the page before it, and the page waits; with nothing moving,
+        // the test releases it. A fling after each page brings the next request, as a reader going up would.
         signal("loadOlder")
         var released = 0
         var steps: [String] = []
-        for _ in 0..<60 where released < 3 {
+        for attempt in 0..<40 where released < 3 {
             let line = readState(out)
             let now = values(line)
             steps.append(line ?? "no state")
             if (now["held"] ?? 0) > 0 {
                 if now["moving"] == 0 {
+                    pause(0.5)
                     signal("release")
                     released += 1
                     pause(2.5)
@@ -131,7 +144,7 @@ final class ChatEngineBenchUITests: XCTestCase {
                 }
                 continue
             }
-            fling(app, towardOlder: true)
+            if attempt % 4 == 0 { signal("nearTop") } else { fling(app, towardOlder: true) }
             pause(1.2)
         }
         signal("finish")
@@ -145,6 +158,14 @@ final class ChatEngineBenchUITests: XCTestCase {
                 break
             }
             pause(0.5)
+        }
+        for (suffix, name) in [(".log", "chat-bench-log"), (".stalls", "main-stall-stacks")] {
+            if let text = FileManager.default.contents(atPath: out + suffix), !text.isEmpty {
+                let file = XCTAttachment(string: String(decoding: text, as: UTF8.self))
+                file.name = name
+                file.lifetime = .keepAlways
+                add(file)
+            }
         }
         let result = try XCTUnwrap(data, "the recorder wrote its result to \(out)")
         let marks = XCTAttachment(string: timeline.joined(separator: "\n"))
@@ -238,14 +259,43 @@ final class ChatEngineBenchUITests: XCTestCase {
         return nil
     }
 
+    /// The match on screen: a pager keeps neighbour chats laid out beside the one shown, each with its own
+    /// button (engine C's run, 2026-12-04, tapped a neighbour's off screen).
     @MainActor
-    private func waitForFrame(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval) -> CGRect? {
+    private func waitForOnScreen(_ query: XCUIElementQuery, label: String, in app: XCUIApplication, timeout: TimeInterval) -> CGRect? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if let frame = onScreen(element, in: app) { return frame }
+            let window = (try? app.windows.firstMatch.snapshot().frame) ?? app.frame
+            if let all = try? query.firstMatch.snapshot(), all.frame.width > 1,
+               window.contains(CGPoint(x: all.frame.midX, y: all.frame.midY)) { return all.frame }
+            if let tree = try? app.snapshot() {
+                var found: CGRect?
+                func walk(_ node: XCUIElementSnapshot) {
+                    guard found == nil else { return }
+                    if node.elementType == .button, node.identifier == label || node.label == label,
+                       node.frame.width > 1, window.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)) {
+                        found = node.frame
+                        return
+                    }
+                    for child in node.children { walk(child) }
+                }
+                walk(tree)
+                if let found { return found }
+            }
             pause(0.25)
         }
         return nil
+    }
+
+    /// Waits until the recorder's state line passes `test` (or the timeout).
+    @MainActor
+    private func waitForState(_ out: String, timeout: TimeInterval, _ test: (String) -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let line = readState(out), test(line) { return }
+            pause(0.25)
+        }
+        note("state wait timed out: \(readState(out) ?? "no state")")
     }
 
     /// The element's frame when it is on screen, else nil. A snapshot, never `exists` then `isHittable` or

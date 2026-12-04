@@ -42,7 +42,7 @@ public final class ChatBenchRecorder {
     public func openRequested() { begin("open") }
 
     static let phases = ["open", "stream", "streamReading", "jump", "keyboardOpen", "composerGrow", "keyboardClose", "fling", "loadOlder"]
-    static let controls = ["idle", "release", "clear", "finish"]
+    static let controls = ["idle", "release", "clear", "finish", "endEditing", "nearTop"]
 
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "bench")
     private let settings = ChatBenchSettings.shared
@@ -52,17 +52,25 @@ public final class ChatBenchRecorder {
     private var window: Window?
     private var results: [ChatBenchPhaseResult] = []
     private var lastState: String?
+    private var typing: Task<Void, Never>?
+    /// The last phase that ended (the state line's `ended=`).
+    private var lastEnded = "-"
     private var frameCount = 0
     private var peakMemoryMB = 0.0
     private var finished = false
     private weak var field: UIView?
     /// The keyboard phases' references: the composer's bottom with no keyboard, and its gap to the
     /// keyboard once up.
-    private var restFieldBottom: CGFloat?
     private var pinnedGap: CGFloat?
+    private var restFieldBottom: CGFloat?
 
     private func start() {
         hangs.start()
+        // A main thread stuck 2 s or more records its stack beside the result (`<out>.stalls`), for the judge.
+        if let out = settings.outputPath, ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_LOG"] == nil {
+            setenv("CMUX_MOBILE_STALL_LOG", out + ".stalls", 1)
+        }
+        MainStallWatchdog.start()
         for name in Self.phases + Self.controls {
             ChatBenchSignals.observe("bench.\(name)") { [weak self] in self?.signal(name) }
         }
@@ -79,6 +87,10 @@ public final class ChatBenchRecorder {
     private func signal(_ name: String) {
         guard !finished else { return }
         log.notice("CMUX_CHAT_BENCH signal \(name, privacy: .public)")
+        defer {
+            let probe = ChatBench.probe
+            if !finished { updateState(probe: probe, moving: probe?.benchIsUserMoving ?? false, rows: window?.lastRows ?? -1, phase: window?.phase ?? "-") }
+        }
         switch name {
         case "idle":
             end()
@@ -91,7 +103,21 @@ public final class ChatBenchRecorder {
                 window?.notes.append("release: no page was waiting")
             }
         case "clear":
+            typing?.cancel()
             ChatBench.surface?.text = ""
+        case "endEditing":
+            // Between phases (the test's keyboard warm-up): no phase starts.
+            Self.keyWindow()?.endEditing(true)
+        case "nearTop":
+            // To the oldest row loaded with no finger: the engine asks for the page before it there. The move
+            // is the bench's, not the reader's: the drift meter picks its row again after it.
+            if let probe = ChatBench.probe {
+                for _ in 0..<400 where probe.benchScroll(by: -4000) != 0 {}
+                window?.anchor = nil
+                window?.quietFrames = max(window?.quietFrames ?? 0, 3)
+            } else {
+                window?.notes.append("nearTop: no probe attached")
+            }
         case "finish":
             end()
             finish()
@@ -115,11 +141,34 @@ public final class ChatBenchRecorder {
             ChatBenchFixture.holdsPages = true
         case "keyboardClose":
             Self.keyWindow()?.endEditing(true)
+        case "composerGrow":
+            // Typed by the recorder, four characters every 50 ms: XCTest's typeText queries the app's whole
+            // accessibility tree on its main thread between keys, which the phase would measure as the engine's.
+            typing?.cancel()
+            typing = Task { @MainActor in
+                let text = ChatBenchFixture.composerText
+                var index = text.startIndex
+                while index < text.endIndex, !Task.isCancelled, let surface = ChatBench.surface {
+                    let end = text.index(index, offsetBy: 4, limitedBy: text.endIndex) ?? text.endIndex
+                    surface.text += String(text[index..<end])
+                    index = end
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
         default:
             break
         }
         window = next
         if token == nil { token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) } }
+        // A display link made before the app was active can stay silent: start it again if this phase sees no frame.
+        let started = next.start
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, let w = self.window, w.start == started, w.lastTimestamp == nil else { return }
+            self.log.notice("CMUX_CHAT_BENCH \(w.phase, privacy: .public): no frame in 0.5 s, display link restarted")
+            self.window?.notes.append("no frame in the first 0.5 s: display link restarted")
+            FrameClock.shared.restartLink()
+        }
     }
 
     private func end() {
@@ -131,6 +180,9 @@ public final class ChatBenchRecorder {
         let result = summarize(w, end: CACurrentMediaTime())
         results.append(result)
         log.notice("CMUX_CHAT_BENCH phase \(result.line, privacy: .public)")
+        appendLog("phase " + result.line)
+        let probe = ChatBench.probe
+        updateState(probe: probe, moving: probe?.benchIsUserMoving ?? false, rows: w.lastRows, phase: "-", ended: w.phase)
     }
 
     // MARK: Frames
@@ -152,12 +204,19 @@ public final class ChatBenchRecorder {
         }
         let probe = ChatBench.probe
         let field = composerField(in: win)
-        let fieldRect = field.map { MobileKeyboardProbe().onScreen($0, in: win) }
+        // The expanded field is a UIKit view, drawn frame by frame; the collapsed "Reply to" capsule is SwiftUI, with
+        // no view of its own: then the composer's top is the bottom stack's, as the chat reports it (keyboard down).
+        var fieldRect = field.map { MobileKeyboardProbe().onScreen($0, in: win) }
+        if fieldRect == nil, let surface = ChatBench.surface, let maxY = surface.stackMaxY, let height = surface.stackHeight, height > 0 {
+            let top = win.convert(CGPoint(x: 0, y: maxY - height), from: nil).y
+            fieldRect = CGRect(x: 0, y: top, width: win.bounds.width, height: height)
+        }
         let viewport = Self.viewport(win, composerTop: fieldRect?.minY)
         let rows = (probe?.benchVisibleRows(in: win) ?? []).filter {
             $0.frame.height > 0 && $0.frame.maxY > viewport.minY && $0.frame.minY < viewport.maxY
                 && $0.frame.minX < win.bounds.maxX && $0.frame.maxX > win.bounds.minX
         }
+        w.lastRows = rows.count
         if !rows.isEmpty {
             w.rowFrames += 1
             if Self.largestHole(rows, in: viewport) > viewport.height * 0.4 { w.holeFrames += 1 }
@@ -177,7 +236,9 @@ public final class ChatBenchRecorder {
             if let fieldRect {
                 w.dock.append(DockSample(fieldBottom: fieldRect.maxY, fieldTop: fieldRect.minY,
                                          keyboardTop: MobileKeyboardProbe().drawnFrame(in: win)?.minY,
-                                         rowBottom: rows.map(\.frame.maxY).max()))
+                                         rowBottom: rows.map(\.frame.maxY).max(),
+                                         isField: field?.accessibilityIdentifier == ChatComposerField.accessibilityIdentifier
+                                             && field?.window === win))
             }
         default:
             break
@@ -319,32 +380,48 @@ public final class ChatBenchRecorder {
     /// frame. The followed transcript rides the composer: the newest row's distance to the composer
     /// stays what it was when the phase began.
     private func measureDock(_ w: Window, into result: inout ChatBenchPhaseResult) {
-        guard let first = w.dock.first, let last = w.dock.last else {
+        guard !w.dock.isEmpty else {
             result.notes.append("no composer field (chat.composer.field) on screen")
             return
         }
-        if w.phase == "keyboardOpen" {
-            if first.keyboardTop == nil { restFieldBottom = first.fieldBottom }
-            if let top = last.keyboardTop { pinnedGap = top - last.fieldBottom }
+        // The expanded field's gap to the keyboard once both rest (the last frame of keyboardOpen with the keyboard up).
+        if w.phase == "keyboardOpen", let rest = w.dock.last(where: { $0.isField && $0.keyboardTop != nil }), let top = rest.keyboardTop {
+            pinnedGap = top - rest.fieldBottom
         }
-        if let rest = restFieldBottom, let gap = pinnedGap {
+        // Riding: the expanded field's bottom must be min(its resting bottom, the keyboard's drawn top − the pinned gap)
+        // every frame it shows (a lagging or leading composer is the error). Its resting bottom is the lowest it was
+        // drawn in the keyboard phases (the first expanded frame, before the keyboard has risen far).
+        let fieldBottoms = w.dock.filter(\.isField).map(\.fieldBottom)
+        if let lowest = fieldBottoms.max() { restFieldBottom = max(restFieldBottom ?? lowest, lowest) }
+        if let gap = pinnedGap, let rest = restFieldBottom {
             var worst: CGFloat = 0
-            for sample in w.dock {
+            for sample in w.dock where sample.isField {
                 let expected = sample.keyboardTop.map { min(rest, $0 - gap) } ?? rest
                 worst = max(worst, abs(sample.fieldBottom - expected))
             }
             result.composerKeyboardErrorMaxPt = round2(worst)
+        } else {
+            result.notes.append(w.dock.contains { $0.keyboardTop != nil }
+                                ? "composer vs keyboard: the field never rested on the keyboard"
+                                : "composer vs keyboard: no drawn keyboard found (a hardware keyboard, or the placeholder moved)")
         }
-        if let start = first.rowBottom.map({ first.fieldTop - $0 }) {
+        // The newest row against the composer's top, over the frames the expanded field shows (the capsule's top is a
+        // model value, not drawn): it keeps the distance it had at the phase's first such frame.
+        let fieldSamples = w.dock.filter(\.isField)
+        if let firstField = fieldSamples.first, let start = firstField.rowBottom.map({ firstField.fieldTop - $0 }) {
             var worst: CGFloat = 0
-            for sample in w.dock {
+            for sample in fieldSamples {
                 guard let bottom = sample.rowBottom else { continue }
                 worst = max(worst, abs((sample.fieldTop - bottom) - start))
             }
             result.transcriptLockstepMaxPt = round2(worst)
-            if let end = last.rowBottom.map({ last.fieldTop - $0 }) { result.transcriptRepinErrorPt = round2(abs(end - start)) }
+            if let lastField = fieldSamples.last, let end = lastField.rowBottom.map({ lastField.fieldTop - $0 }) {
+                result.transcriptRepinErrorPt = round2(abs(end - start))
+            }
         }
-        result.composerGrowthPt = round2((last.fieldBottom - last.fieldTop) - (first.fieldBottom - first.fieldTop))
+        if let firstField = fieldSamples.first, let lastField = fieldSamples.last {
+            result.composerGrowthPt = round2((lastField.fieldBottom - lastField.fieldTop) - (firstField.fieldBottom - firstField.fieldTop))
+        }
     }
 
     private func finish() {
@@ -392,11 +469,30 @@ public final class ChatBenchRecorder {
     /// `<CMUX_MOBILE_CHAT_BENCH_OUT>.state`: one line the UI test reads between gestures (pages waiting,
     /// motion, position). A file, not an accessibility element: an XCTest query snapshots the app's
     /// whole tree on its main thread, which costs the frames being measured (and timed out on a busy app).
-    private func updateState(probe: (any ChatBenchProbe)?, moving: Bool, rows: Int, phase: String) {
+    private func updateState(probe: (any ChatBenchProbe)?, moving: Bool, rows: Int, phase: String, ended: String? = nil) {
         let position = probe.map { String(format: "%.3f", Double($0.benchPosition)) } ?? "-"
         let probeName = probe.map { String(describing: type(of: $0)) } ?? "none"
         writeState(["phase=\(phase)", "held=\(ChatBenchFixture.pagesHeld)", "delivered=\(ChatBenchFixture.pagesDelivered)",
-                    "moving=\(moving ? 1 : 0)", "pos=\(position)", "rows=\(rows)", "probe=\(probeName)"].joined(separator: " "))
+                    "moving=\(moving ? 1 : 0)", "pos=\(position)", "rows=\(rows)", "ended=\(ended ?? lastEnded)",
+                    "probe=\(probeName)"].joined(separator: " "))
+        if let ended { lastEnded = ended }
+    }
+
+    /// `<out>.log`: one line per phase as it ends, readable while the test runs (a UI test step's app log
+    /// covers another process).
+    private func appendLog(_ line: String) {
+        guard let path = settings.outputPath else { return }
+        let url = URL(fileURLWithPath: path + ".log")
+        let data = Data((String(format: "%.3f ", Date().timeIntervalSince1970) + line + "\n").utf8)
+        Self.stateQueue.async {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+                try? handle.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
     }
 
     private func writeState(_ state: String) {
@@ -479,6 +575,8 @@ public final class ChatBenchRecorder {
         var fieldTop: CGFloat
         var keyboardTop: CGFloat?
         var rowBottom: CGFloat?
+        /// The expanded field (not the collapsed "Reply to" capsule).
+        var isField: Bool
     }
 
     private struct Window {
@@ -491,6 +589,7 @@ public final class ChatBenchRecorder {
         var memoryPeakMB = 0.0
         var holeFrames = 0
         var rowFrames = 0
+        var lastRows = -1
         var notes: [String] = []
         var done = false
         // A still reader.
