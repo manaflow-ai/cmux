@@ -30,6 +30,14 @@ public final class TerminalModel {
     /// The terminal theme the surface shows now (its card paints the same background); nil until
     /// a Mac ever sent one.
     public internal(set) var hostTheme: CmuxMobileTerminalTheme?
+    /// The page's background: the theme it shows, else its Mac's known theme, else the phone's
+    /// terminal default. The card and the top bar's band paint it too.
+    public var pageBackground: UIColor { Self.pageBackground(macID: hostMacID, shown: hostTheme) }
+
+    /// A terminal of `macID`'s page background, with no model (a tab not opened yet).
+    public static func pageBackground(macID: String?, shown: CmuxMobileTerminalTheme? = nil) -> UIColor {
+        (shown ?? CmuxMobileTerminalThemes.shared.theme(for: macID))?.backgroundColor ?? CmuxMobileGhosttyApp.background
+    }
     /// Alternate screen: the program owns scrolling; the frame pins to the composer.
     public internal(set) var isTUI = false
     public internal(set) var keyboardVisible = false
@@ -303,6 +311,12 @@ public final class TerminalModel {
         // Attached again: a held composer send went out (or was dropped, which says so
         // first); a later drop must never put already-sent text back.
         if connection.isAttached { heldComposerSend = nil }
+        // A new tab's keys typed before its Mac made it go once the terminal is attached.
+        if connection.isAttached, !inputForAttach.isEmpty {
+            let typed = inputForAttach
+            inputForAttach = Data()
+            session.send(typed)
+        }
         switch event {
         case .output:
             // The bytes are scanned once per display frame (`scanOutput`).
@@ -524,7 +538,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page (the grid is about to show it).
     public func captureSnapshot() {
-        if let image = controller?.snapshot() {
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows rows.
+        if let image = controller?.snapshot(), snapshot == nil || !TerminalFrameKeep.isBlank(image) {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -546,7 +561,15 @@ public final class TerminalModel {
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()
         Task { @MainActor [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { capture.render() }.value
+            let hasCard = self?.snapshot != nil
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let image = capture.render()
+                // A blank frame (a page whose surface drew nothing yet: a live neighbour not
+                // streaming) never replaces a card that shows something: the dock's preview
+                // and the grid's card went empty (Aziz, 2026-12-03).
+                if hasCard, let image, TerminalFrameKeep.isBlank(image) { return nil }
+                return image
+            }.value
             // A newer card (another refresh, the grid opening) wins.
             guard let self, let image, serial == self.cardRenders else { return }
             self.snapshot = image
@@ -607,6 +630,8 @@ public final class TerminalModel {
         }
     }
 
+    /// Keys waiting for the first attach (`sendOnceAttached`).
+    @ObservationIgnored var inputForAttach = Data()
     /// A composer send made while the terminal is not attached (a blip): the
     /// session holds its keys, and drops them if the terminal does not come
     /// back in time. Its text, with when it was sent, comes back then.
@@ -746,6 +771,15 @@ public final class TerminalModel {
             addAttachment(ComposerAttachment(kind: .image, name: "Photo \(index + 1).png", thumbnail: image, data: image.pngData()))
         }
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
+    }
+
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload to no Mac, each taking `seconds`, so captures see the send button while it sends.
+    public func demoSlowUploads(seconds: Double) {
+        uploader = { _, name in
+            try await Task.sleep(for: .seconds(seconds))
+            return "/tmp/cmux-demo/\(name)"
+        }
     }
 
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a

@@ -52,6 +52,10 @@ public protocol TerminalTabContent: AnyObject {
     /// The tab grid is about to open: the other terminal cards ask the Mac
     /// for its screen now, so none shows an old saved frame (T-TABS-01).
     func overviewWillAppear(inactive tabs: [WorkspaceTab])
+    /// `tab` was left while its page may still be drawn (a live neighbour of the paged strip):
+    /// take its card's still again from the page, off the main thread; nothing when the page is
+    /// not in a window or has drawn nothing new.
+    func refreshCardStill(for tab: WorkspaceTab)
     /// The settled grid shows `tab`'s card (`card(for:)`, its snapshot) in
     /// place of its live page, so the active card shows the page's bottom
     /// like the others (VERIFY-round5 V5-6). True only with a snapshot.
@@ -72,6 +76,9 @@ public protocol TerminalTabContent: AnyObject {
     /// (design/terminal P5). Nil keeps the directory. Read during view
     /// updates: must not create a tab's host or write state.
     func statusSubtitle(for tab: WorkspaceTab) -> String?
+    /// The terminal page's background, which TabsKit runs up under the top bar
+    /// (`TabsKitTab.pageColor`). Read during view updates: must not create a tab's host.
+    func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color?
     /// The app went to the background (false) or came back: the grid's view
     /// still counts as visible in the background, so its refresh stops here.
     func sceneActiveChanged(_ active: Bool)
@@ -86,6 +93,11 @@ public protocol TerminalTabContent: AnyObject {
     func attachAhead(for tab: WorkspaceTab, in workspace: Workspace)
     /// The touch became a scroll: let go of what ``attachAhead(for:in:)`` started.
     func letGoAttachAhead()
+    /// A tab opened on this phone before its Mac made it (`WorkspaceTab.isProvisional`) is now
+    /// `tab`, the Mac's: its host, page and composer move to `tab`'s id as they are (the page
+    /// on screen does not change), and it attaches to the Mac's terminal. What was typed while
+    /// it waited goes to that terminal.
+    func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace)
 }
 
 extension TerminalTabContent {
@@ -95,15 +107,19 @@ extension TerminalTabContent {
     public func overviewWillAppear(active tab: WorkspaceTab) {}
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
+    public func refreshCardStill(for tab: WorkspaceTab) {}
     public func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func draft(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) {}
     public func statusSubtitle(for tab: WorkspaceTab) -> String? { nil }
+    /// The placeholder terminal page is black.
+    public func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color? { .black }
     public func sceneActiveChanged(_ active: Bool) {}
     public func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void) {}
     public func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func letGoAttachAhead() {}
+    public func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {}
 }
 
 /// A page menu row a terminal tab adds.

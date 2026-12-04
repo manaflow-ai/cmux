@@ -30,8 +30,22 @@ public enum CmuxMobilePreferences {
         public static let followUp = "cmuxMobile.settings.followUp"
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
+        /// Settings → Horizontal Tabs (on by default in this dogfood lane): a workspace's top bar shows the
+        /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
+        /// title capsule. The tab grid stays.
+        public static let horizontalTabs = "cmuxMobile.settings.horizontalTabs"
+        /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
+        /// slide, `TabsKitQuickSlide`'s raw values): `off`, `rail`, `scrub`, `drop`, `fling`, `dock`.
+        public static let quickSlide = "devswitch.tabs.quickSlide"
+        /// Developer switch: how the dock's preview card becomes the page at the lift
+        /// (`TabsKitQuickSlideLanding`'s raw values): `snapshot`, `early`, `live`.
+        public static let quickSlideLanding = "devswitch.tabs.quickSlideLanding"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
+        /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
+        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back). `bottom`: the dock
+        /// at the bottom edge, as before. The grid's bottom bar (+, N Tabs, Done) stays in both.
+        public static let toolbarPlacement = "devswitch.shell.toolbarPlacement"
     }
 
     /// The terminal's font size in points when the person never changed it.
@@ -44,6 +58,31 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
+    /// The toolbar placement a build starts with: one toolbar at the top in DEV builds (Aziz,
+    /// 2026-12-03: "move the toolbar to the top since a lot of tasks like the horizontal tabs rely
+    /// on it"), the bottom thumb row in release builds until it is picked.
+    #if DEBUG
+    public static let defaultToolbarPlacement = "top"
+    #else
+    public static let defaultToolbarPlacement = "bottom"
+    #endif
+    public static let defaultHorizontalTabs = true
+    /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
+    /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
+    /// release builds until one is picked.
+    #if DEBUG
+    public static let defaultQuickSlide = "dock"
+    #else
+    public static let defaultQuickSlide = "off"
+    #endif
+    /// The dock's landing a build starts with (I22: the one the frame traces picked).
+    public static let defaultQuickSlideLanding = "snapshot"
+
+    /// Whether a workspace's top bar shows the paged strip of its pane's tabs.
+    public static func horizontalTabs(_ defaults: UserDefaults = .standard) -> Bool {
+        // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
+        defaults.object(forKey: Key.horizontalTabs) == nil ? defaultHorizontalTabs : defaults.bool(forKey: Key.horizontalTabs)
+    }
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
     public static let steerFollowUp = "steer"
@@ -148,7 +187,13 @@ public enum CmuxMobileMenuCustomization {
         ]),
     ]
 
+    /// The items the menus leave out now: none while the customization does not ``applies(_:)``.
     public static func hidden(_ defaults: UserDefaults = .standard) -> Set<String> {
+        applies(defaults) ? stored(defaults) : []
+    }
+
+    /// The items the person turned off, kept while the page is hidden.
+    static func stored(_ defaults: UserDefaults) -> Set<String> {
         Set(defaults.stringArray(forKey: CmuxMobilePreferences.Key.hiddenMenuItems) ?? [])
     }
 
@@ -156,8 +201,23 @@ public enum CmuxMobileMenuCustomization {
         !hidden(defaults).contains(id)
     }
 
+    /// Whether the person's choices apply. Long-Press Menus is hidden for v1 (the model's
+    /// `UnfinishedFeature.longPressMenus`), so in Release every item shows again; a developer build
+    /// reads that feature's switch by its key (`devswitch.features.longPressMenus`; this module
+    /// does not link the model).
+    public static func applies(_ defaults: UserDefaults = .standard) -> Bool {
+        #if DEBUG
+        return defaults.string(forKey: switchKey) == "on"
+        #else
+        return false
+        #endif
+    }
+
+    /// The developer switch `applies` reads (the model's `UnfinishedFeature.longPressMenus.switchKey`).
+    public static let switchKey = "devswitch.features.longPressMenus"
+
     public static func setShown(_ shown: Bool, _ id: String, _ defaults: UserDefaults = .standard) {
-        var set = hidden(defaults)
+        var set = stored(defaults)
         if shown { set.remove(id) } else { set.insert(id) }
         if set.isEmpty {
             defaults.removeObject(forKey: CmuxMobilePreferences.Key.hiddenMenuItems)

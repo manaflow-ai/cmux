@@ -120,10 +120,14 @@ public struct OmnibarRowMorph {
         to.setShowsNavigation(!shows, animated: false)
     }
 
-    /// After the next row is in `pane`: the pane lays out first (the next row at its size, in the layout of the row that
-    /// showed: the slide starts there), then the row moves to its own layout.
+    /// After the next row is in `pane`: lay out the toolbar row (or `pane` when the chrome has not been sized yet)
+    /// so the slide starts at the previous row's layout, then move the row to its own layout.
     public func run(in pane: NSView) {
-        pane.layoutSubtreeIfNeeded()
+        if to.bounds.width > 0 {
+            to.toolbar.layoutSubtreeIfNeeded()
+        } else {
+            pane.layoutSubtreeIfNeeded()
+        }
         to.setShowsNavigation(shows, animated: true)
     }
 }

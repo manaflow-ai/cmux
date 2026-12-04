@@ -87,6 +87,12 @@ public final class AgentSessionDirectory {
         return stores[Self.key(id: id, macID: macID)]
     }
 
+    /// `store` is the tab's chat from now on (a tab this phone opened before its Mac made it).
+    public func adopt(_ store: AgentChatStore, id: String, macID: String = "") {
+        stores[Self.key(id: id, macID: macID)] = store
+        generation += 1
+    }
+
     /// Forgets the tab's store; the next `store(for:)` builds one from
     /// `makeSource` again (the tab's session changed on the Mac).
     public func invalidate(id: String, macID: String = "") {

@@ -313,15 +313,12 @@ async fn run(mut cmd: Command, limit: Duration) -> Result<(), String> {
 }
 
 fn make_private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    crate::home_fs::create_dir_all(dir, 0o700)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
+    crate::home_fs::set_mode(dir, 0o700)?;
     Ok(())
 }
 
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "live_tests.rs"]
 mod tests;
