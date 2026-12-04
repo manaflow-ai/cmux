@@ -20,7 +20,8 @@ import UIKit
         #expect(index.top(at: 0) == 10)
         #expect(index.top(at: 1) == 120)
         #expect(index.top(at: 2) == 180)
-        #expect(index.contentHeight == 10 + 100 + 10 + 50 + 10 + 200 + 24)
+        let content: CGFloat = 10 + 100 + 10 + 50 + 10 + 200 + 24
+        #expect(index.contentHeight == content)
         #expect(index.top(of: "r2") == 180)
         #expect(index.height(of: "r1") == 50)
     }
@@ -49,13 +50,13 @@ import UIKit
 
     @Test func olderRowsLandingAboveKeepTheReadRowInPlace() {
         let index = Self.index([100, 50, 200])
-        // The reader's view starts at y = 150: inside r1.
+        // The reader's view starts at y = 150: inside r1. Two older rows land above it: 300 + 40 and a gap each.
         let offset: CGFloat = 150
         let anchor = index.anchor(below: offset)
         #expect(anchor == BAnchor(id: "r1", top: 120))
         index.reset(ids: ["o0", "o1", "r0", "r1", "r2"], gaps: [10, 10, 10, 10, 10], heights: [300, 40, 100, 50, 200])
         let moved = (index.top(of: "r1") ?? 0) - (anchor?.top ?? 0)
-        #expect(moved == 350)
+        #expect(moved == 360)
         // The same row is under the reader after the offset moves by as much.
         #expect(index.anchor(below: offset + moved)?.id == "r1")
     }
@@ -63,12 +64,14 @@ import UIKit
     @Test func aRowResetInPlaceKeepsTheRowsAboveSummed() {
         let index = Self.index([100, 50, 200])
         index.reset(ids: ["r0", "r1", "r2", "r3"], gaps: [10, 10, 10, 10], heights: [100, 50, 260, 30])
-        #expect(index.top(at: 3) == 10 + 100 + 10 + 50 + 10 + 260 + 10)
+        let top3: CGFloat = 10 + 100 + 10 + 50 + 10 + 260 + 10
+        #expect(index.top(at: 3) == top3)
         #expect(index.row(of: "r3") == 3)
         index.reset(ids: ["r0", "r2"], gaps: [10, 10], heights: [100, 260])
         #expect(index.row(of: "r1") == nil)
         #expect(index.top(of: "r2") == 120)
-        #expect(index.contentHeight == 10 + 100 + 10 + 260 + 24)
+        let shrunk: CGFloat = 10 + 100 + 10 + 260 + 24
+        #expect(index.contentHeight == shrunk)
     }
 
     @Test func anEmptyIndexHasNoContent() {
