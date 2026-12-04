@@ -86,7 +86,11 @@ final class UnfinishedFeaturesUITests: XCTestCase {
             // The system opens the link into the running app (`app.open` would relaunch it).
             openInPlace(URL(string: "cmux-dev://switch?name=features.screenSharing&value=off")!)
             XCTAssertTrue(pill.waitForNonExistence(timeout: 15), "\(appearance): the tab goes when hidden\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["Page Menu"].firstMatch.waitForExistence(timeout: 10),
+            // A Mac tab (chip id `tabs.strip.chip.<mac tab id>`, never `phone:`) is the current tab.
+            let macTab = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND NOT (identifier BEGINSWITH %@) AND value CONTAINS %@",
+                "tabs.strip.chip.", "tabs.strip.chip.phone:", "Current tab")).firstMatch
+            XCTAssertTrue(macTab.waitForExistence(timeout: 10),
                           "\(appearance): a Mac tab shows instead\n\(app.debugDescription)")
             pause(1.5)
             attach(app, "shown-\(appearance)-5-hidden-live-falls-back")
