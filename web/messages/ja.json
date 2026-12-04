@@ -5172,6 +5172,59 @@
       "iconAlt": "cmux NEXT NIGHTLYのアイコン"
     }
   },
+  "previewBuilds": {
+    "title": "cmux プレビュービルド",
+    "intro": "macOS、Windows、Linux 向けの次期 cmux のプレリリースビルドです。バグや未完成の機能が含まれる場合があります。",
+    "loading": "最新のビルドを読み込んでいます…",
+    "unavailable": "現在利用できるプレビュービルドはありません。",
+    "buildLine": "バージョン {version}、ビルド {build}、公開日時 <time>{date} UTC</time>、コミット <code>{commit}</code>",
+    "downloadButton": "{system}版をダウンロード（{cpu}、{extension}）",
+    "downloadDetail": "{name}、{size} MB",
+    "pickBelow": "下の表から、お使いのコンピューター用のファイルを選んでください。",
+    "otherFiles": "その他のファイル",
+    "notesTitle": "このビルドに関する注意事項",
+    "copySha": "{name} の SHA-256 をコピー",
+    "copied": "コピーしました",
+    "systems": {
+      "macos": "macOS",
+      "windows": "Windows",
+      "linux": "Linux"
+    },
+    "cpu": {
+      "appleSilicon": "Apple シリコン",
+      "intel": "Intel",
+      "arm64": "ARM64",
+      "x64": "x64"
+    },
+    "kinds": {
+      "dmg": "ディスクイメージ (.dmg)",
+      "setup": "インストーラー (.exe)",
+      "portableZip": "ポータブル版 (.zip)",
+      "deb": "Debian パッケージ (.deb)",
+      "rpm": "RPM パッケージ (.rpm)",
+      "tarGz": "アーカイブ (.tar.gz)"
+    },
+    "table": {
+      "file": "ファイル",
+      "cpu": "CPU",
+      "kind": "種類",
+      "size": "サイズ",
+      "sizeValue": "{size} MB",
+      "sha256": "SHA-256",
+      "signed": "署名",
+      "yes": "あり",
+      "no": "なし"
+    },
+    "install": {
+      "title": "インストール",
+      "macos": ".dmg ファイルを開き、cmux をアプリケーションフォルダにドラッグします。",
+      "macosReplaces": "このビルドは「cmux」としてインストールされるため、アプリケーションフォルダにある安定版の cmux を置き換えます。まだ自動アップデートには対応していません。更新するには、このページから新しいビルドをダウンロードしてください。元に戻すには、cmux.com から安定版の cmux をインストールしてください。",
+      "windows": "セットアップ用の .exe を実行します。または、ポータブル版の .zip を展開し、そのフォルダから cmux を起動します。",
+      "windowsUnsigned": "このビルドは署名されていないため、Windows SmartScreen の警告が表示される場合があります。続行するには「詳細情報」を選択し、「実行」を選択してください。",
+      "linux": "お使いのディストリビューション用のパッケージをインストールするか、.tar.gz を展開してそのフォルダから cmux を起動します。",
+      "linuxCage": "X11 セッションでは、cage パッケージも必要です。"
+    }
+  },
   "languageSwitcher": {
     "label": "言語"
   },

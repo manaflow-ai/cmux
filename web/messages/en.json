@@ -5377,6 +5377,59 @@
       "iconAlt": "cmux NEXT NIGHTLY icon"
     }
   },
+  "previewBuilds": {
+    "title": "cmux preview builds",
+    "intro": "Pre-release builds of the next cmux for macOS, Windows and Linux. They can have bugs and missing features.",
+    "loading": "Loading the latest build…",
+    "unavailable": "No preview build is available right now.",
+    "buildLine": "Version {version}, build {build}, published <time>{date} UTC</time>, commit <code>{commit}</code>",
+    "downloadButton": "Download for {system} ({cpu}, {extension})",
+    "downloadDetail": "{name}, {size} MB",
+    "pickBelow": "Choose the file for your computer in the tables below.",
+    "otherFiles": "Other files",
+    "notesTitle": "Notes for this build",
+    "copySha": "Copy the SHA-256 of {name}",
+    "copied": "Copied",
+    "systems": {
+      "macos": "macOS",
+      "windows": "Windows",
+      "linux": "Linux"
+    },
+    "cpu": {
+      "appleSilicon": "Apple silicon",
+      "intel": "Intel",
+      "arm64": "ARM64",
+      "x64": "x64"
+    },
+    "kinds": {
+      "dmg": "Disk image (.dmg)",
+      "setup": "Installer (.exe)",
+      "portableZip": "Portable (.zip)",
+      "deb": "Debian package (.deb)",
+      "rpm": "RPM package (.rpm)",
+      "tarGz": "Archive (.tar.gz)"
+    },
+    "table": {
+      "file": "File",
+      "cpu": "CPU",
+      "kind": "Kind",
+      "size": "Size",
+      "sizeValue": "{size} MB",
+      "sha256": "SHA-256",
+      "signed": "Signed",
+      "yes": "Yes",
+      "no": "No"
+    },
+    "install": {
+      "title": "Install",
+      "macos": "Open the .dmg file and drag cmux to Applications.",
+      "macosReplaces": "This build installs as “cmux”, so it replaces a stable cmux in Applications. It does not update itself yet: to update, download a newer build from this page. To go back, install stable cmux from cmux.com.",
+      "windows": "Run the setup .exe. Or unpack the portable .zip and start cmux from that folder.",
+      "windowsUnsigned": "This build is not signed, so Windows can show a SmartScreen warning. To continue, select More info, then Run anyway.",
+      "linux": "Install the package for your distribution, or unpack the .tar.gz and start cmux from that folder:",
+      "linuxCage": "In an X11 session, cmux also needs the package cage."
+    }
+  },
   "languageSwitcher": {
     "label": "Language"
   },
