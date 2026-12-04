@@ -1405,7 +1405,9 @@ export function ModelPicker(props: ModelPickerProps) {
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
       // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
       // default, start_defaults.rs), else the catalog's.
-      const startEffort = cloudServed ? undefined : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
+      const startEffort = cloudServed
+        ? undefined
+        : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
       list.push({
         id: entry.id,
         name: entry.name,

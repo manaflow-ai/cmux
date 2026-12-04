@@ -12,9 +12,8 @@ beforeAll(() => {
   };
 });
 
-const { lastHarnessOf, lastModel, lastPick, rememberHarnessPick, rememberPick, seedLastPicks } = await import(
-  "../src/agent-session/acpmux/lastPick"
-);
+const { lastHarnessOf, lastModel, lastPick, rememberHarnessPick, rememberPick, seedLastPicks } =
+  await import("../src/agent-session/acpmux/lastPick");
 const post = () => Promise.resolve(undefined);
 
 beforeEach(() => {
