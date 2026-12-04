@@ -549,6 +549,24 @@
       ]
     },
     {
+      "id": "chief-message-shapes",
+      "title": "Chief's photos show their picture (a Cloud photo's bytes are downloaded; one that never comes shows a glyph, never a blank balloon), and a right swipe on every message row opens its reply thread, a note threaded under a message not loaded included",
+      "source": ["pr:73898"],
+      "kit": ["CmuxMobileChiefTests/ChiefCloudPhotoTests"],
+      "ui": ["ChiefMessageShapesUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ReplySwipe.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
+        "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
+      ]
+    },
+    {
       "id": "browser-keyboard-height-only",
       "title": "A streamed browser page changes only its height when the keyboard shows or hides; with the horizontal tabs its bottom row is the old bar's [‹ ›] [address] [Keyboard] on one line; the key bar floats as glass",
       "source": ["regression:28"],

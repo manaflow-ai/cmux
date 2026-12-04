@@ -10048,7 +10048,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // A paused machine's chat never handshakes, so the prewarm below never ran: its first key hints
       // the machine (the host's rules debounce and re-pause an unused wake).
       if (!handshaken || reconnectingRef.current) {
-        cloudWakeHint.signal(cloudWakeTarget.current());
+        // `typing`, not the default `focus`: a chat read from the daemon's copy skips `focus` as a read,
+        // so the first key of a paused chat never woke its machine (cmux-cloud-handlers `wake_hint`).
+        cloudWakeHint.signal(cloudWakeTarget.current(), "typing");
         return;
       }
       // An explicit picker choice wins over a previous Cloud chat's identity until the selected
@@ -10494,6 +10496,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       ? () =>
                                                                           directClient.current?.loadPromptIndex() ??
                                                                           Promise.resolve(false)
+                                                                      : undefined
+                                                                  }
+                                                                  loadTurnPreview={
+                                                                    !childRows
+                                                                      ? (seq) =>
+                                                                          directClient.current?.loadTurnPreview(seq) ??
+                                                                          Promise.resolve(undefined)
                                                                       : undefined
                                                                   }
                                                                   sourceRows={childRows ? undefined : sourceRows}

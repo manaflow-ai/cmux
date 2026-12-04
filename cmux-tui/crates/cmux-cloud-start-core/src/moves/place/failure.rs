@@ -79,27 +79,30 @@ pub fn failure(reason: &str) -> Failure {
 
 /// The `<area>.<code>` after the refusal marker, or a bare one the reason starts with.
 fn refusal_code(reason: &str) -> Option<String> {
-    let rest = reason.find(REFUSED).map_or(reason.trim_start(), |at| &reason[at + REFUSED.len()..]);
+    let rest = reason
+        .find(REFUSED)
+        .and_then(|at| reason.get(at + REFUSED.len()..))
+        .unwrap_or_else(|| reason.trim_start());
     let code: String = rest
         .chars()
         .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.'))
         .collect();
     let named = code.contains('.') && !code.starts_with('.') && !code.ends_with('.');
-    let follows = rest[code.len()..].starts_with(':');
+    let follows = rest.get(code.len()..).is_some_and(|after| after.starts_with(':'));
     (named && follows).then_some(code)
 }
 
 /// The text between `marker` and the next `"`.
 fn quoted_after(reason: &str, marker: &str) -> Option<String> {
     let start = reason.find(marker)? + marker.len();
-    let end = reason[start..].find('"')?;
-    let name = reason[start..start + end].trim();
+    let after = reason.get(start..)?;
+    let name = after.get(..after.find('"')?)?.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The destination's own words after `code` and its colon, trimmed; none when it said nothing.
 fn said_after(reason: &str, code: &str) -> Option<String> {
     let at = reason.find(code)? + code.len();
-    let said = reason[at..].trim_start_matches(':').trim();
+    let said = reason.get(at..)?.trim_start_matches(':').trim();
     (!said.is_empty()).then(|| said.to_owned())
 }
