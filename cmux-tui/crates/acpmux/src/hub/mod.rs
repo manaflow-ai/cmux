@@ -480,6 +480,7 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+pub(crate) mod move_ask;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -1686,6 +1687,8 @@ pub struct Hub {
     pub(super) mcp_connects: mcp_connect::McpConnects,
     /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
+    /// Chat moves asked of the person, with each one's outcome (`move_ask.rs`).
+    pub(crate) move_asks: move_ask::MoveAskBook,
     /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
     /// acceptance (`outbox.rs`).
     pub(crate) outbox: outbox::Outbox,
@@ -2132,6 +2135,7 @@ impl Hub {
             secrets: Default::default(),
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
+            move_asks: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
@@ -2699,12 +2703,13 @@ impl Hub {
             open_turns: StdMutex::new(Default::default()),
             pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
-            append_errors: AtomicU64::new(0),
-            last_progress: AtomicU64::new(0),
-            heard: AtomicU64::new(0),
-            prompt_heard: AtomicU64::new(0),
+            append_errors: 0.into(),
+            last_progress: 0.into(),
+            heard: 0.into(),
+            prompt_heard: 0.into(),
             goal_watch: StdMutex::new(Default::default()),
-            heard_at: std::sync::atomic::AtomicI64::new(0),
+            heard_at: 0.into(),
+            alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
             unclosed_tools: StdMutex::new(Default::default()),
