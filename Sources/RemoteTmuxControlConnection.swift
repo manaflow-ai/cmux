@@ -1304,12 +1304,19 @@ final class RemoteTmuxControlConnection {
         // notification: command completions (a divider barrier, a new-window callback) and
         // notifications read state the mirrors derive in their rebuild, so they must still see
         // it current, exactly as when every reply notified at once.
-        observers.coalescingTopologyNotifications {
-            for message in parser.feed(data) {
-                if !isSuccessfulPaneRectsReply(message) {
-                    observers.flushPendingTopologyNotification()
-                }
-                handle(message)
+        let messages = parser.feed(data)
+        var index = messages.startIndex
+        while index < messages.endIndex {
+            guard isSuccessfulPaneRectsReply(messages[index]) else {
+                handle(messages[index])
+                index += 1
+                continue
+            }
+            observers.coalescingTopologyNotifications {
+                repeat {
+                    handle(messages[index])
+                    index += 1
+                } while index < messages.endIndex && isSuccessfulPaneRectsReply(messages[index])
             }
         }
         // A prompt has no newline, so no line message ever carries it; check the unterminated
@@ -1323,7 +1330,7 @@ final class RemoteTmuxControlConnection {
     /// command queue, the one kind of message whose topology notification may wait for the
     /// next message.
     private func isSuccessfulPaneRectsReply(_ message: RemoteTmuxControlMessage) -> Bool {
-        guard case .commandResult(_, _, isError: false) = message,
+        guard attachBlockDrained, case .commandResult(_, _, isError: false) = message,
               case .paneRects? = pendingCommands.first
         else { return false }
         return true

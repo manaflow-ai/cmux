@@ -232,10 +232,6 @@ extension RemoteTmuxControlConnection {
                     awaiting.formIntersection(liveIDs)
                     initialBatchAwaiting = awaiting
                 }
-                // The snapshot may have removed the last window the batch was waiting for. When
-                // every window it lists is already staged, the loop below skips them all as
-                // current and no rects reply will come to flush the batch, so flush it here.
-                flushInitialBatchIfDrained()
                 // Only a window whose layout differs from the newest one cmux already verified
                 // or is fetching needs its rects. A list runs for every window added, closed or
                 // reordered, and refetching every window each time costs one `list-panes` per
@@ -306,9 +302,15 @@ extension RemoteTmuxControlConnection {
                         )
                     }
                 }
-                // Publish removals/order/names; geometry rides each window's
-                // rects reply.
-                observers.notifyTopologyChanged()
+                // If the last window awaiting rects disappeared, the surviving staged windows
+                // may already be current. Publish the batch now that the snapshot's order and
+                // names are installed, since no rects reply may come to flush it.
+                if initialBatchAwaiting?.isEmpty == true {
+                    flushInitialBatchIfDrained()
+                } else {
+                    // Publish removals/order/names; geometry rides each window's rects reply.
+                    observers.notifyTopologyChanged()
+                }
                 // The attach block is drained and the topology is fresh — run the
                 // deferred post-attach work; commands queued here correlate cleanly
                 // (see ``PostAttachAction``).
