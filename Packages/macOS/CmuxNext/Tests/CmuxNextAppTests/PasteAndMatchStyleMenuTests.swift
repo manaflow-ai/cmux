@@ -1,8 +1,8 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextBrowser
 import CmuxNextCompat
 @testable import CmuxNextApp
-import CmuxNextBrowser
 import CmuxNextFocus
 import CmuxNextTestSupport
 import Testing
@@ -88,43 +88,31 @@ import Testing
             #expect(NSApp.sendAction(action, to: target, from: plain))
         }
         #expect(page.runs == ["matchStyle", "matchStyle"])
-        // A text input with the keyboard keeps AppKit's selector: the route never moves its paste.
-        let field = Probe()
-        window.contentView = field
-        #expect(window.makeFirstResponder(field))
-        #expect(router.pasteTarget(for: #selector(NSTextView.pasteAsPlainText(_:)), found: field, in: window) == nil)
-    }
-
-    /// Lawrence 2026-12-03 (⇧⌘V and ⌥⇧⌘V paste plain text in the chat page): a view above the Chromium
-    /// page that answers AppKit's selector (`found`) took the command, so the page pasted nothing while
-    /// the item showed enabled. The page with the keyboard wins, as the first responder does in AppKit.
-    @Test func theChromiumPageWithTheKeyboardWinsOverAViewAboveIt() throws {
-        let menu = try editMenu()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
-                              backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let above = Probe(), page = ChromiumPageProbe()
-        above.addSubview(page)
-        window.contentView = above
-        #expect(window.makeFirstResponder(page))
-        let action = #selector(NSTextView.pasteAsPlainText(_:))
-        #expect(ChromiumPasteAndMatchStyleRoute.chainTarget(for: action, in: window) === above)
-        let registry = ActionRegistry.standard()
-        let router = KeyRouter(registry: registry) // the router holds its registry unowned
-        defer { withExtendedLifetime(registry) {} }
-        for modifiers: NSEvent.ModifierFlags in [[.command, .shift], [.command, .shift, .option]] {
-            let plain = try #require(item(in: menu, key: "v", modifiers: modifiers))
-            let target = try #require(router.pasteTarget(for: action, found: above, in: window))
-            #expect((target as? any NSMenuItemValidation)?.validateMenuItem(plain) == true)
-            #expect(NSApp.sendAction(action, to: target, from: plain))
-        }
-        #expect(page.runs == ["matchStyle", "matchStyle"])
-        #expect(above.runs.isEmpty)
+        // A responder that answers AppKit's selector keeps it: the route never moves its paste.
+        #expect(router.pasteTarget(for: #selector(NSTextView.pasteAsPlainText(_:)), found: Probe(), in: window) == nil)
     }
 
     /// The item follows the page view's own validation of Chrome's selector: disabled
     /// where Chrome disables Paste and Match Style.
+    /// Lawrence 2026-12-03 ("cmd shift v and cmd option shift V should both be paste as normal text"): the item was
+    /// validated on the route's target, but AppKit's own nil-targeted send walks the responder chain without asking
+    /// `target(forAction:to:from:)`, so the Chromium page never got the paste (measured on macOS 27). The app sends a
+    /// nil-targeted action to that same target.
+    @Test func theAppSendsANilTargetedActionWhereItValidatedIt() {
+        let send = #selector(NSApplication.sendAction(_:to:from:))
+        #expect(class_getMethodImplementation(CmuxApplication.self, send) != class_getMethodImplementation(NSApplication.self, send))
+        // What it sends to: the route's forwarder runs Chrome's selector on the page view.
+        let page = ChromiumPageProbe()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = page
+        #expect(window.makeFirstResponder(page))
+        let target = ChromiumPasteAndMatchStyleRoute().target(for: #selector(NSTextView.pasteAsPlainText(_:)), found: nil, in: window)
+        #expect(NSApp.sendAction(#selector(NSTextView.pasteAsPlainText(_:)), to: target, from: nil))
+        #expect(page.runs == ["matchStyle"])
+    }
+
     @Test func pasteAndMatchStyleIsDisabledWhereTheChromiumPageDisablesIt() throws {
         let menu = try editMenu()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
