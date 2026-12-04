@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47258400546",
+  "recorded_at": "2026-12-04T03:31:52Z",
+  "reason": "cmux-tui e62535e4879d changes the image's cmux-tui (pinned 5557a0fa20ec)",
+  "dry_run": false,
+  "cmux_tui": "e62535e4879daa62b9ef9aac8b0babd52c2f6a0e",
+  "fixes": [
+    {
+      "sha": "1a96ca60efd6810ff22fd1b8cdc7b36505330991",
+      "mergedAt": "2026-12-03T18:26:06-08:00",
+      "subject": "browser right release: close the tab the agent opened, hand the person's back (#73922)"
+    },
+    {
+      "sha": "834cb6568013d2b8770a855d2ef27e4cace94fcf",
+      "mergedAt": "2026-12-03T18:23:22-08:00",
+      "subject": "worktree care: rescan reads one worktree, not the whole list (#73994)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T03:31:52Z",
+    "snapshot_id": "sh-aea4c9fd3e994669813fa7578ab146b4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47258400546): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7c0b272f934575cb493c36fc0a1a77c364fec866",
+    "image": "cloud-native-auto-e62535e4-47258400546-1",
+    "revision": "ci-47258400546-1",
+    "at": "2026-12-04T03:31:52Z"
+  },
+  "rolled_back": false
+}
