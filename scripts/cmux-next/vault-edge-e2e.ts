@@ -249,7 +249,9 @@ export async function main(opts: Options): Promise<number> {
   }
   const codeOf = (r: { status: number; json: any }) => {
     const c = [r.json?.code, r.json?.error?.code, r.json?.value?.error?.code].find((x) => typeof x === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(x))
-    return `HTTP ${r.status}${c ? ` ${c}` : ""}`
+    const m = [r.json?.message, r.json?.error?.message, r.json?.value?.error?.message].find((x) => typeof x === "string" && x.trim().length > 0)
+    const detail = m ? `: ${redact(m.replace(/\s+/g, " ").trim(), secrets).slice(0, 200)}` : ""
+    return `HTTP ${r.status}${c ? ` ${c}` : ""}${detail}`
   }
   const stackHeaders = { "x-stack-project-id": DEV_STACK_PROJECT, "x-stack-publishable-client-key": DEV_STACK_CLIENT_KEY, "x-stack-access-type": "client" }
 
