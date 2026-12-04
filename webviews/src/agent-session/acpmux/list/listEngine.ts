@@ -41,6 +41,7 @@ import {
   windowFor,
 } from "./listPlacement";
 import { DragTrack } from "./listDrag";
+import { withHeldRow } from "./listHeldRow";
 import { OLDER_RECHECK_MS, OLDER_VIEWPORTS, OlderAsk } from "./listOlderAsk";
 import {
   type StackBase,
@@ -1262,7 +1263,14 @@ export class ListEngine {
         input.rows,
         placed.geometry.count,
         before,
-        known && !input.released ? this.kept : [],
+        // The row that holds the view is mounted until it is read once (listHeldRow.ts).
+        input.released
+          ? []
+          : withHeldRow(
+              known ? this.kept : [],
+              seated ? (this.hold?.anchor ?? (this.pinned ? undefined : this.anchor)) : opening,
+              (id) => known && this.heights.has(id),
+            ),
       ),
       scrollTop: top,
       pinned,
