@@ -60,7 +60,7 @@ export DEVELOPER_DIR
 # --- end xcode default ---
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 # A stalled registry read is retried, not fatal: cargo's defaults (3 tries, a 30 s low-speed window)
-# lost the iOS reliability matrix's nightly when cmux13's link to index.crates.io crawled under
+# lost the iOS reliability matrix's nightly when a CI Mac's link to index.crates.io crawled under
 # 10 B/s for two minutes (run 47297936974, `cargo fetch --locked`: "failed to download from
 # https://index.crates.io/to/ki/tokio"). The same values the workflows' cargo steps set; a caller's own wins.
 export CARGO_NET_RETRY="${CARGO_NET_RETRY:-10}"
@@ -96,11 +96,10 @@ done
 # restored afterwards; host builds and tests use stock nix. A run killed before
 # that restore (a CI step timeout) leaves the patched lock: put it back first.
 bash "$rust_dir/scripts/restore-ios-patch-lock.sh"
-# A fleet Mac's cargo goes out through one github-egress forward (~/.cargo/config.toml [http] proxy, pinned by
-# cmuxterm-hq build-fleet/github-egress/mini-rollout.sh), and those forwards drop: the reselect agent moves the pin
-# only after two 5-minute misses, and a running cargo keeps the proxy it started with, so retries alone fail. The
-# matrix nightly lost its phone cells twice on 2026-12-04 that way (cmux13, runs 47297936974 and 47326891246, each
-# a few seconds before the reselect re-pinned). Use the pinned forward if it reaches index.crates.io, else the
+# An owned CI Mac's cargo goes out through one pinned egress forward (~/.cargo/config.toml [http] proxy), and those
+# forwards drop: the pin moves only after two 5-minute misses, and a running cargo keeps the proxy it started with,
+# so retries alone fail. The matrix nightly lost its phone cells twice on 2026-12-04 that way (runs 47297936974 and
+# 47326891246, each a few seconds from the re-pin). Use the pinned forward if it reaches index.crates.io, else the
 # first one of ~/.config/github-egress/forwards that does; never direct. No forwards file (a laptop, a hosted
 # runner) or a caller's CARGO_HTTP_PROXY: nothing changes.
 picked_crates_proxy=0
@@ -120,7 +119,7 @@ pick_crates_proxy() {
       return 0
     fi
   done
-  echo "warning: no github-egress forward reached index.crates.io; cargo keeps ${pinned:-its own proxy}" >&2
+  echo "warning: no egress forward reached index.crates.io; cargo keeps ${pinned:-its own proxy}" >&2
 }
 pick_crates_proxy
 # A forward can still drop mid-fetch: pick again and fetch once more (what was downloaded stays).
