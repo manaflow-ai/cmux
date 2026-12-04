@@ -2,6 +2,7 @@
 import CmuxMobileBrowserStream
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileTransport
 import CmuxMobileWorkspaces
 import CmuxTabsKit
 import SwiftUI
@@ -13,6 +14,12 @@ import UIKit
 /// TabsKit page shows it, on the phone in WebKit or streamed from the Mac.
 /// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|private|blank|macfile|unreadable`
 /// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`.
+///
+/// The Mac's `localhost` pages whose dev server is not running (I61), with a Mac that forwards
+/// `localhost` and refuses the port as the Mac's host does ("Nothing is listening on port …"):
+/// `localhost-down` (a new tab on `127.0.0.1:8791`), `localhost-restored` (a tab the Mac restored
+/// after a restart, listed under a new surface id). `-cmux-mobile-gallery-appearance light|dark`
+/// picks the scheme.
 @MainActor
 public struct BrowserPlacementDemoRoot: View {
     public static var isRequested: Bool {
@@ -21,19 +28,26 @@ public struct BrowserPlacementDemoRoot: View {
 
     @State private var fixture: BrowserPlacementDemoFixture
     @State private var showingOverview = false
+    /// `-cmux-mobile-gallery-appearance light|dark`: the scheme the shots use (else the system's).
+    private let scheme: ColorScheme?
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-placement")
         let kind = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "html"
         _fixture = State(initialValue: BrowserPlacementDemoFixture(kind: kind))
+        let look = arguments.firstIndex(of: "-cmux-mobile-gallery-appearance").flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
+        scheme = look == "dark" ? .dark : look == "light" ? .light : nil
     }
 
     public var body: some View {
+        // Where the page is now: the rule's pick, or the mirror a page went back to.
+        let onPhone = fixture.isOnPhone
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
             .tabsKitTheme(.mobile)
             .tint(CmuxMobileTheme.standard.colors.label.color)
-            .overlay(alignment: .top) { caption }
-            .task {
+            .overlay(alignment: .top) { caption(onPhone: onPhone) }
+            .preferredColorScheme(scheme)
+            .task(id: onPhone) {
                 do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
                 guard !Task.isCancelled else { return }
                 fixture.prepareCapture()
@@ -42,18 +56,19 @@ public struct BrowserPlacementDemoRoot: View {
     }
 
     /// What the rule decided, for the screenshot (the page itself is the proof of where it shows).
-    private var caption: some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func caption(onPhone: Bool) -> some View {
+        let moved = (fixture.decision.target == .phone) != onPhone
+        return VStack(alignment: .leading, spacing: 3) {
             Text("Open New Pages: \(fixture.preference.title)")
                 .font(.caption.weight(.semibold))
-            Text("\(fixture.address) → \(fixture.decision.target == .phone ? "On iPhone" : "Streamed from Mac") (\(fixture.decision.reason.rawValue))")
+            Text("\(fixture.address) → \(fixture.decision.target == .phone ? "On iPhone" : "Streamed from Mac") (\(fixture.decision.reason.rawValue))\(moved ? (onPhone ? ", then on iPhone" : ", then mirrored") : "")")
                 .font(.caption2.monospaced())
                 .lineLimit(2)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(fixture.decision.target == .phone ? Color.blue.opacity(0.88) : Color.purple.opacity(0.88), in: .rect(cornerRadius: 12))
+        .background(onPhone ? Color.blue.opacity(0.88) : Color.purple.opacity(0.88), in: .rect(cornerRadius: 12))
         .padding(.horizontal, 12)
         .padding(.top, 54)
         .allowsHitTesting(false)
@@ -81,7 +96,12 @@ private final class BrowserPlacementDemoFixture {
         "private": "http://studio.local:5173/",
         "blank": "about:blank",
         "macfile": "file:///Users/aziz/Desktop/screenshot.png",
+        "localhost-down": "http://127.0.0.1:8791/",
+        "localhost-restored": "http://127.0.0.1:8791/",
     ]
+
+    /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
+    static let macName = "Aziz's MacBook Pro (NIGHTLY)"
 
     init(kind: String) {
         let address = Self.addresses[kind] ?? Self.addresses["html"]!
@@ -103,13 +123,31 @@ private final class BrowserPlacementDemoFixture {
             return BrowserPlacementDemoFixture.reportHTML
         }
         let url = URL(string: address)
-        let tab = WorkspaceTab(id: "placement-tab", kind: .browser, title: url?.lastPathComponent ?? "New Tab", url: url)
-        let workspace = Workspace(id: "placement-workspace", macID: "demo", title: "Agent report",
+        let serverDown = kind.hasPrefix("localhost-")
+        if serverDown {
+            // A Mac that serves `localhost` (localhost-forward-v1) with nothing on the port: its
+            // host refuses the connection in its own words, as `localhost.rs` does.
+            native.forwarder = LocalhostForwarder { _, port in
+                throw LinkError(code: "unavailable", message: "Nothing is listening on port \(port) on this Mac.")
+            }
+            native.macForwardsLocalhost = { _ in true }
+        }
+        let tab = WorkspaceTab(id: "placement-tab", kind: .browser, title: serverDown ? "Heavy" : url?.lastPathComponent ?? "New Tab", url: url)
+        let workspace = Workspace(id: "placement-workspace", macID: "demo", title: serverDown ? "Heavy" : "Agent report",
                                   directory: "/Users/aziz/artifacts", tabs: [tab], lastActivityAt: Date())
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [workspace], feed: [], tabMemory: .inMemory())
-        // The Mac's first list had no browser tab; its next list has this new one.
-        native.listed(macID: "demo", browserTabs: [])
-        native.listed(macID: "demo", browserTabs: [(id: tab.id, url: url)])
+        let teams = serverDown
+            ? [Team(id: "personal-demo", name: "Personal", macs: [MacDevice(id: "demo", name: Self.macName, isOnline: true)])]
+            : []
+        let store = AppStore(teams: teams, activeTeamID: teams.first?.id ?? "", workspaces: [workspace], feed: [], tabMemory: .inMemory())
+        if kind == "localhost-restored" {
+            // The Mac restarted (an update): its restored tab comes back under a new surface id.
+            native.listed(macID: "demo", browserTabs: [(id: "s1", url: url)])
+            native.listed(macID: "demo", browserTabs: [(id: tab.id, url: url)])
+        } else {
+            // The Mac's first list had no browser tab; its next list has this new one.
+            native.listed(macID: "demo", browserTabs: [])
+            native.listed(macID: "demo", browserTabs: [(id: tab.id, url: url)])
+        }
         self.kind = kind
         self.address = address
         self.preference = preference
@@ -123,6 +161,9 @@ private final class BrowserPlacementDemoFixture {
         var errorDescription: String? { "/private/tmp/outside-workspace isn't inside a workspace folder on this Mac." }
     }
 
+    /// The tab's page is the phone's own now (else it is mirrored from the Mac).
+    var isOnPhone: Bool { native.isNative(tab: "placement-tab", macID: "demo") }
+
     func close() {
         backdrop?.removeFromSuperview()
         backdrop = nil
@@ -131,7 +172,7 @@ private final class BrowserPlacementDemoFixture {
 
     /// A streamed page shows the Mac's synthetic page inside the real stream view.
     func prepareCapture() {
-        guard decision.target == .stream,
+        guard !isOnPhone, backdrop == nil,
               let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                 .flatMap(\.windows).first(where: \.isKeyWindow),
               let page = findPage(in: window) else { return }
@@ -144,9 +185,12 @@ private final class BrowserPlacementDemoFixture {
         stack.axis = .vertical
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for (text, style) in [("Streaming from the Mac", UIFont.TextStyle.title2),
-                              ("The Mac's own browser, signed in as on the Mac.", .body),
-                              (address, .footnote)] {
+        // A dev server that isn't running: the Mac's browser shows its own error page.
+        let lines: [(String, UIFont.TextStyle)] = kind.hasPrefix("localhost-")
+            ? [("This site can't be reached", .title2), ("127.0.0.1 refused to connect.", .body),
+               ("Streamed from the Mac's browser · \(address)", .footnote)]
+            : [("Streaming from the Mac", .title2), ("The Mac's own browser, signed in as on the Mac.", .body), (address, .footnote)]
+        for (text, style) in lines {
             let label = UILabel()
             label.text = text
             label.font = .preferredFont(forTextStyle: style)
