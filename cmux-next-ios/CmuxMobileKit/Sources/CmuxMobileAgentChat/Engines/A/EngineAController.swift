@@ -771,7 +771,8 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
             CATransaction.commit()
         }
         scrollingToBottom = toBottom
-        UIView.animate(springDuration: 0.4, bounce: 0, options: [.allowUserInteraction]) {
+        // Critically damped, 0.3 s response: the push's and the keyboard's curve; lands in about 400 ms.
+        UIView.animate(springDuration: 0.3, bounce: 0, options: [.allowUserInteraction]) {
             self.scrollView.contentOffset = target
         } completion: { [weak self] _ in
             guard let self, self.scrollingToBottom else { return }

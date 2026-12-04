@@ -708,8 +708,12 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
     /// row's layout made here, a SwiftUI row measured), so none is drawn at an estimate.
     private func settleViewport() {
         guard loaded, collectionView.bounds.height > 0 else { return }
-        let top = collectionView.contentOffset.y - collectionView.bounds.height * 0.25
-        let bottom = collectionView.contentOffset.y + collectionView.bounds.height * 1.25
+        let screen = collectionView.bounds.height
+        // A following reader sees the newest rows, wherever the offset is before the controller pins
+        // the bottom (the first pass of an open runs at offset 0: the oldest rows, never shown).
+        let viewTop = surface.following ? max(0, geometry.contentHeight - screen) : collectionView.contentOffset.y
+        let top = viewTop - screen * 0.25
+        let bottom = viewTop + screen * 1.25
         let pending = geometry.rows(from: top, to: bottom).filter { !$0.exact }
         guard !pending.isEmpty else { return }
         let width = rowWidth
