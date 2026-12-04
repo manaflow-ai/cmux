@@ -33,8 +33,16 @@ final class EngineCRow: Identifiable {
 @MainActor
 final class EngineCFrames {
     private(set) var all: [String: CGRect] = [:]
+    /// Row layouts and rows shown since the chat opened (the bench's `benchCounters`).
+    private(set) var layouts = 0
+    private(set) var appeared = 0
 
-    func set(_ id: String, _ frame: CGRect) { all[id] = frame }
+    func set(_ id: String, _ frame: CGRect) {
+        if all[id] == nil { appeared += 1 }
+        layouts += 1
+        all[id] = frame
+    }
+
     func remove(_ id: String) { all[id] = nil }
 }
 
@@ -59,6 +67,17 @@ struct EngineCGeometry: Equatable {
         containerHeight = geometry.containerSize.height
         insetTop = geometry.contentInsets.top
         insetBottom = geometry.contentInsets.bottom
+    }
+
+    /// The scroll view SwiftUI made, as UIKit has it now (its adjusted insets hold the header's
+    /// margin, the docked composer and the keyboard).
+    @MainActor
+    init(_ scroll: UIScrollView) {
+        offsetY = scroll.contentOffset.y
+        contentHeight = scroll.contentSize.height
+        containerHeight = scroll.bounds.height
+        insetTop = scroll.adjustedContentInset.top
+        insetBottom = scroll.adjustedContentInset.bottom
     }
 
     var minOffsetY: CGFloat { -insetTop }
@@ -129,6 +148,17 @@ final class EngineCModel {
     /// The row the reader was on when older rows went in above it, and where it was: the next
     /// layouts say how far it moved (`FRAMELOG enginec prepend`, DEBUG). The bar is 0 pt.
     @ObservationIgnored private var anchor: (id: String, top: CGFloat, checks: Int)?
+    /// The oldest row shown. A chat opens on its newest `openRows` rows, so SwiftUI lays out a
+    /// screen or two to place the bottom instead of the whole page (LazyVStack laid out and
+    /// measured every row above the bottom on open: 1.5 to 4.7 s to the first rows, blocks up to
+    /// 560 ms); the rows above join `extendRows` at a time as the reader nears the top of those
+    /// shown, and SwiftUI keeps the row being read in place as they go in (the scroll position
+    /// tracks it, as for a page of older history). nil: every row.
+    @ObservationIgnored private var windowTop: String?
+    static let openRows = 30
+    static let extendRows = 40
+    /// SwiftUI's own scroll geometry: `ScrollPosition.scrollTo(y:)` takes its offsets.
+    @ObservationIgnored private var swiftUIGeometry = EngineCGeometry()
 
     // MARK: One per surface
 
@@ -271,8 +301,9 @@ final class EngineCModel {
             #endif
             ids = next
             if models.count > next.count { models = models.filter { seen.contains($0.key) } }
-            rows = next.compactMap { models[$0] }
         }
+        if !loaded, windowTop == nil, ids.count > Self.openRows { windowTop = ids[ids.count - Self.openRows] }
+        applyWindow()
         let gap = CGFloat(ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last))
         if trailingGap != gap { trailingGap = gap }
         // Find in Chat's current match moved: the rows losing and taking the mark draw again.
@@ -282,6 +313,47 @@ final class EngineCModel {
             if let marked { models[marked]?.marked = true }
             markedID = marked
         }
+    }
+
+    /// `rows` is `ids` from `windowTop` on (all of them when the window's top row went).
+    private func applyWindow() {
+        var start = 0
+        if let top = windowTop {
+            if let index = ids.firstIndex(of: top) { start = index } else { windowTop = nil }
+        }
+        let shown = ids[start...]
+        guard shown.count != rows.count || !zip(shown, rows).allSatisfy({ $0 == $1.id }) else { return }
+        rows = shown.compactMap { models[$0] }
+    }
+
+    /// The reader nears the oldest row shown: `extendRows` more go in above it.
+    private func extendWindowIfNear() {
+        guard let top = windowTop, foldHolds == 0, !surface.following, geometry.screensAbove < 3,
+              let index = ids.firstIndex(of: top) else { return }
+        let start = index - Self.extendRows
+        windowTop = start > 0 ? ids[start] : nil
+        #if DEBUG
+        EngineCLog.line("window extend from=\(index) to=\(max(0, start)) \(geometryLine)")
+        #endif
+        applyWindow()
+    }
+
+    /// Every row, for a jump that may land above the window (the top, a search hit).
+    private func openWindow() {
+        guard windowTop != nil else { return }
+        windowTop = nil
+        applyWindow()
+    }
+
+    /// The reader rests at the newest row: the window closes on the newest rows again (nothing
+    /// the reader sees moves: the scroll view holds its bottom edge).
+    private func closeWindowIfResting() {
+        guard surface.following, foldHolds == 0, position.edge == .bottom, geometry.distanceFromBottom < 2,
+              ids.count > Self.openRows * 2 else { return }
+        let top = ids[ids.count - Self.openRows]
+        guard windowTop != top else { return }
+        windowTop = top
+        applyWindow()
     }
 
     /// The id the store marks replayed for this row (`TurnRow.id`, or the turn's), as the current
@@ -302,9 +374,16 @@ final class EngineCModel {
 
     /// Every scroll step and every size change: following, the jump button, paging, the tab chrome.
     func geometryChanged(from old: EngineCGeometry, to new: EngineCGeometry, onUserScroll: ((CGFloat) -> Void)?) {
+        swiftUIGeometry = new
+        // The distances below come from the scroll view as UIKit holds it (its adjusted insets,
+        // the numbers the bench reads): from SwiftUI's geometry the jump button stayed up at the
+        // newest row (the fleet bench's open frames, 2026-12-04).
+        let previous = geometry
+        let new = scrollView.map(EngineCGeometry.init) ?? new
         geometry = new
         let moving = phase == .tracking || phase == .interacting || phase == .decelerating
         if phase == .tracking || phase == .interacting, let onUserScroll { onUserScroll(old.offsetY - new.offsetY) }
+        keepReadersBottom(from: previous, to: new)
         updateJump()
         let away = new.distanceFromBottom > 80
         if foldHolds == 0 {
@@ -314,6 +393,7 @@ final class EngineCModel {
                 setFollowing(true)
             }
         }
+        extendWindowIfNear()
         readAheadIfNear()
         if phase == .idle { pinIfFollowing() }
         #if DEBUG
@@ -324,8 +404,33 @@ final class EngineCModel {
     func phaseChanged(_ new: ScrollPhase) {
         phase = new
         guard new == .idle else { return }
+        #if DEBUG
+        EngineCLog.line("idle following=\(surface.following) \(geometryLine)")
+        #endif
         pinIfFollowing()
         spillIfResting()
+        closeWindowIfResting()
+    }
+
+    /// A reader scrolled up keeps the bottom of what they see above the composer when the bottom
+    /// inset moves (the keyboard, the composer): what rises covers the top instead, as in Telegram
+    /// and the current engine. Following, `defaultScrollAnchor(.bottom, for: .sizeChanges)` keeps
+    /// the newest line there.
+    private func keepReadersBottom(from old: EngineCGeometry, to new: EngineCGeometry) {
+        let delta = new.insetBottom - old.insetBottom
+        guard loaded, !surface.following, foldHolds == 0, phase == .idle, abs(delta) > 0.5,
+              abs(new.contentHeight - old.contentHeight) < 0.5, old.containerHeight > 0 else { return }
+        let target = min(max(new.offsetY + delta, new.minOffsetY), new.maxOffsetY)
+        guard abs(target - new.offsetY) > 0.5 else { return }
+        position.scrollTo(y: scrollY(target))
+        #if DEBUG
+        EngineCLog.line("keep-bottom delta=\(String(format: "%.1f", delta)) to=\(String(format: "%.1f", target))")
+        #endif
+    }
+
+    /// A content offset as UIKit has it (`geometry`), as `ScrollPosition.scrollTo(y:)` takes it.
+    private func scrollY(_ uikitY: CGFloat) -> CGFloat {
+        uikitY + swiftUIGeometry.offsetY - geometry.offsetY
     }
 
     /// Following and at the newest row: the scroll view holds its bottom edge from now on (new
@@ -349,13 +454,16 @@ final class EngineCModel {
             shown = jumpVisibility.update(offsetY: geometry.offsetY, minOffsetY: geometry.minOffsetY, maxOffsetY: geometry.maxOffsetY)
         }
         guard surface.showJump != shown else { return }
+        #if DEBUG
+        EngineCLog.line("jump shown=\(shown) \(geometryLine)")
+        #endif
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
     }
 
     /// Older history is read well before the top shows: within `AgentChatStore.readAheadScreens`
     /// screens of the oldest row, on every scroll step and size change.
     private func readAheadIfNear() {
-        guard loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
+        guard loaded, windowTop == nil, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
         let screens = geometry.screensAbove
         guard screens.isFinite else { return }
         store.readAhead(screensAbove: screens)
@@ -394,7 +502,7 @@ final class EngineCModel {
         if abs(distance) > screen * 1.5 {
             var cut = Transaction()
             cut.disablesAnimations = true
-            withTransaction(cut) { position.scrollTo(y: target - (distance > 0 ? screen : -screen)) }
+            withTransaction(cut) { position.scrollTo(y: scrollY(target - (distance > 0 ? screen : -screen))) }
             Task { @MainActor [weak self] in
                 withAnimation(.spring(duration: 0.4, bounce: 0)) { self?.position.scrollTo(edge: edge) }
             }
@@ -411,7 +519,7 @@ final class EngineCModel {
         if foldHolds == 0 {
             var still = Transaction()
             still.disablesAnimations = true
-            withTransaction(still) { position.scrollTo(y: geometry.offsetY) }
+            withTransaction(still) { position.scrollTo(y: swiftUIGeometry.offsetY) }
         }
         foldHolds += 1
     }
@@ -425,6 +533,21 @@ final class EngineCModel {
     // MARK: Load-older anchor (DEBUG measure)
 
     #if DEBUG
+    /// SwiftUI's scroll geometry beside the UIKit scroll view's own numbers (what the bench reads).
+    var geometryLine: String {
+        let g = swiftUIGeometry
+        var line = String(format: "swiftui off=%.1f content=%.1f container=%.1f inset=%.1f/%.1f dist=%.1f",
+                          g.offsetY, g.contentHeight, g.containerHeight, g.insetTop, g.insetBottom, g.distanceFromBottom)
+        if let scroll = scrollView {
+            let inset = scroll.adjustedContentInset
+            let bottom = scroll.contentSize.height + inset.bottom - scroll.bounds.height
+            line += String(format: " uikit off=%.1f content=%.1f bounds=%.1f inset=%.1f/%.1f dist=%.1f",
+                           scroll.contentOffset.y, scroll.contentSize.height, scroll.bounds.height,
+                           inset.top, inset.bottom, bottom - scroll.contentOffset.y)
+        }
+        return line
+    }
+
     private func notePrepend(from old: [String], to new: [String]) {
         guard loaded, let first = old.first, let index = new.firstIndex(of: first), index > 0,
               let reading = topVisibleRow() else { return }
@@ -447,12 +570,18 @@ final class EngineCModel {
 extension EngineCModel: ChatTranscriptScrolling {
     func scrollTranscript(toTop: Bool, animated: Bool) {
         setFollowing(!toTop)
-        scroll(to: toTop ? .top : .bottom, animated: animated)
+        guard toTop, windowTop != nil else {
+            scroll(to: toTop ? .top : .bottom, animated: animated)
+            return
+        }
+        // The oldest rows go in first; the jump runs once SwiftUI has them.
+        openWindow()
+        Task { @MainActor [weak self] in self?.scroll(to: .top, animated: animated) }
     }
 
     func scrollTranscript(toContentY y: CGFloat, animated: Bool) {
         setFollowing(false)
-        let target = max(geometry.minOffsetY, min(geometry.maxOffsetY, y - geometry.insetTop - ChatTranscriptController.findBarClearance))
+        let target = scrollY(max(geometry.minOffsetY, min(geometry.maxOffsetY, y - geometry.insetTop - ChatTranscriptController.findBarClearance)))
         if animated, !reducesMotion() {
             withAnimation(.spring(duration: 0.4, bounce: 0)) { position.scrollTo(y: target) }
         } else {
@@ -463,6 +592,7 @@ extension EngineCModel: ChatTranscriptScrolling {
     func revealFindBlock(_ findBlock: String, position share: Double, animated: Bool) {
         setFollowing(false)
         let id = ChatTranscriptList.rowID(findBlock: findBlock)
+        if windowTop != nil, !rows.contains(where: { $0.id == id }) { openWindow() }
         if let frame = frames.all[id] {
             scrollTranscript(toContentY: frame.minY + max(0, frame.height * CGFloat(share) - 24), animated: animated)
             return
@@ -490,6 +620,14 @@ extension EngineCModel: ChatTranscriptScrolling {
 
 extension EngineCModel: ChatBenchProbe {
     var benchScrollView: UIScrollView? { scrollView }
+
+    /// Engine C's own account per phase: rows SwiftUI laid out (each row's first frame and every
+    /// change after), rows that appeared, row builds from the store and their time.
+    var benchCounters: [String: Double] {
+        ["rowsLaidOut": Double(frames.layouts), "rowsAppeared": Double(frames.appeared), "rowBuilds": Double(reloads),
+         "rowBuildMs": Double(reloadTime.components.seconds) * 1000 + Double(reloadTime.components.attoseconds) / 1e15]
+    }
+
 
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
         guard let stack = stackView, stack.window === window else { return [] }
