@@ -2911,8 +2911,12 @@ class MacJobTest(unittest.TestCase):
         # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
         # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
         own_inputs = {"ci-target-graph"}
+        # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
+        # catalogs (globs), and it asks for no Swift tier (no build).
+        own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(s.name for s in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car",
+                          "lifecycle-accounts-walk", "mac-fast-tier"])
         for step in [s for s in steps if s.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -2931,7 +2935,14 @@ class MacJobTest(unittest.TestCase):
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs]
+        for step in [s for s in steps if s.name in own_catalog]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs | own_catalog]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
