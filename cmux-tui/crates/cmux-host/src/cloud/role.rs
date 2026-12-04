@@ -474,6 +474,10 @@ impl Role for CloudRole {
         if self.worker.is_some() {
             return Ok(());
         }
+        // The pausing mark the platform writes runs the same hook as the pausing line from
+        // acpmux, so the host goes quiet before a pause even when acpmux does not tell it
+        // (`pausing_mark.rs`).
+        super::pausing_mark::watch_once(PAUSE_HOOK);
         let bootstrap = self.bootstrap.as_mut().and_then(|bridge| bridge.start().ok());
         let (ours, theirs) = UnixStream::pair().map_err(|e| RoleError(e.to_string()))?;
         let paths = self.paths.clone();
