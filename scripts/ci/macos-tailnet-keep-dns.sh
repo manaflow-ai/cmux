@@ -26,16 +26,20 @@ while IFS= read -r service; do
   service="${service#\*}"
   servers="$(networksetup -getdnsservers "$service" 2>/dev/null | tr '\n' ' ' || true)"
   if [[ "$servers" == "100.100.100.100 " ]]; then
-    sudo networksetup -setdnsservers "$service" empty
-    sudo networksetup -setsearchdomains "$service" empty
-    reset+=("$service")
+    # sudo -n: an owned Mac's runner user has no passwordless sudo; never prompt, warn and let the check below judge.
+    if sudo -n networksetup -setdnsservers "$service" empty; then
+      sudo -n networksetup -setsearchdomains "$service" empty || true
+      reset+=("$service")
+    else
+      echo "::warning title=runner DNS::no root without a password here to reset $service's tailnet resolver; checking names as they are"
+    fi
   fi
 done < <(networksetup -listallnetworkservices 2>/dev/null)
 
 if (( ${#reset[@]} )); then
   echo "macos-tailnet-keep-dns: reset the tailnet resolver on: ${reset[*]}"
-  sudo dscacheutil -flushcache || true
-  sudo killall -HUP mDNSResponder 2>/dev/null || true
+  sudo -n dscacheutil -flushcache || true
+  sudo -n killall -HUP mDNSResponder 2>/dev/null || true
 else
   echo "macos-tailnet-keep-dns: no network service uses 100.100.100.100"
 fi

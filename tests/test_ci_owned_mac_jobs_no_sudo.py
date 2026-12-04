@@ -68,6 +68,8 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one `sudo -n /sbin/pfctl` call (pf()), never prompts; its failure records the flap leg as NOT RUN, "
         "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
+    "scripts/ci/macos-tailnet-keep-dns.sh": (
+        4, "safe: every call is `sudo -n`; a failed reset warns and the name check after it judges the runner's DNS (#73868)"),
     "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
     "scripts/ci/cmux_next_pair_e2e.py": (
