@@ -151,7 +151,8 @@ lives in the launchd supervisor (`supervisor_version` 6: only a copy with a high
 - Holds: with no room, the supervisor holds every free slot that is cold (no app build and no built test tree) beyond
   the room, the lowest left open, under the lease owner `ios-live-disk-cap`; under the floor it holds every free slot.
   Every host.sh's take skips a held slot, so an old client gets a warm slot or goes on to the next host. A hold is a
-  10 min lease the supervisor renews, and goes as soon as there is room (`supervise.log`: `disk: Data N GiB free, ...;
+  2 h lease the supervisor renews (before each slot it supervises, so a long relaunch never lets it lapse), and goes as
+  soon as there is room (`supervise.log`: `disk: Data N GiB free, ...;
   holding free slots 3,4 (took 3,4, released none)`). The supervisor never touches a slot it does not hold.
 - This host.sh's `slot-take` hands out a built slot, or one whose test tree is built, but no cold one without room:
   `ios-live: HOST: Data 60 GiB free, under the 75 GiB a cold slot needs (the 40 GiB floor, 35 GiB to build it); no new

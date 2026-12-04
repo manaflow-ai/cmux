@@ -965,16 +965,20 @@ supervise_one() {
 # wait behind it (its trim runs detached).
 supervise_all() {
   local d n
+  # The disk cap before each supervise-one too: a relaunch can hold the pass for half an hour, and launchd starts no
+  # other pass meanwhile, so holds are renewed and released on time.
   disk_cap_tick
   for d in "$base_root"/people/*/; do
     [[ -f "$d/person.json" ]] || continue
     n="$(basename "$d")"
+    disk_cap_tick
     (IOS_LIVE_SLOT="" IOS_LIVE_PERSON="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   # A pair's phone, once its hold has paired it (pair.json): the hold owns the Mac app and the first launch.
   for d in "$base_root"/pairs/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9]$ && -f "$d/pair.json" ]] || continue
+    disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   # A slot the disk cap holds has no driver: it is left alone.
@@ -984,6 +988,7 @@ supervise_all() {
     python3 -I -c 'import json, sys, time
 o = json.load(open(sys.argv[1]))
 sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] else 1)' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || continue
+    disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   warm_tick
@@ -1004,8 +1009,8 @@ sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] 
 #     only with room for one, and this host.sh's slot-take takes a slot that is not up only with room for one;
 #   - disk_cap_tick holds free slots under the lease owner ios-live-disk-cap: every free slot while the host is under
 #     the floor, else the free slots that are not up beyond the room (the lowest stay open). A take by any host.sh skips
-#     a held slot, so an old client gets a built slot or none. A hold lapses after 10 min unless renewed, and goes as
-#     soon as there is room;
+#     a held slot, so an old client gets a built slot or none. A hold lapses after 2 h unless renewed (the cap runs
+#     before each slot's supervise-one, so a long pass still renews it), and goes as soon as there is room;
 #   - under the floor plus one cold slot the supervisor trims (_disk-trim, in the background, at most every 10 min),
 #     until the volume is back over that mark: test runs that ended over 2 h ago with nothing open in them (lsof), then
 #     the build products of free slots, the highest slot first: the FFI cargo targets older builds left behind
@@ -1020,7 +1025,9 @@ base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 LOG_BASE = base
 '"$lease_log_py"'
 now = time.time()
-PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 600, 300, 2 * 3600
+# A hold outlives a supervise pass: one app relaunch held a pass for 38 min on cmux11s-mac-mini (2026-12-04), and a
+# 10 min hold lapsed meanwhile. It is renewed once under 90 min is left, and released as soon as there is room.
+PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 2 * 3600, 90 * 60, 2 * 3600
 stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 def free_gib():  # df -g as below_floor reads it; None when it says nothing readable (no floor, no cap)
     try:
@@ -1277,8 +1284,9 @@ plist_label=com.cmux.ios-live.supervise
 # 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: the Data floor stops warm builds,
 # 5: warm builds take build slots and the FFI cache, 6: the disk cap: warm counts clamped to 2 and 1800 s whatever
 # host.conf says, a warm build only with room for a cold slot over the floor, free slots held while there is none,
-# finished runs and free slots' build products trimmed under the floor plus one cold slot).
-supervisor_version=6
+# finished runs and free slots' build products trimmed under the floor plus one cold slot, 7: cap holds last 2 h and
+# are renewed before each slot's supervise-one, the trim says why it keeps a finished run).
+supervisor_version=7
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"

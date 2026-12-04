@@ -13,7 +13,7 @@ host.sh runs here for real (Linux or a Mac, no Xcode): its test tree is a clone 
 scripts/ci/cmux-next-ios-sim.sh is a fake that calls `xcodebuild`, and the "real" xcodebuild and cargo after the
 shims on PATH are fakes that log and wait for a release file.
 
-IosLiveDiskCap (below): the disk cap the launchd supervisor keeps (supervisor_version 6). 2026-12-04: slot hosts fell
+IosLiveDiskCap (below): the disk cap the launchd supervisor keeps (supervisor_version 6 on). 2026-12-04: slot hosts fell
 back under the 40 GiB Data floor within about 30 min of a cleanup. A cold slot build takes 25-50 GiB (src, test-src,
 test-dd) and the floor only stopped new work once the volume was already under it; a client older than #74522 also wrote
 warm_slots=6 / warm_every=600 into host.conf on every take. aws-m4pro-1 reached 0 bytes free and its test runs died on
@@ -492,9 +492,19 @@ class IosLiveDiskCap(unittest.TestCase):
         self.supervise(30)
         self.assertEqual([self.owner(i) for i in (1, 2, 3, 4)],
                          ["ios-live-disk-cap", "agent-b", "ios-live-disk-cap", "ios-live-disk-cap"])
-        # A hold is a 10 min lease, renewed by the supervisor; never a held slot's.
+        # A hold is a 2 h lease (a relaunch held one supervise pass for 38 min), renewed by the supervisor once under
+        # 90 min is left; never a held slot's.
         cur = json.loads((self.slot(1) / "lease" / "owner.json").read_text())
-        self.assertLessEqual(cur["until"] - time.time(), 600 + 5)
+        self.assertLessEqual(cur["until"] - time.time(), 2 * 3600 + 5)
+        self.assertGreater(cur["until"] - time.time(), 2 * 3600 - 60)
+        p = self.slot(1) / "lease" / "owner.json"
+        later = int(time.time()) + 100 * 60
+        p.write_text(json.dumps(dict(cur, until=later)))
+        self.supervise(30)
+        self.assertEqual(json.loads(p.read_text())["until"], later, "over 90 min left: no renewal")
+        p.write_text(json.dumps(dict(cur, until=int(time.time()) + 80 * 60)))
+        self.supervise(30)
+        self.assertGreater(json.loads(p.read_text())["until"] - time.time(), 2 * 3600 - 60)
 
     def test_a_slot_with_its_test_tree_built_counts_as_warm(self) -> None:
         # Most agents only run tests: a slot whose test-dd is built costs little more disk. It stays open with no room.
@@ -586,7 +596,7 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertNotIn("trimming", self.supervise(80))  # over the mark
 
     # --- the supervisor copy -----------------------------------------------------------------------------------------------
-    def test_an_older_host_sh_never_replaces_the_v6_supervisor(self) -> None:
+    def test_an_older_host_sh_never_replaces_a_newer_supervisor(self) -> None:
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         newer = bin_dir / "supervise-host.sh"
@@ -595,8 +605,10 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertIn("version 99 runs, newer than this host.sh's", p.stdout)
         self.assertEqual(newer.read_text(), "#!/usr/bin/env bash\nsupervisor_version=99\n")
         self.assertFalse((self.tmp / "launchctl.log").exists())
-        version = [x for x in HOST_SH.read_text().splitlines() if x.startswith("supervisor_version=")]
-        self.assertEqual(version, ["supervisor_version=6"])
+        # The cap needs 6 at least (7: holds that outlive a supervise pass), so every host running an older one takes it.
+        version = [int(x.split("=")[1]) for x in HOST_SH.read_text().splitlines() if x.startswith("supervisor_version=")]
+        self.assertEqual(len(version), 1)
+        self.assertGreaterEqual(version[0], 7)
 
 
 if __name__ == "__main__":

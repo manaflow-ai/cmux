@@ -174,7 +174,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
         conf = lambda: (self.host_home / "ios-live" / "host.conf").read_text().split()  # noqa: E731
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
         self.assertEqual(conf(), ["slots=6", "warm_slots=2", "warm_every=1800", "min_free_gib=40"])
-        # The env may lower them, never raise them past 2 slots or under 1800 s: the supervisor (version 6) keeps to
+        # The env may lower them, never raise them past 2 slots or under 1800 s: the supervisor (version 6 on) keeps to
         # those whatever host.conf says, so the client sends what will happen.
         self.ok("a", "lease", "take", IOS_LIVE_WARM_SLOTS="4", IOS_LIVE_WARM_EVERY="900", **env)
         self.assertEqual(conf(), ["slots=6", "warm_slots=2", "warm_every=1800", "min_free_gib=40"])

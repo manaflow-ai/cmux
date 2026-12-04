@@ -128,7 +128,7 @@ else
   # keeper builds a free, stale one at most every 30 min; a held slot is never touched), so a take finds a warm phone.
   # Two, not every slot: six warm builds every 10 min held aws-m4pro-1 (14 cores) at load 600-1000 (2026-12-04).
   # IOS_LIVE_WARM_SLOTS and IOS_LIVE_WARM_EVERY may lower the count and lengthen the interval, never more than 2 slots or
-  # less than 1800 s: the host's supervisor (supervisor_version 6) keeps to those whatever host.conf says, so the client
+  # less than 1800 s: the host's supervisor (supervisor_version 6 on) keeps to those whatever host.conf says, so the client
   # sends what will happen, and host.conf says so too.
   host_env() {
     local n w e; n="$(slots_for "$1")"; w=$(( n < 2 ? n : 2 ))
