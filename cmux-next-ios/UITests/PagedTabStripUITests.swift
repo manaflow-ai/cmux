@@ -184,7 +184,7 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     /// Taps, one per kind of chip: the next chip, the one after it, the active chip (its page
-    /// menu, no tab change), a chip back, then a chip of another pane after a fling to the pane's end.
+    /// menu, no tab change), a chip back, then from the second pane's tab the first pane's last chip.
     @MainActor
     private func runTaps(quickSlide q: String, appearance a: String) throws {
         let app = open(appearance: a, strip: true, quickSlide: q)
@@ -223,17 +223,18 @@ final class PagedTabStripUITests: XCTestCase {
         shot(app, "\(q)-44-tapped-back")
         assertActive(app, "t-strip-ho", "\(q): a tapped chip to the left becomes the tab")
 
-        // Out to the first pane's last tab, then a tap on the second pane's chip past the divider.
-        for _ in 0..<4 {
+        // Into the second pane, then a tap on the first pane's last chip, past the divider. (From
+        // the first pane's long last chip, the second pane's chip sits under the grid button.)
+        for _ in 0..<5 {
             fling(center)
             pause(0.8)
         }
-        assertActive(app, "t-strip-long", "\(q): four flings reach the first pane's last tab")
-        tapChip(app, "t-strip-solo")
+        assertActive(app, "t-strip-solo", "\(q): five flings reach the second pane's tab")
+        tapChip(app, "t-strip-long")
         pause(1.0)
         shot(app, "\(q)-45-tapped-across-panes")
-        assertActive(app, "t-strip-solo", "\(q): a tapped chip of the next pane becomes the tab")
-        assertCentered(app, "t-strip-solo")
+        assertActive(app, "t-strip-long", "\(q): a tapped chip of the pane before becomes the tab")
+        assertCentered(app, "t-strip-long")
     }
 
     /// Every pane's tabs in one row (Aziz, 2026-12-03): a swipe off a pane's last tab lands on the
@@ -350,6 +351,13 @@ final class PagedTabStripUITests: XCTestCase {
         let f = liveFrame(app, id) ?? element.frame
         let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
         print("CMUX_STRIP_TAPCHIP \(id) live=\(f) own=\(element.frame)")
+        // A chip under the bar's own buttons is not one a person can tap.
+        for label in ["Back", "Tabs"] {
+            let button = app.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+            if button.exists, button.frame.insetBy(dx: -4, dy: 0).contains(CGPoint(x: x, y: f.midY)) {
+                return XCTFail("chip \(id) at x \(Int(x)) is under the \(label) button \(button.frame)")
+            }
+        }
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
     }
 
@@ -493,14 +501,18 @@ final class PagedTabStripUITests: XCTestCase {
 
     /// The page's background runs up under the bar to the top of the screen: the color at the
     /// very top (beside the status bar's clock and icons) is the page's own color below the bar.
+    /// The top is read at both screen edges, outside the page's text margins: a chat's text runs up
+    /// under the bar, blurred, so the middle of the top reads that text (iOS 27.2, 2026-12-04).
     private func assertNoSeam(_ app: XCUIApplication, below y: CGFloat, _ label: String) {
         let image = app.screenshot().image
-        let top = pixel(image, at: CGPoint(x: app.frame.midX, y: 2))
         let page = pixel(image, at: CGPoint(x: app.frame.maxX - 3, y: y))
-        print("CMUX_STRIP_SEAM \(label) top=\(top) page=\(page) y=\(Int(y))")
-        guard let top, let page else { return XCTFail("\(label): no pixels") }
-        let delta = zip(top, page).map { abs(Int($0) - Int($1)) }.max() ?? 0
-        XCTAssertLessThanOrEqual(delta, 12, "\(label): the top of the screen \(top) is not the page's color \(page)")
+        for x in [app.frame.minX + 3, app.frame.maxX - 3] {
+            let top = pixel(image, at: CGPoint(x: x, y: 2))
+            print("CMUX_STRIP_SEAM \(label) x=\(Int(x)) top=\(top) page=\(page) y=\(Int(y))")
+            guard let top, let page else { return XCTFail("\(label): no pixels") }
+            let delta = zip(top, page).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            XCTAssertLessThanOrEqual(delta, 12, "\(label): the top of the screen at x \(Int(x)) \(top) is not the page's color \(page)")
+        }
     }
 
     /// One pixel's RGB at a point of `image` (points, top-left origin).
