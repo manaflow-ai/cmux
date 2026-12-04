@@ -65,8 +65,7 @@ reason = "Checks scripts/ci/cmux_machine_channel_twin.py (TWIN_BUILD): a push ta
 
 [[test]]
 path = "tests/test_cmux_next_app_data_guard.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_app_data_guard.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_app_ffi_pin_scope.py"
