@@ -232,12 +232,6 @@ import Testing
         #expect(fixture.show(a).map(\.id) == a)
     }
 
-    /// A batch that maps every staged row.
-    final class Batch: SidebarRowBatch {
-        func begin() {}
-        func run() -> Bool { true }
-    }
-
     /// What a batched row keeps of its stage (in the app, the stage's facts: its tab and workspace records).
     final class Facts {}
     final class WeakFacts { weak var facts: Facts? }
@@ -247,7 +241,7 @@ import Testing
     /// the feed drops them then, so a parked row holds no record of a tab or workspace that closed meanwhile.
     @Test func aParkedRowWhoseStageChangedHoldsNoKeptFacts() {
         let fixture = Fixture(), id = WorkspaceID("x0")
-        let input = StageInput(), batch = Batch(), weak = WeakFacts()
+        let input = StageInput(), batch = Batch(), weak = WeakFacts() // `Batch` runs by default: it maps every staged row
         let make = SidebarRowFeed.Make(batch: batch, stage: { input.value }, finish: { SidebarWorkspace(id: id, machineID: .local, title: "v\($0)") },
                                        staged: { _ in
                                            let facts = Facts()
