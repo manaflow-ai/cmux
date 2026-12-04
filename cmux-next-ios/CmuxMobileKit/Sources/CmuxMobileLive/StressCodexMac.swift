@@ -79,6 +79,12 @@ public actor StressCodexMac {
     /// Chats that run turns by themselves: the last few opened.
     private var running: [String] = []
     static let autoChats = 4
+    /// Proof rigs (I62): no earlier turns on a first open, no turns of its own, and a person's
+    /// message gets a finished turn that asks nothing, so a recording shows only what it drives.
+    private var plain = false
+    private var plainTurns = 0
+
+    public func setPlain(_ value: Bool) { plain = value }
 
     init(turns: [Turn], recordedCwd: String, speed: Double = 1,
          report: @escaping @Sendable (String, Activity) async -> Void = { _, _ in }) {
@@ -156,7 +162,7 @@ public actor StressCodexMac {
             reply(id, .object(["sessions": .array(order.compactMap { sessions[$0].map(row) })]))
         case "_acpmux/attach":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
-            if sessions[sessionID]?.records.isEmpty == true { writeHistory(sessionID) }
+            if !plain, sessions[sessionID]?.records.isEmpty == true { writeHistory(sessionID) }
             let page = self.page(sessionID, params)
             let session = sessions[sessionID]!
             reply(id, .object([
@@ -226,7 +232,7 @@ public actor StressCodexMac {
             sessions[sessionID]?.asksFirst = false
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
         }
-        guard sessions[sessionID]?.auto == nil else { return }
+        guard !plain, sessions[sessionID]?.auto == nil else { return }
         let speed = self.speed
         sessions[sessionID]?.auto = Task { [weak self] in
             while !Task.isCancelled {
@@ -250,6 +256,12 @@ public actor StressCodexMac {
         // A person's message gets any turn; failures are rarer than in the mock's own mix.
         var turn = turns[rng.below(turns.count)]
         if turn.result["status"]?.stringValue == "failed", rng.chance(60) { turn = turns[rng.below(turns.count)] }
+        let finished = turns.filter { !$0.asks && $0.result["status"]?.stringValue == "completed" }
+        if plain, !finished.isEmpty {
+            // In order, so a recording waits for known words.
+            turn = finished[plainTurns % finished.count]
+            plainTurns += 1
+        }
         start(turn, text: next.text, promptID: next.promptID, reply: next.reply, in: sessionID)
     }
 
