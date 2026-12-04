@@ -416,9 +416,9 @@
     },
     {
       "id": "workspaces-reader-under-load",
-      "title": "Under a busy Mac (rows arriving above, Needs You entries, title churn, rows above gaining or losing their status line), the Workspaces row being read never moves in a frame the person does not move the list, at every direction and scroll speed",
-      "source": ["aziz:infinite-lists-gap-audit-A#SH-6", "regression:31"],
-      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests", "CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests", "CmuxMobileWorkspacesTests/WorkspacesRowsGrowInPlaceTests"],
+      "title": "Under a busy Mac (rows arriving above, Needs You entries, title churn, rows above gaining or losing their status line), the Workspaces row being read never moves in a frame the person does not move the list, at every direction and scroll speed, and is where it was after another tab or a workspace was shown over the list",
+      "source": ["aziz:infinite-lists-gap-audit-A#SH-6", "regression:31", "regression:33"],
+      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests", "CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests", "CmuxMobileWorkspacesTests/WorkspacesRowsGrowInPlaceTests", "CmuxMobileWorkspacesTests/WorkspacesAwayAndBackTests"],
       "ui": ["WorkspacesStressUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
@@ -431,7 +431,8 @@
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/ListReaderWatchTests.swift",
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesRowsGrowInPlaceTests.swift",
-        "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
+        "cmux-next-ios/UITests/WorkspacesStressUITests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesAwayAndBackTests.swift"
       ]
     },
     {

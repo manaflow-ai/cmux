@@ -15,6 +15,11 @@ import XCTest
 /// point otherwise in any frame (acceptance SB, the viewport principle), when it measured fewer
 /// than 30 frames in all or under the finger, or when nothing changed above the reader. Each case
 /// keeps its counts as a `WSSTRESS-<direction>-<speed>` line and an attachment.
+///
+/// `testAwayAndBack` is the improve loop's tour under 500 busy agents (545 rows): deep in the list,
+/// the person leaves for another tab and comes back, then opens a workspace and goes back, while
+/// rows keep arriving above the one being read. The row being read is where they left it (the
+/// tour saw it move 61.3 pt on 44c957c0: the list kept it in place only while in the window).
 final class WorkspacesStressUITests: XCTestCase {
     override func setUp() {
         // Every case is measured and recorded, also after an assertion fails.
@@ -27,6 +32,7 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testUpSlow() { stress("up", .slow) }
     @MainActor func testUpMedium() { stress("up", .medium) }
     @MainActor func testUpFast() { stress("up", .fast) }
+    @MainActor func testAwayAndBack() { awayAndBack() }
 
     enum Speed: String {
         case slow, medium, fast
@@ -57,7 +63,9 @@ final class WorkspacesStressUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch() -> (XCUIApplication, XCUIElement, XCUIElement) {
+    /// `agents` working agents over `rows` workspaces, titles changing `titleHz` a second each, a new
+    /// workspace every `addSeconds`.
+    private func launch(agents: Int = 8, rows: Int = 120, titleHz: Int = 3, addSeconds: Int = 1) -> (XCUIApplication, XCUIElement, XCUIElement) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -65,10 +73,10 @@ final class WorkspacesStressUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
         app.launchEnvironment["CMUX_MOBILE_LIST_SETTLE"] = "0"
         app.launchEnvironment["CMUX_MOBILE_LIST_READER_WATCH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD"] = "8"
-        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ROWS"] = "120"
-        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_TITLE_HZ"] = "3"
-        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ADD_SECONDS"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD"] = "\(agents)"
+        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ROWS"] = "\(rows)"
+        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_TITLE_HZ"] = "\(titleHz)"
+        app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ADD_SECONDS"] = "\(addSeconds)"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
@@ -147,5 +155,52 @@ final class WorkspacesStressUITests: XCTestCase {
         XCTAssertGreaterThan(reading.above, 0, "\(name): nothing changed above the row being read (\(reading.raw))")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
                                  "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
+    }
+    /// Deep in the list under 500 busy agents: Home and back, then a workspace opened and back, a new
+    /// workspace arriving at the top every 3 s throughout. The watch keeps measuring while the list is
+    /// away (its laid-out rows against its offset), and again once it is back.
+    @MainActor
+    private func awayAndBack() {
+        let (app, list, watch) = launch(agents: 500, rows: 545, titleHz: 1, addSeconds: 3)
+        defer { app.terminate() }
+        let name = "WSSTRESS-away-and-back"
+        for _ in 0..<3 { list.swipeUp(velocity: .fast) }
+        // Rest deep in the list until the watch has counted still frames there.
+        _ = rest(watch, frames: 30, changes: 0, timeout: 10)
+        let deep = read(watch)
+        edgeShot(app, "\(name)-deep")
+        let home = app.tabBars.buttons["Home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "\(name): no Home tab\n\(app.debugDescription)")
+        home.tap()
+        // Away for two arrivals and more.
+        Thread.sleep(forTimeInterval: 7)
+        app.tabBars.buttons["Workspaces"].tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "\(name): the list did not come back")
+        _ = rest(watch, frames: 30, changes: 0, timeout: 10)
+        edgeShot(app, "\(name)-back-from-home")
+        let afterTab = read(watch)
+        let row = list.cells.element(boundBy: 3)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "\(name): no row to open")
+        row.tap()
+        Thread.sleep(forTimeInterval: 7)
+        let nav = app.navigationBars.buttons.firstMatch
+        if nav.exists, nav.isHittable {
+            nav.tap()
+        } else {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        }
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "\(name): the list did not come back after the workspace")
+        _ = rest(watch, frames: 60, changes: 0, timeout: 10)
+        let reading = read(watch)
+        edgeShot(app, "\(name)-back-from-workspace")
+        let line = "{\"case\":\"away-and-back\",\"samples\":\(reading.samples),\"shifted\":\(reading.shifted),"
+            + "\"maxShift\":\(reading.maxShift),\"above\":\(reading.above),\"deep\":\"\(deep.raw)\",\"afterTab\":\"\(afterTab.raw)\"}"
+        edgeNote(line, name)
+        print("WORKSPACES \(name) \(line)")
+        XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
+        XCTAssertGreaterThan(reading.samples, deep.samples, "\(name): the watch measured nothing after coming back (\(reading.raw))")
+        XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
+                                 "\(name): the row being read moved \(reading.maxShift) pt with no finger on the list (\(reading.shifted) frames; \(reading.raw))")
     }
 }
