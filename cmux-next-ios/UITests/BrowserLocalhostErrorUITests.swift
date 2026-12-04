@@ -61,6 +61,39 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
         }
     }
 
+    /// A mirrored page only the Mac can load (its `localhost` when the Mac doesn't forward it):
+    /// the page menu has no Open on iPhone row that could only refuse with a toast. A public page
+    /// keeps the row.
+    @MainActor
+    func testAMacOnlyPageOffersNoOpenOnIPhone() {
+        for (kind, offered) in [("localhost", false), ("public", true)] {
+            for look in ["light", "dark"] {
+                let app = launch(kind, choice: "stream", look: look)
+                XCTAssertTrue(app.descendants(matching: .any)["browser.placement.caption"].waitForExistence(timeout: 20))
+                pause(2)
+                let menu = app.buttons["Page Menu"].firstMatch
+                XCTAssertTrue(menu.waitForExistence(timeout: 10), "page menu\n\(app.debugDescription)")
+                menu.tap()
+                XCTAssertTrue(row(app, "Copy Link").waitForExistence(timeout: 5), "the menu is open\n\(app.debugDescription)")
+                pause(1)
+                attach(app, "menu-\(kind)-\(look)")
+                let open = row(app, "Open on iPhone")
+                XCTAssertEqual(open.exists, offered, "Open on iPhone for \(kind)")
+                if open.exists, !offered {
+                    // What a refusal looked like: a toast after the tap.
+                    open.tap()
+                    pause(1.5)
+                    attach(app, "menu-\(kind)-tapped-\(look)")
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor private func row(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
     @MainActor private func launch(_ kind: String, choice: String, look: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-placement", kind, "-cmuxMobile.settings.browserOpenDefault", choice,
