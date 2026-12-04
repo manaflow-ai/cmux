@@ -355,10 +355,10 @@ struct CloudMove {
     func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
         let machines = services.machines
-        let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
-        // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
-        if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
-            let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
+        let id = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).map { $0.hasPrefix("machine:") ? String($0.dropFirst("machine:".count)) : $0 }.flatMap { $0 == except ? nil : $0 }
+        // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on). acpmux places the move as it places all work (``CloudMoveBroker``): a hold, the fleet pause or the plan caps stop it here.
+        if let refused = await CloudMoveBroker.refusal(call: QuitAgents.environment(services).map { env in { try await env.catalogCall($0, params: $1) } }, machine: id, title: nil) { throw Failure(message: refused, retry: id.map { .move(machineID: $0) }) }
+        if let id {
             guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: .move(machineID: id)) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
