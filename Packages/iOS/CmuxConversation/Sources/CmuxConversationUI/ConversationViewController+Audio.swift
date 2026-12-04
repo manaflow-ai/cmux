@@ -40,7 +40,8 @@ extension ConversationViewController: ConversationAudioHost {
 /// cmux iPhone app's v1 does, behind its voice switch); off, the field draws no microphone and
 /// nothing in the composer records. Read when each composer is built.
 @MainActor
-public enum ConversationAudioRecording {
+public struct ConversationAudioRecording {
+    public init() {}
     public static var isOffered = true
 }
 
