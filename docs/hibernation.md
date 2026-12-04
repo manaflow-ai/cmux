@@ -100,9 +100,19 @@ instead:
 - From the agent's shell the same four are `acpmux bg start|list|output|stop` (`cli/bg.rs`), on
   the agent's caller token: a list or a stop reaches only the tasks its caller started (a Claude
   Code subagent's Bash carries its mark), and the CLI never widens a stop. Every agent's shell
-  has it, whatever tools its chat lists. Claude Code's TaskStop does not know a `bg-` id, so the
-  hook turns such a call away with `acpmux bg stop ID` (`bg_hook::task_stop_answer`), and
-  `process start` names that call beside the one that reads the task.
+  has it, whatever tools its chat lists. Claude Code's TaskStop does not know a `bg-` id, so
+  `process start` names `acpmux bg stop ID` beside the call that reads the task, and the Chief's
+  subagent rules name the three calls. The hook's answer to TaskStop on a `bg-` id
+  (`bg_hook::task_stop_answer`) does not reach the agent on Claude Code 2.1.335: it checks the id
+  before any hook runs, so neither PreToolUse nor PostToolUseFailure sees the call (measured
+  2026-12-03); it answers only a Claude Code that asks its hooks first.
+- A caller that cannot be told from a subagent is no one, never the lead (`server/bg_tasks.rs`
+  `caller_of`). A Codex subagent runs in a thread of its own with no hook to mark it, so in a
+  Codex chat a call is the lead's only when the CLI matched `CODEX_THREAD_ID` with the session's
+  own thread (`callerLead`); a CLI that could not read that id (`callerUnknown`) and the MCP
+  tools, which never know the thread, list and stop no one's tasks unless asked for every task
+  (`all`, `force_other_owner`). Such a caller's read takes no task's end as told, and its start
+  runs as the lead's, which the lead can stop.
 - In Claude Code a PreToolUse hook in the session's `cmux` plugin (`acpmux __bg-hook`,
   `src/bg_hook.rs`) rewrites a `run_in_background` Bash call (and a known-slow foreground one)
   into `acpmux process start -- COMMAND` in the foreground (`updatedInput`, no permission

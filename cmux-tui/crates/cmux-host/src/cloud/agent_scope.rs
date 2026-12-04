@@ -144,11 +144,39 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        // `preview`: the list, URL and share asks of `cloud/preview.rs` (#33226), the same
+        // previews reached with the same credential.
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
+            "/v1/cloud/machines/{machine}/previews/{port}",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "PUT /v1/cloud/machines/{machine}/previews/{port}/grants",
         ],
+        state: State::Works,
+    },
+    Verb {
+        id: "wait-ci",
+        line: "Wait on CI: `cmux wait pr N` or `cmux wait run ID` (or run_wait, pr_wait) blocks until a pull \
+request's checks or a workflow run finish, and a red one names the failing check and step. Run it \
+in the background instead of a `sleep` loop around `gh`: reads that find nothing new cost no \
+GitHub quota. It reads GitHub with this chat's own GitHub connection.",
+        cli: &["wait pr", "wait run", "pr-wait"],
+        mcp: &["pr_state", "pr_wait", "run_wait"],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "worktree",
+        line: "A second checkout: `cmux worktree add NAME [--base REF]` (or worktree_add) makes a git \
+worktree of this chat's repository on branch cmux/NAME in seconds and prints its folder; \
+node_modules, .venv and target come along copy-on-write where the disk can. Use it to work on \
+several branches on this machine instead of cloning again; `cmux worktree list` shows them.",
+        cli: &["worktree add", "worktree new", "worktree list", "worktree ls"],
+        mcp: &["worktree_add"],
+        socket: &[],
+        platform: &[],
         state: State::Works,
     },
     Verb {
@@ -167,6 +195,26 @@ inbox) reach chats on this machine.",
 in the app.",
         cli: &["link access request"],
         mcp: &[],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "browser",
+        line: "Browse: browser_repl_open, browser_repl_eval (Playwright code with `page`, `screenshot()`), \
+browser_repl_list, browser_repl_close drive a headless browser on this machine (the browser host \
+the image bakes); localhost here is this machine.",
+        cli: &[],
+        // The browser host's operations (`spec/browser-host-operations.json`), one tool each
+        // (cmux-tui `mcp/browser_tools.rs`); a drift test keeps this list equal to that catalog.
+        mcp: &[
+            "browser_repl_close",
+            "browser_repl_eval",
+            "browser_repl_guide",
+            "browser_repl_list",
+            "browser_repl_open",
+            "browser_repl_reset",
+        ],
         socket: &[],
         platform: &[],
         state: State::Works,
