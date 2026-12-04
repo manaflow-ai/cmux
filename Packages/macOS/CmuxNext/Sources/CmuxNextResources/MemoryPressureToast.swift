@@ -81,9 +81,10 @@ public final class MemoryPressureToast {
         let named = breakdown.named()
         // Nothing worth naming: the programs in cmux are not what fills this Mac.
         guard let top = named.first, let host, let window = host.memoryToastWindow else { return }
-        let parts = named.enumerated().map { index, group in
+        // Each group names its workspace (the one whose tab holds most of it), so the person sees where it runs.
+        let parts = named.map { group in
             let text = MemoryPressureToastStrings.group(group.name, count: group.count, memory: ResourceFormat.memory(group.bytes))
-            guard index == 0, let tab = group.tabID, let workspace = host.memoryWorkspaceName(ofTab: tab) else { return text }
+            guard let tab = group.tabID, let workspace = host.memoryWorkspaceName(ofTab: tab) else { return text }
             return MemoryPressureToastStrings.group(text, in: workspace)
         }
         let message = MemoryPressureToastStrings.message(app: ResourceFormat.memory(breakdown.appBytes),
