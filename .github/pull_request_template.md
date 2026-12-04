@@ -1,4 +1,5 @@
 <!-- Before drafting or revising this description, read ../STYLE.md. Lead with the problem and the resulting behavior, keep it proportional, and delete any section or checklist line that does not apply. -->
+<!-- Performance change (a bench, p50/p95/p99, frame, CPU, memory or latency claim)? Title it `perf(scope): what changed, <metric> <before> → <after>`, and make the first lines `**Measured:** <before> → <after>` and `**Bench:** <the command>`, so each win is attributed to the PR that made it. gh-merge-green warns when either is missing. -->
 <!-- First pull request here? docs/start-here.md covers what reviewers look for and what CI runs for you: https://github.com/manaflow-ai/cmux/blob/main/docs/start-here.md -->
 
 ## Summary
