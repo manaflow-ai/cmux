@@ -45,6 +45,11 @@ import UIKit
         }
     }
 
+    /// The list's last edge decisions (the head only; shipped has no edge log).
+    static func edges(_ rig: Rig) -> String {
+        " edges=\(rig.list.edgeLog.suffix(6))"
+    }
+
     /// The MEM-CAP test's own loop: 300 pt every 16 ms, never resting.
     @Test(arguments: [300.0, 200.0, 100.0]) func continuousFling(step: Double) async throws {
         let rig = try await Rig.make(events: 3000)
@@ -61,7 +66,7 @@ import UIKit
             if table.contentOffset.y >= end - 1, rig.store.olderOnDisk > 0 {
                 if run == 0 {
                     runs += 1
-                    if stalls.count < 6 { stalls.append("f\(frames) rows=\(table.numberOfRows(inSection: 1)) old=\(rig.store.olderOnDisk) \(rig.list.edgeLog.suffix(4))") }
+                    if stalls.count < 6 { stalls.append("f\(frames) rows=\(table.numberOfRows(inSection: 1)) old=\(rig.store.olderOnDisk) held=\(rig.list.edgeLog.last { $0.hasPrefix("held") } ?? "none") \(rig.list.edgeLog.suffix(3))") }
                 }
                 stalled += 1
                 run += 1
@@ -94,8 +99,14 @@ import UIKit
         defer { rig.window.isHidden = true; rig.store.useSpill(nil) }
         let table = rig.table
         var stalled = 0, runs = 0, run = 0, frames = 0, flings = 0, maxHeld = 0
+        // Per fling: the event at the top before it, after its motion, after its rest (eN: N counts down going older).
+        func at() -> Int { FeedReadBackPillTests.topRow(table).flatMap { Int($0.dropFirst()) } ?? -1 }
+        var log: [String] = []
+        var movedRows = 0, restRows = 0
         while frames < 6000, flings < 200, rig.store.olderOnDisk > 0 || rig.store.isLoadingOlder {
             flings += 1
+            let a = at(), y0 = table.contentOffset.y
+            var asked: CGFloat = 0
             var v = speed
             while v > 20, frames < 6000 {
                 frames += 1
@@ -109,6 +120,7 @@ import UIKit
                 } else {
                     run = 0
                 }
+                asked += min(end, table.contentOffset.y + v * 0.016) - table.contentOffset.y
                 table.contentOffset.y = min(end, table.contentOffset.y + v * 0.016)
                 v *= pow(0.998, 16)
                 rig.window.layoutIfNeeded()
@@ -117,6 +129,8 @@ import UIKit
                 maxHeld = max(maxHeld, rig.store.visibleItems.count)
             }
             run = 0
+            rig.window.layoutIfNeeded()
+            let b = at(), y1 = table.contentOffset.y
             for _ in 0..<6 {
                 frames += 1
                 rig.window.layoutIfNeeded()
@@ -124,8 +138,15 @@ import UIKit
                 rig.update()
                 maxHeld = max(maxHeld, rig.store.visibleItems.count)
             }
+            rig.window.layoutIfNeeded()
+            let c = at()
+            movedRows += a - b
+            restRows += b - c
+            if log.count < 10 || flings % 5 == 0 {
+                log.append("#\(flings) e\(a)->e\(b)->e\(c) asked=\(Int(asked)) dy=\(Int(y1 - y0)) rows=\(rig.table.numberOfRows(inSection: 1)) old=\(rig.store.olderOnDisk) new=\(rig.store.newerOnDisk)\(Self.edges(rig))")
+            }
         }
-        let line = "FLING-PARITY toRest speed=\(Int(speed)) flings=\(flings) frames=\(frames) flingsCutAtTheEnd=\(runs) olderOnDisk=\(rig.store.olderOnDisk) maxHeld=\(maxHeld)"
+        let line = "FLING-PARITY toRest speed=\(Int(speed)) flings=\(flings) frames=\(frames) flingsCutAtTheEnd=\(runs) olderOnDisk=\(rig.store.olderOnDisk) maxHeld=\(maxHeld) movedRows=\(movedRows) restRows=\(restRows) log=\(log)"
         print(line)
         #expect(Bool(false), "\(line)")
     }
