@@ -240,6 +240,20 @@ impl Hub {
                         || m.lineage.as_ref().is_some_and(|l| l.root == id)
                 })
         });
+        self.session_came_with(session, waited_on);
+    }
+
+    /// A session read from the store, as at start: every closed row is built again, with no walk
+    /// of the others. [`Self::session_came`]'s walk is one per fork; a fixture that puts 110,000
+    /// chats in through it walked them all for each (the usage gate's god fixture never served,
+    /// and the quality report's v2 gates ran out of time behind it).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn session_loaded(&self, session: &Session) {
+        self.session_came_with(session, true);
+    }
+
+    fn session_came_with(&self, session: &Session, waited_on: bool) {
+        let id = session.id.as_str();
         if waited_on {
             self.events.all_rows_stale();
         } else if let Some(parent) = session
