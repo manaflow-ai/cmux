@@ -276,11 +276,19 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !parked || controlsInteractive || swipeInteractive || gridInteractive {
             Group {
                 Group {
-                    if selecting { selectControls } else { topControls }
+                    if selecting { selectControls } else if !theme.metrics.controlsAtTop { topControls }
                 }
                     .opacity(shown)
                     .allowsHitTesting(gridInteractive)
-                bottomBar(count: tabs.count)
+                // One toolbar at the top (`controlsEdge`): New and Done are the top row's trailing
+                // group; Select Tabs puts its own controls there.
+                Group {
+                    if theme.metrics.controlsAtTop {
+                        if !selecting { topTrailingGroup }
+                    } else {
+                        bottomBar(count: tabs.count)
+                    }
+                }
                     .opacity(shown)
                     .allowsHitTesting(controlsInteractive)
             }
@@ -575,6 +583,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .position(x: layout.size.width - 20 - d / 2, y: y)
             .accessibilityLabel("More")
+            .accessibilityIdentifier("tabs.overview.more")
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -595,7 +604,6 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     private func bottomBar(count: Int) -> some View {
         let bar = layout.barRect
-        let options = source.newTabOptions
         // One glass container for the bar: the controls share one backdrop
         // capture, re-rendered on every scroll frame (spacing 0: they never
         // blend into one shape).
@@ -603,29 +611,10 @@ struct TabOverview<Source: TabsDataSource>: View {
         ZStack(alignment: .topLeading) {
             // Glass ignores inherited opacity: out of the hierarchy while selecting.
             if !selecting {
-            Group {
-                if options.count > 1 {
-                    // Several kinds: (+) asks which.
-                    Menu {
-                        ForEach(options) { option in
-                            Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
-                        }
-                    } label: {
-                        plusGlyph
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                } else {
-                    Button { if let first = options.first { onNewTab(first) } } label: { plusGlyph }
-                        .buttonStyle(.plain)
-                        .disabled(options.isEmpty)
-                }
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: 38 + 24, y: bar.midY)
-            // Several kinds make (+) a menu: "New", with a hint naming them.
-            .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
-            .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
+            // Several kinds: (+) asks which.
+            newTabButton
+                .glassEffect(.regular.interactive(), in: .circle)
+                .position(x: 38 + 24, y: bar.midY)
             }
 
             // One glass shape per control (nested glass reads as a double background).
@@ -654,6 +643,65 @@ struct TabOverview<Source: TabsDataSource>: View {
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         }
+    }
+
+    /// The top row's trailing group with the controls at the top (`TabsKitTheme.Metrics.controlsEdge`):
+    /// New, then Done, the bottom bar's two circles at `OverviewLayout.topTrailingRect`. More's one
+    /// item, Close All Tabs, is Done's touch-and-hold menu (Safari's own place for it) and a
+    /// VoiceOver action, so the group stays at two. The count is the host title's.
+    private var topTrailingGroup: some View {
+        let r = layout.topTrailingRect
+        let d = theme.metrics.overviewTopControl
+        return GlassEffectContainer(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                newTabButton
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .position(x: r.minX + d / 2, y: r.midY)
+                Menu {
+                    Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
+                } label: {
+                    Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: d, height: d).contentShape(.circle)
+                } primaryAction: {
+                    onDone()
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
+                .position(x: r.maxX - d / 2, y: r.midY)
+                .accessibilityLabel("Done")
+                .accessibilityHint("Touch and hold to close all tabs")
+                .accessibilityIdentifier("tabs.overview.done")
+                .accessibilityAction(named: "Close All Tabs", onCloseAll)
+            }
+            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        }
+    }
+
+    /// (+): one kind makes it at once; several make it a menu ("New", with a hint naming them).
+    @ViewBuilder private var newTabButton: some View {
+        let options = source.newTabOptions
+        Group {
+            if options.count > 1 {
+                Menu {
+                    ForEach(options) { option in
+                        Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
+                    }
+                } label: {
+                    plusGlyph
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+            } else {
+                Button { if let first = options.first { onNewTab(first) } } label: { plusGlyph }
+                    .buttonStyle(.plain)
+                    .disabled(options.isEmpty)
+            }
+        }
+        .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
+        .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
     }
 
     private var plusGlyph: some View {

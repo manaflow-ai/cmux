@@ -87,6 +87,8 @@ pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
+#[cfg(all(test, target_os = "linux"))]
+mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
@@ -264,6 +266,7 @@ mod native_history_chain;
 pub(crate) mod native_messaging;
 mod new_request;
 pub mod no_session;
+mod not_waiting;
 mod offer_results;
 mod offers;
 pub(crate) mod op_once;
@@ -477,6 +480,7 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+pub(crate) mod move_ask;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -534,7 +538,6 @@ mod turns_copy_stop_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
-// What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -585,7 +588,7 @@ pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
 pub use auto_resume::reset_hint::retry_after_ms;
-pub use bg_tasks::{BgScope, bg_owner_words};
+pub use bg_tasks::{BgListFilter, BgScope, bg_owner_words};
 pub use cloud_offload::HistoryOffloadRequest;
 pub(crate) use cold_archive::COLD_CHANGED;
 pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
@@ -700,43 +703,7 @@ use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
-/// A status [`Hub::set_status`] writes: every [`SessionStatus`] but Waiting, which only
-/// [`Hub::set_waiting`] writes, with its [`WaitReason`]. A type of its own, so a Waiting with no
-/// reason does not compile (goal cloud-chat-waiting-always-explained).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotWaiting {
-    Idle,
-    Ready,
-    Running,
-    Disconnected,
-    Closed,
-}
-
-impl From<NotWaiting> for SessionStatus {
-    fn from(s: NotWaiting) -> Self {
-        match s {
-            NotWaiting::Idle => Self::Idle,
-            NotWaiting::Ready => Self::Ready,
-            NotWaiting::Running => Self::Running,
-            NotWaiting::Disconnected => Self::Disconnected,
-            NotWaiting::Closed => Self::Closed,
-        }
-    }
-}
-
-impl NotWaiting {
-    /// `status` as one [`Hub::set_status`] writes; None for Waiting.
-    pub(crate) fn of(status: SessionStatus) -> Option<Self> {
-        Some(match status {
-            SessionStatus::Idle => Self::Idle,
-            SessionStatus::Ready => Self::Ready,
-            SessionStatus::Running => Self::Running,
-            SessionStatus::Disconnected => Self::Disconnected,
-            SessionStatus::Closed => Self::Closed,
-            SessionStatus::Waiting => return None,
-        })
-    }
-}
+pub(crate) use not_waiting::NotWaiting;
 
 impl WaitReason {
     /// What a chat asked `request` (a permission request) waits for: a question when it carries
@@ -1166,6 +1133,8 @@ pub struct Hub {
     /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
     #[cfg(feature = "hub-carrier")]
     pub(crate) machine_routes: crate::machine_routes::Routes,
+    /// The texts scripts on this daemon sent to other machines' sessions (`server/script_fanout.rs`).
+    pub(crate) script_fanout: StdMutex<crate::server::script_fanout::Fanout>,
     /// Each peer's last-known-good path (`peer_last_good.rs`), beside the peer caches.
     pub(crate) peer_paths: Arc<crate::peer_last_good::LastGood>,
     /// The daemon's store, read through each fork's referenced history (`store/fork_view.rs`).
@@ -1718,6 +1687,8 @@ pub struct Hub {
     pub(super) mcp_connects: mcp_connect::McpConnects,
     /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
+    /// Chat moves asked of the person, with each one's outcome (`move_ask.rs`).
+    pub(crate) move_asks: move_ask::MoveAskBook,
     /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
     /// acceptance (`outbox.rs`).
     pub(crate) outbox: outbox::Outbox,
@@ -1894,6 +1865,7 @@ impl Hub {
             hub_carrier_websocket: std::sync::OnceLock::new(),
             #[cfg(feature = "hub-carrier")]
             machine_routes: Default::default(),
+            script_fanout: Default::default(),
             peer_paths,
             store: Box::new(crate::store::ForkView::new(store)),
             mailbox,
@@ -2163,6 +2135,7 @@ impl Hub {
             secrets: Default::default(),
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
+            move_asks: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
@@ -2730,12 +2703,13 @@ impl Hub {
             open_turns: StdMutex::new(Default::default()),
             pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
-            append_errors: AtomicU64::new(0),
-            last_progress: AtomicU64::new(0),
-            heard: AtomicU64::new(0),
-            prompt_heard: AtomicU64::new(0),
+            append_errors: 0.into(),
+            last_progress: 0.into(),
+            heard: 0.into(),
+            prompt_heard: 0.into(),
             goal_watch: StdMutex::new(Default::default()),
-            heard_at: std::sync::atomic::AtomicI64::new(0),
+            heard_at: 0.into(),
+            alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
             unclosed_tools: StdMutex::new(Default::default()),

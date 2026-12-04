@@ -117,13 +117,49 @@ def unresolved(message):
     print(f"web-bundle-key: warning: {message}", file=sys.stderr)
 
 
+_TRACKED = {}
+
+
+def parents(rel):
+    parts = rel.split("/")[:-1]
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def tracked(root):
+    """(files, directories) git's index holds under ROOT, skip-worktree entries included: a sparse checkout (hot-verify's
+    web tree, `cmux app try`'s, wt's) leaves most folders off disk, and an import into one resolved to no file, so
+    the key and the sparse patterns named a bare `web/services/upstreamError` that matches nothing and the dev server
+    served Vite's "Failed to resolve import" overlay (cmux#72893's look, 2026-12-03)."""
+    if root not in _TRACKED:
+        listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached"], capture_output=True)
+        files = {os.fsdecode(p) for p in listed.stdout.split(b"\0") if p} if listed.returncode == 0 else set()
+        _TRACKED[root] = (files, {d for f in files for d in parents(f)})
+    return _TRACKED[root]
+
+
 def resolve(root, target):
     """The file a bundler resolves `target` to (a file before a directory index), or the
-    directory itself, or None."""
+    directory itself, or None. A file or folder the index tracks counts though a sparse checkout left it off disk."""
+    files, dirs = tracked(root)
     for candidate in [target + s for s in FILE_SUFFIXES] + [target + s for s in INDEX_FILES]:
-        if os.path.isfile(os.path.join(root, candidate)):
+        if candidate in files or os.path.isfile(os.path.join(root, candidate)):
             return candidate
-    return target if os.path.isdir(os.path.join(root, target)) else None
+    return target if target in dirs or os.path.isdir(os.path.join(root, target)) else None
+
+
+def read_source(root, rel):
+    """REL's text: the file on disk, else its blob in the index (a sparse checkout's skipped file), else None. An
+    import is followed through a file the checkout does not hold, so the inputs are the same on a sparse tree and a full one."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        pass
+    if rel in tracked(root)[0]:
+        blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
+        if blob.returncode == 0:
+            return blob.stdout.decode("utf-8", errors="replace")
+    return None
 
 
 def git_files(root, pathspecs):
@@ -216,10 +252,8 @@ def imported_inputs(root):
     seen = set(queue)
     while queue:
         rel = queue.pop()
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
+        text = read_source(root, rel)
+        if text is None:
             continue
         for spec in specifiers(text):
             if spec.startswith("!"):
@@ -243,7 +277,8 @@ def imported_inputs(root):
                 unresolved(f"{rel} imports {spec}, which resolves to no file ({target})")
                 path = target
             found.add(path)
-            if path not in seen and path.endswith(SCANNED_SUFFIXES) and os.path.isfile(os.path.join(root, path)):
+            if path not in seen and path.endswith(SCANNED_SUFFIXES) \
+                    and (path in tracked(root)[0] or os.path.isfile(os.path.join(root, path))):
                 seen.add(path)
                 queue.append(path)
     return sorted(found)

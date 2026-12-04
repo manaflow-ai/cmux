@@ -15,22 +15,25 @@ const ask = (argv: string[], reason: string, timeoutSecs?: number): AcpmuxSecret
 
 function GalleryElevationCard({ ask, fails }: Props) {
   return (
-    <div className="acpmux-shell" data-elevation-fixture>
-      <div className="acpmux-composer">
-        <ElevationCard
-          ask={ask}
-          agent="Claude Code"
-          onAnswer={(value) => (value && fails ? Promise.reject(new Error("offline")) : undefined)}
-        />
+    // Where App.tsx draws it: the asks stack above the composer, as the permission card's gallery does.
+    <div className="acpmux-shell" data-elevation-fixture style={{ paddingTop: 12 }}>
+      <div className="acpmux-main">
+        <div className="acpmux-permission acpmux-asks-stack">
+          <ElevationCard
+            ask={ask}
+            agent="Claude Code"
+            onAnswer={(value) => (value && fails ? Promise.reject(new Error("offline")) : undefined)}
+          />
+        </div>
       </div>
     </div>
   );
 }
 
 const typed: Play = async (ctx) => {
-  await ctx.type("correct horse", { selector: ".acpmux-secret-card-field" });
+  await ctx.type("correct horse", { selector: ".acpmux-elevation-card-field" });
   await ctx.click({ role: "button", name: "Approve" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-secret-card-field[aria-invalid=true]"));
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-elevation-card-field[aria-invalid=true]"));
 };
 
 export default componentEntry<Props>({
@@ -41,7 +44,13 @@ export default componentEntry<Props>({
   widths: { narrow: 360, normal: 520, wide: 720 },
   anchors: [{ selector: "[data-elevation-fixture]" }],
   covers: ["agent-session/acpmux/ElevationCard.tsx#ElevationCard"],
-  styles: () => import("./styles.css"),
+  styles: () =>
+    Promise.all([
+      import("../../ui/glass/glass.css"),
+      import("../../ui/controls.css"),
+      import("./styles.css"),
+      import("./conversation/conversation.css"),
+    ]),
   load: async () => GalleryElevationCard,
   variants: {
     "fs-usage": {
@@ -79,6 +88,20 @@ export default componentEntry<Props>({
           ],
           "Read the kernel's sandbox denials from the last five minutes.",
           120,
+        ),
+      },
+    },
+    "shell-script": {
+      note: "A long sh -c script with a ten-minute limit: lines break between arguments, never at a flag's dash; the limit reads 10 min.",
+      props: {
+        ask: ask(
+          [
+            "/bin/sh",
+            "-c",
+            "rm -rf /tmp/phonelog.logarchive; /usr/bin/log collect --device-udid 00008140-000515991453001C --last 2h --output /tmp/phonelog.logarchive && chmod -R a+rX /tmp/phonelog.logarchive",
+          ],
+          "Collect the last 2 hours of your iPhone's system log over USB, to see which check stops the app from opening terminals (read-only; the archive is made readable so I can filter it).",
+          600,
         ),
       },
     },
