@@ -75,10 +75,26 @@ public final class AgentPaneNewTabFrame {
         Look(scale: host.window?.backingScaleFactor ?? 2, theme: theme(in: host), row: row)
     }
 
+    /// What ``theme(in:)`` made last: a cold Cmd-T asks for the theme 2 or 3 times in its key's turn, and each digest is a
+    /// JSON encode, a JSON parse and a SHA-256. It is made again when the scope, its colours or the appearance change.
+    private struct ThemeMade {
+        weak var scope: ThemeScope?
+        let generation: Int
+        let appearance: NSAppearance.Name?
+        let key: String?
+    }
+    private var themeMade: ThemeMade?
+
     /// The digest of the theme that a New Tab page drawn in `view`'s scope gets (``AgentPageEvent/theme(_:surface:)``'s
     /// `key`, as the page's drawn copies use it): the key of a picture taken there, and of a lookup for a page shown there.
     public func theme(in view: NSView) -> String? {
-        view.performWithTheme { AgentPageEvent.theme(view.themeTokens, surface: .newTabPage)?.value["key"]?.stringValue }
+        let scope = view.themeScope, appearance = view.launchImageAppearance
+        if let made = themeMade, made.scope === scope, made.generation == scope.generation, made.appearance == appearance {
+            return made.key
+        }
+        let key = view.performWithTheme { AgentPageEvent.theme(view.themeTokens, surface: .newTabPage)?.value["key"]?.stringValue }
+        themeMade = ThemeMade(scope: scope, generation: scope.generation, appearance: appearance, key: key)
+        return key
     }
 
     /// Whether `page`, a picture of a New Tab page's own area, is of a pane of `size`: as wide, not taller (the row the pane
