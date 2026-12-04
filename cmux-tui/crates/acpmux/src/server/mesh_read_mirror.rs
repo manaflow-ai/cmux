@@ -222,6 +222,6 @@ impl Inner {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_mirror_tests.rs"]
 mod tests;
