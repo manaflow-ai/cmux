@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The menu style gallery (Cmd-Shift-P "Menu Style Gallery", Debug `menus.gallery`): one sample
 /// menu in every ``MenuStyle`` side by side, real ``GlassMenu`` rows on real cards, each card pinned to its
@@ -17,6 +18,11 @@ public final class MenuStyleGallery {
     private let target = MenuStyleGalleryTarget()
     private let picker = NSSegmentedControl()
     private let appearancePicker = NSSegmentedControl()
+    /// The gallery's own theme: the app's under System, a plain light or dark theme under Light and Dark, so
+    /// the cards' ink, veil and highlight are the ones that theme gives (the window's appearance alone leaves
+    /// the app theme's ink on every card).
+    private let scope = ThemeScope(level: .room)
+    private var appearance: MenuStyleGalleryAppearance = .system
 
     public init() {}
 
@@ -28,12 +34,7 @@ public final class MenuStyleGallery {
     public func show(sample: Sample? = nil, appearance: MenuStyleGalleryAppearance = .system) -> NSWindow {
         let window = self.window ?? makeWindow()
         self.window = window
-        window.appearance = switch appearance {
-        case .system: nil
-        case .dark: NSAppearance(named: .darkAqua)
-        case .light: NSAppearance(named: .aqua)
-        }
-        appearancePicker.selectedSegment = window.appearance?.name == .aqua ? 2 : window.appearance?.name == .darkAqua ? 1 : 0
+        apply(appearance)
         if let sample, sample != .off { self.sample = sample }
         picker.selectedSegment = Sample.samples.firstIndex(of: self.sample) ?? 0
         rebuild()
@@ -83,7 +84,7 @@ public final class MenuStyleGallery {
             grid.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             grid.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        ThemeScope.app.adopt(window)
+        scope.adopt(window)
         return window
     }
 
@@ -93,12 +94,30 @@ public final class MenuStyleGallery {
     }
 
     @objc private func pickAppearance() {
-        window?.appearance = switch appearancePicker.selectedSegment {
-        case 1: NSAppearance(named: .darkAqua)
-        case 2: NSAppearance(named: .aqua)
-        default: nil
-        }
+        let all = MenuStyleGalleryAppearance.allCases
+        apply(all[min(max(0, appearancePicker.selectedSegment), all.count - 1)])
         rebuild()
+    }
+
+    /// Puts the gallery in `appearance`'s theme (``Self/theme(_:)``) and its appearance.
+    private func apply(_ appearance: MenuStyleGalleryAppearance) {
+        self.appearance = appearance
+        appearancePicker.selectedSegment = MenuStyleGalleryAppearance.allCases.firstIndex(of: appearance) ?? 0
+        let theme = Self.theme(appearance)
+        scope.setOverride(theme?.spec, input: theme?.input, animated: false)
+        if let window { scope.adopt(window) }
+    }
+
+    /// A plain light or dark theme (macOS's own window grays and label ink); nil under System (the app's).
+    static func theme(_ appearance: MenuStyleGalleryAppearance) -> (spec: ThemeSpec?, input: ThemeInput)? {
+        func rgb(_ hex: Int) -> ThemeRGB {
+            ThemeRGB(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+        }
+        switch appearance {
+        case .system: return nil
+        case .light: return (ThemeSpec("Menu Gallery Light"), ThemeInput(background: rgb(0xF5F5F7), foreground: rgb(0x1D1D1F)))
+        case .dark: return (ThemeSpec("Menu Gallery Dark"), ThemeInput(background: rgb(0x1E1E1E), foreground: rgb(0xE5E5EA)))
+        }
     }
 
     /// Lays out one card per style: five across, captions under each.
@@ -140,13 +159,19 @@ public final class MenuStyleGallery {
             shadow.addSubview(card)
             let caption = NSTextField(wrappingLabelWithString: "\(style.title): \(style.rationale)")
             caption.font = Typography.caption
-            caption.textColor = .labelColor
+            // A plate under the caption so it reads over the busy backdrop.
+            caption.drawsBackground = true
+            caption.backgroundColor = grid.performWithTheme { Palette.windowBackground.withAlphaComponent(0.85) }
+            caption.textColor = grid.performWithTheme { Palette.textPrimary }
             caption.maximumNumberOfLines = 2
             caption.frame = NSRect(x: x, y: top - 34, width: cellWidth - 20, height: 32)
             caption.autoresizingMask = [.minYMargin]
             grid.addSubview(shadow)
             grid.addSubview(caption)
         }
+        // The cards were made outside the window, against the app's theme: run every view's theme hook
+        // again, now in the gallery's scope.
+        if let window { scope.adopt(window) }
     }
 
     // MARK: Samples
@@ -304,7 +329,7 @@ final class MenuStyleGalleryBackdrop: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        Palette.surfaceBackground.setFill()
+        performWithTheme { Palette.surfaceBackground }.setFill()
         bounds.fill()
         let colors: [NSColor] = [.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemTeal, .systemBlue, .systemPurple, .systemPink]
         let band: CGFloat = 46
@@ -325,7 +350,7 @@ final class MenuStyleGalleryBackdrop: NSView {
         let text = "func handle(event: NSEvent) -> Bool { guard let window else { return false } // 12:04:31 build ok  "
         let attributes: [NSAttributedString.Key: Any] = [
             .font: Typography.system(.monospaced, size: Typography.body.pointSize),
-            .foregroundColor: NSColor.textColor.withAlphaComponent(0.8),
+            .foregroundColor: performWithTheme { Palette.textPrimary }.withAlphaComponent(0.8),
         ]
         var y: CGFloat = 4
         while y < bounds.height {
