@@ -420,7 +420,7 @@ struct DemoDriver {
         case "tab-chip-menu": await tabChipMenu()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         case _ where Self.linkBannerNames.contains(name): await linkBanner(name)
-        case _ where Self.saidOnceNames.contains(name): saidOnce(name)
+        case _ where Self.saidOnceNames.contains(name): await saidOnce(name)
         default: break
         }
     }

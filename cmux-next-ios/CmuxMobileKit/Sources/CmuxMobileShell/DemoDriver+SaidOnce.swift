@@ -12,16 +12,19 @@ import Foundation
 /// - `retry-said-once-asleep-rows`: every Mac offline with their rows folded under their lines (one waiting).
 /// - `retry-said-once-teammate`: a teammate's Mac in the team, never dialed from this phone.
 /// - `retry-said-once-home-kept`: Home showing the rows this phone kept while the Mac's list comes.
+/// - `retry-said-once-clip`: What's New's clip (`release-notes/next/clips/2026-12-04-iphone-workspaces-say-it-once.json`):
+///   the list, then the offline Mac's row starts waiting (the badge stays), then an online Mac's
+///   (it rises into Needs You and the badge counts it; the title stays plain).
 extension DemoDriver {
     nonisolated static let saidOnceNames: Set<String> = [
         "retry-said-once-list", "retry-said-once-asleep-empty", "retry-said-once-asleep-rows",
-        "retry-said-once-teammate", "retry-said-once-home-kept",
+        "retry-said-once-teammate", "retry-said-once-home-kept", "retry-said-once-clip",
     ]
 
     /// The teammate's Mac `retry-said-once-teammate` adds.
     static let saidOnceTeammateMacID = "teammate-mac"
 
-    func saidOnce(_ name: String) {
+    func saidOnce(_ name: String) async {
         let store = shell.store
         // The offline MacBook Pro's "zed" waits on the person too: Needs You never lists an
         // offline Mac's row, so neither may the tab badge.
@@ -64,9 +67,20 @@ extension DemoDriver {
             // Kept rows on screen, the Mac's own list still on its way (its link connecting).
             MacHomeFeed.shared.seedKeptRowsForDemo(count: 8, macID: "mac-studio")
             shell.tab = .home
+        case "retry-said-once-clip":
+            shell.tab = .workspaces
+            await pause(3)
+            waits(on: "ws-zed")
+            await pause(3)
+            waits(on: "ws-design")
         default:
             break
         }
+    }
+
+    private func waits(on workspaceID: String) {
+        guard let index = shell.store.workspaces.firstIndex(where: { $0.id == workspaceID }) else { return }
+        shell.store.workspaces[index].needsAttention = true
     }
 }
 #endif

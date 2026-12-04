@@ -1,0 +1,27 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, the Workspaces badge counts only the rows Needs You lists, so an offline Mac's waiting row adds nothing.",
+  "launch_args": [
+    "-cmux-mobile-tab",
+    "workspaces",
+    "-cmux-mobile-demo",
+    "retry-said-once-clip"
+  ],
+  "steps": [
+    {
+      "title": "The Workspaces list, two rows waiting",
+      "wait": 2
+    },
+    {
+      "title": "An offline Mac's row waits, then an online Mac's",
+      "wait": 5.5,
+      "clip": true
+    }
+  ],
+  "crop": [
+    0.02,
+    0.14,
+    0.9,
+    0.83
+  ]
+}
