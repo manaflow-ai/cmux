@@ -97,7 +97,7 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
 
 /// The Chief profile's tabs as Messages' contact card draws its actions (cmux issue 74459, "look more like Apple
 /// iMessage profiles"): a row of equal rounded tiles, each a glyph over its name. Rest: secondary ink on the group
-/// fill. Hover: primary ink. Press: the pressed fill. Selected: the accent's ink on the hover fill. Keyboard focus: the
+/// fill. Hover: primary ink. Press: the pressed fill. Selected: primary ink on the pressed fill. Keyboard focus: the
 /// system ring around the tile.
 @MainActor
 final class HomeChiefSettingsTabs: NSStackView {
@@ -186,8 +186,9 @@ final class HomeChiefSettingsTabs: NSStackView {
         override func applyTheme() {
             setAccessibilityValue(isChosen)
             performWithTheme {
-                layer?.backgroundColor = (isPressed ? Palette.pressedFill : isChosen || isHovering ? Palette.hoverFill : Palette.groupFill).cgColor
-                let ink = isChosen ? Palette.accent : isHovering ? Palette.textPrimary : Palette.textSecondary
+                layer?.backgroundColor = (isPressed || isChosen ? Palette.pressedFill : isHovering ? Palette.hoverFill : Palette.groupFill).cgColor
+                // The chosen tile is the strongest: primary ink on the pressed fill. Not the accent, which some themes draw grey.
+                let ink = isChosen || isHovering ? Palette.textPrimary : Palette.textSecondary
                 glyph.contentTintColor = ink
                 label.themeColor = { ink }
             }

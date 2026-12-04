@@ -85,12 +85,11 @@ final class HomeChiefReactionRows: NSStackView {
         classifierToggle.target = self
         classifierToggle.action = #selector(toggledClassifier)
         classifierToggle.setAccessibilityLabel(HomeEngineStrings.reactionClassifier)
-        let title = HomeChiefLinkButton(title: HomeEngineStrings.reactionClassifier, target: self, action: #selector(clickedClassifierTitle))
-        // One control for VoiceOver and Tab: the triangle; the title is a larger pointer target only.
-        title.cell?.setAccessibilityElement(false)
-        title.refusesFirstResponder = true
-        title.ink = .primary
-        title.textFont = Typography.body
+        // The title is a label, as the group's other row titles are (a button's title draws heavier); a click on the
+        // row toggles it. One control for VoiceOver and Tab: the triangle.
+        let title = ThemedLabel(labelWithString: HomeEngineStrings.reactionClassifier)
+        title.font = Typography.body
+        title.setAccessibilityElement(false)
         // A row of the group as the others are: its title at the leading edge, the triangle at the trailing edge
         // (cmux issue 74459: not a stray secondary link under Wake Chief).
         let spacer = NSView()
@@ -100,6 +99,7 @@ final class HomeChiefReactionRows: NSStackView {
         row.alignment = .centerY
         row.spacing = Metrics.space1
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clickedClassifierTitle)))
         return row
     }
 
