@@ -102,7 +102,7 @@ extension CloudStartChat {
                 }) {
                     try Self.checkAccount(account, now: cloud.account, listCurrent: true)
                 }
-            } catch let failure as CloudAppOpFailure where !Task.isCancelled && CloudStartCore().isDefinitiveRefusal(failure) {
+            } catch let failure as CloudAppOpFailure where !Task.isCancelled && CloudStartCore().renewsKey(failure) {
                 _ = try Self.checked(await cli.startChatCreateRefused(key: start.key, account: CloudStartCore().accountText(account), createKey: plan.createKey))
                 if CloudStartCore().createMachineGoneRetries(failure, attempt: goneAttempt) { return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, unreachable: unreachable, goneAttempt: goneAttempt + 1, pick: pick) } else { throw failure } // its machine gone before it answered: the ledger's new key asks again (`cloud.machine.create`'s contract), never "no such machine in this team"
             } catch is CloudPersonCreate.Unavailable where direct && !plan.createSent && !Task.isCancelled { // the direct route refused before the op ran: the ledger gives the start a new key, which the relay takes

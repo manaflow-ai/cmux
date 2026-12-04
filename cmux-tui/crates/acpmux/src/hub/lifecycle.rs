@@ -71,6 +71,7 @@ impl Hub {
         req: NewRequest,
         fixed_id: Option<String>,
     ) -> Result<Arc<Session>, RpcError> {
+        let mut phases = crate::create_phases::CreatePhases::start();
         if let Some(id) = fixed_id.as_deref()
             && !crate::adopt::is_bare_id(id)
         {
@@ -418,6 +419,7 @@ impl Hub {
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));
         let warm = pooled.is_some();
+        phases.mark("claim");
         meta.start_pool = Some(match (shaped, warm) {
             (_, true) => "warm",
             (true, false) => "cold",
@@ -623,6 +625,7 @@ impl Hub {
                 created_stops,
             )
             .await;
+        phases.mark("spawn");
         if let Err(e) = spawned {
             // A session whose agent never started is not left behind, and
             // neither is a child that spawned but failed to initialize.
@@ -751,6 +754,9 @@ impl Hub {
             Ok(())
         })
         .await;
+        phases.mark("defaults");
+        session.meta.lock().unwrap_or_else(|e| e.into_inner()).start_phases_ms =
+            phases.into_marks();
         if let Err(e) = applied {
             // Never leave a half-configured session behind.
             self.discard_failed_creation(&session, created_stops).await;

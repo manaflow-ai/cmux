@@ -523,10 +523,10 @@ extension AgentTabStore {
                 // the page's first send, never when the tab opens.
                 guard started else { return nil }
                 guard daemon.supports(DaemonCapability.agentSessionStart.rawValue) else { return AgentTabRefusedHost(refusal: .startUnsupported(machine: machine)) }
-                host.start = { [weak tabs] cwd, harness, model, personKey in
+                host.start = { [weak tabs, weak daemon] cwd, harness, model, personKey in
                     guard let tabs else { throw CancellationError() }
                     return try await tabs.startRemoteChat(key.key, machine: machineID, machineName: machine, cwd: cwd, harness: harness, model: model, personKey: personKey,
-                                                          ownerLink: links?.ownerLink, teammate: links?.teammate, reconnect: reconnect, endpoint: endpoint)
+                                                          ownerLink: links?.ownerLink, teammate: links?.teammate, reconnect: reconnect, knownNoCwd: { @MainActor [weak daemon] in daemon?.supports(DaemonCapability.agentSessionStartNoCwd.rawValue) == true }, keepClient: true, endpoint: endpoint)
                 }
             }
             // cx-0q7o: the app's own ssh exec to that machine restarts its acpmux with a key.

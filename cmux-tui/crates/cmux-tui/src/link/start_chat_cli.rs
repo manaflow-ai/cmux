@@ -212,9 +212,12 @@ pub(super) fn run(args: &[String]) -> i32 {
         "preflight" => flags.one("--local").map(preflight::run),
         "trust" => trust::cli(&flags),
         "ensure" => Ensure::of(&flags).map(|ensure| ensure.run(&mut std::io::stdin().lock())),
-        "reserve" => {
-            reservations::run(&flags, reservations::Action::Reserve, &mut std::io::stdin().lock())
-        }
+        "reserve" => reservations::run_marking(
+            &flags,
+            reservations::Action::Reserve,
+            &mut std::io::stdin().lock(),
+            ledger.parent().unwrap_or(&ledger),
+        ),
         "release" => {
             reservations::run(&flags, reservations::Action::Release, &mut std::io::stdin().lock())
         }

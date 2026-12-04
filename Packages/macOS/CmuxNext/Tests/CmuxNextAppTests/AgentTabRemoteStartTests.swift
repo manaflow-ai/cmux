@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
+import CmuxNextCompat
 @testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextTabs
@@ -239,6 +240,33 @@ struct AgentTabRemoteStartTests {
         #expect(request["vm_kind"] as? String == "owner")
         return request
     }
+
+    @Test func knownNoCwdSkipsListerAndKeepClientReturnsLiveStartClient() async throws {
+        let (tabs, key) = try makeTabs(seedCwd: nil)
+        let daemon = try RemoteStartDaemon(supportsNoCwd: true, expectAttach: true)
+        let dials = Mutex<Int>(0)
+        async let received = daemon.firstStart()
+        let started = try await tabs.startRemoteChat(
+            key, machine: "Cloud fixture", harness: "claude", model: nil,
+            ownerLink: { 1 }, knownNoCwd: { true }, keepClient: true,
+            endpoint: {
+                dials.withLock { $0 += 1 }
+                return DaemonEndpoint(socketPath: daemon.path)
+            }
+        )
+        #expect(started == AgentTabRemoteStart.Started(surface: 7, session: "remote-session"))
+        #expect(dials.withLock { $0 } == 1, "knownNoCwd skips the throwaway lister connection")
+        let kept = try #require(started.takeClient?(), "keepClient preserves the connected start client")
+        #expect(started.takeClient?() == nil, "kept start client is handed to at most one consumer")
+        let attachData = try await kept.attach(afterSeq: nil, beforeSeq: nil, limit: nil, kinds: nil) { _, _ in }
+        let attachReply = try #require(try JSONSerialization.jsonObject(with: attachData) as? [String: Any])
+        #expect(attachReply["session"] as? String == "remote-session")
+        #expect(dials.withLock { $0 } == 1, "first attach reuses the start socket without redialing")
+        await kept.close()
+        let data = try await received
+        let request = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(request["cwd"] == nil)
+    }
 }
 
 /// Bounded socket connections (a folder lookup's, then the start's), answering the handshake, the
@@ -247,10 +275,12 @@ struct AgentTabRemoteStartTests {
 private nonisolated final class RemoteStartDaemon: Sendable {
     let path: String
     let supportsNoCwd: Bool
+    let expectAttach: Bool
     private let descriptor: Int32
 
-    init(supportsNoCwd: Bool = false) throws {
+    init(supportsNoCwd: Bool = false, expectAttach: Bool = false) throws {
         self.supportsNoCwd = supportsNoCwd
+        self.expectAttach = expectAttach
         path = NSTemporaryDirectory() + "remote-start-\(UUID().uuidString.prefix(8)).sock"
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw POSIXError(.EMFILE) }
@@ -275,9 +305,11 @@ private nonisolated final class RemoteStartDaemon: Sendable {
         let descriptor = descriptor
         let path = path
         let noCwdCapability = self.supportsNoCwd
+        let waitForAttach = self.expectAttach
         let line: Data? = await withCheckedContinuation { continuation in
             Thread.detachNewThread {
-                let line = Self.serve(descriptor, until: Date().addingTimeInterval(20), supportsNoCwd: noCwdCapability)
+                let line = Self.serve(descriptor, until: Date().addingTimeInterval(20),
+                                      supportsNoCwd: noCwdCapability, expectAttach: waitForAttach)
                 // The serving thread alone owns closure. It has already closed its accepted
                 // socket before these bytes return; no cleanup retains an fd that can be reused.
                 Darwin.close(descriptor)
@@ -295,22 +327,23 @@ private nonisolated final class RemoteStartDaemon: Sendable {
         return poll(&entry, 1, Int32(remaining * 1000)) > 0
     }
 
-    private static func serve(_ listener: Int32, until deadline: Date, supportsNoCwd: Bool) -> Data? {
+    private static func serve(_ listener: Int32, until deadline: Date, supportsNoCwd: Bool, expectAttach: Bool) -> Data? {
         while readable(listener, until: deadline) {
             let client = accept(listener, nil, nil)
             guard client >= 0 else { return nil }
-            if let line = serveClient(client, until: deadline, supportsNoCwd: supportsNoCwd) { return line }
+            if let line = serveClient(client, until: deadline, supportsNoCwd: supportsNoCwd, expectAttach: expectAttach) { return line }
         }
         return nil
     }
 
-    /// One connection until it closes (nil) or sends its start (that line).
-    private static func serveClient(_ client: Int32, until deadline: Date, supportsNoCwd: Bool) -> Data? {
+    /// One connection until it closes (nil) or sends its start (and optional follow-up attach).
+    private static func serveClient(_ client: Int32, until deadline: Date, supportsNoCwd: Bool, expectAttach: Bool) -> Data? {
         defer { Darwin.close(client) }
         var noSignal: Int32 = 1
         _ = setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
+        var startLine: Data?
         while readable(client, until: deadline) {
             let count = recv(client, &chunk, chunk.count, 0)
             guard count > 0 else { return nil }
@@ -332,12 +365,18 @@ private nonisolated final class RemoteStartDaemon: Sendable {
                     data = ["app": "cmux-tui", "protocol": 12, "generation": "remote-start-fixture", "capabilities": capabilities]
                 case "agent-session-folders": data = ["default": "/home/cmux/work", "folders": ["/home/cmux/work"]]
                 case "agent-session-start": data = ["session": "remote-session"]
+                case "agent-session-attach": data = ["session": "remote-session", "records": []]
                 default: data = [:]
                 }
                 guard var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": data]) else { return nil }
                 reply.append(0x0A)
                 guard reply.withUnsafeBytes({ send(client, $0.baseAddress, reply.count, 0) }) == reply.count else { return nil }
-                if command == "agent-session-start" { return line }
+                if command == "agent-session-start" {
+                    if !expectAttach { return line }
+                    startLine = line
+                } else if command == "agent-session-attach", let startLine {
+                    return startLine
+                }
             }
         }
         return nil

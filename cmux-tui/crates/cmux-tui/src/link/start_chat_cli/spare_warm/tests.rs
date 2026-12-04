@@ -1057,3 +1057,43 @@ fn an_unreadable_start_ledger_takes_nothing_and_the_warm_still_replays() {
     // Nothing was moved aside: the start's own locked read still finds the file as it is.
     assert!(dir.path().join(ledger::FILE).exists());
 }
+
+#[test]
+fn a_reserve_marks_its_spare_claimed_so_a_warm_in_the_gap_asks_again() {
+    // 2026-12-01 14:19Z: an app relaunched seconds after its reserve took M; the next run's warm replayed M
+    // from this record, and the App keyed, linked and dialed a spare its own reserve could never get.
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Cell::new(0_usize);
+    let transport = |_: &Request, _: &str, _: &str| {
+        let machine = if calls.get() == 0 { MACHINE } else { OTHER };
+        calls.set(calls.get().saturating_add(1));
+        Ok(json!({"machine": machine, "warm_until": 9_000_000, "vm_kind": "owner"}))
+    };
+    let warm = |now| {
+        run(
+            &flags(r#"{"account":"user_a"}"#),
+            dir.path(),
+            now,
+            &mut stdin(Some(TEAM)).as_bytes(),
+            &transport,
+        )
+        .unwrap()
+    };
+    assert_eq!(warm(1_000_000)["machine"], json!(MACHINE));
+    // Within the gap, before any reserve: the record answers M again, no platform call.
+    assert_eq!(warm(1_005_000)["machine"], json!(MACHINE));
+    assert_eq!(calls.get(), 1);
+    // A reserve (this run or a relaunched one) takes M.
+    mark_reserved(dir.path(), MACHINE);
+    // The next warm within the gap asks the platform, which names the next spare.
+    let next = warm(1_010_000);
+    assert_eq!(next["machine"], json!(OTHER));
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn marking_a_machine_no_warm_named_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    mark_reserved(dir.path(), MACHINE);
+    assert!(!dir.path().join("spare-warm.json").exists());
+}

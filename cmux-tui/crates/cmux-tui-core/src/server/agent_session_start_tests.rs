@@ -89,6 +89,7 @@ fn timings_name_each_phase_reached() {
         agent_home: Some(240),
         session_new_warm: Some(false),
         session_new_unshaped: Some("not_person".to_owned()),
+        session_new_phases: vec![("claim".to_owned(), 6), ("spawn".to_owned(), 1700)],
         session_new_cold: Some("no_entry".to_owned()),
         step: Some("bind"),
     };
@@ -97,6 +98,7 @@ fn timings_name_each_phase_reached() {
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
                "session_new_warm": false, "session_new_unshaped": "not_person",
+               "session_new_claim": 6, "session_new_spawn": 1700,
                "session_new_cold": "no_entry"})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
@@ -507,6 +509,19 @@ fn session_new_warm_reads_the_pool_answer() {
     assert_eq!(of(json!("cold")), Some(false));
     assert_eq!(of(json!("unshaped")), None);
     assert_eq!(session_new_warm(&json!({"sessionId": "s"})), None);
+}
+
+/// `session_new_phases` reads acpmux's `startPhasesMs`: its known phases in acpmux's order,
+/// nothing it does not name or that is not a whole ms, and nothing from an older acpmux.
+#[test]
+fn session_new_phases_reads_known_phases_in_order() {
+    let created = json!({"sessionId": "s", "_meta": {"acpmux": {"startPhasesMs":
+        {"spawn": 7100, "prepare": 12, "secret": 9, "claim": "x", "rest": 3}}}});
+    assert_eq!(
+        super::session_new_phases(&created),
+        vec![("prepare".to_owned(), 12), ("spawn".to_owned(), 7100), ("rest".to_owned(), 3)]
+    );
+    assert!(super::session_new_phases(&json!({"sessionId": "s"})).is_empty());
 }
 
 /// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux

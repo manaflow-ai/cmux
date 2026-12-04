@@ -1086,7 +1086,12 @@ export function ComposerPickers({
   // reports. A new chat here sent to a Cloud machine (`startsOnCloud`) starts at the person's start
   // level there (cloudStartMode): this Mac's answer for the machine's agent tells the level, never
   // the mode itself (cloud-ergo-start-chat).
-  const local = fresh && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !snapshot.startsOnCloud;
+  const local =
+    fresh &&
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer" &&
+    !snapshot.startsOnCloud &&
+    snapshot.cloudChat !== true;
   // The access chip waits on the chat's modes, not on its session id: a session acpmux attached
   // reports its id before its modes (`summary.modes` absent), and dropping the start mode in that
   // gap blanked the chip between "Bypass permissions" and the reported mode (Leo 2026-11-26: "the
@@ -1115,11 +1120,14 @@ export function ComposerPickers({
   // A Cloud chat whose agent has not reported its modes yet (its machine still starting it): the page
   // no longer starts on Cloud (a session id ends the Cloud pick, App.tsx `cloudPicked`), so the chip
   // read a bare "Mode" until Claude started there, though the send carried the mode picked for it.
+  // That is every step after the send: the start's card before and after the page moves to the machine
+  // (no session yet, `cloudChat`), the chat's session before its modes (summary or listed row on a Cloud
+  // host, or a page the handshake put on a Cloud machine), a reopen or split of it.
   const cloudAttached =
     !startsCloud &&
     !switching &&
     modesAwaited &&
-    (summary?.hostKind === "cloud" || (opening && openingEntry?.hostKind === "cloud"));
+    (snapshot.cloudChat === true || summary?.hostKind === "cloud" || (opening && openingEntry?.hostKind === "cloud"));
   const levelAnswer = useStartMode(
     startsCloud || cloudAttached ? cloudHarness : chipHarness,
     folder ?? summary?.cwd,
@@ -1140,7 +1148,8 @@ export function ComposerPickers({
     !summary?.peer &&
     !listedPeer &&
     !summary?.host &&
-    summary?.hostKind !== "cloud";
+    summary?.hostKind !== "cloud" &&
+    snapshot.cloudChat !== true;
   // A local chat whose menu has a full-access row probes whether full access is managed off, and
   // re-probes on `_acpmux/start_mode_changed` (#23322). Options-chip choices count too: a harness
   // may offer full access only as a config option (review 48).
@@ -1231,17 +1240,21 @@ export function ComposerPickers({
       : undefined;
   // A chat that has not reported its modes names the mode it last reported or started in here
   // (chatChipMemory.ts). A Cloud chat on its first turn that none was kept for started in the mode its
-  // send carried: this page's Cloud pick, else Cloud's last one (cloudModePick.ts), else the Cloud
-  // start level's mode (cloudStartMode).
+  // send carried: the start's own (`cloudStartMode` while its card shows), else this page's Cloud pick,
+  // else Cloud's last one (cloudModePick.ts), else the Cloud start level's mode (cloudStartMode).
   const keptMode = loadChatMode(opening ? snapshot.sessionId : summary?.sessionId || undefined);
   const keptModeId =
     !fresh && !startsCloud && !switching && modesAwaited && keptMode && keptMode.harness === chipHarness
       ? keptMode.mode
       : undefined;
   const cloudSentPick = useCloudModePick(cloudHarness);
+  // This Mac's Cloud pick is what the start carried only when this page sent it (its card shows); any other Cloud
+  // chat (one started on the machine page) starts in the machine's own start level (review of #73716).
+  const cloudSentHere = snapshot.cloudChat === true && snapshot.cloudStartSent === true;
   const cloudFirstTurn = cloudAttached && (summary?.turnCount ?? 0) <= 1 && cloudKnown;
   const cloudSentId = cloudFirstTurn
-    ? (cloudSentPick ?? cloudStartMode(cloudFamily, cloudHarness, levelAnswer)?.id)
+    ? ((cloudSentHere ? (snapshot.cloudStartMode ?? cloudSentPick) : undefined) ??
+      cloudStartMode(cloudFamily, cloudHarness, levelAnswer)?.id)
     : undefined;
   const attachedId = keptModeId ?? cloudSentId;
   const attachedName = attachedId
@@ -1253,7 +1266,9 @@ export function ComposerPickers({
   // Kept for this chat: what it reports, else the mode its Cloud send started it in, so a reopen while
   // its machine connects names it too.
   const reportedModeId = summary?.modes?.currentModeId;
-  const modeToKeep = reportedModeId && !switching ? reportedModeId : keptModeId ? undefined : cloudSentId;
+  // A guess is never kept: only the mode a start this page sent carried, or what the agent reports.
+  const modeToKeep =
+    reportedModeId && !switching ? reportedModeId : keptModeId || !cloudSentHere ? undefined : cloudSentId;
   useEffect(() => {
     if (summary?.sessionId && harness && modeToKeep) rememberChatMode(summary.sessionId, { harness, mode: modeToKeep });
   }, [summary?.sessionId, harness, modeToKeep]);
@@ -1355,6 +1370,9 @@ export function ComposerPickers({
       summarySessionId: summary?.sessionId ?? null,
       origin: snapshot.origin ?? null,
       startsOnCloud: snapshot.startsOnCloud === true,
+      cloudChat: snapshot.cloudChat === true,
+      cloudAttached,
+      cloudStartSent: cloudSentHere,
       cloudStartMode: snapshot.cloudStartMode ?? null,
       switchingPhase: snapshot.switching?.phase ?? null,
       opening,

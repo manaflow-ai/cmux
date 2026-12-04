@@ -29,7 +29,15 @@ type Props = {
   codexRelease?: "available" | "updating" | "installed";
   /// A new chat before its first send, whose acpmux on this Mac answers `start` for its start mode;
   /// `cloud`: Cloud is picked as where it runs, so its first send starts it on a Cloud machine.
-  newChat?: { start: { modeId: string; name: string }; cloud?: boolean };
+  newChat?: {
+    start: { modeId: string; name: string };
+    cloud?: boolean;
+    /// After the first Cloud send, before the machine's agent reports modes (App.tsx `cloudChat`): `card`, the
+    /// start's card on this Mac's page; `machine`, the page moved to the machine, no session yet; `session`, the
+    /// chat's session there before its modes. `sent`: the mode the start carried.
+    cloudStarted?: "card" | "machine" | "session";
+    sent?: string;
+  };
   /// A New Tab opened after a chat on this Mac picked Haiku: acpmux saved Haiku as its start
   /// (`start`, source saved) and names New Tab's own start apart (`start.newTab`, Opus 5.5).
   newTabAfterChatPick?: boolean;
@@ -357,7 +365,7 @@ const NEW_CHAT_FOLDER = "/Users/gallery/cloud-proof";
 
 /// A new chat's rail before its first send: the access chip names the mode this Mac's acpmux would
 /// start it in, or, with Cloud picked, the mode the Cloud machine starts it in at the same level.
-function GalleryNewChatPickers({ start, cloud }: NonNullable<Props["newChat"]>) {
+function GalleryNewChatPickers({ start, cloud, cloudStarted, sent }: NonNullable<Props["newChat"]>) {
   const [answered, setAnswered] = useState(false);
   useEffect(() => {
     rememberStartMode("claude-sr2", NEW_CHAT_FOLDER, start);
@@ -368,27 +376,56 @@ function GalleryNewChatPickers({ start, cloud }: NonNullable<Props["newChat"]>) 
     origin: "local",
     summary: { sessionId: "", harness: "claude-sr2", turnCount: 0, cwd: NEW_CHAT_FOLDER },
     ...(cloud ? { startsOnCloud: true as const } : {}),
+    ...(cloudStarted
+      ? {
+          cloudChat: true as const,
+          ...(cloudStarted !== "card" ? { origin: "remote" as const } : {}),
+          ...(cloudStarted !== "session" && sent ? { cloudStartMode: sent } : {}),
+          ...(cloudStarted === "session"
+            ? {
+                sessionId: "cloud-gallery",
+                summary: { sessionId: "cloud-gallery", harness: "claude-sr2", turnCount: 1, cwd: NEW_CHAT_FOLDER },
+              }
+            : {}),
+        }
+      : {}),
   };
+  const title = cloudStarted
+    ? `Cloud start sent (${cloudStarted === "card" ? "its card, this Mac's page" : cloudStarted === "machine" ? "page on the machine, no session" : "session, modes not reported"})`
+    : cloud
+      ? "New chat, Cloud picked"
+      : "New chat on this Mac";
+  const pickers = (
+    <ComposerPickers
+      snapshot={snapshot}
+      harnessesListed
+      onModel={() => undefined}
+      onMode={() => undefined}
+      onEffort={() => undefined}
+      showPlan
+      holdsStartMode={cloud === true}
+    />
+  );
   return (
     <ChatAccountsContext.Provider value={galleryAccounts}>
       <div className="acpmux-composer-gallery-shell">
         <div className="acpmux-composer-gallery-copy">
-          <strong>{cloud ? "New chat, Cloud picked" : "New chat on this Mac"}</strong>
+          <strong>{title}</strong>
           <span>
-            {cloud ? "The Cloud machine starts it at your start level." : "acpmux on this Mac names the start mode."}
+            {cloudStarted
+              ? "The chip names the mode the Cloud start carried until the agent reports its own."
+              : cloud
+                ? "The Cloud machine starts it at your start level."
+                : "acpmux on this Mac names the start mode."}
           </span>
         </div>
-        {answered && (
-          <ComposerPickers
-            snapshot={snapshot}
-            harnessesListed
-            onModel={() => undefined}
-            onMode={() => undefined}
-            onEffort={() => undefined}
-            showPlan
-            holdsStartMode={cloud === true}
-          />
-        )}
+        {answered &&
+          (cloudStarted ? (
+            // The started chat's rail sits in the chat's composer bar, which draws the Mode chip's label.
+            <div className="acpmux-composer-bar">{pickers}</div>
+          ) : (
+            pickers
+          ))}
       </div>
     </ChatAccountsContext.Provider>
   );
@@ -798,6 +835,35 @@ export default componentEntry<Props>({
       note: "Its Mode menu: the modes a Cloud start runs in, Auto checked, with Manual and Bypass permissions; never Accept edits or Plan, which acpmux starts only on the person's own proof.",
       props: { newChat: { start: { modeId: "bypassPermissions", name: "Bypass permissions" }, cloud: true } },
       play: openCloudMode,
+    },
+    "cloud-start-card": {
+      note: "After the first Cloud send, its card on this Mac's page: the chip names the mode the start carried (Manual), not this Mac's Bypass permissions (Austin 2026-12-02: \"the in between state not showing up the perms properly\").",
+      props: {
+        newChat: {
+          start: { modeId: "bypassPermissions", name: "Bypass permissions" },
+          cloudStarted: "card",
+          sent: "default",
+        },
+      },
+      play: async (ctx) => expectModeChip(ctx, "Manual"),
+    },
+    "cloud-start-machine": {
+      note: "The page moved to the Cloud machine, the chat's session not there yet: the start's Bypass permissions, never the bare Mode.",
+      props: {
+        newChat: {
+          start: { modeId: "bypassPermissions", name: "Bypass permissions" },
+          cloudStarted: "machine",
+          sent: "bypassPermissions",
+        },
+      },
+      play: async (ctx) => expectModeChip(ctx, "Bypass permissions"),
+    },
+    "cloud-start-session": {
+      note: "The chat's session on the machine before Claude reports its modes: the Cloud start's mode, never the bare Mode.",
+      props: {
+        newChat: { start: { modeId: "bypassPermissions", name: "Bypass permissions" }, cloudStarted: "session" },
+      },
+      play: async (ctx) => expectModeChip(ctx, "Bypass permissions"),
     },
     "new-chat-here-manual": {
       note: "A new chat on this Mac whose acpmux starts chats asking (agents.defaultPermissionMode ask): the chip names Manual.",
