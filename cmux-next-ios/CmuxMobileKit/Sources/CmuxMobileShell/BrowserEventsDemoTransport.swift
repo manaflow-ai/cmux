@@ -51,7 +51,7 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
                 try await Task.sleep(for: .milliseconds(500))
                 self?.showInitialEvent()
                 if self?.scene == "keyboard" {
-                    let focus = Task { [weak self] in await self?.cycleFocus() }
+                    let focus = Task<Void, Never> { [weak self] in await self?.cycleFocus() }
                     self?.state.withLock { $0.jobs.append(focus) }
                 }
                 // `video`: a page that never stops moving (a match clip), for the
@@ -139,7 +139,7 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
         func even(_ css: Double) -> Int { min(max(Int(css * scale / 2), 32), 4096) * 2 }
         let pixels = (width: even(cssWidth), height: even(cssHeight))
         // One bounded wait per size request, cancelled by close.
-        let task = Task { [weak self] in
+        let task = Task<Void, Never> { [weak self] in
             do { try await Task.sleep(for: Self.resizeLatency) } catch { return }
             self?.state.withLock { $0.pixels = pixels }
         }
