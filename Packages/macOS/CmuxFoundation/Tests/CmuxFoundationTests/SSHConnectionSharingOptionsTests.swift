@@ -86,6 +86,24 @@ struct SSHConnectionSharingOptionsTests {
         ])
     }
 
+    /// Only the literal `~/.cmux/ssh` is the release app's directory. A look-alike such as
+    /// `~/xcmux/ssh` is the user's own socket and stays.
+    @Test("A tagged build keeps a custom path that only looks like the release app's")
+    func keepsLookAlikeOfLegacyReleaseSocketPath() {
+        let tagged = SSHConnectionSharingOptions(
+            userID: 501,
+            controlSocketDirectoryPath: "/Users/alice/.cmux/ssh/aaaaaaaa",
+            authenticationLockDirectoryPath: lockDirectory.path
+        )
+        let socket = "0123456789abcdef0123456789abcdef01234567"
+        for custom in ["~/xcmux/ssh/\(socket)", "~/_cmux/ssh/\(socket)"] {
+            #expect(tagged.mergingDefaults(into: ["ControlMaster=auto", "ControlPath=\(custom)", "ControlPersist=45"])
+                == ["ControlMaster=auto", "ControlPath=\(custom)", "ControlPersist=45"])
+        }
+        #expect(tagged.mergingDefaults(into: ["ControlMaster=auto", "ControlPath=~/.cmux/ssh/\(socket)", "ControlPersist=45"])
+            == ["ControlMaster=auto", "ControlPath=/Users/alice/.cmux/ssh/aaaaaaaa/%C", "ControlPersist=45"])
+    }
+
     @Test("Caller-provided control settings remain authoritative")
     func preservesCustomControlSettings() {
         let supplied = [
