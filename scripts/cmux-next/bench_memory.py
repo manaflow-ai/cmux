@@ -409,6 +409,42 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
     return ordered
 
 
+UNKNOWN_HARNESS = "unknown harness"
+
+
+def bundle_daemon_socket_candidates(bundle: str, rows=None, read_env=None, lsof=None) -> list:
+    """Every socket of the bundle's acpmux daemons: the ACPMUX_SOCKET each names (bundle_daemon_sockets' order), then
+    the sockets lsof shows each daemon listening on, for a daemon whose environment names none. `rows`, `read_env`
+    and `lsof` (pid -> `lsof -U -Fn` output) stand in for the process table, `ps -E` and lsof in tests."""
+    rows = process_table() if rows is None else rows
+    if lsof is None:
+        def lsof(pid):
+            return subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
+                                  timeout=30).stdout
+    found = bundle_daemon_sockets(bundle, rows=rows, read_env=read_env)
+    for pid, _ppid, cmd in rows:
+        if in_bundle(cmd, bundle) is None or " daemon run" not in cmd:
+            continue
+        try:
+            listed = lsof(pid)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        found += [p for p in daemon_socket_paths(listed) if p not in found]
+    return found
+
+
+def first_daemon_with_harness(candidates: list, current: str | None, try_new, env_for):
+    """(session id, env) from the first socket in `candidates` other than `current` where `try_new(socket)` makes a
+    session, else (None, None) (pure apart from its callbacks)."""
+    for sock in candidates:
+        if sock == current:
+            continue
+        session = try_new(sock)
+        if session is not None:
+            return session, env_for(sock)
+    return None, None
+
+
 def _socket_answers(path: str) -> bool:
     probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -1558,6 +1594,7 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
+        self.bundle, self.home = bundle, home
         self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
 
     @staticmethod
@@ -1644,16 +1681,36 @@ class FakeChats:
     def workspace_ids(self) -> set[str]:
         return workspace_ids(self.app)
 
-    def new_session(self, index: int) -> str | None:
-        """A new acpmux session on the fake agent, its first turn answered; returns its id."""
+    def _acp_new(self, index: int, env: dict):
         made = subprocess.run([self.app.cli_path, "acp", "new", "--json", "-d", "-m", FAKE_AGENT_ID,
                                f"memory bench chat {index}" + (f"\n\n{CHAT_PROMPT}" if CHAT_PROMPT else "")],
-                              capture_output=True, text=True, timeout=120, env=self.env)
+                              capture_output=True, text=True, timeout=120, env=env)
         try:
-            return json.loads(made.stdout)["sessionId"]
+            return json.loads(made.stdout)["sessionId"], ""
         except (ValueError, KeyError):
-            print(f"   acp new: {(made.stdout + made.stderr).strip()[:300]}", file=sys.stderr)
-            return None
+            return None, (made.stdout + made.stderr).strip()
+
+    def new_session(self, index: int) -> str | None:
+        """A new acpmux session on the fake agent, its first turn answered; returns its id.
+
+        The socket acpmux_socket picked can be a daemon the harness was never added to: Chief runs its own acpmux
+        daemon of the bundle, and when the app's daemon shows no ACPMUX_SOCKET in its environment the ranking in
+        bundle_daemon_sockets never sees it, so every `acp new` was refused `unknown harness "bench-memory-fake"`
+        again after #73877 (step 398a06921f80, 2026-12-04). On that refusal each other daemon socket of the bundle is
+        tried, and the first that knows the harness is kept for the rest of the run."""
+        session, said = self._acp_new(index, self.env)
+        if session is None and UNKNOWN_HARNESS in said:
+            current = self.env.get("ACPMUX_SOCKET")
+            session, env = first_daemon_with_harness(
+                bundle_daemon_socket_candidates(self.bundle), current,
+                lambda sock: self._acp_new(index, acpmux_cli_env(sock, home=self.home))[0],
+                lambda sock: acpmux_cli_env(sock, home=self.home))
+            if session is not None:
+                print(f"   acp new: {current} has no {FAKE_AGENT_ID}; using {env['ACPMUX_SOCKET']}", file=sys.stderr)
+                self.env = env
+        if session is None:
+            print(f"   acp new: {said[:300]}", file=sys.stderr)
+        return session
 
     def open(self, index: int) -> str | None:
         """A new workspace on a new answered chat; returns the workspace id."""
