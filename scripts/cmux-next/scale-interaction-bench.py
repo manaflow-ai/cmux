@@ -44,9 +44,11 @@ Flows (every timed press goes through the app's own key path, `debug.key`, or th
   new_workspace  Cmd-N                                            (bench_create new_workspace)
   sidebar_scroll the sidebar scrolled down and back with the wheel (`debug.sidebar_wheel`)
   column_focus   Cmd-Option-Right / Left across the strip's columns (`debug.pane_focus`)
-  new_column     New Column then Cmd-W on it                      (the pane count)
+  new_column     Ctrl-Cmd-X (New Column) then Cmd-W on it         (bench_create new_column; close: the pane count)
 
-Per flow: p50/p95/max of each timed column (`visible_ms`: the first display frame that shows the result; `state_ms`:
+Per flow: p50/p95/max of each timed column (`visible_ms`: the first display frame that shows the result; for a new pane
+(split_right, split_down, new_column) that is the layout's commit of it, `pane_ms` the first frame with any of it on
+screen and `content_ms` the first with its terminal's own picture; `state_ms`:
 the socket saw the result, read every 5 ms, an upper bound), the display frames (`debug.frames`: missed refreshes,
 the main thread's busy time per frame), the main-thread stalls (`debug.hangs`: count, total, longest gap, and the
 frames that stand in the most stall time).
@@ -71,7 +73,7 @@ sys.path.insert(0, HERE)
 # Columns of a timed row that are milliseconds or frame counts worth a p50/p95/max.
 TIMED = ("visible_ms", "key_ms", "confirmed_ms", "committed_ms", "frames_to_visible", "state_ms", "call_ms",
          "apply_ms", "commit_ms", "commit_end_ms", "late_vsyncs", "late_end_vsyncs", "input_ms", "settled_ms",
-         "chrome_ms", "page_ms", "cold_ms")
+         "chrome_ms", "page_ms", "cold_ms", "pane_ms", "content_ms")
 # Frames of the watchdog's stack samples that say nothing about the cause (the run loop and the app's entry).
 PLUMBING = ("start", "NSApplicationMain", "main", "-[NSApplication run]", "CFRunLoopRun", "__CFRunLoopRun",
             "__CFRunLoopDoObservers", "__CFRUNLOOP_IS_", "_DPSNextEvent", "RunCurrentEventLoopInMode",
@@ -694,8 +696,9 @@ class Bench:
         rows = []
         for _ in range(max(2, self.opts.runs // 2)):
             count = len(self.panes())
-            rows.append({"op": "new_column", **self.timed(lambda: self.run_action("newColumn"),
-                                                          lambda: len(self.panes()) > count, "New Column")})
+            # The key through the app's key path, timed by display frames (`bench_create`), as the splits are: the socket's
+            # pane count (`state_ms`) saw the model, never a frame.
+            rows.append({"op": "new_column", **self.created("new_column")})
             time.sleep(0.7)  # the column's motion ends and the shell starts
             if len(self.panes()) <= count:
                 continue

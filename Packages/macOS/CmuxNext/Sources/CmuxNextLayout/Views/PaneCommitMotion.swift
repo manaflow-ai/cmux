@@ -263,7 +263,7 @@ final class PaneCommitMotion {
         }
         if MotionTrace.isEnabled {
             MotionTrace.note("layout.commit: \(act) moves \(changes.count) panes for \(time) s (spring: \(spring), at their place: \(stayed.count); "
-                + changes.map { "\($0.host.pane.rawValue)\($0.comes ? " comes" : "") \(Self.rectNote($0.old)) -> \(Self.rectNote($0.new))" }
+                + changes.map { "\($0.host.pane.rawValue)\($0.comes ? Self.arrivalNote(of: $0.host) : "") \(Self.rectNote($0.old)) -> \(Self.rectNote($0.new))" }
                     .joined(separator: "; ") + ")")
         }
         serial += 1
