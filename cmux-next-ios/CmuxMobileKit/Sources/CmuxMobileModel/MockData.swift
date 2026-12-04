@@ -215,6 +215,23 @@ extension AppStore {
                 screen.panes[0] = WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true)
                 workspace.layout?.screens[0] = screen
             }
+            // CMUX_MOBILE_MOCK_STRIP_PANES=P (the strip benchmark): P panes of N tabs each instead,
+            // `t-strip-g0` ... in pane order, side by side.
+            if let p = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_PANES"].flatMap(Int.init), p > 1 {
+                let all = Self.mockStripTabs(count: min(n, 200) * min(p, 12), folder: folder)
+                let size = min(n, 200)
+                let panes = stride(from: 0, to: all.count, by: size).enumerated().map { index, start in
+                    let ids = all[start..<min(all.count, start + size)].map(\.id)
+                    return WorkspaceLayout.Pane(id: index + 1, tabIDs: ids, activeTabID: ids[0], isFocused: index == 0)
+                }
+                var root = WorkspaceLayout.Node.pane(panes[panes.count - 1].id)
+                for pane in panes.dropLast().reversed() {
+                    root = .split(id: 100 + pane.id, axis: .horizontal, ratio: 0.5, first: .pane(pane.id), second: root)
+                }
+                workspace.tabs = all
+                workspace.activeTabID = all[0].id
+                workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: panes, root: root)])
+            }
         }
         return workspace
     }
@@ -223,8 +240,21 @@ extension AppStore {
     static func mockStripTabs(count: Int, folder: String) -> [WorkspaceTab] {
         let names = ["build", "server", "logs", "tests", "git", "Refactor auth", "Fix flaky CI", "docs", "deploy", "Review PR",
                      "zsh", "Benchmarks", "release notes", "db shell", "Triage issues", "lint"]
+        // CMUX_MOBILE_MOCK_STRIP_KINDS (the strip benchmark): each tab's kind from the letters in
+        // turn, `t` a terminal, `a` an agent chat, `b` a browser page (`tab`: all three by turns).
+        let kinds = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_KINDS"].map(Array.init) ?? []
+        let page = "data:text/html,<meta name=viewport content='width=device-width'><body style='font:16px -apple-system'>"
+            + "<h2>Bench page</h2><p id=t></p><script>let n=0;(function f(){document.getElementById('t').textContent=n++;requestAnimationFrame(f)})()</script>"
         return (0..<count).map { i in
             let title = i == count - 1 ? "Last tab" : "\(names[i % names.count]) \(i + 1)"
+            if !kinds.isEmpty {
+                switch kinds[i % kinds.count] {
+                case "a": return WorkspaceTab(id: "t-strip-g\(i)", kind: .agent, title: title, subtitle: "Agent \(i + 1)", harness: i % 2 == 0 ? "codex" : "claude")
+                case "b": return WorkspaceTab(id: "t-strip-g\(i)", kind: .browser, title: title, subtitle: "bench page",
+                                              url: URL(string: page.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "about:blank"))
+                default: return WorkspaceTab(id: "t-strip-g\(i)", kind: .terminal, title: title, subtitle: folder)
+                }
+            }
             if i % 3 == 1 {
                 return WorkspaceTab(id: "t-strip-g\(i)", kind: .agent, title: title, subtitle: "Agent \(i + 1)", harness: i % 2 == 0 ? "codex" : "claude")
             }

@@ -58,6 +58,20 @@ public final class MockAgentSession: AgentSessionSource {
         let replayed = batch ?? []
         batch = nil
         continuation.yield(.batch(replayed))
+        // The strip benchmark's busy chat (`CMUX_MOBILE_MOCK_AGENT_STREAM=1`): a turn streaming tokens
+        // from the open, and another after it, for as long as the session lives.
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_AGENT_STREAM"] == "1", summary.status != .waiting {
+            running = Task { [weak self] in
+                var turn = 0
+                while let self, !Task.isCancelled {
+                    turn += 1
+                    let id = "bench-\(turn)"
+                    self.emit(.turnStarted(turnId: id, at: Date()))
+                    do { try await self.stream(MockStressContent.streamedAnswer, messageID: "bench-m-\(turn)") } catch { return }
+                    self.emit(.turnResult(turnId: id, status: .completed, errorText: nil, at: Date()))
+                }
+            }
+        }
         return stream
     }
 

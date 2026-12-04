@@ -86,6 +86,16 @@ public final class MockTerminalSession: TerminalSession {
             defer { session.paced = true }
             session.write("Last login: Mon Oct 12 09:41:07 on ttys004\r\n")
             session.prompt()
+            #if DEBUG
+            // The strip benchmark's busy terminal (`CMUX_MOBILE_MOCK_TERM_STREAM=MS`): a row every MS ms
+            // from the start, 3 a batch, as `yes` or a build log on a Mac.
+            if let ms = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_TERM_STREAM"].flatMap(Int.init), ms > 0 {
+                session.write("stream\r\n")
+                let lines = (1...10_000_000).lazy.map { String(format: "#%07d \u{1B}[3%dmstreamed row\u{1B}[0m %@", $0, 1 + $0 % 6, String(repeating: "x", count: $0 % 30)) }
+                try await session.stream(lines, lineDelay: ms, batch: 3)
+                return
+            }
+            #endif
             guard intro else { return }
             for command in ["ls -la", "git log --oneline --graph -n 18", "cargo build --release -p cmux-mobile-host"] {
                 try await session.typeCommand(command)

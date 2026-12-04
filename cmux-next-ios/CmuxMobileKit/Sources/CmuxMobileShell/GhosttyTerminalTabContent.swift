@@ -6,6 +6,7 @@ import CmuxMobileRealtime
 import CmuxMobileTerminal
 import CmuxMobileTransport
 import CmuxMobileWorkspaces
+import CmuxTabsKit
 import SwiftUI
 import UIKit
 import Observation
@@ -296,6 +297,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
                                                     macName: macName?(workspace), programName: tab.title,
                                                     buffersInput: tab.isProvisional)
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
+        StripPerf.count("terminal.hostBuilt")
         let model = TerminalModel(
             session: session,
             artifactSource: artifacts ?? TerminalSessionChoice.fallbackArtifactSource(mockDataEnabled: mock),
@@ -444,6 +446,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     func page(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView {
+        StripPerf.measure("terminal.page") { pageNow(for: tab, in: workspace, context: context) }
+    }
+
+    private func pageNow(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView {
         // Restart Shell Here keeps the tab id: its attach to the dead shell ended for good,
         // so a tab that is live again gets a fresh host (and a fresh attach).
         if tab.hasEndedShell {
@@ -468,6 +474,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Ghostty surface go, its last frame stays for the card and for the page
     /// when it is shown again (a new host, attached in the background).
     private func cool(_ id: String) {
+        StripPerf.measure("terminal.cool") { coolNow(id) }
+    }
+
+    private func coolNow(_ id: String) {
         guard let host = hosts.removeValue(forKey: id) else { return }
         let key = hostFrameKeys.removeValue(forKey: id)
         if let key { frameLifecycle.cooled(tabID: id, frameKey: key) }
@@ -587,6 +597,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {
+        StripPerf.count("terminal.cardPrepared")
         let host = host(for: tab, in: workspace)
         _ = cardView(tab.id, slot: slot(for: tab.id, host: host))
         refreshScreenText(for: tab, model: host.model)

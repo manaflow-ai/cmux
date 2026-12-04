@@ -178,6 +178,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     var body: some View {
         let layout = toolbarLayout
+        let _ = StripPerf.count("tabs.body")
         ZStack(alignment: .topLeading) {
             overview
                 // Close All Tabs asks first, as Safari does: every tab closes with no way back.
@@ -521,6 +522,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // active tab changes, so landing on a page moves nothing in it.
             ForEach(livePageTabs, id: \.viewID) { tab in
                 let isActive = tab.id == activeID
+                let _ = StripPerf.count("tabs.pageBuilt")
                 ZStack(alignment: .topLeading) {
                     // Held still while the zoom moves (`DormantGate`): it gets
                     // the zoom's first context (not interactive) once, instead
@@ -1162,6 +1164,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     /// The strip moved under the finger: the page follows it 1:1, a page width per chip.
     private func stripMoved(_ position: CGFloat) {
+        StripPerf.count("strip.moved")
         guard stripTapTarget == nil else { return }
         if !chrome.swiping { StripProbe.note { log, _ in log.swipeBegan() } }
         if parkedOnNewTab, !newTabMenuOpen { leaveNewTabPage() }
@@ -1199,7 +1202,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 t.disablesAnimations = true
                 withTransaction(t) {
                     parkedOnNewTab = false
-                    if tab.id != activeID { source.activate(tab.id) }
+                    if tab.id != activeID { StripPerf.measure("source.activate") { source.activate(tab.id) } }
                     chrome.swipeOffset = 0
                     chrome.swiping = false
                 }

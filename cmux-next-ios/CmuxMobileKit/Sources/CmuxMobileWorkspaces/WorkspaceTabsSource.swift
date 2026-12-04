@@ -278,6 +278,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Rebuilds the list from the workspace (observed until it changes).
     // perf-hot: O(changed tabs) per workspace publish tabs-source-refresh
     func refreshTabs(preparingCards: Bool = true) {
+        StripPerf.count("source.refreshTabs")
         listGeneration += 1
         listStale = false
         let generation = listGeneration
@@ -388,6 +389,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard let workspace = workspaceSnapshot else { return }
         for tab in list where tab.kind == .terminal && !preparedCards.contains(tab.id) {
             preparedCards.insert(tab.id)
+            StripPerf.count("source.cardPrepared")
             terminal.prepareCard(for: tab, in: workspace)
         }
     }
@@ -587,7 +589,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // verify/e2e: the touch that switches tabs (the rig's tab_switch t0).
         ConnectTimeline.shared.event("tab_activate", detail: id)
         selectedTabID = id
-        store.noteOpened(tabID: id, in: workspaceID)
+        StripPerf.measure("store.noteOpened") { store.noteOpened(tabID: id, in: workspaceID) }
         if heldTranscriptTab != nil { holdActiveTranscript(true) }
         CmuxMobileTheme.standard.haptics.selection()
     }
@@ -1218,15 +1220,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     // MARK: Content
 
-    public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+    @ViewBuilder public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+        let _ = StripPerf.count("source.content")
         WorkspaceTabPage(source: self, tabID: kit.id, context: context)
     }
 
-    public func card(for kit: TabsKitTab) -> some View {
+    @ViewBuilder public func card(for kit: TabsKitTab) -> some View {
+        let _ = StripPerf.count("source.card")
         WorkspaceTabCard(source: self, tabID: kit.id, insets: lastInsets)
     }
 
-    public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+    @ViewBuilder public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+        let _ = StripPerf.count("source.accessory")
         WorkspaceTabAccessory(source: self, tabID: kit.id, context: context)
     }
 
@@ -2573,6 +2578,7 @@ struct WorkspaceTabPage: View {
     let context: TabsKitContentContext
 
     var body: some View {
+        let _ = StripPerf.count("page.body")
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {

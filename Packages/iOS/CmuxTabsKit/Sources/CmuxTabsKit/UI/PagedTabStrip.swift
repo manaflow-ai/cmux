@@ -95,6 +95,7 @@ struct PagedTabStrip: View {
     var body: some View {
         let p = paging
         let at = p.position(offset: x)
+        let _ = StripPerf.count("strip.body")
         HStack(spacing: theme.metrics.stripChipGap) {
             ForEach(Array(entries.enumerated()), id: \.element.viewID) { index, entry in
                 chip(entry, index: index, emphasis: max(0, 1 - abs(CGFloat(index) - at)))

@@ -19,6 +19,7 @@ import CmuxMobileVoice
 import CmuxMobileWorkspaces
 import CmuxMobileSupport
 import CmuxMobileTerminal
+import CmuxTabsKit
 import SwiftUI
 import OSLog
 import UIKit
@@ -825,6 +826,7 @@ struct ShellView: View {
     }
 
     var body: some View {
+        let _ = StripPerf.count("shell.body")
         SidebarContainer(
             model: shell.sidebar,
             sidebar: TeamSidebar(store: shell.store, shell: shell, sidebar: shell.sidebar),
@@ -932,6 +934,8 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            StripPerf.start()
+            StripPerfRig.start(shell)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
