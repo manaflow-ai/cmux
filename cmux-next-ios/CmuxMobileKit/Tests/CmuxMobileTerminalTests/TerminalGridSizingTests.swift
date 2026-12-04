@@ -114,6 +114,36 @@ import Testing
     /// start `visibleHeight mod cellHeight` below the area's top; a band of
     /// exactly three rows ended inside a body row. The band ends on the
     /// body's row boundary, its rows on the same pitch.
+    /// Aziz, 2026-12-04 (17 Pro Max, 30 fps): mid keyboard animation a row
+    /// showed with its top cut under the header for 2 to 3 frames. The cover
+    /// over the body ends on a body row boundary at or below the header for
+    /// the whole frame window, whichever way the body moves.
+    @Test func theCoverEndsOnABodyRowBoundaryBelowTheHeaderWhileTheBodyMoves() {
+        let sizing = TerminalGridSizing(cellHeight: 16)
+        // Still: the first boundary at or below the edge (48), rows from 7.
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 7, velocity: 0, ahead: 0.008, frame: 0.016) == 48)
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 0, velocity: 0, ahead: 0.008, frame: 0.016) == 48)
+        // Moving up 1000 pt/s: over 24 ms the row top rises 24 pt, so the
+        // boundary starts at least 24 pt lower: 7 + 80 = 87 >= 48 + 24.
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 7, velocity: -1000, ahead: 0.008, frame: 0.016) == 80)
+        // Moving down: the boundary only moves further below the edge.
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 7, velocity: 1000, ahead: 0.008, frame: 0.016) == 48)
+        // At every offset and speed, every moment of the window has the
+        // boundary at or below the edge, and no more than one row past the travel.
+        for top in stride(from: CGFloat(-40), through: 40, by: 0.5) {
+            for velocity in [CGFloat(-2000), -500, 0, 500, 2000] {
+                let end = sizing.coverEnd(edge: 48, bodyRowTop: top, velocity: velocity, ahead: 0.008, frame: 0.016)
+                #expect(end.truncatingRemainder(dividingBy: 16) == 0)
+                for t in [CGFloat(0.008), 0.016, 0.024] {
+                    #expect(top + end + velocity * t >= 48 - 0.02)
+                }
+                let travel = min(0, velocity * 0.008, velocity * 0.024)
+                #expect(top + end < 48 - travel + 16 + 0.02)
+            }
+        }
+        #expect(TerminalGridSizing(cellHeight: 0).coverEnd(edge: 48, bodyRowTop: 7, velocity: 0, ahead: 0, frame: 0) == 0)
+    }
+
     @Test func theHeaderBandEndsOnABodyRowBoundary() {
         typealias Band = TerminalGridSizing.HeaderBand
         let sizing = TerminalGridSizing(cellHeight: 16)

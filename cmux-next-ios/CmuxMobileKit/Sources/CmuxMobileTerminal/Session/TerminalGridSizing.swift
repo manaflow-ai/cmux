@@ -98,6 +98,25 @@ public struct TerminalGridSizing: Equatable, Sendable {
         }
     }
 
+    /// While the body slides under the pinned header (the keyboard's own
+    /// animation moves the composer stack it is pinned to), the body row
+    /// boundary a cover over the body ends on: the first one at or below
+    /// `edge` (the header's bottom, from the area's top) for as long as this
+    /// frame may show, `bodyRowTop` being where a body row's top is now
+    /// (from the area's top) and `velocity` how fast it moves (points per
+    /// second, up is negative), the frame showing between `ahead` and
+    /// `ahead + frame` seconds from now. The offset from `bodyRowTop`, in
+    /// whole rows: the cover never ends inside a body row, so no row shows
+    /// with its top cut under the header while it moves.
+    public func coverEnd(edge: CGFloat, bodyRowTop: CGFloat, velocity: CGFloat, ahead: CGFloat, frame: CGFloat) -> CGFloat {
+        guard cellHeight > 0 else { return 0 }
+        // The row top's lowest travel over the window (moving up it ends
+        // higher, so the boundary must start that much lower).
+        let travel = min(0, velocity * ahead, velocity * (ahead + frame))
+        let rows = ((edge - travel - bodyRowTop) / cellHeight - 0.001).rounded(.up)
+        return rows * cellHeight
+    }
+
     public func headerBand(rows: Int, bodyRowTop: CGFloat) -> HeaderBand {
         guard rows > 0, cellHeight > 0 else { return HeaderBand(height: 0, rowsTop: 0) }
         var offset = bodyRowTop.truncatingRemainder(dividingBy: cellHeight)

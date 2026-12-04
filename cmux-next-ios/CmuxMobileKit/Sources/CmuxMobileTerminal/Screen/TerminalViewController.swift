@@ -73,6 +73,20 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private let tuiHeaderRule = CALayer()
     /// Rows `tuiHeader` shows now (0: hidden).
     private(set) var tuiHeaderRows = 0
+    /// While the body slides under the header (the keyboard's animation moves
+    /// the composer stack the body is pinned to; the header is laid out once,
+    /// where the body ends), the body's rows pass the header's bottom edge and
+    /// one showed with its top cut for 2 to 3 frames (Aziz, 2026-12-04; 17 Pro
+    /// Max at 30 fps). This cover lives in the body's own layer, so it rides
+    /// the same animation with no lag, and ends on the body's first row
+    /// boundary under the header, with the header's hairline: a display link
+    /// picks that boundary each frame and hides it once the body stops.
+    let tuiBodyCover = CALayer()
+    private let tuiBodyCoverRule = CALayer()
+    private var tuiCoverLink: CADisplayLink?
+    private var tuiCoverStill = 0
+    private var tuiCoverLast: (time: CFTimeInterval, top: CGFloat)?
+    private var tuiCoverArmedHeight: CGFloat = -1
     /// Clips the area's height (`tuiHost`): rows the surface shifts above it
     /// (the cursor row kept on screen while a taller grid is fed behind the
     /// held still) never show in the sub-row band over row 1. As wide as
@@ -483,6 +497,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         tuiHeader.layer.addSublayer(tuiHeaderContent)
         tuiHeaderRule.backgroundColor = UIColor.separator.cgColor
         tuiHeader.layer.addSublayer(tuiHeaderRule)
+        tuiBodyCover.isHidden = true
+        tuiBodyCoverRule.backgroundColor = UIColor.separator.cgColor
+        tuiBodyCover.addSublayer(tuiBodyCoverRule)
         view.insertSubview(tuiHeader, aboveSubview: tuiClip)
         hostGridNote.font = UIFont.preferredFont(forTextStyle: .caption2)
         hostGridNote.adjustsFontForContentSizeCategory = true
@@ -4057,6 +4074,14 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         }
         tuiHeaderRows = placement.headerRows
         applyTUIHeader()
+        // A new area height with a header (the keyboard moving): follow the
+        // body under it until it stops (`tuiBodyCover`).
+        if tuiHeaderRows > 0, abs(tuiClip.bounds.height - tuiCoverArmedHeight) > 0.5 {
+            tuiCoverArmedHeight = tuiClip.bounds.height
+            armTUIBodyCover()
+        } else if tuiHeaderRows == 0 {
+            tuiCoverArmedHeight = -1
+        }
         positionHostGridNote()
         if finder.isActive { finder.redraw() }
     }
@@ -4103,6 +4128,91 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         tuiHeaderRule.frame = CGRect(x: 0, y: band.height - hairline, width: width, height: hairline)
         CATransaction.commit()
         if tuiHeader.isHidden { tuiHeader.isHidden = false }
+    }
+
+    /// The body's row-0 top from the area's top: where the layout puts it,
+    /// or (`shown`) where it is on screen now, mid-animation.
+    private func tuiBodyRowTop(shown: Bool) -> CGFloat? {
+        guard let frameLayer = surface.layer.sublayers?.first else { return nil }
+        let y = surface.frame.minY + frameLayer.frame.minY
+        guard shown else { return tuiHost.convert(CGPoint(x: 0, y: y), to: view).y - tuiClip.frame.minY }
+        let host = tuiHost.layer.presentation() ?? tuiHost.layer
+        let clip = tuiClip.layer.presentation() ?? tuiClip.layer
+        let root = view.layer.presentation() ?? view.layer
+        return host.convert(CGPoint(x: 0, y: y), to: root).y - clip.convert(clip.bounds.origin, to: root).y
+    }
+
+    private func armTUIBodyCover() {
+        tuiCoverStill = 0
+        tuiCoverLast = nil
+        guard tuiCoverLink == nil else { return }
+        let link = CADisplayLink(target: DisplayLinkProxy(owner: self) { [weak self] in
+            self?.stepTUIBodyCover()
+        }, selector: #selector(DisplayLinkProxy.step(_:)))
+        link.preferredFrameRateRange = .terminal
+        link.add(to: .main, forMode: .common)
+        tuiCoverLink = link
+        stepTUIBodyCover()
+    }
+
+    private func stopTUIBodyCover() {
+        tuiCoverLink?.invalidate()
+        tuiCoverLink = nil
+        tuiCoverLast = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tuiBodyCover.isHidden = true
+        tuiHeaderRule.isHidden = false
+        CATransaction.commit()
+    }
+
+    /// One frame of the body sliding under the header (`tuiBodyCover`).
+    private func stepTUIBodyCover() {
+        guard tuiHeaderRows > 0, !tuiHeader.isHidden, cell.height > 0, view.window != nil, surface.superview === tuiHost,
+              let frameLayer = surface.layer.sublayers?.first,
+              let laid = tuiBodyRowTop(shown: false), let shown = tuiBodyRowTop(shown: true) else {
+            return stopTUIBodyCover()
+        }
+        let now = CACurrentMediaTime()
+        let velocity: CGFloat = tuiCoverLast.map { now > $0.time ? (shown - $0.top) / CGFloat(now - $0.time) : 0 } ?? 0
+        tuiCoverLast = (now, shown)
+        // Still where the layout put it: the header's own band already ends
+        // on the body's row boundary (`headerBand`); a few still frames, then off.
+        if abs(shown - laid) < 0.25, abs(velocity) < 1 {
+            tuiCoverStill += 1
+            if !tuiBodyCover.isHidden || tuiHeaderRule.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                tuiBodyCover.isHidden = true
+                tuiHeaderRule.isHidden = false
+                CATransaction.commit()
+            }
+            if tuiCoverStill >= 4 { stopTUIBodyCover() }
+            return
+        }
+        tuiCoverStill = 0
+        let frameTime = CGFloat(max(1.0 / 120, (tuiCoverLink?.duration ?? 1.0 / 60)))
+        let ahead = CGFloat(max(0, min((tuiCoverLink?.targetTimestamp ?? now) - now, 1.0 / 30)))
+        let end = TerminalGridSizing(cellHeight: cell.height)
+            .coverEnd(edge: tuiHeader.frame.height, bodyRowTop: shown, velocity: velocity, ahead: ahead, frame: frameTime)
+        // In the body's own coordinates: the cover ends `end` below its row
+        // top there, and moves with it. Tall enough to reach under the header.
+        let bottom = surface.frame.minY + frameLayer.frame.minY + end
+        let height = end + 2 * cell.height
+        let left = view.convert(CGPoint(x: tuiHeader.frame.minX, y: 0), to: tuiHost).x
+        let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if tuiBodyCover.superlayer !== tuiHost.layer || tuiHost.layer.sublayers?.last !== tuiBodyCover {
+            tuiHost.layer.addSublayer(tuiBodyCover)
+        }
+        tuiBodyCover.backgroundColor = surface.backgroundColor?.cgColor
+        tuiBodyCover.frame = CGRect(x: left - Self.sidePadding, y: bottom - height,
+                                    width: tuiHeader.frame.width + 2 * Self.sidePadding, height: height)
+        tuiBodyCoverRule.frame = CGRect(x: Self.sidePadding, y: height - hairline, width: tuiHeader.frame.width, height: hairline)
+        tuiBodyCover.isHidden = false
+        tuiHeaderRule.isHidden = true
+        CATransaction.commit()
     }
 
     /// The Mac's grid is the phone's own, as sent or still on its way.
