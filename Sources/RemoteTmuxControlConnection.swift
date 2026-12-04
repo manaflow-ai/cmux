@@ -176,9 +176,9 @@ final class RemoteTmuxControlConnection {
     var paneAgentStatuses: [Int: RemoteTmuxAgentStatus] = [:]
     /// In-flight close-time activity queries by token (see
     /// ``queryWindowActivity(windowId:completion:)``). Failed with `nil` when the
-    /// control stream becomes unusable, so a pending close decision falls back to
-    /// the cached classification instead of hanging until a reconnect that may
-    /// never come.
+    /// control stream becomes unusable, or stops answering on a transport that is
+    /// left to resume it, so a pending close decision falls back to the cached
+    /// classification instead of hanging until the stream comes back.
     var activityQueryCompletions: [UUID: ([Int: PaneForegroundState]?) -> Void] = [:]
     /// In-flight raw-line queries (see ``queryWithTimeout(_:timeout:reconnectOnTimeout:)``),
     /// keyed by the token carried on their `.rawQuery` command. Flushed with
@@ -1499,6 +1499,12 @@ final class RemoteTmuxControlConnection {
     /// would discard that and, behind a broker that wants a security-key tap, ask for a new tap on
     /// every attempt. The process exiting still ends the stream and starts the usual reconnect.
     ///
+    /// Pending close-time activity queries are answered from the cache here, as a teardown would
+    /// answer them, and new ones are until the stream answers again (see
+    /// ``sendActivityQuery(_:completion:)``). A pane or tab close waits on that answer, and it
+    /// would otherwise wait out the outage. Everything else that is pending stays queued: those
+    /// are commands et delivers once it is back, and their replies still say what happened.
+    ///
     /// Any other transport is replaced, as it always was.
     func handleUnansweredStream(cause: String) {
         guard connectionState == .connected else { return }
@@ -1513,6 +1519,7 @@ final class RemoteTmuxControlConnection {
             "remote.stall.wait host=\(host.destination) cause=\(cause) pending=\(pendingCommands.count)")
         #endif
         if unansweredSince == nil { unansweredSince = .now }
+        releasePendingActivityQueriesToCache()
     }
 
     /// The transport delivered something after the stream had stopped answering, so it is back.
