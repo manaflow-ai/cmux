@@ -377,7 +377,7 @@ public final class LiveCoordinator {
         store.macConnection = [:]
         store.teamDataState = .loading
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
-            guard let self else { return UnboundAgentSource(summary: summary, macName: nil) }
+            guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
             // whose link is closed opens it, and is rebuilt once its tree lists the tab.
             let owner = self.session(tabID: summary.id, macID: summary.macID.isEmpty ? nil : summary.macID)
@@ -419,7 +419,7 @@ public final class LiveCoordinator {
             let session = owner?.tree?.agentTabs[summary.id]?.session
             self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: session, provisional: false)
             guard let owner, let session else {
-                return UnboundAgentSource(summary: summary, macName: owner?.name ?? self.link.target?.name)
+                return self.startOnSendSource(owner, summary: scoped, macName: owner?.name ?? self.link.target?.name)
             }
             return self.agentSource(owner, session: session, summary: scoped)
         }
@@ -427,6 +427,38 @@ public final class LiveCoordinator {
         // Which chat each terminal agent shows, read now: an offline relaunch opens on its kept turns.
         if let kept = transcriptCache?.terminalChats { Task { await kept.load() } }
         watchNetwork()
+    }
+
+    /// An agent tab with no session yet: the phone's first message starts it on the tab's Mac
+    /// (``StartOnSendAgentSource``). With no known Mac (its link never came) the start waits for one.
+    private func startOnSendSource(_ owner: MacSession?, summary: AgentSessionSummary, macName: String?) -> StartOnSendAgentSource {
+        let tabID = summary.id
+        // The chat opened: the link and its agents warm now, so the first send asks no handshake.
+        if !summary.macID.isEmpty { touch(summary.macID) }
+        let macID = owner?.macID ?? summary.macID
+        let hooks = StartOnSendAgentSource.Hooks(
+            start: { [weak self, weak owner] homeConfirmed in
+                guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
+                return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID,
+                                                            harness: summary.harness.isEmpty ? nil : summary.harness, cwd: summary.cwd,
+                                                            homeConfirmed: homeConfirmed)
+            },
+            sessionSource: { [weak self, weak owner] session in
+                guard let self, let owner else { return nil }
+                return self.agentSource(owner, session: session, summary: summary)
+            },
+            waitForMac: { [weak self, weak owner] in
+                if let macID = owner?.macID ?? (macID.isEmpty ? nil : macID) { self?.touch(macID) }
+                guard let owner else {
+                    try? await Task.sleep(for: .seconds(3))
+                    return false
+                }
+                let ready = await owner.acpmux.waitUntilReady(timeout: .seconds(30), clock: ContinuousClock())
+                if !owner.creation.canManage(on: owner.macID) { try? await Task.sleep(for: .seconds(1)) }
+                return ready && owner.creation.canManage(on: owner.macID)
+            })
+        return StartOnSendAgentSource(summary: summary, macName: macName,
+                                      supported: owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true, hooks: hooks)
     }
 
     /// The Mac's acpmux source for `session`; one that drops a kept copy too old to catch up from
@@ -1252,41 +1284,4 @@ final class PendingAgentSource: AgentSessionSource {
     }
 }
 
-/// An agent tab with no acpmux session yet: a new chat on the Mac that has
-/// not had its first message. The Mac starts a chat's session from its own
-/// first send (the daemon starts only `registry:` tabs), so the phone says so;
-/// once the Mac binds the session the coordinator rebuilds the store live.
-@MainActor
-final class UnboundAgentSource: AgentSessionSource {
-    let summary: AgentSessionSummary
-    let macName: String
-
-    init(summary: AgentSessionSummary, macName: String?) {
-        self.summary = summary
-        self.macName = macName ?? summary.macName
-    }
-
-    static func notStarted(agent: String, mac: String) -> String {
-        "\(agent) hasn't started in this tab. Send the first message from cmux on \(mac); the chat continues here."
-    }
-
-    private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
-        continuation.yield(.clientError(Self.notStarted(agent: summary.agentName, mac: macName)))
-        continuations.append(continuation)
-        return stream
-    }
-
-    /// A prompt can't start the chat from the phone: say why again.
-    func send(_ intent: AgentClientIntent) {
-        let message = Self.notStarted(agent: summary.agentName, mac: macName)
-        for continuation in continuations { continuation.yield(.clientError(message)) }
-    }
-
-    var artifactSource: any ArtifactSource {
-        LinkFileArtifactSource(macName: summary.macName, baseDirectory: summary.cwd) { nil }
-    }
-}
 #endif

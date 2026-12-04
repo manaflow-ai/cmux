@@ -372,7 +372,7 @@ final class ChatTranscriptBuilder {
             return (rows, waits)
         }
         if running, turnRows.needsWorkingIndicator, !context.askOpen {
-            add("w-\(turnID)", .working(label: turn.retry?.label ?? "Working", since: turn.startedAt))
+            add("w-\(turnID)", .working(label: turn.startLabel ?? turn.retry?.label ?? "Working", since: turn.startedAt))
         }
         if !running {
             switch diffs.changeSet(for: turn) {

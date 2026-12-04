@@ -26,6 +26,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var errorText: String?
     /// The model request is being retried (attempt, of at most), while the turn runs.
     public var retry: Retry?
+    /// The phone is starting the chat's session for this turn (``AgentSessionEvent/startState(turnId:label:)``):
+    /// what its working row says instead of "Working".
+    public var startLabel: String?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
 
@@ -1144,6 +1147,8 @@ public final class AgentChatStore {
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
             if status == .disconnected { retryRequested = false }
+        case .startState(let turnId, let label):
+            mutateTurn(turnId) { $0.startLabel = label }
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false
