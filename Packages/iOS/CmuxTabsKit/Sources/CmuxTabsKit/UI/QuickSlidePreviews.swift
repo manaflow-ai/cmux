@@ -188,7 +188,10 @@ import SwiftUI
             return
         }
         blanks[id] = nil
-        stills[id] = image
+        // Converted now, between slides, into the format the screen draws: an `ImageRenderer`
+        // image is converted when first shown, on the main thread, and a slow slide that rests on
+        // each tab showed a new one every few frames (12 tabs: 2 hitches to 14, fleet run ae5a5472).
+        stills[id] = image.preparingForDisplay() ?? image
     }
 
     /// Whether `image` is one colour: read point by point (no averaging: a terminal's thin text on
