@@ -100,7 +100,7 @@ struct DemoDriver {
                 store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
             }
         case "retry-feed":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             // A failed real refresh is the fixture; no private connection is used.
             FeedStore.shared.actions = nil
             FeedStore.shared.setRefreshErrorForDemo()
@@ -108,13 +108,13 @@ struct DemoDriver {
         // without reaching them live): nothing yet, nothing for the filter, waiting for the Mac,
         // and the phone offline with the events it kept.
         case "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             FeedStore.shared.actions = nil
             FeedStore.shared.replaceAll([])
             if name == "retry-feed-filtered-empty" { FeedStore.shared.filter = .errors }
             FeedStore.shared.syncState = name == "retry-feed-connecting" ? .connecting : .live
         case "retry-feed-offline":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             FeedStore.shared.actions = nil
             shell.store.isOffline = true
         case "retry-home-offline":
@@ -385,7 +385,7 @@ struct DemoDriver {
                 shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
             }
         case "kbd-feed":
-            shell.tab = .feed
+            shell.showFeedForDemo()
         // Voice mode (with CMUX_MOBILE_VOICE_MODE_DEMO=1, the scripted Realtime link): an idle
         // chat with history, or a terminal with its composer open, for VoiceModeUITests to tap
         // the composer's voice button; its scripted prompt goes to the agent for real.
@@ -764,7 +764,7 @@ struct DemoDriver {
     /// forget it).
     private func approve() async {
         step("start")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("no link") }
         guard await until(180, { shell.live?.pairingState == .paired }) else {
             return step("not paired: \(String(describing: shell.live?.pairingState))")
@@ -876,7 +876,7 @@ struct DemoDriver {
         shell.workspacesPath = []
         await pause(1)
         step("feed")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         await pause(3)
         let feed = FeedStore.shared
         await until(10) { feed.items.contains { if case .permission = $0.kind { return $0.needsYou }; return false } }
@@ -1264,7 +1264,7 @@ struct DemoDriver {
             await pause(seconds)
         }
         mark("feed")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         await pause(2.4)
         await post(.feedScroll(toEvent: "f-long"), "scroll", then: 1.6)
         await post(.feedExpand(event: "f-long"), "show more", then: 2.2)

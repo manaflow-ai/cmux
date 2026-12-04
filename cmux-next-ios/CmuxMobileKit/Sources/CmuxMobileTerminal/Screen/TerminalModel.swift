@@ -30,6 +30,14 @@ public final class TerminalModel {
     /// The terminal theme the surface shows now (its card paints the same background); nil until
     /// a Mac ever sent one.
     public internal(set) var hostTheme: CmuxMobileTerminalTheme?
+    /// The page's background: the theme it shows, else its Mac's known theme, else the phone's
+    /// terminal default. The card and the top bar's band paint it too.
+    public var pageBackground: UIColor { Self.pageBackground(macID: hostMacID, shown: hostTheme) }
+
+    /// A terminal of `macID`'s page background, with no model (a tab not opened yet).
+    public static func pageBackground(macID: String?, shown: CmuxMobileTerminalTheme? = nil) -> UIColor {
+        (shown ?? CmuxMobileTerminalThemes.shared.theme(for: macID))?.backgroundColor ?? CmuxMobileGhosttyApp.background
+    }
     /// Alternate screen: the program owns scrolling; the frame pins to the composer.
     public internal(set) var isTUI = false
     public internal(set) var keyboardVisible = false
@@ -314,6 +322,12 @@ public final class TerminalModel {
         // Attached again: a held composer send went out (or was dropped, which says so
         // first); a later drop must never put already-sent text back.
         if connection.isAttached { heldComposerSend = nil }
+        // A new tab's keys typed before its Mac made it go once the terminal is attached.
+        if connection.isAttached, !inputForAttach.isEmpty {
+            let typed = inputForAttach
+            inputForAttach = Data()
+            session.send(typed)
+        }
         switch event {
         case .output:
             // The bytes are scanned once per display frame (`scanOutput`).
@@ -618,6 +632,8 @@ public final class TerminalModel {
         }
     }
 
+    /// Keys waiting for the first attach (`sendOnceAttached`).
+    @ObservationIgnored var inputForAttach = Data()
     /// A composer send made while the terminal is not attached (a blip): the
     /// session holds its keys, and drops them if the terminal does not come
     /// back in time. Its text, with when it was sent, comes back then.

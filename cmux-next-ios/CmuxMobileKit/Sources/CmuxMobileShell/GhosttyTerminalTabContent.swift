@@ -123,7 +123,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {
-        guard tab.kind == .terminal, !tab.hasEndedShell, let sessionProvider else { return }
+        guard tab.kind == .terminal, !tab.hasEndedShell, !tab.isProvisional, let sessionProvider else { return }
         // A live host already shows it (a warm tab): nothing to start.
         if hosts[tab.id] != nil, liveTabs.contains(tab.id), hostMacs[tab.id] == workspace.macID { return }
         ahead.warm(AheadKey(macID: workspace.macID, tabID: tab.id)) { sessionProvider(tab, workspace.macID) }
@@ -280,7 +280,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             cardViews[id] = nil
         }
         // A session a touch started ahead (`attachAhead`) is adopted, its replay already here.
-        let live = ahead.take(AheadKey(macID: workspace.macID, tabID: tab.id)) ?? sessionProvider?(tab, workspace.macID)
+        // A tab opened here before its Mac made it has no terminal on the Mac to attach to yet.
+        let live = tab.isProvisional ? nil
+            : ahead.take(AheadKey(macID: workspace.macID, tabID: tab.id)) ?? sessionProvider?(tab, workspace.macID)
         if let host = hosts[tab.id], live == nil { return host }
         if live != nil { liveTabs.insert(tab.id) }
         // A placeholder replaced by the live session: its frame carries over,
@@ -291,7 +293,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // honest connecting placeholder (TerminalSessionChoice).
         let mock = mockDataEnabled && live == nil && sessionProvider == nil
         let session = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, reviewDemo: mock && reviewDemo,
-                                                    macName: macName?(workspace), programName: tab.title)
+                                                    macName: macName?(workspace), programName: tab.title,
+                                                    buffersInput: tab.isProvisional)
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
         let model = TerminalModel(
             session: session,
@@ -310,6 +313,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.linkOpener = previous?.model.linkOpener
         // The draft survives the rebuild (a reconnect replaces the host) and the app's restart.
         let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: tab.id)
+        // What was typed into a tab opened here before its Mac made it (keys, and composer sends,
+        // which a waiting session keeps as keys) goes to the Mac's terminal, sent, not put back.
+        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession, waiting.buffersInput {
+            model.sendOnceAttached(waiting.takeBuffered())
+            previous.model.forgetHeldSend()
+        }
         if let previous { model.adoptComposer(from: previous.model) }
         model.restoreDraft(drafts?.text(for: draftKey))
         model.onDraftChange = { [weak self, weak model] in
@@ -346,6 +355,41 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         workspaceOwner[tab.id] = workspace.id
         hostMacs[tab.id] = workspace.macID
         return host
+    }
+
+    /// A tab opened here before its Mac made it is now the Mac's `tab`: everything kept under the
+    /// local id moves to the Mac's id (the same host, so the page and its composer stay as they
+    /// are), then the tab attaches like any placeholder host does: the live session replaces the
+    /// placeholder's in place (`slots`), and what was typed goes to it.
+    func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
+        let id = tab.id
+        guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
+        hosts[id] = host
+        if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
+        if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
+        if let owner = workspaceOwner.removeValue(forKey: provisionalID) { workspaceOwner[id] = owner }
+        if let mac = hostMacs.removeValue(forKey: provisionalID) { hostMacs[id] = mac }
+        cardViews[provisionalID] = nil
+        if warm.contains(provisionalID) {
+            warm.remove(provisionalID)
+            for cooled in warm.touch(id) { cool(cooled) }
+        }
+        stopWatching(provisionalID)
+        indicators[provisionalID] = nil
+        watchReattach(id, model: host.model)
+        placeholderTabs[provisionalID] = nil
+        upgrade.removed(tabID: provisionalID)
+        // The draft is kept under the Mac's tab from now on.
+        let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: id)
+        drafts?.save(host.model.draftToKeep, for: draftKey)
+        drafts?.clear(ComposerDraftStore.key(macID: workspace.macID, tabID: provisionalID))
+        host.model.onDraftChange = { [weak self, weak model = host.model] in
+            guard let model else { return }
+            self?.drafts?.save(model.draftToKeep, for: draftKey)
+        }
+        // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
+        // the scripted shell it already runs stays).
+        _ = self.host(for: tab, in: workspace)
     }
 
     /// Drops a tab's host: its Mac attach stops, its frames go.
@@ -512,6 +556,11 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let indicator = indicator(tab.id)
         if indicator.isOffline { return "Mac offline" }
         return indicator.isShown ? "Reattaching…" : nil
+    }
+
+    /// A read (no host is created): the open page's own background, else its Mac's theme.
+    func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color? {
+        Color(uiColor: hosts[tab.id]?.model.pageBackground ?? TerminalModel.pageBackground(macID: workspace.macID))
     }
 
     func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {
@@ -811,9 +860,10 @@ struct TerminalTabSlotPage: View {
 struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
+    @Environment(\.workspaceTabCardInsets) private var pageInsets
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: insets)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets)
             .id(ObjectIdentifier(slot.host))
     }
 }

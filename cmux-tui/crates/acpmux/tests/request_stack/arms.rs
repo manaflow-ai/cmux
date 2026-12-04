@@ -233,6 +233,7 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         ("_acpmux/place_set", Run(json!({"sessionId": "$S", "place": {"mode": "auto"}}))),
         ("_acpmux/place_get", Run(json!({"sessionId": "$S"}))),
         ("_acpmux/place_undo", Run(json!({"sessionId": "$S"}))),
+        ("_acpmux/place_cancel", Run(json!({"sessionId": "$S"}))),
         ("_acpmux/chat_place_set", Run(json!({"chat": "$S", "mode": "auto"}))),
         ("_acpmux/chat_place", Run(json!({"chat": "$S"}))),
         (method::MUX_PLACE_CHAT, Run(json!({}))),
