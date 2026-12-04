@@ -81,6 +81,7 @@ struct SSHConnectionSharingOptionsTests {
         ]) == [
             "ControlMaster=auto",
             "ControlPath=/Users/alice/.cmux/ssh/custom-%C",
+            "ControlPersist=600",
         ])
         #expect(tagged.mergingDefaults(into: [
             "ControlMaster=auto",
@@ -88,6 +89,7 @@ struct SSHConnectionSharingOptionsTests {
         ]) == [
             "ControlMaster=auto",
             "ControlPath=~/xcmux/ssh/%C",
+            "ControlPersist=600",
         ])
     }
 
