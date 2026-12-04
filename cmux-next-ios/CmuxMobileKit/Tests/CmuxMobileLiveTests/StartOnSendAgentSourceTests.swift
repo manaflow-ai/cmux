@@ -100,7 +100,8 @@ import Testing
         mac.release()
         try await waitUntil { mac.sink.promptIDs == ["p1"] }
         #expect(source.phase == .bound(session: "sess-1"))
-        #expect(store.startLabels["start-p1"] == nil)
+        // The store reads the source's events on its own: the cleared label lands a hop later.
+        try await waitUntil { store.startLabels["start-p1"] == nil }
     }
 
     @Test func messagesSentWhileItStartsQueueInOrderAndAResendGoesOnce() async throws {
@@ -132,8 +133,8 @@ import Testing
         defer { task.cancel() }
         source.send(prompt("hello", "p1"))
         source.send(prompt("again", "p2"))
-        try await waitUntil { store.returnedDraft != nil }
-        #expect(store.returnedDraft?.text == "hello\n\nagain")
+        // Both messages come back, one event each: wait for the second, not only the first.
+        try await waitUntil { store.returnedDraft?.text == "hello\n\nagain" }
         // The messages leave the transcript (they never ran) and come back with why.
         #expect(store.turns.isEmpty)
         #expect(store.queue.isEmpty)
