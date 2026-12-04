@@ -243,7 +243,7 @@ export class Control {
       this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
       this.machines.delete(m.id);
       this.setMachine(m, { state: "deleted" });
-      if (m.pooled) setTimeout(() => this.refillPool(), 10_000);
+      if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
       throw e;
     }
     this.log(`machine ${m.id} created (${providerId})${m.pooled ? " for the pool" : ""}`);
