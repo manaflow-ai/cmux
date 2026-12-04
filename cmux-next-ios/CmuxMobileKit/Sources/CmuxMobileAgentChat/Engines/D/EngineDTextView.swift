@@ -64,6 +64,8 @@ final class EngineDTextView: UITextView {
     }
 
     override func layoutSubviews() {
+        let began = document?.meter.begin()
+        defer { if let began { document?.meter.end("layoutSubviews", began) } }
         if pendingAnchor == nil, !restoring, holdsAnchor(), bounds.height > 0 {
             pendingAnchor = document?.anchor(visibleTop: visibleTop())
         }

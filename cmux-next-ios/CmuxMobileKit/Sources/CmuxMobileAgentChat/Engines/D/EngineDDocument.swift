@@ -54,6 +54,10 @@ final class EngineDDocument {
     /// Rows a reload weighed (tests and the bench log).
     private(set) var reloads = 0
     private(set) var rowsReplaced = 0
+    /// Main-thread time by section (the bench's `engine` counters).
+    let meter = EngineDMeter()
+    /// The card views in the text view now (`placeCards`).
+    private var placedViews: [ObjectIdentifier: EngineDRowView] = [:]
 
     init(store: AgentChatStore, surface: AgentChatSurface, textView: EngineDTextView) {
         self.store = store
@@ -127,6 +131,7 @@ final class EngineDDocument {
         folds = [:]
         natives = [:]
         attachments = [:]
+        placedViews = [:]
         turnGenerations = [:]
         revisions.removeAll()
         layouts.reset()
@@ -169,6 +174,8 @@ final class EngineDDocument {
     func reload() {
         guard layouts.environment != nil else { return }
         reloads += 1
+        let began = meter.begin()
+        defer { meter.end("reload", began) }
         // A long chat opened at its newest turn keeps only its window resident (as the current
         // engine does once it rests): the document holds what the store holds.
         if !loaded { spillIfResting() }
@@ -215,6 +222,8 @@ final class EngineDDocument {
         textView.preserveAnchor()
         let storage = contentStorage.textStorage!
         var lowestInsert = Int.max
+        let sameIDs = newIDs == ids
+        let edited = meter.begin()
         contentStorage.performEditingTransaction {
             if wasEmpty || !loaded {
                 let all = NSMutableAttributedString()
@@ -225,48 +234,58 @@ final class EngineDDocument {
                 lengths = newRows.map { rowLength($0.id) }
                 ids = newIDs
             } else {
-                let difference = newIDs.difference(from: ids)
-                for change in difference.removals.reversed() {
-                    guard case .remove(let offset, let id, _) = change else { continue }
-                    recomputeStarts()
-                    storage.deleteCharacters(in: NSRange(location: starts[offset], length: lengths[offset]))
-                    ids.remove(at: offset)
-                    lengths.remove(at: offset)
-                    forget(id)
-                }
                 var byID: [String: ChatRow] = [:]
                 for row in newRows { byID[row.id] = row }
-                for change in difference.insertions {
-                    guard case .insert(let offset, let id, _) = change, let row = byID[id] else { continue }
-                    lowestInsert = min(lowestInsert, offset)
-                    recomputeStarts()
-                    let location = offset < starts.count ? starts[offset] : totalLength
-                    let text = rebuild(row)
-                    storage.insert(text, at: location)
-                    ids.insert(id, at: offset)
-                    lengths.insert(text.length, at: offset)
-                    changed.remove(id)
+                if !sameIDs {
+                    let difference = newIDs.difference(from: ids)
+                    for change in difference.removals.reversed() {
+                        guard case .remove(let offset, let id, _) = change else { continue }
+                        recomputeStarts()
+                        storage.deleteCharacters(in: NSRange(location: starts[offset], length: lengths[offset]))
+                        ids.remove(at: offset)
+                        lengths.remove(at: offset)
+                        forget(id)
+                    }
+                    for change in difference.insertions {
+                        guard case .insert(let offset, let id, _) = change, let row = byID[id] else { continue }
+                        lowestInsert = min(lowestInsert, offset)
+                        recomputeStarts()
+                        let location = offset < starts.count ? starts[offset] : totalLength
+                        let text = rebuild(row)
+                        storage.insert(text, at: location)
+                        ids.insert(id, at: offset)
+                        lengths.insert(text.length, at: offset)
+                        changed.remove(id)
+                    }
                 }
+                // Changed rows, last first: a row's replacement moves only the rows after it, so
+                // the starts of the ones still to replace hold (one pass over the starts, not one
+                // per row: a streamed token in a long chat changes one row).
                 recomputeStarts()
-                for (position, id) in ids.enumerated() where changed.contains(id) {
-                    guard let row = byID[id] else { continue }
+                let positions = sameIDs ? changed.compactMap { index[$0] } : ids.indices.filter { changed.contains(ids[$0]) }
+                for position in positions.sorted(by: >) {
+                    guard let row = byID[ids[position]] else { continue }
                     let text = rebuild(row)
                     storage.replaceCharacters(in: NSRange(location: starts[position], length: lengths[position]), with: text)
                     lengths[position] = text.length
                     rowsReplaced += 1
-                    recomputeStarts()
                 }
                 if tail.fixedHeight != trailing {
                     tail.fixedHeight = trailing
-                    storage.replaceCharacters(in: NSRange(location: totalLength, length: 1), with: tailString())
+                    storage.replaceCharacters(in: NSRange(location: lengths.reduce(0, +), length: 1), with: tailString())
                 }
             }
         }
+        meter.end("reload.edit", edited)
         recomputeStarts()
-        index = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        if !sameIDs || index.count != ids.count {
+            index = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        }
         let firstLoad = !loaded
         settledFrom = nil
         loaded = true
+        let laid = meter.begin()
+        defer { meter.end("reload.layout", laid) }
         if firstLoad || surface.following { layOutTail() }
         // Older rows landed above a reader: they are laid out now, so the reader's row is put
         // back against their real heights, not TextKit's estimate of a 1 pt line per card.
@@ -425,14 +444,17 @@ final class EngineDDocument {
     func height(of attachment: EngineDAttachment, width: CGFloat) -> CGFloat {
         guard let row = rows[attachment.rowID] else { return 1 }
         let height: CGFloat
+        let began = meter.begin()
         if let native = nativeLayout(row) {
             height = native.height
+            meter.end("measure.native", began)
         } else if let view = attachment.rowView, !view.isNative, view.bounds.width == width, view.bounds.height > 1,
                   let shown = attachment.measured?.height {
             height = shown
         } else {
             measuringHost.rootView = AnyView(ChatRowTop { ChatRowView(row: row, context: self.context) })
             height = ceil(measuringHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+            meter.end("measure.hosted", began)
         }
         attachment.measured = (width, max(1, height))
         return max(1, height)
@@ -456,6 +478,8 @@ final class EngineDDocument {
     /// with their attachments, so coming back costs no rebuild). Card views sit under the text view's
     /// own text (nothing overlaps: a card's paragraph is its attachment alone).
     func placeCards(in rect: CGRect) {
+        let began = meter.begin()
+        defer { meter.end("placeCards", began) }
         let inset = textView.textContainerInset
         let margin = EngineDTextView.margin
         var placed: Set<ObjectIdentifier> = []
@@ -472,15 +496,23 @@ final class EngineDDocument {
                 let view = self.view(for: attachment)
                 let target = CGRect(x: frame.minX, y: frame.minY + local.minY,
                                     width: self.layouts.environment?.width ?? local.width, height: local.height)
-                if view.superview !== self.textView { self.textView.insertSubview(view, at: 0) }
+                if view.superview !== self.textView {
+                    self.textView.insertSubview(view, at: 0)
+                    self.meter.count("cardsInserted")
+                }
                 if view.frame != target { view.frame = target }
                 placed.insert(ObjectIdentifier(view))
+                self.placedViews[ObjectIdentifier(view)] = view
                 return true
             }
         }
-        for attachment in attachments.values {
-            guard let view = attachment.rowView, view.superview != nil, !placed.contains(ObjectIdentifier(view)) else { continue }
-            if !view.frame.intersects(rect) { view.removeFromSuperview() }
+        for (key, view) in placedViews where !placed.contains(key) {
+            if view.superview !== textView {
+                placedViews[key] = nil
+            } else if !view.frame.intersects(rect) {
+                view.removeFromSuperview()
+                placedViews[key] = nil
+            }
         }
     }
 
@@ -660,14 +692,19 @@ final class EngineDDocument {
         return EngineDAnchor(rowID: first.id, offset: first.frame.minY - visibleTop)
     }
 
-    /// Lays out the newest rows for real. TextKit estimates a paragraph it has not laid out from its
-    /// font, and a card's paragraph has a 1 pt font, so unlaid cards below the viewport are counted
-    /// at about a point each: the content would end short of the newest row and the bottom a
-    /// follower is pinned to would be wrong.
-    func layOutTail(rows count: Int = 48) {
-        guard !ids.isEmpty, let first = textRange(of: ids[max(0, ids.count - count)]),
-              let range = NSTextRange(location: first.location, end: contentStorage.documentRange.endLocation) else { return }
-        layoutManager.ensureLayout(for: range)
+    /// Lays out the newest rows for real, from the end up, until two screens are laid out. TextKit
+    /// estimates a paragraph it has not laid out from its font, and a card's paragraph has a 1 pt
+    /// font, so unlaid cards at the end would count about a point each: the content would end short
+    /// of the newest row and the bottom a follower is pinned to would be wrong. Only what can show
+    /// from the bottom is laid out (a fixed count of rows measured long cards that never show).
+    func layOutTail(screens: CGFloat = 2) {
+        guard !ids.isEmpty else { return }
+        let want = max(textView.bounds.height, 600) * screens
+        var height: CGFloat = 0
+        _ = layoutManager.enumerateTextLayoutFragments(from: contentStorage.documentRange.endLocation, options: [.reverse, .ensuresLayout]) { fragment in
+            height += fragment.layoutFragmentFrame.height
+            return height < want
+        }
     }
 
     /// Lays out everything above the row (its own paragraph's start).

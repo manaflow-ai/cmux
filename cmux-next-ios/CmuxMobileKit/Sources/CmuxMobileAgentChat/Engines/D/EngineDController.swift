@@ -459,10 +459,12 @@ final class EngineDController: UIViewController, UITextViewDelegate, ChatTranscr
             scheduleSettle()
             return
         }
+        let began = document.meter.begin()
         textView.preserveAnchor()
         let more = document.layOutAbove(limit: 24)
         textView.setNeedsLayout()
         textView.layoutIfNeeded()
+        document.meter.end("settle", began)
         guard more else { return }
         settleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(32))
@@ -656,6 +658,17 @@ final class EngineDController: UIViewController, UITextViewDelegate, ChatTranscr
     // MARK: ChatBenchProbe
 
     var benchScrollView: UIScrollView? { textView }
+
+    /// Engine D's main-thread sections (`EngineDMeter`) and the anchor meter: how often and how
+    /// far TextKit's estimates moved the reader's row before it was put back.
+    var benchCounters: [String: Double] {
+        var out = document.meter.values
+        out["anchorCorrections"] = Double(textView.anchorCorrections)
+        out["anchorCorrectionPt"] = Double(textView.anchorCorrectionDistance)
+        out["rowsReplaced"] = Double(document.rowsReplaced)
+        out["reloads"] = Double(document.reloads)
+        return out
+    }
 
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
         document.laidOutRows(in: textView.bounds).map { row in
