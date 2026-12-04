@@ -430,7 +430,7 @@ export default componentEntry({
     ),
     "move-to-cloud": variant(
       moveToCloud,
-      "An agent asked to move its chat to Cloud: acpmux asks the person on the chat (Move to Cloud, Not now) and the agent's command answers \"asked; approve in cmux (ask ID)\".",
+      'An agent asked to move its chat to Cloud: acpmux asks the person on the chat (Move to Cloud, Not now) and the agent\'s command answers "asked; approve in cmux (ask ID)".',
     ),
     "folder-trust-hover": {
       ...variant(folderTrust, "The pointer on Trust folder."),
