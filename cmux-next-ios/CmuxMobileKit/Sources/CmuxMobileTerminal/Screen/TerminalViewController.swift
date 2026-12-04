@@ -1334,7 +1334,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         stopBlankWatch()
         stopFollowFallback()
-        if chrome == .embedded, let image = snapshot() { model.snapshot = image }
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows something.
+        if chrome == .embedded, let image = snapshot(), model.snapshot == nil || !TerminalFrameKeep.isBlank(image) { model.snapshot = image }
     }
 
     /// The terminal or the composer gained or lost focus.

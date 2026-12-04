@@ -304,7 +304,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.hostMacID = workspace.macID
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
-            (session as? DaemonTerminalSession)?.reconnect()
+            // The person's Retry: an attach still waiting on a silent link is dropped for a new one.
+            (session as? DaemonTerminalSession)?.retryNow()
             self?.liveDataChanged()
         }
         model.uploader = live == nil ? nil : uploaderProvider?(tab, workspace.macID)
@@ -364,6 +365,19 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// placeholder's in place (`slots`), and what was typed goes to it.
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
+        // The Mac's tab can have a host of its own already: the list shows the Mac's tab as soon as
+        // the local one stops waiting, and its card is prepared then, on the Mac's session. The
+        // local tab's page is the one on screen, so that host goes and the local host takes the id.
+        // Kept, the local host stood under an id marked live: its "Connecting…" page was never
+        // offered the Mac's session, nothing attached, and Retry had nothing to retry (Aziz,
+        // 2026-12-03: "why can't I connect to a terminal from my build rn").
+        if provisionalID != id, hosts[provisionalID] != nil, let early = hosts.removeValue(forKey: id) {
+            early.model.session.stop()
+            liveTabs.remove(id)
+            stopWatching(id)
+            cardViews[id] = nil
+            warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
+        }
         guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
         CmuxFrameProbeEvent.note("rebind:\(provisionalID)->\(id):\(host.model.probeTag)")
         hosts[id] = host
@@ -390,7 +404,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             self?.drafts?.save(model.draftToKeep, for: draftKey)
         }
         // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
-        // the scripted shell it already runs stays).
+        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
+        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
+        placeholderTabs[id] = (tab, workspace)
         _ = self.host(for: tab, in: workspace)
     }
 
@@ -463,6 +480,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A web link that opens on the Mac opens beside the terminal, in this workspace (the Mac's
         // Cmd-click); a public page opens on this iPhone (TerminalLinkRoute).
         host.model.linkOpener = context.openLink
+        // The Mac says the shell ended: its words by the composer, no card over the screen.
+        // Set only on a change: a set of an observed property during the body asks for another pass.
+        if host.model.shellEnded != context.shellEnded || (host.model.restartShell == nil) != (context.restartShell == nil) {
+            host.model.restartShell = context.restartShell
+            host.model.shellEnded = context.shellEnded
+        }
         return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive))
     }
 
@@ -643,6 +666,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         hosts[tab.id]?.prepareCard()
     }
 
+    func refreshCardStill(for tab: WorkspaceTab) {
+        // Only a page still in a window has a frame to copy; one off screen keeps its still.
+        guard let model = hosts[tab.id]?.model, model.canCaptureCard, model.cardIsBehind else { return }
+        model.refreshCardSnapshot()
+    }
+
     func overviewWillAppear(inactive tabs: [WorkspaceTab]) {
         // A tab whose card was never built has no host yet: its card asks
         // when the grid builds it.
@@ -793,6 +822,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// drive the tab through it.
     func model(forTabID id: String) -> TerminalModel? { hosts[id]?.model }
 
+    /// The model a tab's page and card show (its slot's host; tests).
+    func shownModel(forTabID id: String) -> TerminalModel? { slots[id]?.host.model }
+
     /// Cooled tabs' last frames held in memory, and their pixel bytes (tests).
     var framesHeldInMemory: Int { lastFrames.count }
     var frameBytesHeldInMemory: Int {
@@ -835,11 +867,43 @@ private final class SizeReleaseBackgroundTask {
 @MainActor
 @Observable
 final class TerminalTabSlot {
-    var host: TerminalTabHost
+    var host: TerminalTabHost {
+        didSet {
+            guard host !== oldValue else { return }
+            outgoing = Self.holdsOver(replacedShowedLive: oldValue.model.showsLiveScreen,
+                                      incomingShowsLive: host.model.showsLiveScreen) ? oldValue : nil
+        }
+    }
+    /// The page `host` replaced, kept drawn over it until `host` shows the Mac's screen.
+    private(set) var outgoing: TerminalTabHost?
 
     init(host: TerminalTabHost) {
         self.host = host
     }
+
+    /// The hosts drawn, bottom to top: the page's own, then the one it replaced while held over it.
+    var drawn: [TerminalTabHost] { outgoing.map { [host, $0] } ?? [host] }
+
+    /// A takeover (a placeholder's page replaced by the live terminal's) keeps the placeholder's
+    /// page over the new one until the new one has the Mac's screen on it. The new page's first
+    /// frames are an empty surface and a new composer: swapped at once, the page went blank and the
+    /// keyboard dropped and rose (I24, 17 Pro on a quiet host: keyboard down 1249-1459 ms, three
+    /// blank frames). Nothing is held when the new page already shows its screen or the old one was
+    /// live (another Mac, another account: that page goes at once).
+    static func holdsOver(replacedShowedLive: Bool, incomingShowsLive: Bool) -> Bool {
+        !replacedShowedLive && !incomingShowsLive
+    }
+
+    /// Whether the held page goes: the new page shows the Mac's screen, or it has its own state to
+    /// show (the Mac offline, the attach failed: the page says so, nothing is held over it).
+    static func releasesHeld(showsLiveScreen: Bool, keepsWarmFrame: Bool) -> Bool {
+        showsLiveScreen || keepsWarmFrame
+    }
+
+    /// The longest a page is held over its replacement: past it the new page shows as it is.
+    static let holdCap: Duration = .seconds(3)
+
+    func releaseOutgoing() { outgoing = nil }
 }
 
 struct TerminalTabSlotPage: View {
@@ -848,18 +912,45 @@ struct TerminalTabSlotPage: View {
     let isInteractive: Bool
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive)
-            .id(ObjectIdentifier(slot.host))
+        // One identity per host: the page a takeover replaced keeps its views (its composer keeps
+        // the keyboard until the new composer takes it) and is drawn over the new page, taking no
+        // input, until the new page shows the Mac's screen; then it fades on the app's 120 ms step.
+        // Its touches go off only once its composer has handed the keyboard over: taking touches off
+        // a view resigns the keyboard inside it at once (the keyboard dropped and rose at the takeover).
+        ZStack {
+            ForEach(slot.drawn, id: \.identity) { host in
+                let held = host !== slot.host
+                TerminalTabPage(host: host, insets: insets, isInteractive: isInteractive && !held, heldOver: held)
+                    .allowsHitTesting(!held || host.model.composerFocused)
+                    // Only the held page fades as it goes; any other page change is the cut it was.
+                    .transition(held ? .opacity.animation(.easeOut(duration: 0.12)) : .identity)
+            }
+        }
+        .onChange(of: TerminalTabSlot.releasesHeld(showsLiveScreen: slot.host.model.showsLiveScreen,
+                                                    keepsWarmFrame: slot.host.model.connectionState.keepsWarmFrame),
+                  initial: true) { _, release in
+            if release, slot.outgoing != nil { slot.releaseOutgoing() }
+        }
+        .task(id: slot.outgoing?.identity) {
+            guard slot.outgoing != nil else { return }
+            try? await Task.sleep(for: TerminalTabSlot.holdCap)
+            if !Task.isCancelled { slot.releaseOutgoing() }
+        }
     }
+}
+
+private extension TerminalTabHost {
+    var identity: ObjectIdentifier { ObjectIdentifier(self) }
 }
 
 struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
     @Environment(\.workspaceTabCardInsets) private var pageInsets
+    @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame)
             .id(ObjectIdentifier(slot.host))
     }
 }

@@ -82,13 +82,31 @@ struct PagedTabStrip: View {
     @State private var menuRequest = 0
     /// When the touch `chipTap` is following went down (nil: none).
     @State private var tapStart: Date?
+    /// The chip that touch went down on, as the row stood then, and whether it was the current
+    /// tab's. With the quick slide off the chip's own button takes the same touch and pages the
+    /// row before it ends; the chip under the finger at the end was then the next one over, and a
+    /// tap on the neighbor paged two tabs (ChipTabMenuUITests, iPhone 17 Pro, 2026-12-04).
+    @State private var tapDown: (index: Int, wasActive: Bool)?
+    /// When the strip's tap last saw a touch: a chip button's action for that same touch is the
+    /// strip's to handle, however late it comes on a busy main thread (VoiceOver's activate, which
+    /// no touch precedes, still goes through the button).
+    @State private var stripTouchAt = Date.distantPast
     /// When a chip last took a tap (`tapChip`).
     @State private var lastChipTap = Date.distantPast
     static let tapDebounce: TimeInterval = 0.3
+    /// How long after the strip's tap saw a touch a chip button's action is that touch's.
+    static let stripTouchHolds: TimeInterval = 1.5
     /// The quick slide's hold-and-scrub gesture is live (reset when the system cancels it).
     @GestureState private var scrubLive = false
     /// The drag being tracked is the drawer's pull (`drop`), fixed on its first move.
     @State private var dragPulls: Bool?
+    /// The row is gliding to the New Tab chip (a quick slide let go on it): its menu opens when it
+    /// arrives.
+    @State private var gliding = false
+
+    /// The glide to the New Tab chip after a quick slide: the design system's `spring.smooth`
+    /// (240 ms, no bounce: the app moves it, not the finger).
+    static let toNewTab: Animation = .spring(duration: 0.24, bounce: 0)
 
     private var quickMode: TabsKitQuickSlide { quick?.mode ?? .off }
     /// A hold on the strip opens the quick slide (the scrubber, the dock).
@@ -128,6 +146,8 @@ struct PagedTabStrip: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        // The New Tab chip's menu waits until the row rests on the chip (`NewTabChipMenu`).
+        .environment(\.tabsKitNewTabMenuArrived, menuArrived)
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
@@ -146,8 +166,16 @@ struct PagedTabStrip: View {
                 q.state.end()
             }
         }
-        .onChange(of: activeID) { old, _ in
+        .onChange(of: activeID) { old, new in
             guard dragBase == nil else { return }
+            if new == Self.newTabID, abs(x - paging.offset(activeIndex)) > 0.5 {
+                // Onto the New Tab chip from afar (a quick slide let go on it): the row glides to
+                // the chip, and its menu waits until it is there, instead of the row snapping
+                // under a menu already open.
+                gliding = true
+                withAnimation(theme.motion.resolve(Self.toNewTab)) { rest() } completion: { gliding = false }
+                return
+            }
             // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
             // the swipe spring rather than jump.
             // The tab a pick made sits where the New Tab chip was, so the row moves only by the
@@ -181,6 +209,10 @@ struct PagedTabStrip: View {
                             + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
     }
 
+    /// The row rests on the active chip (not gliding to it, nor about to): the New Tab chip's menu
+    /// opens only then. `x` is already the glide's end while it runs, so `gliding` covers that.
+    private var menuArrived: Bool { !gliding && abs(x - paging.offset(activeIndex)) < 0.5 }
+
     /// Puts the active chip in the middle (no animation unless the caller animates).
     private func rest() { x = paging.offset(activeIndex) }
 
@@ -193,18 +225,25 @@ struct PagedTabStrip: View {
     private var chipTap: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { v in
-                if tapStart == nil { tapStart = v.time }
+                guard tapStart == nil else { return }
+                tapStart = v.time
+                stripTouchAt = Date()
+                tapDown = paging.index(at: v.startLocation.x, offset: x)
+                    .flatMap { entries.indices.contains($0) ? ($0, entries[$0].id == activeID) : nil }
             }
             .onEnded { v in
                 let held = v.time.timeIntervalSince(tapStart ?? v.time)
+                let down = tapDown
                 tapStart = nil
+                tapDown = nil
+                stripTouchAt = Date()
                 guard hypot(v.translation.width, v.translation.height) < Self.tapSlop else { return }
                 guard held < (holdOpens ? Self.holdOpensAfter : Self.tapLongest) else {
                     trace = "tap ignored: held \(String(format: "%.2f", held)) s"
                     return
                 }
-                guard let index = paging.index(at: v.startLocation.x, offset: x), entries.indices.contains(index) else { return }
-                tapChip(entries[index], index: index)
+                guard let down, entries.indices.contains(down.index) else { return }
+                tapChip(entries[down.index], index: down.index, wasActive: down.wasActive)
             }
     }
 
@@ -218,11 +257,16 @@ struct PagedTabStrip: View {
     /// A chip's tap: the current tab's chip opens the tab's menu (the New Tab chip, its own menu);
     /// another chip pages to its tab, and a second tap then opens that tab's menu. A chip's button
     /// and the strip's `chipTap` can both see one touch: the second within `tapDebounce` is the same.
-    private func tapChip(_ entry: StripEntry, index: Int) {
+    /// `wasActive`: whether the chip was the current tab's when the touch went down (the strip's
+    /// tap); a touch that began on a neighbor pages to it, never opens the menu of the tab it
+    /// paged to.
+    private func tapChip(_ entry: StripEntry, index: Int, wasActive: Bool? = nil) {
+        // The chip's button (`wasActive` nil) for a touch the strip's tap is handling.
+        if wasActive == nil, Date().timeIntervalSince(stripTouchAt) < Self.stripTouchHolds { return }
         guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25,
               Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
         lastChipTap = Date()
-        if entry.id == activeID {
+        if wasActive ?? (entry.id == activeID) {
             if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
         } else {
             trace = "tap \(index) from \(activeIndex)"
@@ -299,15 +343,9 @@ struct PagedTabStrip: View {
                     openHold(q, finger: drag.location)
                     q.state.finger = drag.location
                     if q.mode == .dock {
-                        let fisheye = q.geometry.dockFisheye
-                        q.state.setHover(q.geometry.dockTrack.index(at: drag.location.x))
-                        // The fisheye follows the finger on a spring (Reduce Motion: it is the finger).
-                        let focus = fisheye.focus(forFinger: drag.location.x)
-                        if UIAccessibility.isReduceMotionEnabled {
-                            q.state.dockFocus = focus
-                        } else {
-                            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { q.state.dockFocus = focus }
-                        }
+                        // The fisheye follows the finger on a spring (Reduce Motion: it is the finger);
+                        // at a screen edge a long row scrolls on.
+                        q.state.dockFollow(drag.location.x, geometry: q.geometry)
                     } else {
                         q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
                     }
@@ -317,18 +355,24 @@ struct PagedTabStrip: View {
             }
             .onEnded { value in
                 guard let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                q.state.edgeScroller.stop()
                 let track = q.mode == .dock ? q.geometry.dockTrack : q.geometry.scrubTrack
+                // The dock's track is scrolled under the finger (`QuickSlideState.dockScroll`).
+                let scroll = q.mode == .dock ? q.state.dockScroll : 0
                 let index: Int = if case .second(true, let drag?) = value {
-                    track.index(at: drag.location.x)
+                    track.index(at: drag.location.x + scroll)
                 } else {
                     q.state.hover ?? activeIndex
                 }
                 dragEnded = Date()
                 let frames = q.state.frames.stop()
                 q.state.trace = "\(q.mode.rawValue) -> \(index) of \(entries.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
+                    + (q.state.previews.map { " | \($0.summary) scroll \(Int(q.state.dockScroll))" } ?? "")
                 if q.mode == .dock {
-                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`).
+                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`),
+                    // from the card's rect in the last frame drawn: where it is on the screen now.
                     q.state.didJump()
+                    q.state.landFrom = q.state.landRecorder.docked
                     q.state.landingTarget = index
                     q.state.phase = .landing
                     return
@@ -345,23 +389,32 @@ struct PagedTabStrip: View {
     private func openHold(_ q: QuickSlideContext, finger: CGPoint?) {
         let phase: QuickSlideState.Phase = q.mode == .dock ? .docking : .scrubbing
         guard q.state.phase != phase else { return }
+        // A hold while the card lands takes over: the landing's later steps stop, and the card goes
+        // back into the dock on the dock's spring from wherever it is (`QuickSlideLayer.land`).
+        let interrupting = q.state.phase == .landing
+        if interrupting { q.state.interruptLanding() }
         q.state.begin(phase, hover: activeIndex)
         q.state.frames.start()
         guard q.mode == .dock else { return }
         let lastTab = entries.lastIndex { !$0.isNewTab } ?? 0
         q.state.detentIndices = [0, lastTab, entries.count - 1]
         let fisheye = q.geometry.dockFisheye
+        // A row longer than the screen opens scrolled to the tab the strip shows.
+        let scroll = q.geometry.dockScroll.centered(on: activeIndex)
         var t = Transaction()
         t.disablesAnimations = true
         // It opens centered on the tab the strip shows, wherever the finger came down.
         withTransaction(t) {
-            q.state.dockFocus = fisheye.track.center(of: activeIndex)
-            q.state.landProgress = 0
+            q.state.dockScroll = scroll
+            q.state.dockFocus = fisheye.track.center(of: activeIndex) - scroll
+            if !interrupting { q.state.landProgress = 0 }
             q.state.landingTarget = nil
+            q.state.landFrom = nil
         }
         withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
             q.state.dockOpen = 1
-            if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x) }
+            if interrupting { q.state.landProgress = 0 }
+            if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x + scroll) - scroll }
         }
     }
 
@@ -514,6 +567,8 @@ struct NewTabChipMenu: ViewModifier {
     var options: [TabsKitNewTabOption]?
     var onPick: (TabsKitNewTabOption) -> Void
     var onDismiss: () -> Void
+    /// The row rests on the chip (`PagedTabStrip.menuArrived`): it is not gliding to it.
+    @Environment(\.tabsKitNewTabMenuArrived) private var arrived
 
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -522,7 +577,7 @@ struct NewTabChipMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         if isNewTab {
-            content.popover(isPresented: Binding(get: { options != nil }, set: { if !$0 { onDismiss() } }),
+            content.popover(isPresented: Binding(get: { options != nil && arrived }, set: { if !$0 { onDismiss() } }),
                             attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 menu.presentationCompactAdaptation(.popover)
             }
@@ -647,6 +702,12 @@ private struct MenuTitleFitValue: ViewModifier {
             content
         }
     }
+}
+
+extension EnvironmentValues {
+    /// The strip rests on the New Tab chip, not gliding to it after a quick slide let go on it: the
+    /// chip's menu opens only then (`PagedTabStrip.menuArrived`).
+    @Entry var tabsKitNewTabMenuArrived = true
 }
 
 /// The strip's ends fade out over `fade` points, so a chip slides out under Back and Tabs

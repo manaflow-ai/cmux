@@ -38,7 +38,12 @@ extension TerminalModel {
         // the Mac took over) had the composer focused, and the new composer takes it as it reaches
         // the window, in the same update the old one leaves, so the keyboard stays up instead of
         // dropping and rising again (I24, Aziz 2026-12-03: "the transition feels hard to follow").
-        if previous.composerFocused || previous.composerFocusOnAppear { focusComposer() }
+        // A focus the placeholder still waited for (its page mid-slide) is this composer's now:
+        // the placeholder's page, kept over this one until it draws, must not take it too.
+        if previous.composerFocused || previous.composerFocusOnAppear {
+            previous.composerFocusOnAppear = false
+            focusComposer()
+        }
         // Its rows are laid out over the keyboard that is up now, not a keyboard's height lower
         // until the new controller first reads the keyboard.
         keyboardVisible = previous.keyboardVisible
