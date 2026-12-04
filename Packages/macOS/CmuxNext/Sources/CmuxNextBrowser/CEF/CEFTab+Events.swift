@@ -336,18 +336,23 @@ extension CEFTab {
         // between x and x + width (DIPs, browser view coordinates), so it
         // hangs below the toolbar button.
         let ran = shim.extActionRun(browserID, id, anchor.minX.clampedInt32, max(anchor.width, 1).clampedInt32) == 1
-        if ran, extensionActions.first(where: { $0.id == id })?.hasPopup == true { openExtensionPopup = id }
+        if ran, extensionActions.first(where: { $0.id == id })?.hasPopup == true {
+            openExtensionPopup = id
+            runtime.extensionPopupDismissal.opened(self)
+        }
     }
 
     public func hideExtensionPopups() {
         guard let browserID, let shim = runtime.shim, let open = openExtensionPopup else { return }
         shim.extActionHidePopup(browserID, open)
         openExtensionPopup = nil
+        runtime.extensionPopupDismissal.closed(self)
     }
 
     /// The fork reported that this window's action popup closed.
     func extensionPopupClosed() {
         openExtensionPopup = nil
+        runtime.extensionPopupDismissal.closed(self)
         refreshExtensionActions()
     }
 
