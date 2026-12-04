@@ -87,6 +87,8 @@ pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
+#[cfg(all(test, target_os = "linux"))]
+mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
@@ -478,6 +480,7 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+pub(crate) mod move_ask;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -535,7 +538,6 @@ mod turns_copy_stop_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
-// What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -1685,6 +1687,8 @@ pub struct Hub {
     pub(super) mcp_connects: mcp_connect::McpConnects,
     /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
+    /// Chat moves asked of the person, with each one's outcome (`move_ask.rs`).
+    pub(crate) move_asks: move_ask::MoveAskBook,
     /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
     /// acceptance (`outbox.rs`).
     pub(crate) outbox: outbox::Outbox,
@@ -2131,6 +2135,7 @@ impl Hub {
             secrets: Default::default(),
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
+            move_asks: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
