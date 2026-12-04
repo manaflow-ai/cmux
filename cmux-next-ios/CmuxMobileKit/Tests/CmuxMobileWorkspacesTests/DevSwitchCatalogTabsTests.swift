@@ -1,5 +1,7 @@
 #if os(iOS)
+import Foundation
 import CmuxMobileModel
+import CmuxMobileWorkspaces
 import CmuxTabsKit
 import Testing
 
@@ -13,6 +15,23 @@ import Testing
         #expect(entry.options.count == TabsKitHistoryStyle.allCases.count)
         #expect(entry.defaultValue == TabsKitHistoryStyle.shipped.rawValue)
         for style in TabsKitHistoryStyle.allCases { #expect(entry.label(of: style.rawValue) == style.title) }
+    }
+
+    /// `tabs.newTabNow`: the catalog's key is the one the tabs source reads, its default is the
+    /// code's (unset reads as on), and its values are the two the code tells apart.
+    @Test func newTabNowCatalogMatchesTheTabsSource() throws {
+        let entry = try #require(DevSwitches.named("tabs.newTabNow"))
+        #expect(entry.key == WorkspaceTabsSource.newTabNowKey)
+        #expect(Set(entry.options.map(\.value)) == ["on", "off"])
+        #expect(entry.defaultValue == "on")
+        let defaults = try #require(UserDefaults(suiteName: "DevSwitchCatalogTabsTests.newTabNow"))
+        defaults.removePersistentDomain(forName: "DevSwitchCatalogTabsTests.newTabNow")
+        #expect(WorkspaceTabsSource.opensNewTabsNow(in: defaults, stripOn: true))
+        for option in entry.options {
+            defaults.set(option.value, forKey: entry.key)
+            #expect(WorkspaceTabsSource.opensNewTabsNow(in: defaults, stripOn: true) == (option.value == "on"))
+        }
+        #expect(!WorkspaceTabsSource.opensNewTabsNow(in: defaults, stripOn: false))
     }
 }
 #endif

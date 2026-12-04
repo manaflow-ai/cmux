@@ -92,6 +92,40 @@ def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, d
     return done.returncode, value if isinstance(value, dict) else {"value": value}, (text or done.stderr.strip())[-2000:]
 
 
+def error_of(answer: dict, text: str = "") -> dict:
+    """The error a failed `--json` CLI step answered, with its code, message and details, or {}.
+
+    The CLI's one `--json` error shape (wire.rs json_error_envelope, docs/cli-conventions) is the flat
+    `{"code", "message", "details", "retryable"}`, written to stderr, so `call` finds stdout empty and its `answer` is
+    {}; `text` then holds stderr, whose last JSON line is that envelope. An app verb's `{"error": {...}}` is read too.
+    A reader that looks only at `answer["error"]` records every start failure as code None and message ''.
+    """
+    def shaped(value) -> dict:
+        if not isinstance(value, dict):
+            return {}
+        if isinstance(value.get("error"), dict):
+            return shaped(value["error"])
+        return value if value.get("code") or value.get("message") else {}
+
+    found = shaped(answer)
+    if not found:
+        for line in reversed((text or "").splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                found = shaped(json.loads(line))
+            except ValueError:
+                continue
+            if found:
+                break
+    if not found:
+        return {}
+    details = found.get("details") if isinstance(found.get("details"), dict) else {}
+    return {"code": found.get("code"), "message": str(found.get("message") or ""), "details": details,
+            "retryable": found.get("retryable")}
+
+
 def payload(answer: dict) -> dict:
     """The answer itself, under a `result`/`data` envelope or not."""
     for key in ("result", "data"):
