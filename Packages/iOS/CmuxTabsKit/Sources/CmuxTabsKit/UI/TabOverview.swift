@@ -276,19 +276,14 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !parked || controlsInteractive || swipeInteractive || gridInteractive {
             Group {
                 Group {
-                    if selecting { selectControls } else if !theme.metrics.controlsAtTop { topControls }
+                    if selecting { selectControls } else { topControls }
                 }
                     .opacity(shown)
                     .allowsHitTesting(gridInteractive)
-                // One toolbar at the top (`controlsEdge`): New and Done are the top row's trailing
-                // group; Select Tabs puts its own controls there.
-                Group {
-                    if theme.metrics.controlsAtTop {
-                        if !selecting { topTrailingGroup }
-                    } else {
-                        bottomBar(count: tabs.count)
-                    }
-                }
+                // Safari's bottom bar, (+), "N Tabs" and Done, in every toolbar placement (Aziz,
+                // 2026-12-04: "the position of the + shouldn't have been changed; it should remain
+                // in the bottom left"; "there was an N tabs label and checkmark").
+                bottomBar(count: tabs.count)
                     .opacity(shown)
                     .allowsHitTesting(controlsInteractive)
             }
@@ -615,6 +610,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             newTabButton
                 .glassEffect(.regular.interactive(), in: .circle)
                 .position(x: 38 + 24, y: bar.midY)
+                .accessibilityIdentifier("tabs.overview.new")
             }
 
             // One glass shape per control (nested glass reads as a double background).
@@ -628,6 +624,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 // Safari swaps the count at once (no crossfade).
                 .contentTransition(.identity)
                 .transaction { $0.animation = nil }
+                .accessibilityIdentifier("tabs.overview.count")
 
             if !selecting {
             Button(action: onDone) {
@@ -639,44 +636,10 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .position(x: layout.size.width - 38 - 24, y: bar.midY)
             .accessibilityLabel("Done")
+            .accessibilityIdentifier("tabs.overview.done")
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-        }
-    }
-
-    /// The top row's trailing group with the controls at the top (`TabsKitTheme.Metrics.controlsEdge`):
-    /// New, then Done, the bottom bar's two circles at `OverviewLayout.topTrailingRect`. More's one
-    /// item, Close All Tabs, is Done's touch-and-hold menu (Safari's own place for it) and a
-    /// VoiceOver action, so the group stays at two. The count is the host title's.
-    private var topTrailingGroup: some View {
-        let r = layout.topTrailingRect
-        let d = theme.metrics.overviewTopControl
-        return GlassEffectContainer(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                newTabButton
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .position(x: r.minX + d / 2, y: r.midY)
-                Menu {
-                    Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
-                } label: {
-                    Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: d, height: d).contentShape(.circle)
-                } primaryAction: {
-                    onDone()
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-                .position(x: r.maxX - d / 2, y: r.midY)
-                .accessibilityLabel("Done")
-                .accessibilityHint("Touch and hold to close all tabs")
-                .accessibilityIdentifier("tabs.overview.done")
-                .accessibilityAction(named: "Close All Tabs", onCloseAll)
-            }
-            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         }
     }
 
