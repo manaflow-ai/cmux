@@ -526,6 +526,9 @@ struct Inner {
     transport: Mutex<Option<Box<dyn Any + Send>>>,
     /// The media lane, when the dial negotiated one.
     media: Mutex<Option<crate::media::MediaLane>>,
+    /// Bytes, round trips and keystroke echoes for the person's link report
+    /// ([`crate::link_report`]).
+    meter: crate::link_report::LinkMeter,
 }
 
 impl Inner {
@@ -652,6 +655,7 @@ impl Link {
             tasks: Mutex::new(Vec::new()),
             transport: Mutex::new(transport),
             media: Mutex::new(None),
+            meter: crate::link_report::LinkMeter::default(),
         });
         let (read_half, write_half) = tokio::io::split(stream);
         let writer =
@@ -883,6 +887,7 @@ impl Link {
             .map_err(|_| LinkError::Closed(self.inner.closed_reason().unwrap_or_else(|| "closed".into())))?;
         let rtt = answered.saturating_duration_since(started);
         self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sample(rtt);
+        self.inner.meter.on_rtt(rtt);
         self.inner.rtt.send_replace(Some(rtt));
         Ok(rtt)
     }
@@ -935,6 +940,18 @@ impl Link {
         }
     }
 
+    /// The person's report of this link at this moment ([`crate::link_report`]): `transport`,
+    /// `path`, `peer` and `candidates` come from the dial ([`crate::Connected`]).
+    pub fn report(
+        &self,
+        transport: crate::TransportKind,
+        path: crate::LinkPath,
+        peer: Option<std::net::IpAddr>,
+        candidates: crate::link_report::CandidatePair,
+    ) -> crate::link_report::LinkReport {
+        self.inner.meter.report(transport, path, peer, candidates, tokio::time::Instant::now())
+    }
+
     /// The latest measured round-trip time.
     pub fn rtt(&self) -> watch::Receiver<Option<Duration>> {
         self.inner.rtt.subscribe()
@@ -978,6 +995,18 @@ impl Link {
     }
 }
 
+/// Frame header bytes on the wire (channel, type, length), counted with each payload.
+const FRAME_OVERHEAD: usize = 9;
+
+/// Counts a frame going out; a data frame on the input lane is a keystroke whose echo is timed.
+fn meter_sent(inner: &Inner, stream: usize, frame: &Frame) {
+    let now = tokio::time::Instant::now();
+    inner.meter.on_sent(frame.payload.len() + FRAME_OVERHEAD, now);
+    if stream == INPUT && frame.kind == FrameType::Data {
+        inner.meter.on_input(now);
+    }
+}
+
 async fn write_loop<W>(inner: Arc<Inner>, stream: usize, mut sink: FramedWrite<W, FrameCodec>)
 where
     W: AsyncWrite + Send + Unpin,
@@ -994,11 +1023,13 @@ where
             }
         };
         let mut pending = frame.payload.len();
+        meter_sent(&inner, stream, &frame);
         let mut result = sink.feed(frame).await;
         while result.is_ok() && pending < FLUSH_BYTES {
             match outbox.pop() {
                 Some(Next::Frame(frame)) => {
                     pending += frame.payload.len();
+                    meter_sent(&inner, stream, &frame);
                     result = sink.feed(frame).await;
                 }
                 Some(Next::Shutdown) => {
@@ -1074,6 +1105,11 @@ async fn read_loop<R>(
         inner.received();
         if !matches!(frame.kind, FrameType::Ping | FrameType::Pong) {
             inner.received_traffic();
+        }
+        let now = tokio::time::Instant::now();
+        inner.meter.on_received(frame.payload.len() + FRAME_OVERHEAD, now);
+        if stream == MAIN && frame.kind == FrameType::Data {
+            inner.meter.on_output(now);
         }
         if stream == INPUT {
             // The peer is heard on the lane: use it.

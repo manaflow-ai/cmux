@@ -236,7 +236,7 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
-mod program_resume;
+pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
@@ -371,9 +371,11 @@ mod terminal_reap;
 pub(crate) use terminal_port_watch::PortMark;
 mod terminal_tail_pins;
 pub(crate) use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
+mod hookless_agent;
 #[cfg(unix)]
 mod terminal_rehost;
 mod terminal_relaunch;
+pub(crate) use hookless_agent::HooklessProbe;
 pub(crate) mod terminal_respawn;
 mod terminal_sizing;
 pub(crate) use terminal_sizing::host_policy;

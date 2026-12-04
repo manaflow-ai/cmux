@@ -12,7 +12,8 @@
 //!   never sends it.
 //! - `leftover` with `show` only reads, and any local connection may; so does `transcript`.
 //! - `_acpmux/chat_move` is `set` by `mode` for the person, and for a chat's own agent the moves
-//!   `chat_place::consent` allows it.
+//!   `chat_place::consent` allows it; any other move a person may make is asked of them in the
+//!   app (`hub/move_ask.rs`), and the call answers `asked` with the ask's id.
 
 use std::sync::Arc;
 
@@ -71,9 +72,15 @@ pub(super) async fn request(
 
 /// `_acpmux/chat_move`: Local, Cloud or AutoCloud for one chat, by the person or by the chat's
 /// own agent within `chat_place::consent`. A move is one Auto `set` by `mode`, the store's
-/// fenced handoff.
+/// fenced handoff. A move only the person may make is asked of them in the app
+/// (`hub/move_ask.rs`), never refused bare: the answer is `asked` with the ask's id, or with
+/// `wait` the move's own answer once the person answered.
 async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
-    use crate::chat_place::{Asker, Consent, Place, agent_moves_enabled, consent, not_moved};
+    use crate::chat_place::{Asker, Consent, Place, agent_moves_enabled, already, asked, consent};
+    if params.get("asks").and_then(Value::as_bool) == Some(true) {
+        let open: Vec<Value> = hub.move_asks_open().iter().map(|a| a.to_json()).collect();
+        return Ok(serde_json::json!({"asks": open}));
+    }
     let word = params.get("on").and_then(Value::as_str).unwrap_or_default();
     let to = Place::parse(word).ok_or_else(|| {
         RpcError::invalid_params(format!("on must be local, cloud or auto (got {word:?})"))
@@ -90,7 +97,13 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
         && laptop
         && row["here"] == true
         && row.get("moving").is_none();
-    let asker = if persons(conn) {
+    // `ask`: the app relays an agent's ask for a chat no tab shows (`CloudMoveAsks`): the person
+    // decides on the chat's card, even though the app's connection is theirs.
+    let relayed = params.get("ask").and_then(Value::as_bool) == Some(true);
+    let asker = if relayed || (!persons(conn) && conn.caller().is_none()) {
+        // An agent's shell that named no chat, or an ask the app relays: the person decides.
+        Asker::Unnamed
+    } else if persons(conn) {
         Asker::Person
     } else {
         Asker::Agent {
@@ -102,42 +115,113 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
     };
     let verdict = consent(if waits_here { Place::Auto } else { from }, to, asker);
     let id = s.id.to_string();
+    let reason = params.get("reason").and_then(Value::as_str).unwrap_or_default();
     match verdict {
         Consent::Go => {
-            let reason = params.get("reason").and_then(Value::as_str).unwrap_or_default();
-            let agent = matches!(asker, Asker::Agent { .. });
-            tracing::info!(session = %id, from = from.as_str(), to = to.as_str(), agent, reason,
-                "chat move");
-            // By `mode` (`surface.rs`): `cloud` moves the chat there now, and `local` brings a
-            // chat the Cloud has home before Auto goes off.
-            let set = to.set_params(&id);
-            let mut answer = crate::auto_session::surface::chat(hub, &s, &set, Ask::Set).await?;
-            // The answer says what the chat's row says: `moving` while it is on its way, and
-            // never `moved` for a chat whose setting did not change.
-            let row = answer.get("autoSession").unwrap_or(&Value::Null);
-            let reads = Place::of_row(row);
-            // A Cloud machine brings a chat home as an Auto chat: the laptop notes "this Mac
-            // only" once it is there (`runtime/moves.rs`).
-            let home = machine && to == Place::Local && row["moving"] == "local";
-            if reads != to && !home {
-                let (reads, to) = (reads.as_str(), to.as_str());
-                let why = format!("this chat was not moved to {to}: it is still set to {reads}");
-                return Err(RpcError::internal(why));
-            }
-            let status = if row.get("moving").is_some() { "moving" } else { "moved" };
-            if let Some(o) = answer.as_object_mut() {
-                o.insert("status".into(), status.into());
-                o.insert("from".into(), from.as_str().into());
-                o.insert("to".into(), to.as_str().into());
-                if home {
-                    let note = "on its way to the Mac, where it runs as auto; `cmux chat move \
-                                --on local` there keeps it on the Mac only";
-                    o.insert("note".into(), note.into());
-                }
+            let agent = !matches!(asker, Asker::Person);
+            let answer = make_move(hub, &s, from, to, machine, reason, agent).await?;
+            // A move made another way answers the chat's open ask.
+            if let Some(open) = hub.move_asks_open().into_iter().find(|a| a.session == id) {
+                hub.move_ask_settle(&open.id, answer.clone());
             }
             Ok(answer)
         }
-        Consent::Refused(why) => Err(conn.person_only(why)),
-        other => Ok(not_moved(&id, from, to, &other)),
+        Consent::NeedsPerson(why) => {
+            let opened = hub.move_ask_open(&id, from, to, why, reason);
+            let ask = opened.ask.clone();
+            tracing::info!(session = %id, ask = %ask.id, from = from.as_str(), to = to.as_str(),
+                fresh = opened.fresh, why, "chat move asked of the person");
+            if opened.fresh {
+                // The hub owns the card's task: it ends with the person's answer or the ask's WAIT.
+                let (owner, hub, s, ask) = (hub.clone(), hub.clone(), s.clone(), ask.clone());
+                owner.scope.spawn_named("chat-move-ask", async move {
+                    let outcome = if hub.move_ask_card(&s, &ask).await {
+                        // The person's Move: their own move, from where the chat is now.
+                        let row = crate::auto_session::record::AutoRecord::row_of(
+                            hub.auto_record(&s).as_ref(),
+                        );
+                        let now = Place::of_row(&row);
+                        if now == ask.to {
+                            already(now, ask.to)
+                        } else {
+                            match make_move(&hub, &s, now, ask.to, machine, &ask.reason, false)
+                                .await
+                            {
+                                Ok(answer) => answer,
+                                Err(e) => serde_json::json!({"status": "failed", "askId": ask.id,
+                                    "from": now.as_str(), "to": ask.to.as_str(), "error": e.message}),
+                            }
+                        }
+                    } else {
+                        serde_json::json!({"status": "declined", "askId": ask.id,
+                            "from": ask.from.as_str(), "to": ask.to.as_str()})
+                    };
+                    hub.move_ask_settle(&ask.id, outcome);
+                });
+            }
+            if params.get("wait").and_then(Value::as_bool) != Some(true) {
+                return Ok(asked(&ask));
+            }
+            let mut outcome = opened.outcome;
+            let answer = outcome.wait_for(Option::is_some).await.ok().and_then(|v| v.clone());
+            let mut answer = answer.unwrap_or_else(|| {
+                serde_json::json!({"status": "declined", "askId": ask.id,
+                    "from": from.as_str(), "to": to.as_str()})
+            });
+            if let Some(o) = answer.as_object_mut() {
+                o.entry("askId").or_insert(ask.id.clone().into());
+            }
+            Ok(answer)
+        }
+        Consent::Refused(why) => Err(RpcError::invalid_params(format!(
+            "not moved: {why}. The person moves any chat with `{}`",
+            crate::chat_place::person_command(&id, to)
+        ))
+        .with_data(serde_json::json!({"reason": "chat_move.not_own_chat"}))),
+        Consent::Already => Ok(already(from, to)),
     }
+}
+
+/// Moves chat `s` from `from` to `to`: one Auto `set` by `mode`. `agent`: whether an agent's own
+/// move (logged).
+async fn make_move(
+    hub: &Arc<Hub>,
+    s: &Arc<crate::hub::Session>,
+    from: crate::chat_place::Place,
+    to: crate::chat_place::Place,
+    machine: bool,
+    reason: &str,
+    agent: bool,
+) -> Result<Value, RpcError> {
+    use crate::chat_place::Place;
+    let id = s.id.to_string();
+    tracing::info!(session = %id, from = from.as_str(), to = to.as_str(), agent, reason, "chat move");
+    // By `mode` (`surface.rs`): `cloud` moves the chat there now, and `local` brings a
+    // chat the Cloud has home before Auto goes off.
+    let set = to.set_params(&id);
+    let mut answer = crate::auto_session::surface::chat(hub, s, &set, Ask::Set).await?;
+    // The answer says what the chat's row says: `moving` while it is on its way, and
+    // never `moved` for a chat whose setting did not change.
+    let row = answer.get("autoSession").unwrap_or(&Value::Null);
+    let reads = Place::of_row(row);
+    // A Cloud machine brings a chat home as an Auto chat: the laptop notes "this Mac
+    // only" once it is there (`runtime/moves.rs`).
+    let home = machine && to == Place::Local && row["moving"] == "local";
+    if reads != to && !home {
+        let (reads, to) = (reads.as_str(), to.as_str());
+        let why = format!("this chat was not moved to {to}: it is still set to {reads}");
+        return Err(RpcError::internal(why));
+    }
+    let status = if row.get("moving").is_some() { "moving" } else { "moved" };
+    if let Some(o) = answer.as_object_mut() {
+        o.insert("status".into(), status.into());
+        o.insert("from".into(), from.as_str().into());
+        o.insert("to".into(), to.as_str().into());
+        if home {
+            let note = "on its way to the Mac, where it runs as auto; `cmux chat move \
+                        --on local` there keeps it on the Mac only";
+            o.insert("note".into(), note.into());
+        }
+    }
+    Ok(answer)
 }

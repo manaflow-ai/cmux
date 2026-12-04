@@ -48,13 +48,21 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         link.target?.macID == macID && link.phase.isConnected && sync.isBound && sync.macID == macID
     }
 
+    /// Whether this Mac can start an agent chat: its acpmux hub is attached and either ready or
+    /// still connecting/rebinding (``startAgentSession`` waits up to `acpmux.readyGrace` via
+    /// ``readyAgents()``). Only a missing hub or an explicitly failed hub drops agents.
+    private var canStartAgents: Bool {
+        guard let acpmux else { return false }
+        return acpmux.isReady || acpmux.lastError == nil
+    }
+
     /// Recent Directories are the folders of this Mac's workspaces (and the ones used here):
     /// the new workspace's terminal changes to it with `cd`, as the person would type, since
     /// the phone never sends a working directory (`cwd`) to the daemon.
     public func options(on macID: String) -> WorkspaceCreationOptions {
         // A plain tap opens at the Mac's default folder, as its New Workspace does. The
         // agent entry ("", the Mac's default agent) is New Agent Chat in a folder.
-        WorkspaceCreationOptions(directories: true, agents: acpmux?.isReady == true ? [""] : [], browser: true,
+        WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
                                  cloneFromGit: false, tapUsesLastDirectory: false)
     }
 
@@ -445,21 +453,53 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
     }
 
-    /// The new chat's acpmux session, in the folder of the workspace's
-    /// terminal on the Mac: the harness the start names, else the Mac's default
-    /// agent (or the first one a phone may start); then its model, when one was
-    /// chosen, with `session/set_model` as the Mac's New Tab page does.
+    /// The new chat's acpmux session, in the folder the Mac gives the workspace's new chats
+    /// (``macStartFolder(of:)``): the harness the start names, else the Mac's default agent (or
+    /// the first one a phone may start); then its model, when one was chosen, with
+    /// `session/set_model` as the Mac's New Tab page does. A Mac whose daemon predates that
+    /// answer: a terminal tab's folder, as before; with none, the person is told to update cmux
+    /// on the Mac (never to open a terminal tab first).
     private func startAgentSession(_ start: AgentChatStart, in workspace: Workspace) async throws -> (harness: String, session: String) {
         guard let acpmux, acpmux.isReady else { throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true) }
+        if let cwd = await macStartFolder(of: workspace) {
+            return try await startAgentSession(start, cwd: cwd, macID: workspace.macID)
+        }
         let directories = sync.tree?.directories ?? [:]
         guard let cwd = workspace.tabs.lazy.compactMap({ directories[$0.id] }).first else {
-            throw WorkspaceCreationError("This workspace has no folder on the Mac. Open a terminal tab first.", isForPerson: true)
+            throw WorkspaceCreationError(Self.startFolderUpdate, isForPerson: true)
         }
         guard !Self.isHomeOrAbove(cwd) else {
             throw WorkspaceCreationError("Open this workspace in a project folder, then try again.",
                                          isForPerson: true)
         }
         return try await startAgentSession(start, cwd: cwd, macID: workspace.macID)
+    }
+
+    /// Where a new chat of `workspace` starts, by the Mac's own answer (`workspace.agent_start.get`,
+    /// cmux-tui-core `state/agent_start.rs`), the one its New Agent Chat reads: the workspace's
+    /// chosen folder, else a terminal tab's project folder, else the workspace's own private
+    /// folder, which acpmux makes for the chat (I17). The phone never decides it. Nil when the
+    /// Mac gives no answer (an older daemon or phone link).
+    func macStartFolder(of workspace: Workspace) async -> String? {
+        guard let resource = workspace.resourceID, let client = sync.daemon else { return nil }
+        do {
+            let line = try await client.resourceRequest("workspace.agent_start.get", params: ["workspace": resource],
+                                                        deadline: .seconds(10))
+            return Self.startFolder(answer: try WorkspaceSync.checkResource(line))
+        } catch {
+            creationLog.error("workspace.agent_start.get: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// An older Mac gives no folder to a workspace without one (its daemon or phone link predates
+    /// `workspace.agent_start.get` on the phone's lane).
+    nonisolated static let startFolderUpdate = "Update cmux on this Mac to start chats in this workspace from your iPhone."
+
+    /// The folder of a `workspace.agent_start.get` response (`result.cwd`, absolute), else nil.
+    nonisolated static func startFolder(answer response: [String: Any]) -> String? {
+        guard let cwd = (response["result"] as? [String: Any])?["cwd"] as? String, cwd.hasPrefix("/") else { return nil }
+        return cwd
     }
 
     /// The new chat's acpmux session in `cwd` (an absolute folder on the Mac).

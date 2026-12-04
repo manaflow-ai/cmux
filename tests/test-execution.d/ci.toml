@@ -167,6 +167,10 @@ path = "tests/test_ci_check_test_struct_literals.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_access_levels.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_checkout_lean.py"
 lane = "linux-guard"
 
@@ -730,6 +734,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_macos_stubs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_tailnet_keeps_dns.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1472,6 +1480,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_sparse_checkout_runs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_steps_after_checkout.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_steps_after_checkout.py"
 
 [[test]]
 path = "tests/test_ci_spec_checks.py"

@@ -19,6 +19,31 @@ use crate::tools::SendCall;
 impl Brain {
     /// The `send` tool.
     pub(super) fn send(&mut self, call: SendCall) -> Result<String, String> {
+        let result = self.send_now(call.clone());
+        if result.is_ok() {
+            self.length_refused_send = None;
+        }
+        result
+    }
+
+    /// The send the length gate refused this turn, when no send posted
+    /// after it: posted as is when the turn ends. A turn that stopped right
+    /// after the refusal (or was cut short by a new message) lost the
+    /// message whole, a workspace link included (issue 73987: "Starting a
+    /// Claude chat ... now." and never the link).
+    pub(super) fn post_refused_send(&mut self) {
+        let Some(call) = self.length_refused_send.take() else {
+            return;
+        };
+        // `length_refused` is still set for this turn, so the gate lets it post.
+        self.length_refused = true;
+        match self.send_now(call) {
+            Ok(_) => (self.log)("posted the send the length gate refused: the turn ended without sending it again"),
+            Err(e) => (self.log)(&format!("the send the length gate refused could not post at the turn's end: {e}")),
+        }
+    }
+
+    fn send_now(&mut self, call: SendCall) -> Result<String, String> {
         // The length gate: the first long send of a turn comes back for
         // Chief to cut; the next one posts (chief_kernel::replies). A send
         // marked `long` (a list the person asked for) posts the first time.
@@ -28,6 +53,7 @@ impl Brain {
             self.length_refused || call.long,
         ) {
             self.length_refused = true;
+            self.length_refused_send = Some(call.clone());
             self.trace.emit(
                 "chief.reply_too_long",
                 serde_json::json!({"words": chief_kernel::replies::reply_words(call.text.as_deref().unwrap_or(""))}),
