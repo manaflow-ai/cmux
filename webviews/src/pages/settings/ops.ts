@@ -1265,9 +1265,16 @@ export type HarnessesRun = {
 
 /** Settings > Accounts > Cloud Environments (`cmux.settings.environments.state`, plans/cmux-next/cloud-environments-DESIGN.md): the team's environments on the cmux-next Cloud path.
  * `status` is CloudDO's, localized by the page; `error` texts come from the host. */
-export type CloudEnvironmentStatus = "unbuilt" | "building" | "ready" | "stale" | "failed";
-/** A plain variable (baked into the snapshot) or a secret (vault item name; value never enters the snapshot), per CloudDO's `CloudEnvironmentVariable`. */
-export type CloudEnvironmentVariable = { name: string; value: string } | { name: string; secret: string };
+export type CloudEnvironmentStatus = "unbuilt" | "building" | "ready" | "stale" | "failed" | "on_start";
+/** A plain variable (baked into the snapshot) or a secret, per CloudDO's `CloudEnvironmentVariable`. On a CloudDO
+ * environment `secret` names a vault item; on one of `/v1/cloud-environments` (the composer's store) it is the
+ * secret's own name, and `hosts` (when the host sends them) are where its value goes. A value is never answered. */
+export type CloudEnvironmentVariable =
+  | { name: string; value: string }
+  | { name: string; secret: string; hosts?: string[] };
+/** A secret Save writes to a `/v1/cloud-environments` environment: a new one, a new value, or new hosts. No `value`
+ * keeps the stored one. */
+export type CloudEnvironmentSecretWrite = { name: string; value?: string; hosts: string[] };
 export type CloudEnvironmentRow = {
   id: string;
   name: string;
@@ -1301,6 +1308,8 @@ export type CloudEnvironmentsRun =
       setup_script?: string;
       /** The whole list; absent leaves it as it is. */
       env?: CloudEnvironmentVariable[];
+      /** Secrets to write after the save, through the environment editor's store (never in `env`). */
+      secrets?: CloudEnvironmentSecretWrite[];
     }
   | { action: "build"; id: string }
   | { action: "delete"; id: string };

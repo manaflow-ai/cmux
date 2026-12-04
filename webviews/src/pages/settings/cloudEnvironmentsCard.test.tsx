@@ -5,6 +5,7 @@
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import type { MockSettingsProvider } from "./mockProvider";
+import type { CloudEnvironmentRow } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -341,5 +342,160 @@ test("a .env pasted into a variable name fills one row per KEY=value and saves t
       { name: "DATABASE_URL", value: "postgres://u:p@h/db?x=1" },
     ],
   });
+  page.unmount();
+});
+
+// https://github.com/manaflow-ai/cmux/issues/74463: environments of the composer's store (`env_` and 24 hex) read
+// "Not built" forever, Build did nothing for one without a repository, a secret could not be given a value or the
+// host it is sent to, and a refused Save hid the server's reason.
+const EDITOR_ID = "env_0000000000000000000000aa";
+const editorRow = (fields: Partial<CloudEnvironmentRow> = {}): CloudEnvironmentRow => ({
+  id: EDITOR_ID,
+  name: "agents",
+  repo: null,
+  setup_script: "bun install",
+  env: [
+    { name: "WORD", value: "plain" },
+    { name: "OPENAI_API_KEY", secret: "OPENAI_API_KEY", hosts: ["api.openai.com"] },
+  ],
+  status: "on_start",
+  error: null,
+  log_tail: null,
+  ...fields,
+});
+const withEditorRow = (row: CloudEnvironmentRow) => (provider: MockSettingsProvider) => {
+  provider.environments = { ...provider.environments, environments: [row] };
+};
+
+test.each(["on_start", "unbuilt"] as const)(
+  "an environment without a repository says it sets up on each machine and offers no Build (host says %s)",
+  async (status) => {
+    const page = await open(withEditorRow(editorRow({ status })));
+    const row = card(page.container).querySelector<HTMLElement>(`[data-environment="${EDITOR_ID}"]`)!;
+    expect(row.querySelector("[data-environment-status]")!.textContent).toContain("Sets up on each new machine");
+    expect(row.querySelector('[data-environment-action="build"]')).toBeNull();
+    page.unmount();
+  },
+);
+
+test("a refused Save shows the server's reason after the card's words, and a bare code stays out", async () => {
+  const page = await open((provider) => {
+    provider.environmentSaveRefusal = "Secrets need a network proxy, which this deployment has not configured.";
+  });
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="add"]')!);
+  const form = () => card(page.container).querySelector<HTMLElement>("[data-environments-form]")!;
+  await changeValue(form().querySelector<HTMLInputElement>('[data-environment-field="name"]')!, "docs");
+  await click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  await settle();
+  const alert = () => card(page.container).querySelector("[role=alert]")!.textContent;
+  expect(alert()).toBe(
+    "Couldn't save the environment. Secrets need a network proxy, which this deployment has not configured.",
+  );
+  page.provider.environmentSaveRefusal = "cloud_environment.network_proxy_unavailable";
+  await click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  await settle();
+  expect(alert()).toBe("Couldn't save the environment.");
+  page.unmount();
+});
+
+test("a stored secret keeps its value unless retyped, and a new value or host is written as a secret", async () => {
+  const page = await open(withEditorRow(editorRow()));
+  const row = () => card(page.container).querySelector<HTMLElement>(`[data-environment="${EDITOR_ID}"]`)!;
+  await click(row().querySelector<HTMLButtonElement>('[data-environment-action="edit"]')!);
+  const form = () => row().querySelector<HTMLElement>("[data-environments-form]")!;
+  const secret = () => form().querySelector<HTMLElement>('[data-environment-variable="1"]')!;
+  expect(secret().getAttribute("data-variable-kind")).toBe("secret");
+  const value = () => secret().querySelector<HTMLInputElement>('[data-variable-field="value"]')!;
+  // The stored value is never read back; its hosts are.
+  expect(value().type).toBe("password");
+  expect(value().value).toBe("");
+  expect(value().placeholder).toBe("Saved; type to replace");
+  expect(secret().querySelector<HTMLInputElement>('[data-variable-field="hosts"]')!.value).toBe("api.openai.com");
+  expect(secret().querySelector<HTMLInputElement>('[data-variable-field="name"]')!.readOnly).toBe(true);
+
+  // A rename keeps the secret as it is: nothing about it is sent.
+  await changeValue(form().querySelector<HTMLInputElement>('[data-environment-field="name"]')!, "agents 2");
+  await click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  await settle();
+  expect(page.provider.environmentRuns.at(-1)).toEqual({ action: "save", id: EDITOR_ID, name: "agents 2" });
+
+  await click(row().querySelector<HTMLButtonElement>('[data-environment-action="edit"]')!);
+  await changeValue(value(), "sk-new");
+  await changeValue(
+    secret().querySelector<HTMLInputElement>('[data-variable-field="hosts"]')!,
+    "api.openai.com, API.example.com",
+  );
+  await click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  await settle();
+  expect(page.provider.environmentRuns.at(-1)).toEqual({
+    action: "save",
+    id: EDITOR_ID,
+    secrets: [{ name: "OPENAI_API_KEY", value: "sk-new", hosts: ["api.openai.com", "api.example.com"] }],
+  });
+  expect(row().querySelector("[data-environments-form]")).toBeNull();
+  page.unmount();
+});
+
+test("a Save the store would refuse says why in the form and sends nothing", async () => {
+  const page = await open(withEditorRow(editorRow({ env: [] })));
+  const row = () => card(page.container).querySelector<HTMLElement>(`[data-environment="${EDITOR_ID}"]`)!;
+  await click(row().querySelector<HTMLButtonElement>('[data-environment-action="edit"]')!);
+  const form = () => row().querySelector<HTMLElement>("[data-environments-form]")!;
+  const runs = page.provider.environmentRuns.length;
+  await click(form().querySelector<HTMLButtonElement>('[data-environment-action="add-variable"]')!);
+  const variable = () => form().querySelector<HTMLElement>('[data-environment-variable="0"]')!;
+  await changeValue(variable().querySelector<HTMLInputElement>('[data-variable-field="name"]')!, "GITHUB_TOKEN");
+  await changeValue(variable().querySelector<HTMLInputElement>('[data-variable-field="value"]')!, "ghp_x");
+  const save = () => click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  const problem = () => form().querySelector<HTMLElement>("[data-environment-problem]");
+  await save();
+  expect(problem()?.getAttribute("data-environment-problem")).toBe("keyShaped");
+  expect(problem()?.textContent).toContain("GITHUB_TOKEN looks like a key");
+  expect(page.provider.environmentRuns.length).toBe(runs);
+  page.unmount();
+});
+
+test("a pasted .env makes a key's name a secret, which saves once it names its host", async () => {
+  const page = await open(withEditorRow(editorRow({ env: [] })));
+  const row = () => card(page.container).querySelector<HTMLElement>(`[data-environment="${EDITOR_ID}"]`)!;
+  await click(row().querySelector<HTMLButtonElement>('[data-environment-action="edit"]')!);
+  const form = () => row().querySelector<HTMLElement>("[data-environments-form]")!;
+  await click(form().querySelector<HTMLButtonElement>('[data-environment-action="add-variable"]')!);
+  const name = form().querySelector<HTMLInputElement>('[data-environment-variable="0"] [data-variable-field="name"]')!;
+  const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", {
+    value: { getData: () => "NODE_ENV=production\nOPENAI_API_KEY=sk-pasted\n" },
+  });
+  await act(async () => {
+    name.dispatchEvent(paste);
+  });
+  const kinds = () =>
+    [...form().querySelectorAll<HTMLElement>("[data-environment-variable]")].map((v) =>
+      v.getAttribute("data-variable-kind"),
+    );
+  expect(kinds()).toEqual(["value", "secret"]);
+  const runs = page.provider.environmentRuns.length;
+  await click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  expect(form().querySelector("[data-environment-problem]")?.getAttribute("data-environment-problem")).toBe(
+    "secretHost",
+  );
+  expect(page.provider.environmentRuns.length).toBe(runs);
+  await changeValue(
+    form().querySelector<HTMLInputElement>('[data-environment-variable="1"] [data-variable-field="hosts"]')!,
+    "api.openai.com",
+  );
+  await click(form().querySelector<HTMLButtonElement>('[data-environments="save"]')!);
+  await settle();
+  expect(page.provider.environmentRuns.at(-1)).toEqual({
+    action: "save",
+    id: EDITOR_ID,
+    env: [{ name: "NODE_ENV", value: "production" }],
+    secrets: [{ name: "OPENAI_API_KEY", value: "sk-pasted", hosts: ["api.openai.com"] }],
+  });
+  // The list names the secret and its host, never its value.
+  expect(page.provider.environments.environments[0]!.env).toEqual([
+    { name: "NODE_ENV", value: "production" },
+    { name: "OPENAI_API_KEY", secret: "OPENAI_API_KEY", hosts: ["api.openai.com"] },
+  ]);
   page.unmount();
 });

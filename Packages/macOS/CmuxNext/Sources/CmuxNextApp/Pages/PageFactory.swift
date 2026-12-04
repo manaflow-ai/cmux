@@ -226,7 +226,7 @@ struct PageFactory {
             },
             save: { [weak cloud] args in
                 guard let cloud else { throw PageError.closed }
-                _ = try await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: args), UUID().uuidString, .user)
+                return try JSONEncoder().encode(await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: args), UUID().uuidString, .user))
             },
             approvedCall: { [weak cloud] op, id, confirm in
                 guard let cloud else { throw PageError.closed }
@@ -239,7 +239,20 @@ struct PageFactory {
                     CloudPresenter.confirm(title, body, button: button, identifier: CloudPresenter.environmentConfirmIdentifier,
                                            in: services?.windows.active?.window) { continuation.resume(returning: $0) }
                 }
-            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }) // rebuilt when stale
+            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }, // rebuilt when stale
+            writeSecrets: { [weak services] id, secrets in
+                // The composer's environment store (`cloud.environment.update` of its editor): the secret's value and hosts
+                // go to the platform through the daemon, never through `cloud.environment.set`.
+                guard let services, let connection = services.machines.local.connection,
+                      let platform = services.cloud.configuration.artifactsAPIBaseURL() else { throw PageError.closed }
+                let team = try await services.cloud.auth.accessTokenTeam(requested: nil)
+                let token = try await services.cloud.installIdentity.accessToken(team: team).accessToken
+                struct Patch: Encodable { let setSecrets: [CloudEnvironmentSecretWrite]; enum CodingKeys: String, CodingKey { case setSecrets = "set_secrets" } }
+                struct Params: Encodable { let id: String; let patch: Patch }
+                let params = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(Params(id: id, patch: Patch(setSecrets: secrets))))
+                _ = try await connection.request(CloudEnvironmentRequest(action: "update", params: params, platformOrigin: platform.absoluteString, accessToken: token),
+                                                 timeout: .seconds(30))
+            })
         provider.environments = environments
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }

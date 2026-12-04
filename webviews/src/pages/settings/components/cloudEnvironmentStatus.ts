@@ -7,4 +7,5 @@ export const STATUS: Record<string, string> = {
   ready: "settingsPage.cloudEnvironments.status.ready",
   stale: "settingsPage.cloudEnvironments.status.stale",
   failed: "settingsPage.cloudEnvironments.status.failed",
+  on_start: "settingsPage.cloudEnvironments.status.onStart",
 };

@@ -18,7 +18,7 @@ public import Observation
 /// ```swift
 /// let model = CloudEnvironmentsSettings(available: { true },
 ///     list: { try JSONEncoder().encode(await cloud.appOps("cloud.environment.list", [:], nil, .script)) },
-///     save: { args in _ = try await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(JSONValue.self, from: args), UUID().uuidString, .user) },
+///     save: { args in try JSONEncoder().encode(await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(JSONValue.self, from: args), UUID().uuidString, .user)) },
 ///     approvedCall: { op, id, confirm in try await cloud.appServerApprovedCall(op, args: ["environment": .string(id)], confirm: confirm) },
 ///     confirm: { title, body, button in await sheet(title, body, button) })
 /// ```
@@ -43,8 +43,10 @@ public final class CloudEnvironmentsSettings {
 
     /// `cloud.environment.list`'s answer as JSON.
     public typealias List = @MainActor () async throws -> Data
-    /// `cloud.environment.set` with these JSON args (a fresh key, origin user).
-    public typealias Save = @MainActor (_ args: Data) async throws -> Void
+    /// `cloud.environment.set` with these JSON args (a fresh key, origin user); its answer as JSON.
+    public typealias Save = @MainActor (_ args: Data) async throws -> Data
+    /// `set_secrets` on environment `id` through the composer's environment store (`/v1/cloud-environments`).
+    public typealias WriteSecrets = @MainActor (_ id: String, _ secrets: [CloudEnvironmentSecretWrite]) async throws -> Void
     /// `op` on environment `id` through the approval loop, `confirm` its native confirmation;
     /// false when the person declined (nothing more was sent).
     public typealias ApprovedCall = @MainActor (_ op: String, _ id: String, _ confirm: @escaping @MainActor () async -> Bool) async throws -> Bool
@@ -55,6 +57,7 @@ public final class CloudEnvironmentsSettings {
     private let available: @MainActor () -> Bool
     private let list: List
     private let save: Save
+    private let writeSecrets: WriteSecrets?
     private let approvedCall: ApprovedCall
     private let confirm: Confirm
     /// Settings > Cloud > Default Image's environment id; nil (or `auto`) for none.
@@ -66,10 +69,11 @@ public final class CloudEnvironmentsSettings {
 
     public init(available: @escaping @MainActor () -> Bool, list: @escaping List, save: @escaping Save,
                 approvedCall: @escaping ApprovedCall, confirm: @escaping Confirm,
-                defaultImage: @escaping @MainActor () -> String? = { nil }) {
+                defaultImage: @escaping @MainActor () -> String? = { nil }, writeSecrets: WriteSecrets? = nil) {
         self.available = available
         self.list = list
         self.save = save
+        self.writeSecrets = writeSecrets
         self.approvedCall = approvedCall
         self.confirm = confirm
         self.defaultImage = defaultImage
@@ -86,7 +90,18 @@ public final class CloudEnvironmentsSettings {
             case .refresh:
                 break
             case .save:
-                try await save(Self.saveArgs(request))
+                let answer = try await save(Self.saveArgs(request))
+                if let secrets = request.secrets, !secrets.isEmpty {
+                    // A new environment's id is the save's answer; its secrets follow it there.
+                    guard let writeSecrets, let id = request.id ?? Self.savedID(answer) else {
+                        try? await refresh()
+                        return Result(error: strings.unavailable)
+                    }
+                    do { try await writeSecrets(id, secrets) } catch {
+                        try? await refresh()
+                        return Result(error: Self.reason(error))
+                    }
+                }
             case .build, .delete:
                 guard let id = request.id else { return Result(error: strings.unknown) }
                 let name = state.environments.first { $0.id == id }?.name ?? id
@@ -104,8 +119,25 @@ public final class CloudEnvironmentsSettings {
             await rebuildStaleDefaultImage()
             return Result()
         } catch {
-            return Result(error: String(describing: error))
+            return Result(error: Self.reason(error))
         }
+    }
+
+    /// The failure's own words: a Cloud op's message, a daemon command's message, else how it describes itself.
+    static func reason(_ error: any Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+
+    private struct SavedAnswer: Decodable {
+        struct Environment: Decodable { var id: String }
+        var environment: Environment?
+        var id: String?
+    }
+
+    /// The environment a Save answered (`{environment: {id}}`, or a bare record).
+    static func savedID(_ answer: Data) -> String? {
+        guard let saved = try? JSONDecoder().decode(SavedAnswer.self, from: answer) else { return nil }
+        return saved.environment?.id ?? saved.id
     }
 
     /// Builds the Default Image again when the last read found its snapshot stale (see the type's notes), then reads again.
@@ -159,7 +191,8 @@ public final class CloudEnvironmentsSettings {
                 if repo.isEmpty { try c.encodeNil(forKey: .repo) } else { try c.encode(repo, forKey: .repo) }
             }
             try c.encodeIfPresent(request.setupScript, forKey: .setupScript)
-            try c.encodeIfPresent(request.env, forKey: .env)
+            // Only each variable's name and side: a secret's hosts are written with its value, never through this op.
+            try c.encodeIfPresent(request.env?.map { CloudEnvironmentVariable(name: $0.name, value: $0.value, secret: $0.secret) }, forKey: .env)
         }
     }
 }

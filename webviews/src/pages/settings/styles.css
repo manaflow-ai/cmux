@@ -5008,3 +5008,8 @@ button.menu-disclosure {
   white-space: nowrap;
 }
 
+
+/* A secret's hosts, under its name, kind and value (Settings > Cloud Environments). */
+.environment-variable > .environment-variable-hosts {
+  grid-column: 1 / 4;
+}

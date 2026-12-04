@@ -1200,7 +1200,7 @@ export class SettingsStore {
   /** One Cloud Environments gesture, then the fresh state; the host's failure text, else null. */
   async runEnvironments(
     run: CloudEnvironmentsRun,
-  ): Promise<{ state: CloudEnvironmentsState | null; failed: boolean; unsupported: boolean }> {
+  ): Promise<{ state: CloudEnvironmentsState | null; failed: boolean; unsupported: boolean; reason: string | null }> {
     const reply = await this.request("cmux.settings.environments.run", run);
     const state = await this.environments();
     const error = reply.ok ? reply.value?.error : reply.error.message;
@@ -1209,10 +1209,14 @@ export class SettingsStore {
       state?.unsupported === true ||
       (run.action === "refresh" &&
         (error === listUnavailable || state?.error === listUnavailable || (!reply.ok && isUnsupported(reply.error))));
+    const failed = !unsupported && (!reply.ok || Boolean(error || state?.error) || state === null);
     return {
       state,
       unsupported,
-      failed: !unsupported && (!reply.ok || Boolean(error || state?.error) || state === null),
+      failed,
+      // A Save, Build or Delete refused by the server says why in a sentence ("OPENAI_API_KEY looks like a key, ...");
+      // a bare code (`owner.unreachable`) or a failed read stays behind the card's own words.
+      reason: failed && run.action !== "refresh" && error && /\s/.test(error) ? error : null,
     };
   }
 

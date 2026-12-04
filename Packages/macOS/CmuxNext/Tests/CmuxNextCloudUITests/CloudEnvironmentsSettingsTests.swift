@@ -16,6 +16,10 @@ import Testing
         var answerYes = true
         var available = true
         var listFailure: CloudAppOpFailure?
+        /// What `cloud.environment.set` answers; the secrets written after it, by environment.
+        var saveAnswer = Data(#"{"environment": {"id": "env_aaaaaaaaaaaaaaaaaaaaaaaa"}}"#.utf8)
+        var secretWrites: [(id: String, secrets: [CloudEnvironmentSecretWrite])] = []
+        var secretFailure: (any Error)?
         let listJSON = Data("""
         {"environments": [{"id": "env_00000000000000000001", "name": "web", "repo": "octo/paint", "setup_script": "bun install", "status": "failed",
           "env": [{"name": "NODE_ENV", "value": "development"}, {"name": "OPENAI_API_KEY", "secret": "openai"}],
@@ -31,13 +35,17 @@ import Testing
                 if let failure = b.listFailure { throw failure }
                 return b.listJSON
             },
-            save: { args in b.raw.append(args) },
+            save: { args in b.raw.append(args); return b.saveAnswer },
             approvedCall: { op, id, confirm in
                 guard await confirm() else { return false }
                 b.approved.append((op, id))
                 return true
             },
-            confirm: { _, _, _ in b.confirms += 1; return b.answerYes })
+            confirm: { _, _, _ in b.confirms += 1; return b.answerYes },
+            writeSecrets: { id, secrets in
+                if let failure = b.secretFailure { throw failure }
+                b.secretWrites.append((id, secrets))
+            })
     }
 
     @Test func refreshListsEnvironmentsWithTheirLastBuild() async throws {
@@ -114,6 +122,59 @@ import Testing
         #expect(!m.state.unsupported && m.state.available)
     }
 
+    /// cmux#74463: a secret Settings adds to an environment of the composer's store goes to that store with its value
+    /// and hosts after the save, never inside `cloud.environment.set`; a new environment's goes to the id its save answered.
+    @Test func secretsAreWrittenAfterTheSaveThroughTheEditorsStore() async throws {
+        let b = Backend()
+        let m = model(b)
+        let secret = CloudEnvironmentSecretWrite(name: "OPENAI_API_KEY", value: "sk-test", hosts: ["api.openai.com"])
+        #expect(await m.run(.init(action: .save, name: "api", env: [.init(name: "PORT", value: "3000")], secrets: [secret])).error == nil)
+        #expect(b.secretWrites.map(\.id) == ["env_aaaaaaaaaaaaaaaaaaaaaaaa"], "the created environment's id")
+        #expect(b.secretWrites.first?.secrets == [secret])
+        let sent = try #require(String(data: try #require(b.raw.last), encoding: .utf8))
+        #expect(!sent.contains("sk-test") && !sent.contains("api.openai.com") && !sent.contains("secrets"), "no value or host in the op: \(sent)")
+
+        // An edit writes to its own id; a stored secret listed with its hosts is sent back by name alone.
+        let kept = CloudEnvironmentVariable(name: "OPENAI_API_KEY", secret: "OPENAI_API_KEY", hosts: ["api.openai.com"])
+        let rotated = CloudEnvironmentSecretWrite(name: "OPENAI_API_KEY", value: "sk-new", hosts: ["api.openai.com"])
+        #expect(await m.run(.init(action: .save, id: "env_bbbbbbbbbbbbbbbbbbbbbbbb", env: [kept], secrets: [rotated])).error == nil)
+        #expect(b.secretWrites.last?.id == "env_bbbbbbbbbbbbbbbbbbbbbbbb")
+        let edit = try #require(try JSONSerialization.jsonObject(with: try #require(b.raw.last)) as? [String: Any])
+        #expect(edit["env"] as? [[String: String]] == [["name": "OPENAI_API_KEY", "secret": "OPENAI_API_KEY"]])
+    }
+
+    /// A refused secret write is the Save's failure, in the store's own words, and the list is read again.
+    @Test func aRefusedSecretWriteFailsTheSaveWithItsReason() async {
+        let b = Backend()
+        let m = model(b)
+        b.secretFailure = CloudAppOpFailure(code: "cloud_environment.invalid_secret_route", message: "api..com is not a host")
+        let secret = CloudEnvironmentSecretWrite(name: "STRIPE_KEY", value: "x", hosts: ["api..com"])
+        let result = await m.run(.init(action: .save, id: "env_bbbbbbbbbbbbbbbbbbbbbbbb", secrets: [secret]))
+        #expect(result.error == "api..com is not a host")
+        #expect(b.lists == 1)
+    }
+
+    /// A server refusal reaches the page as its sentence (the card shows it after its own words).
+    @Test func aRefusedSaveAnswersTheServersSentence() async {
+        let b = Backend()
+        let m = CloudEnvironmentsSettings(
+            available: { true }, list: { b.listJSON },
+            save: { _ in throw CloudAppOpFailure(code: "cloud.environment.invalid", message: "FOO_TOKEN looks like a key") },
+            approvedCall: { _, _, _ in true }, confirm: { _, _, _ in true })
+        #expect(await m.run(.init(action: .save, name: "x", env: [.init(name: "FOO_TOKEN", value: "v")])).error == "FOO_TOKEN looks like a key")
+    }
+
+    @Test func aListedSecretKeepsItsHosts() async throws {
+        let b = Backend()
+        let m = model(b)
+        let page = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            CloudEnvironmentVariable(name: "K", secret: "K", hosts: ["api.example.com"]))) as? [String: Any]
+        #expect(page?["hosts"] as? [String] == ["api.example.com"])
+        let decoded = try JSONDecoder().decode(CloudEnvironmentVariable.self, from: Data(#"{"name": "K", "secret": "K", "hosts": ["a.example"]}"#.utf8))
+        #expect(decoded.hosts == ["a.example"])
+        _ = m
+    }
+
     /// cmux#51731: Settings > Cloud > Default Image rebuilds by itself once its snapshot goes stale (a rebaked base image,
     /// as when the agents a Cloud machine carries change), with no confirmation and once per stale read; another
     /// environment, or a Default Image that is not stale, builds nothing.
@@ -123,7 +184,7 @@ import Testing
         let m = CloudEnvironmentsSettings(
             available: { true },
             list: { Data(#"{"environments": [{"id": "env_00000000000000000001", "name": "web", "repo": null, "setup_script": "", "status": "\#(status)"}]}"#.utf8) },
-            save: { _ in },
+            save: { _ in Data("{}".utf8) },
             approvedCall: { op, id, confirm in
                 guard await confirm() else { return false }
                 builds.append("\(op) \(id)")

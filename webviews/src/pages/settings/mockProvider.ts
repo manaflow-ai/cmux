@@ -39,6 +39,8 @@ import {
   type DevicesJoinState,
   type DevicesRelay,
   type CloudEnvironmentsRun,
+  type CloudEnvironmentSecretWrite,
+  type CloudEnvironmentVariable,
   type CloudEnvironmentsState,
   type SharesState,
   type TailnetState,
@@ -1830,10 +1832,20 @@ export class MockSettingsProvider {
   };
   /** Gallery: the first READS refreshes leave `environments` as it is (the list not read yet); the next serves THEN. */
   environmentsLate: { reads: number; then: CloudEnvironmentsState } | null = null;
+  /** The server's sentence refusing every Save (tests). */
+  environmentSaveRefusal: string | null = null;
   /** Every Cloud Environments gesture the page sent, in order (tests). */
   environmentRuns: CloudEnvironmentsRun[] = [];
 
   private runEnvironments(run: CloudEnvironmentsRun): { error?: string | null } {
+    /** The env a Save leaves, with each secret written after it listed by name and hosts (never its value). */
+    const withSecrets = (
+      env: CloudEnvironmentVariable[] | undefined,
+      secrets: CloudEnvironmentSecretWrite[] | undefined,
+    ): CloudEnvironmentVariable[] => [
+      ...(env ?? []).filter((variable) => !secrets?.some((secret) => secret.name === variable.name)),
+      ...(secrets ?? []).map((secret) => ({ name: secret.name, secret: secret.name, hosts: secret.hosts })),
+    ];
     this.environmentRuns.push(run);
     const rows = this.environments.environments;
     switch (run.action) {
@@ -1844,6 +1856,7 @@ export class MockSettingsProvider {
         }
         return {};
       case "save":
+        if (this.environmentSaveRefusal) return { error: this.environmentSaveRefusal };
         if (run.name !== undefined ? !run.name.trim() : !run.id) return { error: "Name must be 1-80 characters." };
         if (run.id) {
           // Like CloudDO: a rename alone keeps the snapshot; a repo, script or variable edit makes it stale.
@@ -1857,7 +1870,7 @@ export class MockSettingsProvider {
                     name: run.name ?? row.name,
                     repo: run.repo === undefined ? row.repo : run.repo || null,
                     setup_script: run.setup_script ?? row.setup_script,
-                    env: run.env ?? row.env,
+                    env: run.env || run.secrets ? withSecrets(run.env ?? row.env, run.secrets) : row.env,
                     status: builds && row.status === "ready" ? "stale" : row.status,
                   }
                 : row,
@@ -1870,12 +1883,14 @@ export class MockSettingsProvider {
           environments: [
             ...rows,
             {
-              id: `env_${String(rows.length + 1).padStart(20, "0")}`,
+              // A new environment goes to the editor's store (`env_` and 24 hex); without a repository its setup
+              // runs on each new machine.
+              id: `env_${(rows.length + 1).toString(16).padStart(24, "0")}`,
               name: run.name ?? "",
               repo: run.repo || null,
               setup_script: run.setup_script ?? "",
-              env: run.env ?? [],
-              status: "unbuilt",
+              env: withSecrets(run.env ?? [], run.secrets),
+              status: run.repo ? "unbuilt" : "on_start",
               error: null,
               log_tail: null,
             },

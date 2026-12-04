@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.cloudEnvironments.problem.keyShaped" : {
+      "comment" : "Settings > Cloud Environments > Edit: a plain variable's name reads as a credential; %@ is the variable name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبدو %@ كمفتاح: اجعله سرًا يُرسَل إلى مضيفه فقط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ izgleda kao ključ: neka bude tajna koja se šalje samo na svoj host."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ligner en nøgle: gør den til en hemmelighed, der kun sendes til sin vært."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sieht wie ein Schlüssel aus: Mach es zu einem Geheimnis, das nur an seinen Host gesendet wird."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ looks like a key: make it a Secret, sent only to its host."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ parece una clave: conviértela en un secreto que solo se envía a su host."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ressemble à une clé : faites-en un secret, envoyé uniquement à son hôte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ sembra una chiave: rendila un segreto, inviato solo al suo host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はキーのようです。ホストにのみ送信されるシークレットにしてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ មើលទៅដូចជាកូនសោ៖ ធ្វើវាជាអាថ៌កំបាំង ដែលផ្ញើតែទៅម៉ាស៊ីនរបស់វា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@은(는) 키처럼 보입니다. 해당 호스트에만 보내는 시크릿으로 만드세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ser ut som en nøkkel: gjør den til en hemmelighet som bare sendes til verten sin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wygląda na klucz: zrób z niego sekret wysyłany tylko do jego hosta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ parece uma chave: transforme-a em um segredo, enviado apenas ao seu host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ похоже на ключ: сделайте его секретом, который отправляется только на его хост."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ดูเหมือนคีย์ ให้ตั้งเป็นความลับที่ส่งไปยังโฮสต์ของมันเท่านั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bir anahtara benziyor: yalnızca kendi sunucusuna gönderilen bir gizli değer yapın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ схоже на ключ: зробіть його секретом, що надсилається лише на свій хост."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ trông giống khóa: hãy đặt nó là bí mật, chỉ gửi tới máy chủ của nó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 看起来像密钥：请设为仅发送到其主机的密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 看起來像金鑰：請設為僅傳送到其主機的密鑰。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

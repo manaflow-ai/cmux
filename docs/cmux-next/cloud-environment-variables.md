@@ -8,11 +8,12 @@ Covers Settings > Accounts > Cloud Environments and the composer's Environment e
 | Step | What carries the value |
 |---|---|
 | Settings card (`webviews/src/pages/settings/components/CloudEnvironmentsCard.tsx`) | `cloud.environment.set {env: [{name, value} \| {name, secret}]}` through the Cloud app server (`first-party-apps/cloud/server/src/ops/environment.rs`), which checks the shape and forwards it. |
+| Settings card, a secret on a `/v1/cloud-environments` environment (`env_` and 24 hex) | `cloud.environment.set` names a stored secret only (`{name, secret: name}`). A new value or new hosts go after the save through the same daemon request as the composer's editor (`set_secrets: [{name, value?, hosts}]`, `CloudEnvironmentsSettings.swift` `writeSecrets`), so the Cloud app server never carries a secret's value. |
 | Composer's editor (`webviews/src/pages/cloud/EnvironmentSheet.tsx`) | `/v1/cloud-environments` through the daemon (`cmux-tui-cloud-conversations`). Secret values are write-only there. |
 | Platform API (`src/server/cloud/Ops.ts`) | An environment in the caller's REST scope, or a person's create, is written to the REST store (`src/server/cloud/EnvironmentWrites.ts`). Anything else goes to the team's CloudDO (`src/server/cloud/domain/Environment.ts`). |
 | REST store | One record per environment in the team's `TeamMachinesObject` Durable Object (`src/server/environments/CloudEnvironments.ts`). |
 | CloudDO | One private `environment` row in the team's CloudDO SQLite. |
-| VM | REST store: the values reach the machine on stdin and land in a 0600 `~/.config/cmux/machine.env` (`src/server/environments/Guest.ts`). CloudDO: the build or boot script writes `/etc/profile.d/cmux-environment.sh` (0600) (`src/server/cloud-env/build-script.ts`). |
+| VM | REST store: the values reach the machine on stdin and land in a 0600 `~/.config/cmux/machine.env` in the work user's home (`src/server/environments/Guest.ts`; on a machine whose exec runs as root, the write runs as the work user, https://github.com/manaflow-ai/cmux/issues/74463). CloudDO: the build or boot script writes `/etc/profile.d/cmux-environment.sh` (0600) (`src/server/cloud-env/build-script.ts`). |
 
 No AWS Secrets Manager is involved. Azure is involved only for secrets with hosts (see below).
 
@@ -53,3 +54,12 @@ No AWS Secrets Manager is involved. Azure is involved only for secrets with host
   as a plain variable.
 - A CloudDO build or cold boot passes the values inside the provider exec command (over TLS to the provider).
   The REST store's machines get them on stdin.
+
+## Build and status in Settings
+
+- A `/v1/cloud-environments` environment with a repository: Build starts the repository setup a new Cloud chat in
+  that repository boots from, and the card's status (Building, Ready, Build failed with its log, Changed since the
+  last build) is that setup's. A new chat with the environment chosen clones its repository once that setup is ready.
+- Without a repository there is nothing to build: the setup command runs on each new machine, and the card says so
+  instead of offering Build.
+- A refused Save, Build or Delete shows the server's sentence after the card's own words; a bare error code stays out.
