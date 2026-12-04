@@ -36,6 +36,12 @@ public struct NewFrontendBrowserTabRequest: DaemonRequest {
     /// `frontend-browser-insert-after-v1`: the new tab goes right after this
     /// tab of the pane (a link's opener, or its last child) instead of at the end.
     public var after: SurfaceID?
+    /// `tab-create-place-v1` (with `pane`, never with `workspace` or `split`): where the new tab
+    /// lands in the pane's strip. Wins over `after`.
+    public var place: TabPlace?
+    /// `tab-create-place-v1` (with `pane`, never with `workspace` or `split`): echoed on the
+    /// `tab-added` event and named by a later request's `place.after_creation`.
+    public var transaction: ClientTransactionID?
     /// `frontend-browser-tab-keys-v1`: a request with the same key answers
     /// the tab the first one made (`replayed`), so a retry never makes two.
     public var idempotencyKey: String?
@@ -45,6 +51,7 @@ public struct NewFrontendBrowserTabRequest: DaemonRequest {
 
     public init(url: String, engine: BrowserEngine, pane: PaneID? = nil, workspace: WorkspaceHandle? = nil, title: String? = nil, faviconURL: String? = nil,
                 profileID: String? = nil, size: CellSize? = nil, activate: Bool? = nil, after: SurfaceID? = nil,
+                place: TabPlace? = nil, transaction: ClientTransactionID? = nil,
                 split: ConversationTabSplit? = nil) {
         self.url = url
         self.engine = engine
@@ -57,6 +64,8 @@ public struct NewFrontendBrowserTabRequest: DaemonRequest {
         self.rows = size?.rows
         self.activate = activate
         self.after = after
+        self.place = place
+        self.transaction = transaction
         self.split = split
     }
 }

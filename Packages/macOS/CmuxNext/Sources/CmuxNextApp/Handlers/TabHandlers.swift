@@ -75,10 +75,12 @@ enum TabHandlers {
                     // Same engine as the original (cookies live in one engine), next to it, with its history.
                     if let tab = pane.tab(id) { BrowserTabDuplicate(pane: pane).open(tab) }
                 case "localBrowser": pane.newBrowserTab(url: ctx.services.cache.existingBrowser(id.rawValue)?.tab.state.url)
-                case "agent": pane.duplicateAgentTab(id.rawValue, then: NewTabSlot.placing(after: pane.tab(id), joins: true, services: ctx.services, then: nil))
+                case "agent":
+                    let r = NewTabSlot.resolve(pane.tab(id).map { .after($0, joins: true) }, in: pane.pane, services: ctx.services)
+                    pane.duplicateAgentTab(id.rawValue, place: r.place, then: NewTabSlot.placing(r.legacy, services: ctx.services, then: nil))
                 case "terminal":
-                    // Right after the original, in its group, as a browser tab's duplicate goes (BrowserTabDuplicate).
-                    pane.newTerminalTab(cwd: pane.tab(id)?.cwd, then: NewTabSlot.placing(after: pane.tab(id), joins: true, services: ctx.services, then: nil))
+                    let r = NewTabSlot.resolve(pane.tab(id).map { .after($0, joins: true) }, in: pane.pane, services: ctx.services)
+                    pane.newTerminalTab(cwd: pane.tab(id)?.cwd, place: r.place, then: NewTabSlot.placing(r.legacy, services: ctx.services, then: nil))
                 default: continue // one tab per page per window: the page is already there; another Mac's chat stays there
                 }
             }

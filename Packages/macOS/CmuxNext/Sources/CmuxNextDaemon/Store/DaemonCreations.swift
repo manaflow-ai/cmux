@@ -82,6 +82,23 @@ public enum StandInFate: Equatable, Sendable {
     /// making it again.
     public func standIn(replacedBy surface: SurfaceID) -> String? { store.intentLog.standIn(replacedBy: surface) }
 
+    /// The creation transaction of stand-in tab `id` when it is an underway `.createTab`
+    /// intent (`tab-create-place-v1` `after_creation` anchor). Nil for settled, cancelled,
+    /// workspace-first or split stand-ins.
+    public func creationTransaction(ofStandIn id: String) -> ClientTransactionID? {
+        store.intentLog.creationTransaction(ofStandIn: id)
+    }
+
+    /// The confirmed daemon surface created by `transaction` (pending or recently settled).
+    public func surface(ofCreation transaction: ClientTransactionID) -> SurfaceID? {
+        store.intentLog.surface(forCreation: transaction)
+    }
+
+    /// The `tab-create-place-v1` placement recorded on pending `.createTab` intent `transaction`.
+    public func place(forCreation transaction: ClientTransactionID) -> TabPlace? {
+        store.intentLog.createTabPlace(for: transaction)
+    }
+
     /// What became of stand-in tab `id`, which `pane` no longer lists (``StandInFate``): the tab of `pane` that the daemon named
     /// for its creation and the person did not close (``became(standIn:tab:in:)``), else whether its creation is still under way.
     /// A stand-in that the person closed, one whose creation was refused or failed (its intent left the log with no tab), and

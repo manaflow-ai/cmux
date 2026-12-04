@@ -111,6 +111,10 @@ struct IntentLog {
     /// Recently settled transactions (bounded), so a late echo, reply or
     /// rejection for one never settles it again.
     private var settled: [ClientTransactionID] = []
+    /// Confirmed daemon surface of recently created tabs keyed by creation transaction
+    /// (matches cmux-tui `place_list.rs` `KEPT = 256`), so a subsequent `place.afterCreation`
+    /// still resolves after the earlier creation settles and leaves `entries`.
+    private var settledCreations: [(transaction: ClientTransactionID, surface: SurfaceID)] = []
     let settledLimit: Int
 
     init(settledLimit: Int = 256) {
@@ -124,6 +128,32 @@ struct IntentLog {
     }
 
     func wasSettled(_ transaction: ClientTransactionID) -> Bool { settled.contains(transaction) }
+
+    /// The daemon surface created by `transaction` (still pending or recently settled).
+    func surface(forCreation transaction: ClientTransactionID) -> SurfaceID? {
+        if let entry = entries.first(where: { $0.transaction == transaction }),
+           entry.createdConfirmed, let surface = entry.createdSurface {
+            return surface
+        }
+        return settledCreations.last { $0.transaction == transaction }?.surface
+    }
+
+    /// The creation transaction of stand-in tab `id` when it belongs to an underway `.createTab`
+    /// intent (never `createWorkspace` or `splitPane`, whose daemon requests do not register a
+    /// `tab_place` creation slot).
+    func creationTransaction(ofStandIn id: String) -> ClientTransactionID? {
+        entries.first { entry in
+            guard !entry.closeWhenCreated, !entry.standInClosed, !entry.createdConfirmed,
+                  case .createTab(_, let provisional, _) = entry.kind else { return false }
+            return provisional.tabResourceID?.rawValue == id
+        }?.transaction
+    }
+
+    /// The `place` recorded on a pending `.createTab` intent for `transaction`.
+    func createTabPlace(for transaction: ClientTransactionID) -> TabPlace? {
+        guard case .createTab(_, _, let place)? = entries.first(where: { $0.transaction == transaction })?.kind else { return nil }
+        return place
+    }
 
     /// Appends a new intent. False when the transaction is already pending
     /// or already settled (an id is never reused).
@@ -337,6 +367,9 @@ struct IntentLog {
             if confirmed { $0.createdConfirmed = true }
         }
         guard confirmed else { return }
+        settledCreations.removeAll { $0.transaction == transaction }
+        settledCreations.append((transaction, surface))
+        if settledCreations.count > settledLimit { settledCreations.removeFirst(settledCreations.count - settledLimit) }
         // A closed stand-in became nothing the person sees: its daemon tab is hidden and closed (``CancelledCreation``).
         if let entry = entries.first(where: { $0.transaction == transaction }), !entry.closeWhenCreated, !entry.standInClosed,
            let standIn = entry.kind.standInTab?.tabResourceID?.rawValue {

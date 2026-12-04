@@ -33,6 +33,7 @@ final class InternalPageTabStore {
         var request = NewConversationTabRequest(page: page, route: route, pane: target, origin: InternalPageTabStore.createOrigin,
                                                 mutationID: UUID().uuidString.lowercased(), transaction: transaction)
         request.split = split // in a new pane right of `pane`, one daemon commit (`conversation-tab-split-v1`)
+        if split == nil, daemon.supports(DaemonCapability.tabCreatePlace.rawValue) { request.place = daemon.store.creations.place(forCreation: transaction) }
         let response = try await connection.request(request)
         let created = PageTabCreated(key: response.tabResourceID?.rawValue ?? "surface:\(response.surface.rawValue)",
                                      surface: response.surface)
@@ -205,20 +206,16 @@ final class InternalPageTabStore {
     /// store tab's surface once the daemon made it. `requiresSurface` opts out of the app-only
     /// fallback; `failed` it receives the creation error, or nil if the provisional tab was closed.
     func openStoreTab(_ page: InternalPageID, in pane: PaneController, window: WindowController,
-                      focus: Bool, key given: String? = nil,
+                      focus: Bool, key given: String? = nil, place: TabPlace? = nil,
                       created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
                       failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false) -> InternalPageView? {
         openStoreTab(page, in: pane.pane, of: pane.daemon, services: pane.services, controller: pane, window: window,
-                     focus: focus, key: given, created: onCreated, failed: onFailed, requiresSurface: requiresSurface)
+                     focus: focus, key: given, place: place, created: onCreated, failed: onFailed, requiresSurface: requiresSurface)
     }
 
-    /// ``openStoreTab(_:in:window:focus:key:created:)`` in model pane `model` of `daemon`. With no
-    /// `controller` (a workspace parked off screen, whose new panes have none until it shows) the
-    /// tab goes into the model only, and its pane shows it when the workspace shows; `focus` then
-    /// selects nothing (a focused show leaves the top page first, which shows the workspace).
     func openStoreTab(_ page: InternalPageID, in model: PaneModel, of daemon: DaemonService, services: AppServices,
                       controller pane: PaneController?, window: WindowController, focus: Bool, key given: String? = nil,
-                      created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
+                      place: TabPlace? = nil, created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
                       failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false) -> InternalPageView? {
         let store = daemon.store
         let homePlacement = HomeDockOpens.opensBeside(model, services: services)
@@ -252,7 +249,8 @@ final class InternalPageTabStore {
         }
         let transaction = ClientTransactionID.generate(), column = splits ? ProvisionalPane(holding: snapshot) : nil
         let split = column.map { ConversationTabSplit(direction: .right, paneID: $0.paneID, splitID: daemon.supports(DaemonCapability.splitClientSplitID.rawValue) ? $0.splitID : nil) }
-        store.intend(column.map { Intent.splitPane(pane: model.handle, direction: .right, ratio: 0.5, provisional: $0) } ?? .createTab(pane: model.handle, provisional: snapshot), transaction: transaction)
+        let placed = column == nil && !homePlacement && daemon.supports(DaemonCapability.tabCreatePlace.rawValue) ? place : nil
+        store.intend(column.map { Intent.splitPane(pane: model.handle, direction: .right, ratio: 0.5, provisional: $0) } ?? .createTab(pane: model.handle, provisional: snapshot, place: placed), transaction: transaction)
         let content = split != nil && focus ? pane?.workspace : nil, focusIntent = content?.beginFocusIntent()
         content?.focus.expect(.tab(provisional.id), generation: focusIntent) // the new column's tab takes the focus now, then the store's
         if split != nil { pane?.workspace?.applyCurrent() } else if let pane {

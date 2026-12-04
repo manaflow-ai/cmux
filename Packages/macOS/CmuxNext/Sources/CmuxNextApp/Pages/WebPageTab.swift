@@ -122,14 +122,15 @@ extension WebPageTab {
             tab.restore(link.route, for: key)
             // As for its web tab: no close opener, its close selects by position (TabCloseSelection.linkOpened); in another pane its close, emptying it, focuses the chat.
             if opener != nil { pane.state?.selection.closeRule.linkOpened(in: pane.paneKey) }
-            let adopt = opener.flatMap { o in NewTabSlot.placing(after: o, services: services) { [weak services] in services?.cache.pageRequests.openers.adopt($0, opener: o.surface) } }
+            let resolved = opener.map { NewTabSlot.resolve(.after($0), in: pane.pane, services: services) }
+            let adopt = opener.flatMap { o in NewTabSlot.placing(resolved?.legacy, services: services) { [weak services] in services?.cache.pageRequests.openers.adopt($0, opener: o.surface) } }
             let made = placed ?? adopt ?? HomeDockOpens.placing(pane.pane, services: services, focus: true, then: nil)
             var created = made
             if pane !== source || placed != nil { created = { @MainActor [weak source] surface in
                 if let source, let content = source.workspace { services.linkOpener.returnFocus(of: surface, to: source.layoutPaneID, in: content) }
                 made?(surface)
             } }
-            return services.pages.openStoreTab(.github, in: pane, window: window, focus: placed == nil, key: key, created: created,
+            return services.pages.openStoreTab(.github, in: pane, window: window, focus: placed == nil, key: key, place: placed == nil ? resolved?.place : nil, created: created,
                                                requiresSurface: placed != nil) != nil
         }
     }

@@ -154,12 +154,17 @@ extension DaemonConnection {
     /// `new-conversation-tab`, Ctrl-` made no terminal and its keys went to the old one; principled-audit R5).
     @discardableResult
     public func newTab(in pane: PaneID?, options: SpawnOptions = SpawnOptions()) async throws -> SurfaceCreated {
+        var options = options
+        if pane == nil || identity?.supports(DaemonCapability.tabCreatePlace.rawValue) != true {
+            options.place = nil
+            options.transaction = nil
+        }
         if supportsPlacementEnv {
             let options = await placed(options)
             return Self.created(try await requestAwaitingStart(NewTabRequest(pane: pane, options: options)), options: options)
         }
         if let pane, let placed = try await spawnPlacedByMove(options, into: .tab(pane)) { return placed }
-        var options = served(options)
+        options = served(options)
         options.env = await terminalEnvironment(options.env)
         return try await request(NewTabRequest(pane: pane, options: options))
     }
@@ -250,13 +255,18 @@ extension DaemonConnection {
     /// `split` opens it in a new pane split from `pane` instead (`frontend-browser-tab-split-v1`); a daemon
     /// without that capability gets `missingCapabilities` and no request, never a tab in `pane`.
     public func newFrontendBrowserTab(url: String, engine: BrowserEngine, in pane: PaneID?, title: String? = nil, profileID: String? = nil,
-                                      activate: Bool? = nil, after: SurfaceID? = nil,
+                                      activate: Bool? = nil, after: SurfaceID? = nil, place: TabPlace? = nil,
+                                      transaction: ClientTransactionID? = nil,
                                       split: ConversationTabSplit? = nil) async throws -> NewFrontendBrowserTabRequest.Response {
         if split != nil, identity?.supports(DaemonCapability.frontendBrowserTabSplit.rawValue) != true {
             throw DaemonError.missingCapabilities([DaemonCapability.frontendBrowserTabSplit.rawValue])
         }
+        let sendsPlace = pane != nil && split == nil && identity?.supports(DaemonCapability.tabCreatePlace.rawValue) == true
+        let sentPlace = sendsPlace ? place : nil
+        let sentTransaction = sendsPlace ? transaction : nil
         return try await NewFrontendBrowserTabRequest(url: url, engine: engine, pane: pane, title: title, profileID: profileID,
-                                                      activate: activate, after: after, split: split).send(on: self)
+                                                      activate: activate, after: sentPlace == nil ? after : nil,
+                                                      place: sentPlace, transaction: sentTransaction, split: split).send(on: self)
     }
 
     /// App-rendered browser tab in workspace `workspace` itself (`frontend-browser-tab-workspace-v1`): in its pane, or in a
@@ -268,7 +278,7 @@ extension DaemonConnection {
             throw DaemonError.missingCapabilities([DaemonCapability.frontendBrowserTabWorkspace.rawValue])
         }
         var request = request
-        (request.pane, request.workspace) = (nil, workspace)
+        (request.pane, request.workspace, request.place, request.transaction) = (nil, workspace, nil, nil)
         return try await request.send(on: self)
     }
 

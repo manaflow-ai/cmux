@@ -127,11 +127,12 @@ final class ChatsOpenCoordinator {
                 }
             }
         }
-        let placed = NewTabSlot.placing(after: slot, services: services) { [weak pane] (_: String) in
+        let resolved = NewTabSlot.resolve(.after(slot), in: model, services: services)
+        let placed = NewTabSlot.placing(resolved.legacy, services: services) { [weak pane] (_: String) in
             pane?.close([StripTabID(page)])
         }
         NewTabSuccession.begin(replacing: page, in: model, services: services) // the chat takes the page's tab in place
-        return services.agentTabs.openTab(in: pane, seed: AgentPaneSeedSource(seed), then: placed)
+        return services.agentTabs.openTab(in: pane, seed: AgentPaneSeedSource(seed), place: resolved.place, then: placed)
     }
 
     /// A new workspace in the active window whose first tab is `seed`'s chat (or `spawn`'s

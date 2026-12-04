@@ -9,7 +9,7 @@ extension DaemonService {
     /// (a conversation split's pane carries its page tab).
     public nonisolated static func showsTerminalStandIn(_ intent: Intent) -> Bool {
         switch intent {
-        case .createTab(_, let provisional): provisional.kind == .pty
+        case .createTab(_, let provisional, _): provisional.kind == .pty
         case .splitPane(_, _, _, let provisional): provisional.tab == nil
         case .createWorkspace(let provisional, _): provisional.tab.kind == .pty
         default: false

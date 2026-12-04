@@ -20,17 +20,21 @@ public struct NewBrowserTabCommand: Sendable {
     public let engine: String
     /// Its browser profile id; nil is `default`.
     public let profile: String?
+    /// Where the tab lands in `pane`'s strip (`tab-create-place-v1`); nil appends at the end.
+    public let place: TabPlace?
 
     /// - Parameters:
     ///   - pane: the pane the new tab goes in.
     ///   - url: the address it opens.
     ///   - engine: its engine tag (`cef`, `webkit`).
     ///   - profile: its browser profile id, nil for `default`.
-    public init(pane: PaneID, url: String, engine: String, profile: String?) {
+    ///   - place: where the tab lands in `pane`'s strip, nil for the end.
+    public init(pane: PaneID, url: String, engine: String, profile: String?, place: TabPlace? = nil) {
         self.pane = pane
         self.url = url
         self.engine = engine
         self.profile = profile
+        self.place = place
     }
 
     /// The stand-in tab, and the work that creates the daemon's tab.
@@ -45,15 +49,18 @@ public struct NewBrowserTabCommand: Sendable {
         public let send: @MainActor (_ handOver: @MainActor (SurfaceID) -> Void) async throws -> SurfaceID
     }
 
-    /// Shows the stand-in now (the store's intent log), before any await. `create` sends
+    /// Shows the stand-in now (the store's intent log), before any await. `create` receives
+    /// the creation transaction (for `tab-create-place-v1`'s `transaction` field), sends
     /// `new-frontend-browser-tab` and returns the daemon's surface.
     @MainActor
-    public func intendNow(on daemon: DaemonService, create: @escaping @MainActor () async throws -> SurfaceID) -> Pending {
+    public func intendNow(on daemon: DaemonService, create: @escaping @MainActor (ClientTransactionID) async throws -> SurfaceID) -> Pending {
         let provisional = ProvisionalTab(), transaction = ClientTransactionID.generate(), store = daemon.store
-        store.intend(.createTab(pane: pane, provisional: provisional.browser(url: url, engine: engine, profile: profile)), transaction: transaction)
+        let sendsPlace = daemon.supports(DaemonCapability.tabCreatePlace.rawValue)
+        store.intend(.createTab(pane: pane, provisional: provisional.browser(url: url, engine: engine, profile: profile),
+                                place: sendsPlace ? place : nil), transaction: transaction)
         return Pending(tab: provisional.id, surface: provisional.surface) { handOver in
             let surface: SurfaceID
-            do { surface = try await create() } catch {
+            do { surface = try await create(transaction) } catch {
                 store.rejectIntent(transaction)
                 throw error
             }

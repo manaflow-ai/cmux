@@ -42,6 +42,12 @@ public struct SpawnOptions: Sendable, Hashable {
     /// The split the new pane wraps whole (`split-around-v1`, Insert New at a divider); only `split` sends it,
     /// and only to a daemon that serves it (the caller checks).
     public var around: SplitID?
+    /// Where a new terminal tab lands in its pane's strip (`tab-create-place-v1`); only `new-tab` sends it
+    /// (with a non-nil `pane`), and `DaemonConnection.newTab` drops it for older daemons.
+    public var place: TabPlace?
+    /// Creation transaction echoed on `tab-added` and named by `place.after_creation` (`tab-create-place-v1`);
+    /// only `new-tab` sends it (with a non-nil `pane`), and `DaemonConnection.newTab` drops it for older daemons.
+    public var transaction: ClientTransactionID?
 
     public init(cwd: String? = nil, size: CellSize? = nil, argv: [String]? = nil, command: String? = nil, name: String? = nil,
                 env: [String: String]? = nil, workspace: WorkspaceKey? = nil, keep: Bool? = nil) {
@@ -70,7 +76,7 @@ public struct SpawnOptions: Sendable, Hashable {
     enum CodingKeys: String, CodingKey {
         case cwd, cols, rows, argv, command, name, env, keep, terminalID
         case shellArgs = "shell_args"
-        case paneID, tabID, splitID, around
+        case paneID, tabID, splitID, around, place, transaction
     }
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -88,5 +94,7 @@ public struct SpawnOptions: Sendable, Hashable {
         try c.encodeIfPresent(splitID, forKey: .splitID)
         try c.encodeIfPresent(tabID, forKey: .tabID)
         try c.encodeIfPresent(around, forKey: .around)
+        try c.encodeIfPresent(place, forKey: .place)
+        try c.encodeIfPresent(transaction, forKey: .transaction)
     }
 }

@@ -65,10 +65,11 @@ enum TabLifecycle {
             if let closed = target, closed.isClosedPinnedDockPane { return ChatColumnPlacement.openBesideDock(closed, respawn: .terminal(spawn), services: ctx.services) }
             // A script's tab aimed at Home's dock opens beside it (HomeDockOpens), in its slot or not.
             let homePlacement = target.map { HomeDockOpens.opensBeside($0.pane, services: ctx.services) } ?? false
+            let resolved = target.map { NewTabSlot.resolve(target === controller ? slot : nil, in: $0.pane, services: ctx.services) }
             let placed = target.flatMap { HomeDockOpens.placing($0.pane, services: ctx.services, focus: true,
-                                                                then: NewTabSlot.placing(target === controller ? slot : nil, services: ctx.services, then: nil)) }
+                                                                then: NewTabSlot.placing(resolved?.legacy, services: ctx.services, then: nil)) }
             target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: true, daemonResolvesCwd: target !== controller,
-                                   placementOwner: homePlacement, then: placed)
+                                   placementOwner: homePlacement, place: homePlacement ? nil : resolved?.place, then: placed)
             return
         }
         let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
@@ -165,8 +166,9 @@ enum TabLifecycle {
                 if strip !== controller { return strip.newTabPage() }
             }
             let docks = !asTab && kind == .agent && controller.map { NewChatPlacement.resolve(from: $0) != .here } ?? false // bound for the chat dock: not moved
-            let placed = NewTabSlot.placing(docks ? nil : slot, services: ctx.services, then: nil as (@MainActor (String) -> Void)?)
-            _ = kind == .page ? controller?.newTabPage(then: placed) : controller?.newAgentTab(placed: !asTab, then: placed)
+            let resolved = controller.map { NewTabSlot.resolve(docks ? nil : slot, in: $0.pane, services: ctx.services) }
+            let placed = NewTabSlot.placing(resolved?.legacy, services: ctx.services, then: nil as (@MainActor (String) -> Void)?)
+            _ = kind == .page ? controller?.newTabPage(place: resolved?.place, then: placed) : controller?.newAgentTab(placed: !asTab, place: resolved?.place, then: placed)
         }
     }
 
@@ -275,67 +277,48 @@ enum TabLifecycle {
             agentTab = { @MainActor [weak cache, session = invocation.callerAgentSession] surface in cache?.markAgentDriven(surface: surface, session: session) }
         }
         let beside = invocation.besideCaller ? ctx.services.paneController(for: pane) : nil // An agent's tab beside its chat: selected there, or moved out (AgentBesidePlacement).
+        var browserPlace: TabPlace?
         if invocation.besideCaller {
             agentTab = AgentBesidePlacement.placed(invocation, pane: pane, controller: beside, services: ctx.services, then: agentTab)
-            // In the column that is already there, right after the agent's own tab, else the selected one, not at the
-            // strip's end (Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
-            if !invocation.newColumnBeside, !invocation.besideTakesFocus,
-               let anchor = AgentBesidePlacement.anchor(in: pane.tabs, session: invocation.callerAgentSession,
-                                                        sessions: cache?.agentMarks.sessions ?? [:], selected: beside?.selectedTab) {
-                agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab)
+            if !invocation.newColumnBeside, !invocation.besideTakesFocus, let anchor = AgentBesidePlacement.anchor(in: pane.tabs, session: invocation.callerAgentSession, sessions: cache?.agentMarks.sessions ?? [:], selected: beside?.selectedTab) {
+                let r = NewTabSlot.resolve(.after(anchor), in: pane, services: ctx.services)
+                (browserPlace, agentTab) = (r.place, NewTabSlot.placing(r.legacy, services: ctx.services, then: agentTab))
             }
         }
         let background = placement?.background ?? (scripted || invocation.opensInBackground)
         // A script's tab aimed at Home's dock opens beside it (HomeDockOpens); an agent's beside its chat by AgentBesidePlacement.
         if !invocation.besideCaller {
             homePlacement = HomeDockOpens.opensBeside(pane, services: ctx.services)
-            agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background,
-                                             target: url == nil ? .addressBar : .content, then: agentTab)
-            if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)
+            agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background, target: url == nil ? .addressBar : .content, then: agentTab)
+            if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) {
+                let r = NewTabSlot.resolve(.after(anchor), in: pane, services: ctx.services)
+                (browserPlace, agentTab) = (r.place, NewTabSlot.placing(r.legacy, services: ctx.services, then: agentTab))
+            }
         }
         switch profileRequest {
         case .cascade: break
-        case .explicit(let id):
-            return openInProfile(ctx, pane: pane, url: url, engine: engine, profile: id, background: background,
-                                  placementOwner: homePlacement, then: agentTab)
+        case .explicit(let id): return openInProfile(ctx, pane: pane, url: url, engine: engine, profile: id, background: background, placementOwner: homePlacement, place: browserPlace, then: agentTab)
         case .agent:
             let profiles = ctx.services.browserProfiles
             ctx.registry.track(Task { @MainActor in
-                do {
-                    let id = try await AgentBrowserProfile.ensure(profiles)
-                    openInProfile(ctx, pane: pane, url: url, engine: engine, profile: id, background: background,
-                                  placementOwner: homePlacement, then: agentTab)
-                    return nil
-                } catch {
-                    return "agent-browser-profile: \(error)"
-                }
+                do { openInProfile(ctx, pane: pane, url: url, engine: engine, profile: try await AgentBrowserProfile.ensure(profiles), background: background, placementOwner: homePlacement, place: browserPlace, then: agentTab); return nil } catch { return "agent-browser-profile: \(error)" }
             })
             return
         }
-        // `layout.newPanePlacement: split` with `layout.tileBrowsers`: a person's browser opens as a tab in the pane Auto Layout
-        // picks, then moves into its own pane (PanePlacementRouting). Only a person's browser tiles: `agentTab` is nil there.
-        var opener = pane
-        var then: (@MainActor (SurfaceID) -> Void)?
-        if case .split(let target, let direction) = PanePlacementRouting.route(
-            ctx, invocation, from: pane, tiles: PanePlacementRouting.browsersTile(ctx)
-        ) {
-            opener = target
-            then = { @MainActor surface in PanePlacementRouting.moveToSplit(ctx, surface, of: target, direction: direction) }
+        var opener = pane, then: (@MainActor (SurfaceID) -> Void)?
+        if case .split(let target, let direction) = PanePlacementRouting.route(ctx, invocation, from: pane, tiles: PanePlacementRouting.browsersTile(ctx)) {
+            (opener, then) = (target, { @MainActor surface in PanePlacementRouting.moveToSplit(ctx, surface, of: target, direction: direction) })
         }
-        if let beside {
-            _ = beside.newBrowserTab(url: url, engine: engine, background: background, then: agentTab)
-            return
+        if let beside { _ = beside.newBrowserTab(url: url, engine: engine, background: background, place: browserPlace, then: agentTab); return }
+        if then == nil {
+            let r = NewTabSlot.resolve(pane === invoked ? slot : nil, in: pane, services: ctx.services)
+            (browserPlace, then) = (browserPlace ?? r.place, NewTabSlot.placing(r.legacy, services: ctx.services, then: agentTab))
         }
-        // In its slot at once (NewTabSuccession), only once it opens in this pane (one routed elsewhere lands there as reported).
-        if then == nil { then = NewTabSlot.placing(pane === invoked ? slot : nil, services: ctx.services, then: agentTab) }
         if let controller = ctx.services.paneController(for: opener) {
-            // No URL given: a blank tab on the New Tab page, never an address the selected tab
-            // shows (#37384: a terminal's or a chat's localhost link looked like the last closed tab
-            // coming back). Only Reopen Closed Tab brings a closed tab's address back.
-            controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, then: then)
+            controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, place: opener === pane && !homePlacement ? browserPlace : nil, then: then)
             return
         }
-        openOffscreen(ctx, pane: pane, url: url, engine: engine, profile: nil, then: agentTab)
+        openOffscreen(ctx, pane: pane, url: url, engine: engine, profile: nil, place: homePlacement ? nil : browserPlace, then: agentTab)
     }
 
     /// The browser tab a lone agent chat leaves in its pane when it docks: a
@@ -354,19 +337,19 @@ enum TabLifecycle {
     /// `profile` argument). Without a URL it opens the new tab page rather
     /// than copying the selected tab, whose page belongs to another profile.
     private static func openInProfile(_ ctx: AppActionContext, pane: PaneModel, url: URL?, engine: String?, profile: String,
-                                      background: Bool = false, placementOwner: Bool = false,
+                                      background: Bool = false, placementOwner: Bool = false, place: TabPlace? = nil,
                                       then agentTab: (@MainActor (SurfaceID) -> Void)?) {
         if let controller = ctx.services.paneController(for: pane) {
             controller.newBrowserTab(url: url, engine: engine, background: background, profile: profile,
-                                     placementOwner: placementOwner, then: agentTab)
+                                     placementOwner: placementOwner, place: placementOwner ? nil : place, then: agentTab)
             return
         }
-        openOffscreen(ctx, pane: pane, url: url, engine: engine, profile: profile, then: agentTab)
+        openOffscreen(ctx, pane: pane, url: url, engine: engine, profile: profile, place: placementOwner ? nil : place, then: agentTab)
     }
 
     /// A new browser tab (in `profile`, else the cascade's) in a pane that is not on screen.
     private static func openOffscreen(_ ctx: AppActionContext, pane: PaneModel, url: URL?, engine: String?, profile: String?,
-                                      then agentTab: (@MainActor (SurfaceID) -> Void)?) {
+                                      place: TabPlace? = nil, then agentTab: (@MainActor (SurfaceID) -> Void)?) {
         let browserTabs = ctx.services.cache.browserTabs
         if let refusal = browserTabs.refusal(in: pane) ?? browserTabs.refusal(for: url) { return ctx.refuse(refusal) }
         guard browserTabs.isAvailable(in: pane) else {
@@ -381,7 +364,7 @@ enum TabLifecycle {
         let logger = ctx.services.daemon.logger
         ctx.registry.track(Task {
             do {
-                let surface = try await browserTabs.open(choice, in: pane, url: address, profile: profile)
+                let surface = try await browserTabs.open(choice, in: pane, url: address, profile: profile, place: place)
                 agentTab?(surface)
                 return nil
             } catch {
@@ -491,8 +474,9 @@ extension TabLifecycle {
             ?? NewTerminalStart.inherited(besides: chat.selectedTab, in: pane, services: ctx.services)
         return ChatColumnPlacement.openTool(from: chat, services: ctx.services, kind: .terminal) { target, placed in
             guard target.daemon.connection != nil else { return false }
-            let then = placed ?? NewTabSlot.placing(after: target.selectedTab, services: ctx.services, then: nil)
-            target.newTerminalTab(cwd: start, keep: keep, daemonResolvesCwd: true, placementOwner: placed != nil, then: then)
+            let (place, legacy) = placed == nil ? NewTabSlot.resolve(target.selectedTab.map { .after($0) }, in: target.pane, services: ctx.services) : (nil, nil)
+            let then = placed ?? NewTabSlot.placing(legacy, services: ctx.services, then: nil)
+            target.newTerminalTab(cwd: start, keep: keep, daemonResolvesCwd: true, placementOwner: placed != nil, place: place, then: then)
             return true
         }
     }
@@ -505,20 +489,20 @@ extension TabLifecycle {
         guard invocation.origin == .user, !invocation.besideCaller,
               let chat = ctx.services.paneController(for: pane) else { return false }
         return ChatColumnPlacement.openTool(from: chat, services: ctx.services, background: invocation.opensInBackground, kind: .browser) { target, placed in
-            let then = placed ?? NewTabSlot.placing(after: target.selectedTab, services: ctx.services, then: nil)
+            let (place, legacy) = placed == nil ? NewTabSlot.resolve(target.selectedTab.map { .after($0) }, in: target.pane, services: ctx.services) : (nil, nil)
+            let then = placed ?? NewTabSlot.placing(legacy, services: ctx.services, then: nil)
             let background = placed != nil || invocation.opensInBackground
             switch profile {
             case .cascade:
-                // No URL given: a blank tab, as from any other pane (#37384).
-                return target.newBrowserTab(url: url, engine: engine, background: background, placementOwner: placed != nil, then: then)
+                return target.newBrowserTab(url: url, engine: engine, background: background, placementOwner: placed != nil, place: place, then: then)
             case .explicit(let id):
-                return target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, then: then)
+                return target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, place: place, then: then)
             case .agent:
                 let profiles = ctx.services.browserProfiles
                 ctx.registry.track(Task { @MainActor in
                     do {
                         let id = try await AgentBrowserProfile.ensure(profiles)
-                        target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, then: then)
+                        target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, place: place, then: then)
                         return nil
                     } catch {
                         return "agent-browser-profile: \(error)"

@@ -5,31 +5,21 @@ import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// Where a new tab the user opens goes (cx-d0d.58). Cmd-T and the other new-tab keys follow `tabs.newTabPosition`: right
-/// after the selected tab by default (Lawrence 2026-10-20), else at the end or the start (after the pinned tabs); the strip's
-/// + `tabs.newTabButtonPosition` (the end). New Tab After Current Tab, at Start, at End and the tab menu's New Tab to the Right
-/// name their place whatever the setting says. The tab is made at the end, then moves into its slot (`TabMoves.move`,
-/// optimistic) once its pane lists it. A tab made in another pane (the docked chat's strip) stays where it lands. What a
-/// New Tab page turns into takes the page's slot.
+/// Where a new tab the user opens goes (cx-d0d.58). With `tab-create-place-v1` (`resolve`), the
+/// client and daemon spawn the tab directly in its final slot; older daemons fall back to `placing`.
 @MainActor
 enum NewTabSlot {
-    /// How long the move waits for the pane to list the new tab.
+    typealias Target = NewTabSlotTarget
     static let listLimit: Duration = .seconds(10)
 
-    /// A slot other than the end (the end is nil: the daemon appends).
-    enum Target: Equatable {
-        /// Right after this tab, after its tab group; `joins`: in its group (a duplicate, as Chrome's).
-        case after(TabModel, joins: Bool = false)
-        /// First after the pinned tabs of the pane this tab is in.
-        case start(TabModel)
+    static func resolve(_ target: Target?, in pane: PaneModel, services: AppServices) -> (place: TabPlace?, legacy: Target?) {
+        TabCreatePlaceResolver.resolve(target, in: pane, daemon: services.daemon(for: pane))
+    }
 
-        var joins: TabModel? { if case .after(let tab, true) = self { tab } else { nil } } // whose group the new tab joins
-        /// The tab that names the pane.
-        var anchor: TabModel { switch self { case .after(let tab, _), .start(let tab): tab } }
-
-        static func == (lhs: Target, rhs: Target) -> Bool {
-            switch (lhs, rhs) { case (.after(let a, let x), .after(let b, let y)): return a === b && x == y; case (.start(let a), .start(let b)): return a === b; default: return false }
-        }
+    static func resolveReplacing(_ page: String, onMachine machineID: String, services: AppServices) -> TabPlace? {
+        guard let (tab, pane) = services.locateTab(page, onMachine: machineID) else { return nil }
+        let daemon = services.daemon(for: pane)
+        return daemon.supports(DaemonCapability.tabCreatePlace.rawValue) ? TabCreatePlaceResolver.replacing(tab, in: pane, store: daemon.store) : nil
     }
 
     /// Where a new tab goes, nil for the end. `explicit` (the position actions, New Tab to the Right) wins for anyone;
@@ -50,17 +40,8 @@ enum NewTabSlot {
         return slot
     }
 
-    /// `then` for a new tab's surface that first moves the tab right after `anchor` (into its group when `joins`).
-    static func placing(after anchor: TabModel?, joins: Bool = false, services: AppServices,
-                        then: (@MainActor (SurfaceID) -> Void)?) -> (@MainActor (SurfaceID) -> Void)? {
-        placing(anchor.map { .after($0, joins: joins) }, services: services, then: then)
-    }
-
-    /// Same for a tab named by its id (agent tabs and the New Tab page).
-    static func placing(after anchor: TabModel?, joins: Bool = false, services: AppServices,
-                        then: (@MainActor (String) -> Void)?) -> (@MainActor (String) -> Void)? {
-        placing(anchor.map { .after($0, joins: joins) }, services: services, then: then)
-    }
+    static func placing(after anchor: TabModel?, joins: Bool = false, services: AppServices, then: (@MainActor (SurfaceID) -> Void)?) -> (@MainActor (SurfaceID) -> Void)? { placing(anchor.map { .after($0, joins: joins) }, services: services, then: then) }
+    static func placing(after anchor: TabModel?, joins: Bool = false, services: AppServices, then: (@MainActor (String) -> Void)?) -> (@MainActor (String) -> Void)? { placing(anchor.map { .after($0, joins: joins) }, services: services, then: then) }
 
     /// `then` for a new tab's surface that first moves the tab into `target`'s slot.
     static func placing(_ target: Target?, services: AppServices,
@@ -82,19 +63,15 @@ enum NewTabSlot {
         let pane = home(of: target.anchor, services)
         let open = pane.flatMap { begin(target, in: $0, services: services) }, turn = reserve(pane, services: services) // shown in its slot at once
         return { [weak pane] key in
+            if let pane, let surface = pane.tabs.first(where: { $0.id == key || $0.snapshot.tabResourceID?.rawValue == key })?.surface { NewTabSuccession.made(surface, in: pane, by: open) }
             then?(key)
-            place(in: { home(of: target.anchor, services) ?? pane }, turn: turn, services: services, find: { pane in pane.tabs.first { $0.id == key || $0.snapshot.tabResourceID?.rawValue == key } }, gone: { $0.closedLately(key) }, closing: { $0.closePending(key) }, joins: target.joins) {
-                slot(for: target, in: $0, pane: pane, open: open, services: services)
-            }
+            place(in: { home(of: target.anchor, services) ?? pane }, turn: turn, services: services, find: { pane in pane.tabs.first { $0.id == key || $0.snapshot.tabResourceID?.rawValue == key } }, gone: { $0.closedLately(key) }, closing: { $0.closePending(key) }, joins: target.joins) { slot(for: target, in: $0, pane: pane, open: open, services: services) }
         }
     }
 
     @discardableResult
     private static func begin(_ target: Target, in pane: PaneModel, services: AppServices) -> DemandTimer? {
-        switch target {
-        case .after(let anchor, let joins): NewTabSuccession.begin(after: anchor.id, joining: joins && anchor.tabGroup != nil, in: pane, services: services)
-        case .start: NewTabSuccession.begin(after: nil, in: pane, services: services)
-        }
+        switch target { case .after(let anchor, let joins): NewTabSuccession.begin(after: anchor.id, joining: joins && anchor.tabGroup != nil, in: pane, services: services); case .start: NewTabSuccession.begin(after: nil, in: pane, services: services) }
     }
 
     /// `then` for the terminal or browser a New Tab page turns into: it takes the page's slot, so a page opened after the
@@ -102,13 +79,9 @@ enum NewTabSlot {
     static func placing(replacing page: String, onMachine machineID: String, services: AppServices,
                         then: (@MainActor (SurfaceID) -> Void)?) -> (@MainActor (SurfaceID) -> Void)? {
         guard let located = services.locateTab(page, onMachine: machineID), case let (tab, pane) = located, let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return then }
-        // Shown in the page's slot from its first frame, whatever the daemon reports meanwhile.
         let open = NewTabSuccession.begin(replacing: page, in: pane, services: services)
-        let then: @MainActor (SurfaceID) -> Void = { surface in
-            NewTabSuccession.made(surface, in: pane, by: open)
-            then?(surface)
-        }
-        guard index + 1 < pane.tabs.count else { return then } // the last tab: the new one appends beside it
+        let then: @MainActor (SurfaceID) -> Void = { surface in NewTabSuccession.made(surface, in: pane, by: open); then?(surface) }
+        if services.daemon(for: pane).supports(DaemonCapability.tabCreatePlace.rawValue) || index + 1 >= pane.tabs.count { return then }
         let before = index > 0 ? pane.tabs[index - 1] : nil, turn = reserve(pane, services: services)
         return { surface in
             then(surface)

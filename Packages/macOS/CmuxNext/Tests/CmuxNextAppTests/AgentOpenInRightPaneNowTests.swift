@@ -65,7 +65,7 @@ import Testing
     /// The id of the provisional tab the open put on the store in pane `pane`, as the store lists it.
     private static func provisional(in store: DaemonStore, pane: PaneID) -> String? {
         store.pendingIntents.lazy.compactMap { intent -> String? in
-            guard case .createTab(let target, let tab) = intent, target == pane else { return nil }
+            guard case .createTab(let target, let tab, _) = intent, target == pane else { return nil }
             return store.tabsBySurface[tab.surface]?.id
         }.first
     }
@@ -117,7 +117,7 @@ import Testing
 
         #expect(header.openSubagent("s-chat-\(UUID().uuidString.prefix(8))", "asked", true))
         let made = services.daemon.store.pendingIntents.compactMap { intent -> String? in
-            guard case .createTab(_, let tab) = intent else { return nil }
+            guard case .createTab(_, let tab, _) = intent else { return nil }
             return services.daemon.store.tabsBySurface[tab.surface]?.id
         }
         try #require(made.count == 2, "both opens make a tab in the chat's pane: \(services.daemon.store.pendingIntents)")

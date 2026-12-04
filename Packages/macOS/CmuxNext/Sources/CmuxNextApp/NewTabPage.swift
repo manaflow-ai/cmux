@@ -236,8 +236,8 @@ extension PaneController {
     /// (``NewTabPage/open(in:seed:reusingShown:then:)``).
     /// `then` gets the new tab's id once the store made it.
     /// `reusingShown`: see ``NewTabPage/open(in:seed:reusingShown:then:)``.
-    func newTabPage(seed: AgentPaneSeedSource? = nil, reusingShown: Bool = false, then: (@MainActor (String) -> Void)? = nil) {
-        NewTabPage.open(in: self, seed: seed, reusingShown: reusingShown, then: then)
+    func newTabPage(seed: AgentPaneSeedSource? = nil, reusingShown: Bool = false, place: TabPlace? = nil, then: (@MainActor (String) -> Void)? = nil) {
+        NewTabPage.open(in: self, seed: seed, reusingShown: reusingShown, place: place, then: then)
     }
 
     /// Focus Location Bar: a browser tab's address bar; on a New Tab page the browser's omnibar row over it

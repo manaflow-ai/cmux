@@ -20,7 +20,7 @@ enum SnapshotCreations {
     @MainActor private static func noteDaemonTerminals(in store: DaemonStore) {
         guard !store.intentLog.isEmpty else { return }
         for entry in store.intentLog.entries where !entry.createdConfirmed {
-            guard case .createTab(_, let provisional) = entry.kind, provisional.kind == .pty,
+            guard case .createTab(_, let provisional, _) = entry.kind, provisional.kind == .pty,
                   let terminal = provisional.terminalID, let tab = store.index.tabsByTerminal[terminal],
                   !ProvisionalTab.isProvisional(surface: tab.surface) else { continue }
             store.intentLog.noteCreated(entry.transaction, surface: tab.surface)

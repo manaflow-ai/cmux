@@ -13,13 +13,17 @@ public struct NewTerminalTabCommand: Sendable {
     public let pane: PaneID
     /// How to start its terminal; `terminalID` is set by ``intendNow(on:cwd:)``.
     public let options: SpawnOptions
+    /// Where the tab lands in `pane`'s strip (`tab-create-place-v1`); nil appends at the end.
+    public let place: TabPlace?
 
     /// - Parameters:
     ///   - pane: the pane the new tab goes in.
     ///   - options: its spawn options (cwd, size, workspace, keep).
-    public init(pane: PaneID, options: SpawnOptions) {
+    ///   - place: where the tab lands in `pane`'s strip, nil for the end.
+    public init(pane: PaneID, options: SpawnOptions, place: TabPlace? = nil) {
         self.pane = pane
         self.options = options
+        self.place = place
     }
 
     /// Whether `daemon` takes the optimistic create: it accepts a caller-chosen terminal id
@@ -51,11 +55,17 @@ public struct NewTerminalTabCommand: Sendable {
     public func intendNow(on daemon: DaemonService, cwd: Task<String?, Never>? = nil) -> Pending {
         let provisional = ProvisionalTab()
         let terminal = TerminalID.generate()
+        let transaction = ClientTransactionID.generate()
+        let sendsPlace = daemon.supports(DaemonCapability.tabCreatePlace.rawValue)
         var options = options
         options.terminalID = terminal
-        let transaction = ClientTransactionID.generate()
+        if sendsPlace {
+            options.place = place
+            options.transaction = transaction
+        }
         let pane = pane, sent = options
-        let intent = Intent.createTab(pane: pane, provisional: provisional.terminal(terminal, cwd: options.cwd))
+        let intent = Intent.createTab(pane: pane, provisional: provisional.terminal(terminal, cwd: options.cwd),
+                                      place: sendsPlace ? place : nil)
         // The target at send time (as Cmd-D, New Column and New Row): a Ctrl-` pressed on a stand-in whose create is in
         // flight (a split's, Cmd-N's first pane) waits for it and names the daemon's pane that took it over, never the
         // stand-in (``DaemonStore/daemonTarget(_:)``). P0 STATUS 2080: refused there before, no terminal.
