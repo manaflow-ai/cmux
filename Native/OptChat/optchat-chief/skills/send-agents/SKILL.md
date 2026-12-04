@@ -47,8 +47,10 @@ cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>"
 - The person's agent rules come first (Chief's notes/agents.md: which
   agent, how it starts, its model, effort, approval mode and gateway, and
   whether one is at its usage limit). Add `--model`, `--effort`, `--mode`
-  or `--policy` only as the person chose them for this task; a standing
-  choice is already in `acpmux defaults` and `acpmux config`. Without a rule, leave them
+  or `--policy` only as the person chose them for this task, or as
+  notes/agents.md says for every chat (Claude's `auto` is `--mode auto`
+  on each chat); other standing choices are already in `acpmux defaults`
+  and `acpmux config`. Without a rule, leave them
   out: the agent's own defaults (and `acpmux defaults`) apply, so a new
   model needs no change here. Codex: `--harness codex`. A model or effort
   the person names for the task wins. The `agent-harnesses` skill has the

@@ -102,7 +102,8 @@ model flag), and read current names from the agent (`acpmux daemon
 models`, `<agent> --help`). Ask once per agent which approval level the
 user wants (asks before actions, auto, or skips every prompt; the flags
 and where the answer is kept are in the `agent-harnesses` skill), keep
-to it, and never go above it or above the level set in cmux.
+to it, and never go above it; until it, never above the level set in
+cmux.
 When an agent refuses a model or a flag, fix notes/agents.md and tell the
 user in one line.
 

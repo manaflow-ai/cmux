@@ -15,9 +15,12 @@ model id on purpose. The person's choices live in places you keep:
 - `acpmux defaults <family> model=... effort=...`: the model and effort
   every agent chat of that family starts on, on this machine.
 - `acpmux config --set permissions.<family>=ask|standard|yolo`: the
-  approval level every new agent chat of that family starts in. Read the
-  current values with `acpmux defaults` and `acpmux config`. Write them
-  only with the person's answer.
+  approval level every new agent chat of that family starts in, over the
+  cmux setting `agents.defaultPermissionMode`. Read the level a chat
+  starts in now from both: `acpmux config` (a `permissions` key wins) and
+  `cmux settings explain agents.defaultPermissionMode` (Settings, team or
+  administrator; full access when nothing is set). Write these only with
+  the person's answer.
 
 ## 1. Models: never hard-code one
 
@@ -50,7 +53,7 @@ Each agent has three levels. The names below were checked on 2026-12-03
 | Antigravity (`agy`) | its default, or `--mode accept-edits` | `--mode auto` | `--dangerously-skip-permissions` |
 | OpenCode | its default | none | `--auto` (approves every permission its config does not deny) |
 | Cursor's CLI | its default, or `--sandbox enabled` | `--auto-review` | `-f` / `--force` (alias `--yolo`) |
-| An agent chat in cmux | `permissions.<family>=ask` | `standard` (the agent's own start mode); Claude's Auto for one chat: `--mode auto` (cmux can refuse it; then say so) | `permissions.<family>=yolo` (full access) |
+| An agent chat in cmux | `permissions.<family>=ask`, or `standard` (the agent's own start mode; Claude Code's asks) | `--mode auto` on each chat, with the answer kept in notes/agents.md (the setting has no auto value; cmux can refuse the mode, then say so) | `permissions.<family>=yolo` (full access) |
 
 Rules:
 
@@ -65,9 +68,13 @@ Rules:
   config`); pass no `--mode` or `--policy` over it. A terminal agent starts
   with no approval flag, at its own default. Never choose a level above
   these yourself.
-- Save the answer in notes/agents.md, and for agent chats with `acpmux
-  config --set permissions.<family>=...`. Use exactly that level every
-  time. Never go above it, even when a task would be faster. A one-task
+- Save the answer in notes/agents.md. For agent chats: when the answer is
+  the level chats start in now, write nothing more, so the person's
+  Settings keep applying. Else write `acpmux config --set
+  permissions.<family>=ask|standard|yolo` and tell the person in one line
+  that this agent's chats no longer follow the Settings value. An `auto`
+  answer has no setting value: pass `--mode auto` on each of its chats.
+  Use exactly that level every time. Never go above it, even when a task would be faster. A one-task
   exception needs the person's words for that task.
 - Whatever the level, the person's other rules (landing, outside
   actions) still hold.

@@ -133,6 +133,8 @@ fn the_agent_harnesses_skill_learns_models_and_approval_modes() {
         "`permissions.<family>=yolo`",
         "names the level it runs at now and every option in full",
         "pass no `--mode` or `--policy` over it",
+        "`cmux settings explain agents.defaultPermissionMode`",
+        "An `auto` answer has no setting value: pass `--mode auto` on each of its chats.",
         "Ask once per agent the person uses",
         "Never choose a level above these yourself.",
         "Never go above it",
