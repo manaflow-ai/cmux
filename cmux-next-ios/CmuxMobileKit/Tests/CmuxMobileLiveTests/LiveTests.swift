@@ -444,6 +444,10 @@ struct MockDialer: MacLinkDialer {
         #expect(macs[0].lastSeenDate != nil)
         let presence = Data(#"{"type":"presence","mac":{"deviceId":"m1","name":"mini","online":false,"lastSeenAt":null}}"#.utf8)
         #expect(SignalFrame.parse(presence) == .presence(LiveAPI.Mac(deviceId: "m1", name: "mini", online: false)))
+        // A Mac that signed off (PROTOCOL.md "Signed-out Mac") carries when.
+        let signedOff = Data(#"{"type":"presence","mac":{"deviceId":"m1","name":"mini","online":false,"signedOutAt":"2026-12-03T10:00:00.000Z"}}"#.utf8)
+        guard case .presence(let mac) = SignalFrame.parse(signedOff) else { Issue.record("no presence"); return }
+        #expect(mac.signedOutDate != nil)
         #expect(SignalFrame.parse(Data(#"{"type":"signal"}"#.utf8)) == .other)
         #expect(SignalFrame.parse(Data("nope".utf8)) == nil)
     }

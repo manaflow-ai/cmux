@@ -21,6 +21,15 @@ import Testing
         #expect(stamp.presence(isOnline: false, lastSeenAt: now.addingTimeInterval(-7200)) == "Last seen 2h ago")
         #expect(stamp.presence(isOnline: false, lastSeenAt: nil) == "Offline")
     }
+
+    /// I29: a Mac whose cmux said it was signed out reads so, not "Last seen" (PROTOCOL.md "Signed-out Mac");
+    /// online again, it is just online.
+    @Test func aSignedOutMacSaysWhereToSignIn() {
+        let stamp = RelativeStamp(now: now)
+        let at = now.addingTimeInterval(-7200)
+        #expect(stamp.presence(isOnline: false, lastSeenAt: at, signedOutAt: at) == "Signed out — sign in on the Mac")
+        #expect(stamp.presence(isOnline: true, lastSeenAt: at, signedOutAt: at) == "Online")
+    }
 }
 
 #if os(iOS)
