@@ -739,14 +739,14 @@ final class FirstUserJourneyUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// The mock account (DEBUG builds only), signed in past setup or signed
-    /// out on sign-in, in English, never restoring the last tab.
-    @MainActor
     /// Opens on `tab`; the Feed is hidden unless its DEV switch is on (FeedGate), so it turns it on.
     static func tabArguments(_ tab: String) -> [String] {
         ["-cmux-mobile-tab", tab] + (tab == "feed" ? ["-devswitch.features.feed", "on"] : [])
     }
 
+    /// The mock account (DEBUG builds only), signed in past setup or signed
+    /// out on sign-in, in English, never restoring the last tab.
+    @MainActor
     private func launch(
         app: XCUIApplication = XCUIApplication(),
         signedIn: Bool = true,
