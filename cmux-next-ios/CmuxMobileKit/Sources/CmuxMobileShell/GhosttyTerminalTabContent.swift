@@ -300,7 +300,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let mock = mockDataEnabled && live == nil && sessionProvider == nil
         let session = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, reviewDemo: mock && reviewDemo,
                                                     macName: macName?(workspace), programName: tab.title,
-                                                    buffersInput: tab.isProvisional)
+                                                    buffersInput: tab.isProvisional,
+                                                    hold: (DaemonTerminalSession.inputHoldLimit, DaemonTerminalSession.inputHoldBytes))
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
         let model = TerminalModel(
             session: session,
@@ -334,8 +335,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
                 // A tab of the Mac's whose page came before its session (a cold launch, the
                 // Mac's tree still coming): its key row and composer took input like a live
                 // page's, and what was typed goes to the Mac's terminal as keys typed while it
-                // attaches do, only while fresh (never a command long after it was typed, D5).
-                model.takeOverTyped(waiting.takeBuffered(typedWithin: DaemonTerminalSession.inputHoldLimit), from: previous.model)
+                // attaches do, only within the same hold (never a command long after it was
+                // typed, D5); else the page says "not sent".
+                model.takeOverTyped(from: previous.model)
             }
         }
         if let previous { model.adoptComposer(from: previous.model) }

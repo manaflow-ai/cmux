@@ -110,25 +110,101 @@ private final class LiveStub: TerminalSession {
         #expect(session.buffered.isEmpty)
     }
 
-    /// Typing kept for the live session goes only while fresh, all of it or none (termfix-r13 D5:
-    /// never a command long after it was typed, never the rest of a command alone).
+    /// Typing kept for the live session goes only within the live session's hold, all of it or
+    /// none (termfix-r13 D5: never a command long after it was typed, never the rest of a command
+    /// alone); what waited longer is counted for the page to say "not sent".
     @Test func pendingTypingGoesOnlyWhileFresh() {
         var now: TimeInterval = 100
-        let session = PendingTerminalSession(macName: nil, now: { now })
+        let session = PendingTerminalSession(macName: nil, hold: (seconds: 10, bytes: 16 * 1024), now: { now })
         session.send(Data("echo ".utf8))
         now += 4
         session.send(Data("hi\r".utf8))
         now += 5
-        #expect(session.takeBuffered(typedWithin: 10) == Data("echo hi\r".utf8))
+        let fresh = session.handOver()
+        #expect(fresh.bytes == Data("echo hi\r".utf8))
+        #expect(fresh.dropped == 0)
         session.send(Data("rm ".utf8))
         now += 8
         session.send(Data("x\r".utf8))
         now += 3
-        #expect(session.takeBuffered(typedWithin: 10).isEmpty, "the first key was 11 s old: none of it goes")
+        let stale = session.handOver()
+        #expect(stale.bytes.isEmpty, "the first key was 11 s old: none of it goes")
+        #expect(stale.dropped == 5)
         #expect(session.buffered.isEmpty)
-        #expect(session.takeBuffered(typedWithin: 10).isEmpty)
+        // A tab opened here before its Mac made it keeps everything (no hold).
+        let provisional = PendingTerminalSession(macName: nil, buffersInput: true, hold: (seconds: 10, bytes: 4), now: { now })
+        provisional.send(Data("long command\r".utf8))
+        now += 60
+        #expect(provisional.handOver().bytes == Data("long command\r".utf8))
     }
+
+    /// Keys left waiting past the hold are dropped while the page still shows, and the page is
+    /// told (its inline "not sent"); later keys are refused and said too, until the live session.
+    @Test func pendingTypingPastTheHoldIsDroppedAndSaid() async throws {
+        let session = PendingTerminalSession(macName: nil, hold: (seconds: 0.05, bytes: 16 * 1024))
+        var events: [TerminalSessionEvent] = []
+        session.start { events.append($0) }
+        session.send(Data("make\r".utf8))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(events.contains(.inputNotSent(bytes: 5)))
+        #expect(session.buffered.isEmpty)
+        session.send(Data("x".utf8))
+        #expect(events.last == .inputNotSent(bytes: 1), "after a drop, keys are refused until the live session")
+        #expect(session.handOver().bytes.isEmpty)
+        // Past the byte cap: dropped at once.
+        let paste = PendingTerminalSession(macName: nil, hold: (seconds: 10, bytes: 8))
+        var said: [TerminalSessionEvent] = []
+        paste.start { said.append($0) }
+        paste.send(Data("123456789".utf8))
+        #expect(said.last == .inputNotSent(bytes: 9))
+        #expect(paste.buffered.isEmpty)
+    }
+
+    #if os(iOS)
+    /// The page that replaces a placeholder (the Mac's session came) gets what was typed into the
+    /// placeholder within the hold; what waited longer never goes, and the page says "not sent".
+    @Test func theLivePageTakesFreshTypingAndSaysNotSentForStale() {
+        var now: TimeInterval = 100
+        let hold = (seconds: TimeInterval(10), bytes: 16 * 1024)
+        func page(_ session: any TerminalSession) -> TerminalModel {
+            TerminalModel(session: session, artifactSource: UnavailableArtifactSource(), title: "zsh")
+        }
+        let fresh = PendingTerminalSession(macName: nil, hold: hold, now: { now })
+        let waiting = page(fresh)
+        fresh.send(Data("ls\r".utf8))
+        now += 9
+        let live = RecordingSession()
+        let attached = page(live)
+        attached.takeOverTyped(from: waiting)
+        #expect(live.sent == Data("ls\r".utf8))
+        #expect(attached.composerNotice == nil)
+
+        let stale = PendingTerminalSession(macName: nil, hold: hold, now: { now })
+        let waited = page(stale)
+        stale.send(Data("rm -rf build\r".utf8))
+        now += 11
+        let late = RecordingSession()
+        let after = page(late)
+        after.takeOverTyped(from: waited)
+        #expect(late.sent.isEmpty, "typed 11 s before the session came: never sent")
+        #expect(after.composerNotice == TerminalConnectionState.inputNotSentNotice)
+    }
+    #endif
 }
+
+#if os(iOS)
+/// A live session that records what it is sent.
+@MainActor
+private final class RecordingSession: TerminalSession {
+    let programName = "zsh"
+    let isAlternateScreen = false
+    var sent = Data()
+    func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {}
+    func send(_ bytes: Data) { sent.append(bytes) }
+    func resize(columns: Int, rows: Int) {}
+    func stop() {}
+}
+#endif
 
 @Suite struct TerminalConnectionStateTests {
     @Test func eventsDriveTheState() {
