@@ -244,6 +244,8 @@ function analyze(file: string) {
     frameP95: pct(gaps, 95),
     frames: edges.length - 1,
     over16: busy.filter((b) => b > 16.7).length,
+    // A 120 Hz frame's budget (8.3 ms): the frames that would drop at 120 Hz even where the bench draws at 60.
+    over8: busy.filter((b) => b > 8.3).length,
     longTasks,
     forcedMs,
     forcedCount,
@@ -485,12 +487,12 @@ console.log(
   `load=${LOAD_RATE}/s turn_ms=${TURN_MS} turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
 );
 console.log(
-  "arm         busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",
+  "arm         busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms >8.3ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",
 );
 for (const [arm, runs] of Object.entries(results)) {
   const m = (pick: (r: ReturnType<typeof analyze>) => number) => median(runs.map((r) => pick(r.trace)));
   console.log(
-    `${arm.padEnd(11)} ${fmt(m((r) => r.p50))} ${fmt(m((r) => r.p95))} ${fmt(m((r) => r.max))} ${fmt(m((r) => r.scriptP95))} ${fmt(m((r) => r.renderP95))} ${fmt(m((r) => r.frameP95))} ${String(m((r) => r.frames)).padStart(6)} ${String(m((r) => r.over16)).padStart(5)} ${runs.map((r) => r.trace.longTasks).join(",")} | ${m((r) => r.forcedCount)}/${m((r) => r.forcedMs).toFixed(1)} ${fmt(m((r) => r.layoutMs))} ${fmt(m((r) => r.styleMs))} ${fmt(m((r) => r.paintMs))} ${m((r) => r.styleElementsP95)}/${m((r) => r.styleElementsMax)}`,
+    `${arm.padEnd(11)} ${fmt(m((r) => r.p50))} ${fmt(m((r) => r.p95))} ${fmt(m((r) => r.max))} ${fmt(m((r) => r.scriptP95))} ${fmt(m((r) => r.renderP95))} ${fmt(m((r) => r.frameP95))} ${String(m((r) => r.frames)).padStart(6)} ${String(m((r) => r.over16)).padStart(5)} ${String(m((r) => r.over8)).padStart(6)} ${runs.map((r) => r.trace.longTasks).join(",")} | ${m((r) => r.forcedCount)}/${m((r) => r.forcedMs).toFixed(1)} ${fmt(m((r) => r.layoutMs))} ${fmt(m((r) => r.styleMs))} ${fmt(m((r) => r.paintMs))} ${m((r) => r.styleElementsP95)}/${m((r) => r.styleElementsMax)}`,
   );
 }
 console.log("row latency (pointermove into a row -> first frame showing it active with its card), ms:");
