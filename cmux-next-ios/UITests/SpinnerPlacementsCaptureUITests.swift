@@ -55,6 +55,17 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         ])
     }
 
+    /// Taps until `shows` appears (a tap that lands while the screen still moves is lost): the
+    /// short "sending" states last only 2 s, so the hold starts once the state is on screen.
+    @MainActor
+    private static func tapUntil(_ element: XCUIElement, _ what: String, shows: XCUIElement) -> String? {
+        for _ in 0..<3 {
+            if let miss = tap(element, what) { return miss }
+            if shows.waitForExistence(timeout: 0.7) { return nil }
+        }
+        return "\(what) tapped 3 times, its sending state never showed"
+    }
+
     @MainActor
     private static func chatSend(_ app: XCUIApplication, _ text: String) -> String? {
         steps([
@@ -159,22 +170,24 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // AgentChatScreen.swift:670, an existing chat's history on its way (4 s).
         Place(id: "chat-history-loading", args: ["-cmux-mobile-demo", "slow-history-chat"], settle: 0.8, hold: 3),
         // CardViews.swift:122, Allow pressed on a permission card (2 s with the slow approval).
-        Place(id: "chat-permission-approving", args: list + ["-cmuxMobile.dev.slowApproval", "YES"], hold: 2) { app in
+        Place(id: "chat-permission-approving", args: list + ["-cmuxMobile.dev.slowApproval", "YES"], hold: 1.5) { app in
             steps([
                 { tap(app.buttons["workspace.row.ws-ghostty"], "ws-ghostty row") },
                 { pause(1.5); return tap(app.buttons["Tabs"].firstMatch, "Tabs") },
                 // The card's label is the tab's title ("Resolve merge conflicts, tab"; TabOverview.swift).
                 { tap(app.buttons.matching(NSPredicate(format: "(label CONTAINS[c] 'codex' OR label CONTAINS[c] 'merge conflicts') AND label ENDSWITH ', tab'")).firstMatch,
                       "Codex card", timeout: 25) },
-                { pause(2); return tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, "Allow") },
+                { pause(2); return tapUntil(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, "Allow",
+                                            shows: label(app, contains: "Sending")) },
             ])
         },
         // ParityViews.swift:505 (a checkpoint restoring), :93 (a subagent running) and :765 (handoff starting):
         // the parity demo's own clock.
         Place(id: "parity-checkpoints", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "checkpoints"], env: agentWait,
               settle: 9, hold: 4),
+        // The demo closes the handoff sheet 3 s after Start, whatever the answer: hold inside those 3 s.
         Place(id: "parity-handoff", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "handoff"], env: agentWait,
-              settle: 11, hold: 4),
+              settle: 8.6, hold: 2.5),
         // Subagents.swift / ParityViews.swift:93 in the subagents list: the running ones.
         Place(id: "parity-subagents", env: ["CMUX_MOBILE_LIST_SCREEN": "subagents", "CMUX_MOBILE_LIST_COUNT": "12",
                                             "CMUX_MOBILE_LIST_PASSES": "0", "CMUX_MOBILE_LIST_SETTLE": "0"], settle: 2, hold: 4),
@@ -245,7 +258,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
             steps([{ wait(app.textFields["Code"].firstMatch, "code field") }, { app.textFields["Code"].firstMatch.tap(); app.typeText("424242"); return nil }])
         },
         // FeedRowCell.swift:129, Allow on a Feed permission row (2 s with the slow approval).
-        Place(id: "feed-permission-sending", args: ["-cmux-mobile-tab", "feed", "-cmuxMobile.dev.slowApproval", "YES"], hold: 2) { app in
+        Place(id: "feed-permission-sending", args: ["-cmux-mobile-tab", "feed", "-cmuxMobile.dev.slowApproval", "YES"], hold: 1.5) { app in
             let row = app.tables["feed.list"].cells["feed.row.f-permission"]
             let allow = row.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch
             return steps([
@@ -258,7 +271,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
                     }
                     return allow.isHittable ? nil : "Allow not on screen"
                 },
-                { pause(1); return tap(allow, "Allow once") },
+                { pause(1); return tapUntil(allow, "Allow once", shows: any(app, "feed.permission.pending")) },
             ])
         },
     ] }
