@@ -42,8 +42,11 @@ final class TerminalLeaveHangUITests: XCTestCase {
             }
             worst["back", default: 0] = max(worst["back", default: 0], backMs)
             if round == 1 { shot(app, "left-to-list") }
-            let row = app.descendants(matching: .any)["workspace.row.ws-cmux"]
+            let row = app.buttons.matching(identifier: "workspace.row.ws-cmux").firstMatch
             if row.waitForExistence(timeout: 5) { row.tap() }
+            // The workspace opens on the tab it shows first; the zsh tab from the grid when that is
+            // another one.
+            if !field.waitForExistence(timeout: 5) { openZsh(app) }
             XCTAssertTrue(field.waitForExistence(timeout: 10), "round \(round): the zsh page again")
             pause(1.5)
 
@@ -54,8 +57,7 @@ final class TerminalLeaveHangUITests: XCTestCase {
             }
             worst["grid", default: 0] = max(worst["grid", default: 0], gridMs)
             if round == 1 { shot(app, "left-to-grid") }
-            let done = app.buttons["tabs.overview.done"]
-            if done.waitForExistence(timeout: 3) { done.tap() }
+            openZsh(app, fromGrid: true)
             XCTAssertTrue(field.waitForExistence(timeout: 10), "round \(round): back on the zsh page")
             pause(1.5)
         }
@@ -106,6 +108,18 @@ final class TerminalLeaveHangUITests: XCTestCase {
                   let t = row["t"] as? Double, let ms = row[key] as? Double else { return nil }
             return (t, Int(ms.rounded()))
         }
+    }
+
+    /// The zsh tab, from the tab grid (opened first unless `fromGrid`).
+    @MainActor
+    private func openZsh(_ app: XCUIApplication, fromGrid: Bool = false) {
+        if !fromGrid {
+            let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+            if tabs.waitForExistence(timeout: 5) { tabs.tap() }
+            pause(1.0)
+        }
+        let zsh = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] 'zsh'")).firstMatch
+        if zsh.waitForExistence(timeout: 5), zsh.isHittable { zsh.tap() }
     }
 
     /// An interactive back swipe from the left edge.
