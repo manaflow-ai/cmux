@@ -10,5 +10,39 @@
     "superseded": false
   },
   "rolled_back": false,
-  "rollback": null
+  "rollback": null,
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47277025052",
+  "recorded_at": "2026-12-04T07:01:56Z",
+  "reason": "cmux-tui 6af5b4204754 changes the image's cmux-tui (pinned 7a0fdf8bee3e)",
+  "dry_run": false,
+  "cmux_tui": "6af5b420475497059a92277320e92648d93986de",
+  "fixes": [
+    {
+      "sha": "dbee084a18648b576f5f3cc9d7227edb484a9e56",
+      "mergedAt": "2026-12-03T20:37:50-08:00",
+      "subject": "Model picker: each harness comes back on its own route, model, level and account (#74184)"
+    },
+    {
+      "sha": "3d36d2dacd9f8fa415cd710e1e38ecb4de41abb6",
+      "mergedAt": "2026-12-03T19:51:14-08:00",
+      "subject": "acpmux placement honors the fleet pause: first step of one move broker (#73904)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T07:01:56Z",
+    "snapshot_id": "sh-148017a794b949d88d4cecaf75ff9059",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47277025052): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a879011696b5b78ef10a9970cf53173676fbcfd8",
+    "image": "cloud-native-auto-6af5b420-47277025052-1",
+    "revision": "ci-47277025052-1",
+    "at": "2026-12-04T07:01:56Z"
+  }
 }
