@@ -62,11 +62,13 @@ final class ChipTabMenuUITests: XCTestCase {
             XCTAssertTrue(chip.isSelected, "\(a) \(kind): \(id) is the active chip")
             // The chip sits in the middle of the screen once active.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
-            // The tab's menu: Close Tab (every kind's menu ends with it) in a native menu.
-            let close = app.buttons["Close Tab"].firstMatch
-            let opened = close.waitForExistence(timeout: 4)
+            // The tab's menu, a native menu hanging from the chip. Every kind's menu has the tab's
+            // own rows (Command Palette…, Panes, Copy Tab ID…); a long menu scrolls, so its last rows
+            // (Close Tab) are not loaded and are no check. The app's hidden Command Palette key has
+            // no size.
+            let opened = waitFor(4) { self.menuRow(app) != nil }
             // The strip's trace says whether the tap ran and how the menu came up ("menu native" or "menu fallback").
-            print("CMUX_CHIP_MENU \(a) \(kind): after tap strip=\(strip.value as? String ?? "-")")
+            print("CMUX_CHIP_MENU \(a) \(kind): after tap strip=\(strip.value as? String ?? "-") rows=\(menuRows(app))")
             XCTAssertTrue(opened, "\(a) \(kind): the tab's menu opened (strip: \(strip.value as? String ?? "-"))\n\(app.debugDescription)")
             // The native menu from the chip, not the kit's fallback.
             XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu native"), "\(a) \(kind): a native menu (strip: \(strip.value as? String ?? "-"))")
@@ -74,13 +76,13 @@ final class ChipTabMenuUITests: XCTestCase {
             XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field (keyboard)")
             XCTAssertFalse(app.textFields.matching(NSPredicate(format: "value CONTAINS[c] 'developer.apple.com'")).firstMatch.exists,
                            "\(a) \(kind): the tap opened no address field")
-            print("CMUX_CHIP_MENU \(a) \(kind): menu=\(close.exists) keyboard=\(app.keyboards.firstMatch.exists) strip=\(strip.value as? String ?? "-")")
+            print("CMUX_CHIP_MENU \(a) \(kind): menu=\(menuRow(app) != nil) keyboard=\(app.keyboards.firstMatch.exists) strip=\(strip.value as? String ?? "-")")
             pause(0.6)
             shot(app, "\(a)-\(kind)-2-menu")
             // Away: a tap outside the menu closes it and the page is as it was.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
             pause(0.8)
-            XCTAssertFalse(app.buttons["Close Tab"].firstMatch.exists, "\(a) \(kind): a tap outside closes the menu")
+            XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): a tap outside closes the menu")
         }
 
         // The web page's own search field (bottom) still opens the address editor.
@@ -122,6 +124,29 @@ final class ChipTabMenuUITests: XCTestCase {
             XCTAssertTrue(trace.hasPrefix("tap "), "\(a): a tap on the chip next to the current one pages to it (strip: \(trace))")
         }
         return chip.exists && chip.isSelected
+    }
+
+    /// The tab menu's Command Palette… row, if the menu is up.
+    @MainActor
+    private func menuRow(_ app: XCUIApplication) -> XCUIElement? {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Command Palette'")).allElementsBoundByIndex
+            .first { $0.exists && $0.frame.width > 100 }
+    }
+
+    /// The first rows of the open menu (its cells), for the log.
+    @MainActor
+    private func menuRows(_ app: XCUIApplication) -> String {
+        app.cells.buttons.allElementsBoundByIndex.prefix(4).map(\.label).joined(separator: " | ")
+    }
+
+    @MainActor
+    private func waitFor(_ seconds: TimeInterval, _ condition: @MainActor () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            pause(0.25)
+        }
+        return condition()
     }
 
     private func pause(_ seconds: TimeInterval) {
