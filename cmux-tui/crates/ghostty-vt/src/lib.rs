@@ -50,10 +50,10 @@ pub use render::{
 };
 pub use screen_text::{ScreenRowText, ScreenSearch, ScreenTextCell};
 pub use snapshot::{
-    HISTORY_DIGEST_VERSION, HistoryDigest, SNAPSHOT_ENVELOPE_LEN, SNAPSHOT_RECORD_HEADER_LEN,
-    SnapshotHistoryPage, SnapshotPhase, SnapshotRecord, primary_history_pages, reencode_ready,
-    snapshot_digest_input, snapshot_envelope_version, snapshot_ready_len, snapshot_records,
-    snapshot_version, tag as snapshot_tag,
+    HISTORY_DIGEST_VERSION, HistoryDigest, SCREEN_DIGEST_VERSION, SNAPSHOT_ENVELOPE_LEN,
+    SNAPSHOT_RECORD_HEADER_LEN, ScreenDigest, SnapshotHistoryPage, SnapshotPhase, SnapshotRecord,
+    primary_history_pages, reencode_ready, snapshot_digest_input, snapshot_envelope_version,
+    snapshot_ready_len, snapshot_records, snapshot_version, tag as snapshot_tag,
 };
 pub use terminal::{
     Callbacks, ClearHistoryOutcome, ClipboardLocation, ClipboardReadFn, ClipboardReadRequest,
