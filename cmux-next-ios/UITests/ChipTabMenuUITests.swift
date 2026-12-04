@@ -1,0 +1,112 @@
+import XCTest
+
+/// A tap on the active tab's chip in the top bar opens that tab's menu, a native menu, for every tab
+/// kind; on a web page it never opens the address field (Aziz, 2026-12-03: "on browser view on iOS,
+/// clicking the tab item of the browser in the top toolbar shouldn't open the omnibar; it should show
+/// the context menu for the tab"). Light and dark, each state a screenshot:
+///
+///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
+///       --arg test --arg ui=ChipTabMenuUITests --arg video --artifact artifacts/ios-sim/evidence.zip
+final class ChipTabMenuUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor func testChipMenuLight() { walk("light") }
+    @MainActor func testChipMenuDark() { walk("dark") }
+
+    /// The mock `ws-strip`'s first pane: agents, a terminal and a web page.
+    static let kinds: [(id: String, kind: String)] = [
+        ("t-strip-wellbeing", "agent"), ("t-strip-zsh", "terminal"), ("t-strip-docs", "browser"),
+    ]
+
+    @MainActor
+    private func walk(_ a: String) {
+        XCUIDevice.shared.appearance = a == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", a,
+                                "-AppleInterfaceStyle", a == "dark" ? "Dark" : "Light",
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                "-devswitch.shell.toolbarPlacement", "top"]
+        app.launch()
+        defer { app.terminate() }
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        row.tap()
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.5)
+
+        for (id, kind) in Self.kinds {
+            guard select(app, id) else {
+                XCTFail("\(a) \(kind): could not make \(id) the active tab\n\(app.debugDescription)")
+                continue
+            }
+            pause(kind == "browser" ? 3 : 1.2)
+            shot(app, "\(a)-\(kind)-1-page")
+            let chip = app.buttons["tabs.strip.chip.\(id)"]
+            XCTAssertTrue(chip.isSelected, "\(a) \(kind): \(id) is the active chip")
+            // The chip sits in the middle of the screen once active.
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
+            // The tab's menu: Close Tab (every kind's menu ends with it) in a native menu.
+            let close = app.buttons["Close Tab"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 4), "\(a) \(kind): the tab's menu opened\n\(app.debugDescription)")
+            // Never the address field: no text field took the keyboard.
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field")
+            print("CMUX_CHIP_MENU \(a) \(kind): menu=\(close.exists) keyboard=\(app.keyboards.firstMatch.exists) strip=\(strip.value as? String ?? "-")")
+            pause(0.6)
+            shot(app, "\(a)-\(kind)-2-menu")
+            // Away: a tap outside the menu closes it and the page is as it was.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            pause(0.8)
+            XCTAssertFalse(app.buttons["Close Tab"].firstMatch.exists, "\(a) \(kind): a tap outside closes the menu")
+        }
+
+        // The web page's own search field (bottom) still opens the address editor.
+        if select(app, "t-strip-docs") {
+            let search = app.descendants(matching: .any)["browser.bottomSearch"]
+            if search.waitForExistence(timeout: 5) {
+                search.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(a): the bottom search field edits the address")
+                pause(0.8)
+                shot(app, "\(a)-browser-3-bottom-search")
+            }
+        }
+    }
+
+    /// Makes `id` the active tab with a tap on its chip (a neighbor's tap pages to it), up to six pages.
+    @MainActor
+    private func select(_ app: XCUIApplication, _ id: String) -> Bool {
+        let chip = app.buttons["tabs.strip.chip.\(id)"]
+        for _ in 0..<6 {
+            if chip.exists, chip.isSelected { return true }
+            let strip = app.descendants(matching: .any)["tabs.strip"]
+            let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+            let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
+            let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+                .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+            let from = active.flatMap { order.firstIndex(of: $0) } ?? 0, to = order.firstIndex(of: id) ?? 0
+            let dx: CGFloat = to > from ? -120 : 120
+            center.press(forDuration: 0.02, thenDragTo: center.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: 2000, thenHoldForDuration: 0)
+            pause(1.0)
+        }
+        return chip.exists && chip.isSelected
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = "chipmenu-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
