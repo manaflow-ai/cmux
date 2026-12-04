@@ -1,0 +1,112 @@
+import CmuxNextCompat
+import CmuxNextWakeups
+
+/// Whether each workspace lists (`lists(_:rule:)`), observed apart from the structural pass and from its row: a rule
+/// runs again only when what it read changed, and the pass wakes only when an answer flips.
+extension SidebarRowFeed {
+    /// Whether workspace `id` lists, by `rule`, for the structural pass. `rule` reads the workspace's own records (its
+    /// tabs: a window's Home that the Home item shows, a chat whose session ended), and the pass must not: it walks
+    /// every workspace, so a change inside ONE workspace (a tab opened, Cmd-N's first tab replacing its stand-in) ran
+    /// the whole pass again (SIDEBAR ROWS STATUS 15571 cause b). The pass reads one flip counter here instead. The
+    /// rule runs in the pass only for a new workspace or one whose records changed (its reads join that pass once);
+    /// `fill` observes it apart, and a change it hears runs that one rule on the next flush, waking the pass only
+    /// when the answer flips.
+    public func lists(_ id: WorkspaceID, rule: @escaping () -> Bool) -> Bool {
+        _ = listingFlips.epoch
+        if let listing = listings[id] ?? unparkedListing(id) {
+            listing.pass = pass
+            listing.rule = rule
+            guard listing.stale else { return listing.value }
+            listing.stale = false
+            listing.value = rule()
+            if !listing.armed { unarmedListings.append(id) }
+            return listing.value
+        }
+        let value = rule()
+        listings[id] = Listing(value: value, rule: rule, pass: pass)
+        unarmedListings.append(id)
+        return value
+    }
+
+    /// Parks or forgets the listings the last pass did not ask for (true when it parked one) and observes the ones
+    /// it ran.
+    func armListings() -> Bool {
+        var parkedNow = false
+        for (id, listing) in listings where listing.pass != pass {
+            listings[id] = nil
+            guard keeps(id) else {
+                disarm(listing)
+                continue
+            }
+            (listing.parked, parkedNow) = (true, true)
+            staleListings.remove(id)
+            parkedListings[id] = listing
+        }
+        let ids = unarmedListings
+        unarmedListings.removeAll(keepingCapacity: true)
+        var flipped = false
+        for id in ids {
+            guard let listing = listings[id], !listing.armed else { continue }
+            let value = arm(id, listing)
+            if value != listing.value { (listing.value, flipped) = (value, true) }
+        }
+        if flipped { listingFlips.epoch &+= 1 }
+        return parkedNow
+    }
+
+    func unparkedListing(_ id: WorkspaceID) -> Listing? {
+        guard let listing = parkedListings.removeValue(forKey: id) else { return nil }
+        listing.parked = false
+        listings[id] = listing
+        return listing
+    }
+
+    /// Runs `listing`'s rule under an observation that marks it stale on its next change (one armed at most).
+    private func arm(_ id: WorkspaceID, _ listing: Listing) -> Bool {
+        disarm(listing)
+        listing.armed = true
+        listing.stale = false
+        let generation = listing.generation
+        let cancel = listing.cancel
+        let rule = listing.rule
+        return listing.tracking.track(shape: []) {
+            _ = cancel.epoch
+            return rule()
+        } onChange: { [weak self] in
+            MainDelivery().run { self?.markStale(id, generation: generation) }
+        }
+    }
+
+    func disarm(_ listing: Listing) {
+        listing.generation &+= 1
+        guard listing.armed else { return }
+        listing.armed = false
+        listing.cancel.epoch &+= 1
+    }
+
+    private func markStale(_ id: WorkspaceID, generation: UInt64) {
+        guard let listing = listings[id] ?? parkedListings[id], listing.generation == generation else { return }
+        listing.armed = false
+        listing.stale = true
+        // No pass reads a parked listing: the pass that asks again runs its rule (`lists`).
+        guard !listing.parked else { return scheduleParkedCheck() }
+        staleListings.insert(id)
+        guard !listingCheckScheduled else { return }
+        listingCheckScheduled = true
+        schedule { [weak self] in self?.checkListings() }
+    }
+
+    /// Runs the stale listings' rules again (a pass may have run them first) and wakes the pass once if one flipped.
+    private func checkListings() {
+        listingCheckScheduled = false
+        let ids = staleListings
+        staleListings.removeAll(keepingCapacity: true)
+        var flipped = false
+        for id in ids {
+            guard let listing = listings[id], listing.stale else { continue }
+            let value = arm(id, listing)
+            if value != listing.value { (listing.value, flipped) = (value, true) }
+        }
+        if flipped { listingFlips.epoch &+= 1 }
+    }
+}
