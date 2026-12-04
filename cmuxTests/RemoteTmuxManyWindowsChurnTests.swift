@@ -349,6 +349,64 @@ import Testing
         #expect(paneRectsWindows(connection).count <= 1)
     }
 
+    /// On a first attach, one window's rects reply lands (border status off) while the other's
+    /// is still in flight. tmux's first `pane-border-status` push for the landed window arrives
+    /// later and says `top`: the option changed after that reply was taken. The push must count
+    /// as a change, so the next window list refetches that window even though its layout string
+    /// is the same, and the published tree gets the title row.
+    @Test func borderStatusPushForAWindowStagedInTheInitialBatchStillRefetchesItsRects() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+
+        reply(connection, lines: [windowLine(1), windowLine(2)])
+        answerUntilPaneRectsAtHead(connection)
+        guard case let .paneRects(staged, _)? = connection.pendingCommandKindsForTesting.first else {
+            Issue.record("the window list queued no rects fetch")
+            return
+        }
+        reply(connection, lines: [rectsLine(staged)])
+        #expect(connection.windowsByID.isEmpty)
+        #expect(connection.initialBatchStaged[staged] != nil)
+
+        connection.handleMessageForTesting(.subscriptionChanged(
+            name: RemoteTmuxControlConnection.borderStatusSubscriptionPrefix + "\(staged)", value: "top"
+        ))
+
+        // The other window's reply lands and publishes the batch.
+        answerUntilPaneRectsAtHead(connection)
+        guard case let .paneRects(other, _)? = connection.pendingCommandKindsForTesting.first,
+              other != staged else {
+            Issue.record("the other window's rects fetch is missing")
+            return
+        }
+        reply(connection, lines: [rectsLine(other)])
+        #expect(connection.windowsByID.keys.sorted() == [1, 2])
+
+        // A later window list reports both layouts unchanged; tmux now draws the top title row.
+        connection.requestWindows()
+        var stagedRefetches = 0
+        var guardCount = 0
+        while let kind = connection.pendingCommandKindsForTesting.first, guardCount < 100 {
+            guardCount += 1
+            switch kind {
+            case .listWindows:
+                reply(connection, lines: [windowLine(1), windowLine(2)])
+            case let .paneRects(windowId, _) where windowId == staged:
+                stagedRefetches += 1
+                reply(connection, lines: ["%\(paneId(staged)) 0 1 80 23 1 top :shell"])
+            case let .paneRects(windowId, _):
+                reply(connection, lines: [rectsLine(windowId)])
+            default:
+                reply(connection, lines: [])
+            }
+        }
+
+        #expect(stagedRefetches >= 1)
+        #expect(connection.windowTitleRowPlacements[staged] == .top)
+        #expect(connection.windowsByID[staged]?.layout.y == 1)
+        #expect(connection.windowsByID[staged]?.layout.height == 23)
+    }
+
     /// tmux reports `%layout-change` for every window when one window's size changes. A window
     /// whose layout did not change needs no rects fetch.
     @Test func identicalLayoutChangeFetchesNoRects() {
