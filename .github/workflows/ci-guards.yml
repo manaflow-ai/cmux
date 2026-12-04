@@ -246,6 +246,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_noclobber_sweep.py
 
+      # No here-string (<<<) in scripts/: bash 5.1+ writes one into a pipe it reads itself, and a 513-byte one blocks
+      # for good on macOS 27, where a pipe can hold 512 bytes (check-no-godfiles.sh hung gates on 2026-12-02).
+      - name: Validate no here-strings in scripts
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_shell_no_here_strings.py
+
       - name: Validate the local and fast guard runner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
@@ -2363,6 +2369,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
+      - name: Validate macOS tailnet joins give the runner back its own DNS
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macos_tailnet_keeps_dns.py
+
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_triage_radar.py
@@ -2378,6 +2388,10 @@ jobs:
       - name: Validate feat-cmux-next merges before a green compile are named
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merged_before_compile.py
+
+      - name: Validate landers compile the merge commit before a feat-cmux-next merge
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_merged_compile_gate.py
 
       - name: Validate cmux-tui focused filter routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
