@@ -134,6 +134,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     var documentStartTheme: String?
     /// Its superview changes in this move: ``viewDidMoveToSuperview()`` applies the theme, once, after the window move.
     private var superviewMoves = false
+    /// The appearance the theme was last built in, in a window (``viewDidChangeEffectiveAppearance()``).
+    private var themedAppearance: NSAppearance.Name?
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
     public var onZoomChange: (() -> Void)?
@@ -828,8 +830,12 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         retryHeldCrashIfShown()
     }
 
+    /// AppKit calls this on each move into or out of a window, also with the same appearance: the move applies the
+    /// theme itself (``viewDidMoveToSuperview()``), before or after this call, and a page in no window takes its theme
+    /// when it joins one. Only an appearance in a window that the theme was not built in builds it here.
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        guard window != nil, effectiveAppearance.name != themedAppearance else { return }
         applyTheme()
     }
 
@@ -851,6 +857,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     func applyTheme(force: Bool = false) {
         themeFollower.rebind(); let script = themeScripts.applyScript(currentTheme()) // encoded only when the theme changed
+        if window != nil { themedAppearance = effectiveAppearance.name }
         refreshDocumentStartTheme(script: script)
         guard loaded else { return }
         if force || script != appliedTheme {
