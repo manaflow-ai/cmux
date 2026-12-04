@@ -50,6 +50,17 @@ import Testing
         #expect(pressed() == ["close"])
     }
 
+    /// A posted Return with no timestamp, or one off the uptime clock (macOS 27 CGEvents), is not type-ahead.
+    @Test(arguments: [0, -1] as [TimeInterval])
+    func aReturnWithNoUsableTimestampStillPresses(_ offset: TimeInterval) throws {
+        let (dialog, pressed) = Self.shown()
+        let stamp = offset == 0 ? 0 : dialog.shownAt - CmuxDialogPresentation.typeAheadWindow - 1
+        let posted = try Self.key("\r", code: 36, at: stamp)
+        #expect(!dialog.isTypedAheadReturn(posted))
+        #expect(dialog.handle(posted))
+        #expect(pressed() == ["close"])
+    }
+
     @Test func escapeTypedAheadStillCancels() throws {
         let (dialog, pressed) = Self.shown()
         let early = try Self.key("\u{1b}", code: 53, at: dialog.shownAt - 0.05)

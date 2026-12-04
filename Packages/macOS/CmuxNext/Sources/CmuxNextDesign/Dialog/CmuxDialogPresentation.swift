@@ -126,11 +126,18 @@ public final class CmuxDialogPresentation {
     /// Whether `event` is a Return the person typed before the dialog showed, or one held down since (a key repeat):
     /// type-ahead meant for the view under it (a close question comes up a daemon read after the press, while
     /// the person may type on in the terminal), so it never presses the default button (#74398). A Return typed
-    /// once the dialog shows presses it.
+    /// once the dialog shows presses it. Only a timestamp up to ``typeAheadWindow`` before the dialog counts: a posted
+    /// event can carry none (0) or one off the uptime clock (macOS 27 reads a CGEvent's mach ticks as nanoseconds,
+    /// DebugKeySequence+Retime), and such a Return still presses.
     public func isTypedAheadReturn(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, Self.key(event) == .return else { return false }
-        return event.isARepeat || event.timestamp < shownAt
+        if event.isARepeat { return true }
+        let age = shownAt - event.timestamp
+        return event.timestamp > 0 && age > 0 && age < Self.typeAheadWindow
     }
+
+    /// How long before the dialog showed a typed Return is still type-ahead (a close question's daemon read takes well under it).
+    public static let typeAheadWindow: TimeInterval = 10
 
     /// Runs the person's key-down `event` against this dialog (the card's keyboard, a key that missed it); true when
     /// the dialog used it. A typed-ahead Return (``isTypedAheadReturn(_:)``) is taken and presses nothing.
