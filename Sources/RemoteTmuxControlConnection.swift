@@ -181,6 +181,12 @@ final class RemoteTmuxControlConnection {
     /// `.unanswered` on any stream reset so an awaiting coordinator never hangs.
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
     var rawQueryTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// Waits out a raw query's timeout, given in seconds. Cancelling the waiting task ends the wait.
+    /// Tests swap in a clock they move by hand, so a stream that stays silent for minutes costs
+    /// no wall-clock time.
+    var rawQueryTimeoutWait: @MainActor (Double) async -> Void = { seconds in
+        await RemoteTmuxRetryDelay.wait(milliseconds: Int(max(0, seconds) * 1_000))
+    }
     /// `true` when this connection is the multiplexer's shared per-host view stream
     /// (a hidden `cmux-view-*` session with other sessions' windows linked in), rather
     /// than a dedicated per-session connection. Enables the host-wide session-digest
