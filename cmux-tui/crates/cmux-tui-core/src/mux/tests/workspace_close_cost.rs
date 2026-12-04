@@ -167,7 +167,7 @@ pub(super) fn session_in(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
 /// (`server/launch_read_bench_tests.rs`).
 pub(crate) fn file_session_for_bench(root: &Path, workspaces: usize) -> Arc<Mux> {
     let mux = open_persistent_test_mux("launch-read-bench", root);
-    assert!(mux.disk_usage_stats().is_some(), "the registry of this session is not a file");
+    assert!(mux.disk_usage_stats(false).is_some(), "the registry of this session is not a file");
     without_crosscheck(|| session_in_impl(mux, workspaces))
 }
 

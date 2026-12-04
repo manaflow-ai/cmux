@@ -10,6 +10,7 @@
 //!   (`Hub::session_page_rows` plus `serialize_in_order`, as `server/list_reply.rs` `page`).
 //! - `v2_window`: the bounded v2 list window (`acpmux_core::hub::Hub::subscribe`, 100 rows), on
 //!   the index the tee fills from the hub.
+//!
 //! The daemon uses `new_loading_with_wireguard` and loads metadata asynchronously after readiness;
 //! these constructor timings describe component work, not its current pre-ready path or GUI launch.
 //! Returned values are dropped after timing, so construction excludes teardown.
