@@ -64,7 +64,7 @@ final class ChatPlusMenuDedupeUITests: XCTestCase {
         let commands = app.buttons["Commands"].firstMatch
         XCTAssertTrue(commands.waitForExistence(timeout: 5), "\(look) \(state): + has Commands\n\(app.debugDescription)")
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the menu settles")], timeout: 0.8)
-        let rows = Self.labels(app.snapshot())
+        let rows = try Self.labels(app.snapshot())
         let note = XCTAttachment(string: "\(look) \(state) + menu: \(rows)")
         note.name = "\(look)-\(state)-plus-rows"
         note.lifetime = .keepAlways
