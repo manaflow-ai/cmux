@@ -47,13 +47,10 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
             places[state] = try check(app, look: look, state: state)
             if state == "cold" {
                 // Typing before the attach: the composer takes a draft, and the key row's keys take taps.
+                // A real tap and typing, whatever isHittable said above.
                 let field = app.textViews["terminal.composer.field"]
-                guard field.exists, field.isHittable else {
-                    XCTFail("\(look) \(state): the composer field cannot be typed into")
-                    app.terminate()
-                    continue
-                }
                 field.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look) \(state): a tap on the field brings the keyboard")
                 field.typeText("ls -la")
                 XCTAssertEqual(field.value as? String, "ls -la", "\(look) \(state): the composer takes typing before the attach")
                 shoot(app.screenshot(), "\(look)-\(state)-typed")
@@ -119,9 +116,27 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
         XCTAssertTrue(keyRow, "\(look) \(state): key row")
         // The paged state settles after its swipe away and back (the demo's 3.5 s).
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the state settles")], timeout: state == "paged" ? 5 : 1.5)
-        XCTAssertTrue(field.exists && field.isHittable, "\(look) \(state): the field is there to type into")
-        XCTAssertTrue(compose.exists && compose.isHittable, "\(look) \(state): the compose key")
-        XCTAssertTrue(control.exists && control.isHittable, "\(look) \(state): the Control key")
+        // One of each on screen: a second (a neighbouring page's dock kept alive off screen) would
+        // make the queries below read that one.
+        let counts = ["terminal.composer.field": app.textViews.matching(identifier: "terminal.composer.field").count,
+                      "terminal.key.composer": app.buttons.matching(identifier: "terminal.key.composer").count,
+                      "terminal.key.control": app.buttons.matching(identifier: "terminal.key.control").count]
+        let hittable = (field: field.exists && field.isHittable, compose: compose.exists && compose.isHittable,
+                        control: control.exists && control.isHittable)
+        let facts = XCTAttachment(string: "\(look) \(state): matches \(counts); hittable field \(hittable.field) compose \(hittable.compose) control \(hittable.control); field \(field.frame) compose \(compose.frame) control \(control.frame)")
+        facts.name = "\(look)-\(state)-hit"
+        facts.lifetime = .keepAlways
+        add(facts)
+        if !(hittable.field && hittable.compose && hittable.control) {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "\(look)-\(state)-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertEqual(counts.values.max(), 1, "\(look) \(state): one field, compose key and Control key: \(counts)")
+        XCTAssertTrue(hittable.field, "\(look) \(state): the field is there to type into")
+        XCTAssertTrue(hittable.compose, "\(look) \(state): the compose key")
+        XCTAssertTrue(hittable.control, "\(look) \(state): the Control key")
         XCTAssertTrue(attach.exists, "\(look) \(state): the composer's + menu\n\(app.debugDescription)")
 
         let shot = app.screenshot()
