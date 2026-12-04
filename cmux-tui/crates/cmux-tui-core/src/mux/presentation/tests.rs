@@ -515,7 +515,7 @@ fn a_page_tab_notification_row_reads_its_placement_marker() {
     let first = mux.new_workspace(None, None).unwrap().id;
     let pane = mux.with_state(|state| state.pane_of(first)).unwrap();
     let page = mux
-        .new_browser_tab_with_fields("about:blank".into(), Some(pane), None, serde_json::Map::new())
+        .new_browser_tab_with_fields("about:blank".into(), Some(pane), None, Map::new())
         .unwrap()
         .id;
     mux.post_notification("chat finished".into(), "".into(), NotificationLevel::Info, Some(page))
