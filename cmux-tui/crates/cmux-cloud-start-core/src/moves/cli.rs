@@ -24,6 +24,9 @@ pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
 /// 30 minutes of [`DEFAULT_TIMEOUT_SECONDS`], with the composer's start card silent all along.
 pub const START_CHAT_LEDGER_TIMEOUT_SECONDS: u64 = 60;
 
+/// `link project stop`: a signal to a process group of this Mac and two file removals, no network.
+pub const PROJECT_STOP_TIMEOUT_SECONDS: u64 = 10;
+
 /// `link start-chat preflight`: its count stops at the copy's limits, so a huge folder answers in
 /// seconds; two minutes covers a slow disk, and past it the start goes on to the copy's own count.
 pub const START_CHAT_PREFLIGHT_TIMEOUT_SECONDS: u64 = 120;
@@ -457,6 +460,12 @@ pub enum Call {
         local: String,
         remote: String,
     },
+    /// `link project stop --at REMOTE`: ends the folder server this Mac started for the push of a
+    /// move that then failed before the chat moved, so it does not outlive the move (it served the
+    /// machine a folder no chat reads). A move whose outcome is unknown keeps it: a rerun finishes there.
+    ProjectStop {
+        remote: String,
+    },
     /// `link seed fetch --find-root` (Transfer to This Mac): the first copy of the machine's folder
     /// of a chat in a new folder here; `adopt` (the chat moves here) keeps the sync records.
     TransferFetch {
@@ -730,6 +739,11 @@ pub fn invocation(call: &Call) -> Invocation {
         Call::SeedPush { socket, local, remote } => {
             plain(words(&["link", "seed", "push", "--socket", socket, local, remote]))
         }
+        Call::ProjectStop { remote } => Invocation {
+            args: words(&["link", "project", "stop", "--at", remote]),
+            timeout_seconds: Some(PROJECT_STOP_TIMEOUT_SECONDS),
+            min_timeout_seconds: None,
+        },
         Call::TransferFetch { socket, local, remote, adopt } => {
             let mut args =
                 words(&["link", "seed", "fetch", "--socket", socket, local, remote, "--find-root"]);

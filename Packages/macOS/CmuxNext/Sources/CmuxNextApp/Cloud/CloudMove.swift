@@ -230,51 +230,51 @@ struct CloudMove {
             progress.hold()
             try await CloudMachineUpdate.run(services, name: name, socket: machineSocket, cli: cli, toast: carded ? nil : "cloud-move-" + tab.id,
                                              retry: .update(machineID: machine.machineID))
-            if carded { CmuxToastCenter.shared.close(id: "cloud-move-" + tab.id) } else {
-                toast("cloud-move-" + tab.id, CloudMoveStrings.moving, duration: Self.working, working: true)
-            }
+            if carded { CmuxToastCenter.shared.close(id: "cloud-move-" + tab.id) } else { toast("cloud-move-" + tab.id, CloudMoveStrings.moving, duration: Self.working, working: true) }
         }
         try place.advance(session, "sync")
         progress.enter(.copy, name: name)
-        let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID, CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0, policyOff: carry.3) }()
+        let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID, CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)); let carryGitHub = Task { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0, policyOff: carry.3) }
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress)
-        try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
-        let owner = await Self.ownerAnswer(machine)
-        let credentials = services.agentTabs.cloudCredentials
-        let credential: CloudAgentCredential?
-        do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }
-        catch CloudAgentCredentials.Failure.refused(reason: "connections.move_unsupported") { throw Failure(message: CloudMoveStrings.loginUnsupported, retry: again) }
-        catch { throw Failure(message: CloudMoveStrings.loginFailed(name, CloudStrings.errorText(error)), retry: again) }
-        progress.enter(.agent, name: name)
-        place.step(session, "carry")
-        let moved: CloudMoveCLI.Answer
-        do {
-            let sync = CloudMoveCLI.FrozenSync(pull: false, socket: machineSocket, local: folder.root, remote: remote.folder)
-            moved = try await cli.agentMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, cwd: remote.chat, sync: sync,
-                                            vmKind: owner.vmKind, toPID: owner.toPID, login: credential,
-                                            loginConnection: credential.flatMap { $0.kind == "claude-token" || $0.kind == "api-key" ? credentials?.credentialBinding($0) : nil },
-                                            loginSocket: credential == nil ? nil : QuitAgents.environment(services)?.socketPath)
-        } catch {
-            // Timed out or didn't run to its answer: the move may have committed, and a rerun resolves it.
-            services.cloud.logger.error("cloud move: link agent move: \(String(describing: error), privacy: .public)")
-            throw Failure(message: CloudMoveStrings.unresolved, retry: again)
+        return try await cli.endingFolderServer(at: remote.folder) { // a stop before the chat moved ends the server the push started
+            try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
+            let owner = await Self.ownerAnswer(machine)
+            let credentials = services.agentTabs.cloudCredentials
+            let credential: CloudAgentCredential?
+            do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }
+            catch CloudAgentCredentials.Failure.refused(reason: "connections.move_unsupported") { throw Failure(message: CloudMoveStrings.loginUnsupported, retry: again) }
+            catch { throw Failure(message: CloudMoveStrings.loginFailed(name, CloudStrings.errorText(error)), retry: again) }
+            progress.enter(.agent, name: name)
+            place.step(session, "carry")
+            let moved: CloudMoveCLI.Answer
+            do {
+                let sync = CloudMoveCLI.FrozenSync(pull: false, socket: machineSocket, local: folder.root, remote: remote.folder)
+                moved = try await cli.agentMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, cwd: remote.chat, sync: sync,
+                                                vmKind: owner.vmKind, toPID: owner.toPID, login: credential,
+                                                loginConnection: credential.flatMap { $0.kind == "claude-token" || $0.kind == "api-key" ? credentials?.credentialBinding($0) : nil },
+                                                loginSocket: credential == nil ? nil : QuitAgents.environment(services)?.socketPath)
+            } catch {
+                // Timed out or didn't run to its answer: the move may have committed, and a rerun resolves it.
+                services.cloud.logger.error("cloud move: link agent move: \(String(describing: error), privacy: .public)")
+                throw Failure(message: CloudMoveStrings.unresolved, retry: again)
+            }
+            guard moved.ok, let movedSession = moved.sessionID else { throw CloudMoveFailure.moving(moved, machine: name, retry: again) }
+            place.step(session, "commit", kept: ("carry", moved.phases))
+            if credential?.kind == "claude-token" || credential?.kind == "api-key" { credentials?.credentialConnectionsChanged() }
+            if let host = AgentTabStore.registryHost(of: machine.daemon) {
+                let local = folder.subpath.isEmpty ? folder.root : folder.root + "/" + folder.subpath
+                services.cloud.movedChats.record(CloudMovedChats.Entry(machineID: machine.machineID, host: host, session: movedSession, harness: record.harness,
+                                                                       localRoot: folder.root, localChat: local, remoteFolder: remote.folder,
+                                                                       remoteChat: remote.chat, name: Self.movedName(workspace, folder: chat)))
+                services.cloud.place.forgetMachine(of: session) // the ledger names its machine now
+                services.cloud.accessAsks.start(services: services)
+            }
+            let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
+                                               name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
+            services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub.value
+            try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
+            return name
         }
-        guard moved.ok, let movedSession = moved.sessionID else { throw CloudMoveFailure.moving(moved, machine: name, retry: again) }
-        place.step(session, "commit", kept: ("carry", moved.phases))
-        if credential?.kind == "claude-token" || credential?.kind == "api-key" { credentials?.credentialConnectionsChanged() }
-        if let host = AgentTabStore.registryHost(of: machine.daemon) {
-            let local = folder.subpath.isEmpty ? folder.root : folder.root + "/" + folder.subpath
-            services.cloud.movedChats.record(CloudMovedChats.Entry(machineID: machine.machineID, host: host, session: movedSession, harness: record.harness,
-                                                                   localRoot: folder.root, localChat: local, remoteFolder: remote.folder,
-                                                                   remoteChat: remote.chat, name: Self.movedName(workspace, folder: chat)))
-            services.cloud.place.forgetMachine(of: session) // the ledger names its machine now
-            services.cloud.accessAsks.start(services: services)
-        }
-        let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
-                                           name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
-        services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub
-        try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
-        return name
     }
 
     /// A Retry of a move that committed: opens the chat's tab on its machine, nothing else.
