@@ -14,6 +14,7 @@ from argparse import Namespace
 from unittest import mock
 import io
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -873,6 +874,53 @@ class WiringTest(unittest.TestCase):
                 legs = str(job["strategy"]["matrix"]["shard"])
                 for n in range(1, 5):
                     self.assertIn(f"inputs.only == '{job_id}-{n}'", legs, f"{key}/{job_id}-{n}")
+
+    def test_simulation_probes_run_only_the_red_leg(self) -> None:
+        key = "acpmux-sim-sweep"
+        suite = self.suites[key]
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+        job = callee["jobs"]["sweep"]
+        names = ("crash,network", "crash,network, bare resend, known gap", "power, known gap")
+        legs = job["strategy"]["matrix"]["leg"]
+        self.assertEqual(re.findall(r"inputs.only == '(sweep-\d+)' && '\[(\d+)\]'", legs),
+                         [("sweep-1", "1"), ("sweep-2", "2"), ("sweep-3", "3")])
+        self.assertTrue(legs.endswith("|| '[1,2,3]') }}"))
+        for selector in ("", "sweep", "sweep-1", "sweep-2", "sweep-3"):
+            self.assertIn(f"inputs.only == '{selector}'", job["if"])
+        for n, label in enumerate(names, 1):
+            with self.subTest(leg=label):
+                display = f"acpmux simulation sweep ({label})"
+                self.assertIn(f"'{label}'", job["name"])
+                self.assertEqual(suite.probe_only(display), f"sweep-{n}")
+                probe = pmb.Probe(key, f"{key} / {display}", suite.probe_only(display), "a", "b", "c", "1")
+                self.assertTrue(all(p.only == f"sweep-{n}" for p in pmb.confirm_probes(probe, "c", "b")))
+                with mock.patch.dict(os.environ, {pmb.LEG_PROBE_ENV: "0"}):
+                    self.assertEqual(suite.probe_only(display), "sweep")
+
+    def test_simulation_legs_share_the_legacy_bisect_group_and_cap(self) -> None:
+        key = "acpmux-sim-sweep"
+        suite = self.suites[key]
+        self.assertIn("inputs.suite == 'acpmux-sim-sweep' && startsWith(inputs.only, 'sweep-') && 'sweep' || inputs.only",
+                      self.workflow["concurrency"]["group"])
+        names = [f"{key} / acpmux simulation sweep ({leg})" for leg in suite.named_leg_probes["sweep"]]
+        red = {name: (key, "failure") for name in names}
+        green = {name: (key, "success") for name in names}
+        at = "2026-11-21T11:00:00Z"
+        batches = [run(2, "b" * 40, at), run(1, "a" * 40, "2026-11-21T09:00:00Z")]
+        jobs = {1: green, 2: red}
+        found, _ = pmb.new_reds("b" * 40, red, batches[1:], jobs.get, self.suites)
+        self.assertEqual(found, [(names[0], key, "a" * 40)])
+        stuck = pmb.stuck_reds("c" * 40, red, batches, jobs.get, self.suites)
+        self.assertEqual(stuck, [(names[0], key, "a" * 40, "b" * 40)])
+        for selector in ("sweep", "sweep-3"):
+            running = run(3, "b" * 40, "2026-11-21T11:30:00Z", status="in_progress",
+                          title=f"probe {key} {selector} at {'b' * 40}")
+            self.assertEqual(pmb.stuck_reds("c" * 40, red, [running, *batches], jobs.get, self.suites), [])
+        probes = [run(i, "b" * 40, at, title=f"probe {key} {selector} at {'b' * 40} confirm red-1")
+                  for i, selector in enumerate(("sweep", "sweep-1", "sweep-2", "sweep-3"), 10)]
+        with mock.patch.dict(os.environ, {pmb.JOB_PROBES_ENV: "4"}):
+            for name in names:
+                self.assertEqual(pmb.over_probe_cap(probes, self.suites, key, name, NOW), 4)
 
     def test_every_web_probe_job_is_gated_on_only(self) -> None:
         """webviews-typecheck ran on every web probe whatever job it bisected (run 46207347316)."""

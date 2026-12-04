@@ -459,6 +459,7 @@ class Suite:
     leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
     root_probe: str = ""  # job id whose matrix legs are named by their bare root (rust-workspaces' workspace)
     every_hours: float = 0  # 0: every batch the paths reach; else at most once per this many hours (cadence_skip)
+    named_leg_probes: dict[str, list[str]] = field(default_factory=dict)  # job id -> matrix display suffixes, in order
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -481,10 +482,25 @@ class Suite:
         probe for every job with no manifest id."""
         job_id = self.job_id(display)
         if job_id:
+            if (os.environ.get(LEG_PROBE_ENV) or "1").strip() != "0":
+                for n, leg in enumerate(self.named_leg_probes.get(job_id, ()), 1):
+                    if display == f"{self.jobs[job_id]} ({leg})":
+                        return f"{job_id}-{n}"
             return leg_only(job_id, display) if job_id in self.leg_probes else job_id
         if self.root_probe and display and " " not in display and (os.environ.get(ROOT_PROBE_ENV) or "1").strip() != "0":
             return f"{self.root_probe}={display}"
         return "" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display)
+
+    def probe_family(self, only: str) -> str:
+        """Named legs share the original job's bisect grouping and daily budget."""
+        job_id, _, n = only.rpartition("-")
+        if job_id in self.named_leg_probes and n.isdecimal():
+            return job_id
+        return only
+
+    def probe_family_selectors(self, only: str) -> tuple[str, ...]:
+        job_id = self.probe_family(only)
+        return (job_id, *(f"{job_id}-{n}" for n in range(1, len(self.named_leg_probes.get(job_id, ())) + 1)))
 
 
 # A probe of one red Cargo workspace ran every workspace: `rust-workspaces / cmux-tui/crates/cmux-app-ffi` has no
@@ -531,7 +547,7 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     return {
         key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
                      leg_probes=list(spec.get("leg_probes") or []), root_probe=str(spec.get("root_probe") or ""),
-                     every_hours=float(spec.get("every_hours") or 0))
+                     every_hours=float(spec.get("every_hours") or 0), named_leg_probes=dict(spec.get("named_leg_probes") or {}))
         for key, spec in data["suites"].items()
     }
 
@@ -1334,8 +1350,9 @@ def new_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict], j
         elif last[1] == "failure":
             notes.append(f"`{name}` was already red on `{last[0]['head_sha'][:11]}` (run {last[0]['id']}): a known red, no bisect.")
         else:
-            only = suites[suite].probe_only(name.partition(" / ")[2]) if suites and suite in suites else job_base(name)
-            key = (suite, only, last[0]["head_sha"])
+            spec = (suites or {}).get(suite)
+            family = spec.probe_family(spec.probe_only(name.partition(" / ")[2])) if spec else job_base(name)
+            key = (suite, family, last[0]["head_sha"])
             if key not in seen:
                 seen.add(key)
                 found.append((name, suite, last[0]["head_sha"]))
@@ -1465,7 +1482,11 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             break
         if first is None:
             continue  # a new red: new_reds bisects it
-        only = suites[suite].probe_only(name.partition(" / ")[2]) if suite in suites else ""
+        spec = suites.get(suite)
+        only = spec.probe_only(name.partition(" / ")[2]) if spec else ""
+        family = spec.probe_family(only) if spec else only
+        selectors = spec.probe_family_selectors(only) if spec else (only,)
+        prefixes = tuple(f"{PROBE} {suite} {selector or 'all'} at " for selector in selectors)
         good = green["head_sha"] if green else ""
         if green is None:
             reach = f"no green batch run in reach ({len(earlier)} read), red since `{first['head_sha'][:11]}` or before"
@@ -1494,19 +1515,18 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 continue
             if kind == "probe":
                 galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
-                key = (suite, only, at, first["head_sha"])
-                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
+                key = (suite, family, at, first["head_sha"])
+                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(prefixes)
                                                for p in probes):
                     seen.add(key)
                     gallops.append((name, suite, at, first["head_sha"], n))
                 skip[name] = f"{reach}; galloping back {n} commits to `{at[:11]}`"
                 continue
             good = at  # a gallop probe was green there: bisect from it
-        key = (suite, only, good, first["head_sha"])
+        key = (suite, family, good, first["head_sha"])
         if key in seen:
             continue
-        prefix = f"{PROBE} {suite} {only or 'all'} at "
-        mine = [p for p in probes if (p.get("display_title") or "").startswith(prefix)
+        mine = [p for p in probes if (p.get("display_title") or "").startswith(prefixes)
                 and (p.get("created_at") or "") > (first.get("created_at") or "")]
         # A lone probe that fell back to the whole suite (cmd_judge) goes on as `all`: a running one is this job's chain too.
         running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(f"{PROBE} {suite} all at ")
@@ -2121,12 +2141,12 @@ def job_probes_per_day() -> int:
     return int(raw) if raw.isdigit() else DEFAULT_JOB_PROBES_PER_DAY
 
 
-def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime) -> int:
-    """Probe runs of suite job only (all its confirm and states runs too) created in the 24 h before now."""
-    prefix = f"{PROBE} {suite} {only or 'all'} at "
+def job_probes_today(runs: list[dict], suite: str, selectors: tuple[str, ...], now: datetime) -> int:
+    """Probe runs of the suite job (including confirms and states) created in the 24 h before now."""
+    prefixes = tuple(f"{PROBE} {suite} {selector or 'all'} at " for selector in selectors)
     count = 0
     for r in runs:
-        if not (r.get("display_title") or "").startswith(prefix):
+        if not (r.get("display_title") or "").startswith(prefixes):
             continue
         try:
             if (now - parse_time(r.get("created_at") or "")).total_seconds() < 86400:
@@ -2141,8 +2161,9 @@ def over_probe_cap(runs: list[dict], suites: dict, suite: str, name: str, now: d
     cap = job_probes_per_day()
     if cap <= 0 or suite not in suites:
         return 0
-    only = suites[suite].probe_only(name.partition(" / ")[2])
-    n = job_probes_today(runs, suite, only, now)
+    spec = suites[suite]
+    only = spec.probe_only(name.partition(" / ")[2])
+    n = job_probes_today(runs, suite, spec.probe_family_selectors(only), now)
     return n if n >= cap else 0
 
 

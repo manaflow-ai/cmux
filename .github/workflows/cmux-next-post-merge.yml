@@ -92,7 +92,11 @@ permissions: {}
 
 concurrency:
   # One batch run per branch at a time; probes queue per suite and job, never cancelled.
-  group: cmux-next-post-merge-${{ github.ref_name }}-${{ inputs.mode == 'probe' && format('probe-{0}-{1}{2}', inputs.suite, inputs.only, inputs.confirm) || 'batch' }}
+  # A selected simulation leg shares its queue with the original sweep.
+  group: >-
+    cmux-next-post-merge-${{ github.ref_name }}-${{ inputs.mode == 'probe'
+        && format('probe-{0}-{1}{2}', inputs.suite, inputs.suite == 'acpmux-sim-sweep' && startsWith(inputs.only, 'sweep-') && 'sweep' || inputs.only, inputs.confirm)
+        || 'batch' }}
   cancel-in-progress: false
 
 env:

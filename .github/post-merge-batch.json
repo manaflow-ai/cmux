@@ -104,7 +104,10 @@
         "cmux-tui/Cargo.lock",
         ".github/workflows/acpmux-sim-sweep.yml"
       ],
-      "jobs": {"sweep": "acpmux simulation sweep"}
+      "jobs": {"sweep": "acpmux simulation sweep"},
+      "named_leg_probes": {
+        "sweep": ["crash,network", "crash,network, bare resend, known gap", "power, known gap"]
+      }
     },
     "chat-size-ladder": {
       "every_hours": 20,
