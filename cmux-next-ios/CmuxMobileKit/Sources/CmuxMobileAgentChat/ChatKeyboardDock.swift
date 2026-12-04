@@ -730,10 +730,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// `ChatMotionLog`: what moved the transcript, with the animation it ran in (`inh`, the
     /// inherited duration; 0 outside one) and the state the next frame is drawn from.
     private func noteMotion(_ what: String, detail: String) {
-        ChatMotionLog.note(String(format: "agent %@ %@ inh=%.3f anim=%d h=%.1f ch=%.1f moff=%.2f ib=%.1f follow=%d placed=%d",
-                                  what, detail, UIView.inheritedAnimationDuration, UIView.areAnimationsEnabled ? 1 : 0,
-                                  view.bounds.height, contentHeight, scrollView.contentOffset.y, scrollView.contentInset.bottom,
-                                  surface.following ? 1 : 0, positionedInitially ? 1 : 0))
+        let inherited: Double = UIView.inheritedAnimationDuration
+        let animating: Int = UIView.areAnimationsEnabled ? 1 : 0
+        let following: Int = surface.following ? 1 : 0
+        let placed: Int = positionedInitially ? 1 : 0
+        let state = String(format: "h=%.1f ch=%.1f moff=%.2f ib=%.1f", view.bounds.height, contentHeight,
+                           scrollView.contentOffset.y, scrollView.contentInset.bottom)
+        ChatMotionLog.note("agent \(what) \(detail) " + String(format: "inh=%.3f anim=%d follow=%d placed=%d ", inherited, animating, following, placed) + state)
     }
     #endif
 

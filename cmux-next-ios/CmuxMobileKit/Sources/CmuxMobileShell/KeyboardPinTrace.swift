@@ -196,11 +196,17 @@ final class KeyboardPinTrace: NSObject {
             let still = keyboardStill && composerStill && !transcript.isTracking && !transcript.isDecelerating
             opening.add(time: CACurrentMediaTime() - start, row: reading?.row, y: reading?.y, still: still)
             let layer = transcript.layer
-            let model = layer.bounds
-            let drawn = (layer.presentation() ?? layer).bounds
-            parts.append(String(format: "ri=%d ry=%.2f pgy=%.2f pgs=%.4f moff=%.2f bh=%.2f mbh=%.2f cs=%.2f still=%d",
-                                reading?.row ?? -1, reading?.y ?? -1, reading?.pageTop ?? -1, reading?.scale ?? -1,
-                                model.minY, drawn.height, model.height, transcript.contentSize.height, still ? 1 : 0))
+            let model: CGRect = layer.bounds
+            let drawn: CGRect = (layer.presentation() ?? layer).bounds
+            let row: Int = reading?.row ?? -1
+            let rowY: CGFloat = reading?.y ?? -1
+            let pageTop: CGFloat = reading?.pageTop ?? -1
+            let pageScale: CGFloat = reading?.scale ?? -1
+            let stillFlag: Int = still ? 1 : 0
+            let contentHeight: CGFloat = transcript.contentSize.height
+            parts.append(String(format: "ri=%d ry=%.2f pgy=%.2f pgs=%.4f", row, rowY, pageTop, pageScale))
+            parts.append(String(format: "moff=%.2f bh=%.2f mbh=%.2f cs=%.2f still=%d",
+                                model.minY, drawn.height, model.height, contentHeight, stillFlag))
             parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
         } else if shownTranscript != nil {
             shownTranscript = nil
@@ -209,18 +215,26 @@ final class KeyboardPinTrace: NSObject {
         lastKeyboardTop = keyboardTop
         lastComposerTop = composerTop
         let line = parts.joined(separator: " ")
-        let summary = [
+        // Built in parts: one array literal of all of them took the type checker past its limit.
+        let openingLog: String = opening.log.isEmpty ? "-" : opening.log.joined(separator: ",")
+        let openingParts: [String] = [
+            "os=\(opening.opens)", "osf=\(opening.frames)", "osm=\(opening.moves)",
+            String(format: "osmax=%.2f ostravel=%.2f", opening.largest, opening.travel),
+            "oslog=" + openingLog,
+        ]
+        let filePath: String = Self.traceURL.path.replacingOccurrences(of: " ", with: "%20")
+        let jumpLog: String = fieldSteps.log.isEmpty ? "-" : fieldSteps.log.joined(separator: ",")
+        let eventLog: String = events.isEmpty ? "-" : events.joined(separator: ",")
+        let summary: String = [
             "fj=\(fieldSteps.jumps)",
             String(format: "fjmax=%.1f", fieldSteps.largestJump),
             "pb=\(pin.breaks)", "pbf=\(pin.frames)",
             String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
-            "os=\(opening.opens)", "osf=\(opening.frames)", "osm=\(opening.moves)",
-            String(format: "osmax=%.2f ostravel=%.2f", opening.largest, opening.travel),
-            "oslog=" + (opening.log.isEmpty ? "-" : opening.log.joined(separator: ",")),
+            openingParts.joined(separator: " "),
             "demo=\(demo)",
-            "file=" + Self.traceURL.path.replacingOccurrences(of: " ", with: "%20"),
-            "fjlog=" + (fieldSteps.log.isEmpty ? "-" : fieldSteps.log.joined(separator: ",")),
-            "evlog=" + (events.isEmpty ? "-" : events.joined(separator: ",")),
+            "file=" + filePath,
+            "fjlog=" + jumpLog,
+            "evlog=" + eventLog,
         ].joined(separator: " ")
         probe.accessibilityValue = line + " " + summary
         write(line)
