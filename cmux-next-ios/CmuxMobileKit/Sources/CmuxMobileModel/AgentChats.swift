@@ -132,6 +132,11 @@ public protocol AgentChatsBackend: AnyObject {
     func canListAgentChats(on macID: String) -> Bool
     /// A page of the Mac's chats, newest first (`cursor`: a previous page's `nextCursor`).
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage
+    /// Whether the Mac searches its chats itself (``AgentChatSearch``, acpmux `session-list-query-v1`).
+    func searchesAgentChats(on macID: String) -> Bool
+    /// A page of the chats `search` finds on the Mac, newest first (`cursor`: a previous page's
+    /// `nextCursor`). Only when ``searchesAgentChats(on:)``.
+    func agentChats(on macID: String, matching search: AgentChatSearch, cursor: String?) async throws -> AgentChatPage
     /// The chat as a tab of `workspace`: the tab already showing it there, else a new one in
     /// the workspace's active pane. Returns the tab once the Mac lists it.
     func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab
