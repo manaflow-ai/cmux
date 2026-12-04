@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
@@ -126,6 +126,147 @@ export function ghAccounts(env: Env = process.env): GithubAccount[] | undefined 
 /** The token of the active github.com account: the session's login for git. */
 export const activeToken = (accounts: GithubAccount[] | undefined) =>
   (accounts?.find((a) => a.host === "github.com" && a.active) ?? accounts?.find((a) => a.host === "github.com"))?.token;
+
+// ---------- the composer's repository picker ----------
+//
+// Before a chat exists, Add project's GitHub row asks what GitHub this computer has: the gh accounts
+// (the connection, for Cloud v2: their login rides to the chat's machine) and the repositories those
+// accounts reach, newest push first. Read with gh's own API calls, each account by its own token,
+// which goes to gh in its environment only.
+
+export type PickerRepo = { full_name: string; private: boolean; default_branch: string | null };
+export type GithubPicker = {
+  /** The github.com accounts (no tokens), the active one first. */
+  accounts: { host: string; user: string; active: boolean }[];
+  /** Whether the login is carried to Cloud (`cloud.useMyGitHubLogin`). */
+  carried: boolean;
+  repos: PickerRepo[];
+  /** More repositories exist than were read. */
+  truncated: boolean;
+  query: string | null;
+  /** Why the repositories could not be read, in words. */
+  error?: string;
+};
+
+/** Pages of 100 read for the open list, and for a search. */
+const PICKER_PAGES = 3;
+const SEARCH_PAGES = 10;
+
+async function ghApi(env: Env, token: string, path: string): Promise<unknown> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN)$/.test(k)) clean[k] = v;
+  const child = Bun.spawn([env.CMUX_CLOUD_V2_GH || "gh", "api", "-H", "Accept: application/vnd.github+json", path], {
+    env: { ...clean, GH_TOKEN: token, GH_PROMPT_DISABLED: "1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const timer = setTimeout(() => child.kill(), 20_000);
+  try {
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    if (code !== 0) throw new Error(/rate limit/i.test(err) ? "GitHub is rate limiting this account; try again in a minute" : (err.trim().split("\n").pop() ?? "gh failed").slice(0, 200));
+    return JSON.parse(out);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pickerRepo(raw: unknown): PickerRepo | undefined {
+  const r = (raw ?? {}) as { full_name?: unknown; private?: unknown; default_branch?: unknown };
+  if (typeof r.full_name !== "string" || !/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(r.full_name) || /\/\.{1,2}$/.test(r.full_name)) return undefined;
+  return { full_name: r.full_name, private: r.private === true, default_branch: typeof r.default_branch === "string" && r.default_branch ? r.default_branch : null };
+}
+
+/** What was read of one account's repositories, kept beside the bridge's state so the menu opens at once. */
+type PickerCache = { at: number; accounts: Record<string, { repos: PickerRepo[]; pages: number; complete: boolean }> };
+/** How long a read list is shown before it is read again. */
+const PICKER_FRESH_MS = 10 * 60_000;
+
+function readCache(path: string | undefined): PickerCache {
+  try {
+    const c = path && existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as PickerCache) : undefined;
+    if (c && typeof c.at === "number" && c.accounts && typeof c.accounts === "object" && Date.now() - c.at < PICKER_FRESH_MS) return c;
+  } catch {}
+  return { at: Date.now(), accounts: {} };
+}
+
+/**
+ * The picker's answer. The open list is the first pages of each account, newest push first. `query`:
+ * every word must be in `owner/name`; when what was read has no match and more exists, more pages are
+ * read, and an `owner/name` the accounts reach is found by name. `cachePath`: where the read pages are
+ * kept (mode 600) for ten minutes, so opening the menu again asks GitHub nothing.
+ */
+export async function githubPicker(env: Env = process.env, query: string | null = null, cachePath?: string): Promise<GithubPicker> {
+  const all = (ghAccounts(env) ?? []).filter((a) => a.host === "github.com");
+  const accounts = [...all].sort((a, b) => Number(b.active) - Number(a.active)).slice(0, 4);
+  const out: GithubPicker = { accounts: accounts.map(({ host, user, active }) => ({ host, user, active })), carried: useMyGitHubLogin(env), repos: [], truncated: false, query };
+  if (!accounts.length) return out;
+  const words = (query ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const named = /^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(query?.trim() ?? "") ? query!.trim() : undefined;
+  const cache = readCache(cachePath);
+  const matches = (r: PickerRepo) => words.every((w) => r.full_name.toLowerCase().includes(w));
+  let failure: string | undefined;
+  let wrote = false;
+  const read = async (account: GithubAccount, upTo: number) => {
+    const key = account.user || "-";
+    const had = (cache.accounts[key] ??= { repos: [], pages: 0, complete: false });
+    try {
+      while (!had.complete && had.pages < upTo) {
+        const list = await ghApi(env, account.token, `user/repos?per_page=100&sort=pushed&page=${had.pages + 1}`);
+        if (!Array.isArray(list)) throw new Error("GitHub answered something that is no repository list");
+        for (const raw of list) {
+          const r = pickerRepo(raw);
+          if (r && !had.repos.some((x) => x.full_name === r.full_name)) had.repos.push(r);
+        }
+        had.pages += 1;
+        had.complete = list.length < 100;
+        wrote = true;
+      }
+    } catch (e) {
+      failure = (e as Error).message;
+    }
+    return had;
+  };
+  const collect = () => {
+    const seen = new Set<string>();
+    out.repos = [];
+    out.truncated = false;
+    for (const account of accounts) {
+      const had = cache.accounts[account.user || "-"];
+      if (!had) continue;
+      if (!had.complete) out.truncated = true;
+      for (const r of had.repos) {
+        const k = r.full_name.toLowerCase();
+        if (seen.has(k) || !matches(r)) continue;
+        seen.add(k);
+        out.repos.push(r);
+      }
+    }
+  };
+  for (const account of accounts) await read(account, PICKER_PAGES);
+  collect();
+  // A search what was read does not answer reads on, and asks for a repository by its name.
+  if (words.length && !out.repos.length && out.truncated) {
+    if (named) {
+      for (const account of accounts) {
+        const r = pickerRepo(await ghApi(env, account.token, `repos/${named}`).catch(() => undefined));
+        if (!r) continue;
+        out.repos = [r];
+        break;
+      }
+    }
+    if (!out.repos.length) {
+      for (const account of accounts) await read(account, SEARCH_PAGES);
+      collect();
+    } else out.truncated = false;
+  }
+  if (wrote && cachePath) {
+    try {
+      writeFileSync(cachePath, JSON.stringify(cache), { mode: 0o600 });
+    } catch {}
+  }
+  if (!out.repos.length && failure) out.error = failure;
+  return out;
+}
 
 const fingerprint = (token: string) => new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 16);
 const accountsPrint = (accounts: GithubAccount[]) =>

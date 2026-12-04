@@ -1,9 +1,10 @@
+import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
-import { GithubLogin } from "./github.ts";
+import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
@@ -17,6 +18,8 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_move       here | here_force | here_interrupt | cloud | status      Bring Back, move again
 //   cloud_policy     here | auto | cloud                                      AutoCloud
 //   cloud_github     status | connect | carry | forget | device               the GitHub card
+//   cloud_github     picker | picker:<words>      Add project's GitHub row, before any chat: this computer's
+//                                                 gh accounts and their repositories (`githubPicker`, once)
 //   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
 //   cloud_env        <JSON object of variables>                               picks of the start
 //
@@ -61,6 +64,8 @@ export class Extras {
   readonly registry: MoveRegistry;
   readonly github: GithubLogin;
   private readonly jobs = new Map<string, Job>();
+  /** A picker answer (`cloud_github picker`), carried by the `meta` of that ask's answer (a few seconds, then dropped). */
+  private readonly pickers = new Map<string, { at: number; picker: GithubPicker }>();
   private readonly auto: AutoCloud;
   private readonly deps: MoveDeps;
   private local: LocalChats | null = null;
@@ -194,6 +199,12 @@ export class Extras {
   }
 
   private async githubAsk(s: ExtSession, value: string) {
+    // The repository picker asks before any chat starts: what this computer's gh has, in the answer only.
+    if (value === "picker" || value.startsWith("picker:")) {
+      const picker = await githubPicker(this.env, value.slice("picker:".length).trim() || null, join(dirname(this.host.statePath), "github-picker.json"));
+      this.pickers.set(s.id, { at: Date.now(), picker });
+      return;
+    }
     if (!s.threadId) throw new Error("the chat has not started");
     if (value === "connect") await this.github.connect(s.threadId);
     else if (value === "carry") await this.github.carry(s.threadId);
@@ -253,7 +264,11 @@ export class Extras {
     const entry = s.movedChat ? this.registry.find(s.movedChat) : undefined;
     const job = this.jobs.get(s.id);
     const github = this.github.last(s.threadId);
+    const held = this.pickers.get(s.id);
+    const picker = held && Date.now() - held.at < 5000 ? held.picker : undefined;
+    if (held && !picker) this.pickers.delete(s.id);
     return {
+      ...(picker ? { githubPicker: picker } : {}),
       ...(entry ? { moved: { chatId: entry.chatId, local: entry.local ?? null, place: entry.place, policy: entry.policy } } : {}),
       ...(job ? { move: { state: job.state, to: job.to, ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
       ...(github ? { github } : {}),

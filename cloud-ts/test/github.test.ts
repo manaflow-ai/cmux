@@ -705,4 +705,100 @@ exit 1
     expect(ghAccounts(env)).toEqual([{ host: "github.com", user: "", token: "ghp_person", active: true }]);
     removeDir(dir);
   }, 90_000);
+
+  test("the repository picker: each github.com account's repositories by its own token, a search by words and by name", async () => {
+    const { githubPicker } = await import("../apps/cmux-bridge/src/github.ts");
+    const dir = tempDir("gh-picker");
+    const fake = join(dir, "gh");
+    const status = JSON.stringify({
+      hosts: {
+        "github.com": [
+          { active: false, host: "github.com", login: "alt" },
+          { active: true, host: "github.com", login: "octocat" },
+        ],
+        "ghe.example.test": [{ active: true, host: "ghe.example.test", login: "carol" }],
+      },
+    });
+    const page = (owner: string, from: number, count: number) =>
+      JSON.stringify(Array.from({ length: count }, (_, i) => ({ full_name: `${owner}/r${from + i}`, private: (from + i) % 2 === 0, default_branch: "main" })));
+    await Bun.write(
+      fake,
+      `#!/bin/sh
+if [ "$1 $2 $3" = "auth status --json" ]; then [ -f "${dir}/none" ] && exit 1; echo '${status}'; exit 0; fi
+if [ "$1 $2" = "auth token" ]; then
+  [ -n "$GH_TOKEN" ] && { echo leaked; exit 1; }
+  [ -f "${dir}/none" ] && exit 1
+  case "$4 $6" in "github.com octocat") echo ghp_person ;; "github.com alt") echo ghp_alt ;; "ghe.example.test carol") echo ghp_carol ;; *) exit 1 ;; esac
+  exit 0
+fi
+if [ "$1" = "api" ]; then
+  echo "$GH_TOKEN $4" >> "${dir}/calls"
+  case "$GH_TOKEN $4" in
+    "ghp_person user/repos?per_page=100&sort=pushed&page=1") cat "${dir}/p1" ;;
+    "ghp_person user/repos?per_page=100&sort=pushed&page=2") cat "${dir}/p2" ;;
+    "ghp_person user/repos?per_page=100&sort=pushed&page=3") cat "${dir}/p3" ;;
+    "ghp_person user/repos?per_page=100&sort=pushed&page=4") cat "${dir}/p4" ;;
+    "ghp_alt user/repos?per_page=100&sort=pushed&page=1") echo '[{"full_name":"alt/own","private":true,"default_branch":"trunk"},{"full_name":"octocat/r0","private":true},{"full_name":"../etc"}]' ;;
+    "ghp_person repos/acme/deep") echo '{"full_name":"acme/deep","private":true,"default_branch":"main"}' ;;
+    "ghp_alt repos/acme/deep") echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    *) echo "gh: unexpected $4" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+exit 1
+`,
+    );
+    await Bun.write(join(dir, "p1"), page("octocat", 0, 100));
+    await Bun.write(join(dir, "p2"), page("octocat", 100, 100));
+    await Bun.write(join(dir, "p3"), page("octocat", 200, 100));
+    await Bun.write(join(dir, "p4"), page("octocat", 300, 7));
+    Bun.spawnSync(["chmod", "+x", fake]);
+    Bun.spawnSync([fake, "--version"], { timeout: 60_000 });
+    const env = { PATH: process.env.PATH, CMUX_CLOUD_V2_GH: fake, GH_TOKEN: "from-an-agent", CMUX_CLOUD_V2_GITHUB_LOGIN: "on" };
+
+    const open = await githubPicker(env);
+    // The active account first, github.com only, and no token in the answer.
+    expect(open.accounts).toEqual([
+      { host: "github.com", user: "octocat", active: true },
+      { host: "github.com", user: "alt", active: false },
+    ]);
+    expect(JSON.stringify(open)).not.toContain("ghp_");
+    expect(open.carried).toBe(true);
+    // Three pages of the first account (more exist: truncated), then the other account's, once each; a name that is no repository is left out.
+    expect(open.repos.length).toBe(301);
+    expect(open.repos[0]).toEqual({ full_name: "octocat/r0", private: true, default_branch: "main" });
+    expect(open.repos.at(-1)).toEqual({ full_name: "alt/own", private: true, default_branch: "trunk" });
+    expect(open.truncated).toBe(true);
+    expect(open.error).toBeUndefined();
+
+    // Read once: the menu opened again within ten minutes asks GitHub nothing (the pages are kept, mode 600).
+    const kept = join(dir, "picker.json");
+    await githubPicker(env, null, kept);
+    expect(statSync(kept).mode & 0o777).toBe(0o600);
+    await Bun.write(join(dir, "calls"), "");
+    const again = await githubPicker(env, null, kept);
+    expect(again.repos.length).toBe(301);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("");
+    // A search answered by what was read reads nothing more.
+    const near = await githubPicker(env, "octocat r29", kept);
+    expect(near.repos.map((r) => r.full_name)).toEqual(["octocat/r29", "octocat/r290", "octocat/r291", "octocat/r292", "octocat/r293", "octocat/r294", "octocat/r295", "octocat/r296", "octocat/r297", "octocat/r298", "octocat/r299"]);
+    expect(near.truncated).toBe(true);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("");
+    // One it does not answer reads on, to the end here.
+    const far = await githubPicker(env, "octocat r306", kept);
+    expect(far.repos.map((r) => r.full_name)).toEqual(["octocat/r306"]);
+    expect(far.truncated).toBe(false);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("ghp_person user/repos?per_page=100&sort=pushed&page=4\n");
+    // A repository by name is asked for by name (a fresh read: nothing kept), with an account's own token.
+    const named = await githubPicker(env, "acme/deep");
+    expect(named.repos).toEqual([{ full_name: "acme/deep", private: true, default_branch: "main" }]);
+    expect(named.truncated).toBe(false);
+
+    // No gh account: no repositories, and nothing asked of GitHub.
+    await Bun.write(join(dir, "none"), "");
+    await Bun.write(join(dir, "calls"), "");
+    expect(await githubPicker(env)).toEqual({ accounts: [], carried: true, repos: [], truncated: false, query: null });
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("");
+    removeDir(dir);
+  }, 90_000);
 });
