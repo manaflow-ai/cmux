@@ -156,7 +156,11 @@ fn idle_end_closes_only_the_session_tabs_nobody_kept() {
         target_id: Some("N3".into()),
         actor: None,
     });
-    f.app.send(Frame::UserInput { target_id: "N4".into() });
+    f.app.send(Frame::LeaseUser {
+        op: "take_over".into(),
+        target_id: Some("N4".into()),
+        actor: None,
+    });
     f.barrier();
     assert!(f.closed_tabs().is_empty(), "nothing closes before the session ends");
 
@@ -165,7 +169,7 @@ fn idle_end_closes_only_the_session_tabs_nobody_kept() {
     assert_eq!(
         f.closed_tabs(),
         vec!["N1".to_owned(), "P1".to_owned()],
-        "unkept session tabs close; kept (N2), the person's lease (N3 driving, N4 paused) and the person's own tab (U) stay"
+        "unkept session tabs close; kept (N2), the person's leases (N3, N4 taken over) and the person's own tab (U) stay"
     );
     for target in ["N3", "N4", "U"] {
         wait_for_lease(&f.app, target, "released at the idle end", Option::is_none);

@@ -187,17 +187,6 @@ public final class BrowserHostProvider {
     /// under the tab, an agent's extension grant). O(changed tabs): the push of every tab show and hide.
     public func refreshTabs(_ targetIDs: Set<String>) { readTabs(targetIDs) }
 
-    /// A person pressed a key or clicked in tab `targetID`: when the tab is
-    /// leased, the host pauses the lease. Call only from the app's own event
-    /// dispatch (never from driver or agent input). False when the event
-    /// does not count, the tab has no lease, or the link is down.
-    @discardableResult
-    public func reportUserInput(event: NSEvent, synthetic: Bool = false, targetID: String) -> Bool {
-        guard ProviderUserInput.pausesLease(event, synthetic: synthetic), leases[targetID] != nil, connection != nil else { return false }
-        send(.userInput(targetID: targetID))
-        return true
-    }
-
     /// A person's Take over, Hand back or Stop on tab `targetID` (the
     /// shared lease action path: badge button, palette, menu). Sends
     /// `lease.user`; the host applies it and answers with a `lease` frame.
