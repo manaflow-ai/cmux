@@ -1,4 +1,4 @@
-# Memory pressure toast (bottom left: cmux's own memory apart from the programs that run in it; Stop, Show)
+# Memory pressure card (the sidebar's bottom-left card slot, where the update card shows: cmux's own memory apart from the programs that run in it, each with its workspace; Stop, Show; a toast when the sidebar is hidden)
 
 - Section: Workspaces
 - Mac sends: none; the app samples its tabs (`terminal-resources`, agent sessions) when macOS reports memory pressure

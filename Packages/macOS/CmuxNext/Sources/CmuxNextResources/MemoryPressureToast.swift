@@ -10,15 +10,21 @@ public protocol MemoryPressureToastHost: AnyObject {
     var memoryResourceSource: any ResourceSampleSource { get }
     /// The pids of cmux's daemons on this Mac: cmux's own, though no tab lists them.
     var memoryLocalDaemonPIDs: Set<Int32> { get }
-    /// The window the toast shows in: the active one.
+    /// The window a toast shows in: the active one.
     var memoryToastWindow: NSWindow? { get }
+    /// Shows `notice` in the sidebar's bottom-left card slot (where the update card shows) until the person answers or
+    /// the caller is cancelled: `.some` with the clicked button's id (nil for the x); `.none` at once when no window
+    /// shows its sidebar.
+    func memoryAsk(_ notice: MemoryPressureNotice) async -> String??
     /// The shown name of the workspace that holds `tabID`.
     func memoryWorkspaceName(ofTab tabID: String) -> String?
     /// Reveals `tabID` (`tab.focus`).
     func memoryRevealTab(_ tabID: String)
 }
 
-/// The memory pressure toast (CMUX-1240), bottom leading in the active window: when macOS reports memory
+/// The memory pressure notice (CMUX-1240), in the sidebar's bottom-left card slot where the update card shows (Lawrence
+/// 2026-12-04: "we should show in bottom left like where we show the updates thing"); a toast when no window shows its
+/// sidebar. When macOS reports memory
 /// pressure, it says how much memory cmux itself uses and how much the programs that run in it use (shells,
 /// builds, language servers, agents), by program and workspace. macOS charges those programs to cmux (one
 /// resource coalition), so its out-of-memory dialog and Activity Monitor name cmux for a build in a terminal;
@@ -58,13 +64,14 @@ public final class MemoryPressureToast {
         show(level: level)
     }
 
-    /// Samples every tab once and shows the toast (also `debug.memory_pressure_toast`).
+    /// Samples every tab once and shows the notice (also `debug.memory_pressure_toast`).
     public func show(level: MemoryPressureLevel) {
         sampling?.cancel()
-        // task-owner: one sample for one pressure reading; a newer reading cancels it
+        // task-owner: one sample and its card for one pressure reading; a newer reading or a normal level cancels
+        // it, which takes the card away (a cancelled ask is answered nil)
         sampling = Task { [self] in
             guard let breakdown = await breakdown(), !Task.isCancelled else { return }
-            present(breakdown, level: level)
+            await present(breakdown, level: level)
         }
     }
 
@@ -77,30 +84,43 @@ public final class MemoryPressureToast {
         return MemoryBreakdown(set, alsoOwn: Set(daemons.map { ProcessKey(pid: $0) }))
     }
 
-    private func present(_ breakdown: MemoryBreakdown, level: MemoryPressureLevel) {
+    private func present(_ breakdown: MemoryBreakdown, level: MemoryPressureLevel) async {
         let named = breakdown.named()
         // Nothing worth naming: the programs in cmux are not what fills this Mac.
-        guard let top = named.first, let host, let window = host.memoryToastWindow else { return }
+        guard let top = named.first, let host else { return }
         // Each group names its workspace (the one whose tab holds most of it), so the person sees where it runs.
         let parts = named.map { group in
             let text = MemoryPressureToastStrings.group(group.name, count: group.count, memory: ResourceFormat.memory(group.bytes))
             guard let tab = group.tabID, let workspace = host.memoryWorkspaceName(ofTab: tab) else { return text }
             return MemoryPressureToastStrings.group(text, in: workspace)
         }
-        let message = MemoryPressureToastStrings.message(app: ResourceFormat.memory(breakdown.appBytes),
-                                                        programs: ResourceFormat.memory(breakdown.programBytes),
-                                                        groups: ListFormatter.localizedString(byJoining: parts))
+        let app = ResourceFormat.memory(breakdown.appBytes), programs = ResourceFormat.memory(breakdown.programBytes)
         let stoppable = !top.stoppable.isEmpty
         let label = MemoryPressureToastStrings.group(top.name, count: top.stoppable.count)
+        let name = top.name, tab = top.tabID
+        let reveal: () -> Void = { [weak host] in if let tab { host?.memoryRevealTab(tab) } }
+        // The sidebar's card: one line per program, Stop (the call to action) and Show.
+        var actions: [MemoryPressureNotice.Action] = []
+        if stoppable { actions.append(.init(id: "stop", title: MemoryPressureToastStrings.stop(label), prominent: true)) }
+        if tab != nil { actions.append(.init(id: "show", title: MemoryPressureToastStrings.show, prominent: !stoppable)) }
+        let notice = MemoryPressureNotice(id: "\(Self.toastID).\(UUID().uuidString)", title: MemoryPressureToastStrings.cardTitle,
+                                          detail: MemoryPressureToastStrings.cardDetail(app: app, programs: programs),
+                                          lines: parts, actions: actions, dismissLabel: MemoryPressureToastStrings.hide)
+        if let answer = await host.memoryAsk(notice) {
+            if answer == "stop", let window = host.memoryToastWindow { stop(name, in: window) }
+            if answer == "show" { reveal() }
+            return
+        }
+        // No window shows its sidebar: a toast in the active window.
+        guard !Task.isCancelled, let window = host.memoryToastWindow else { return }
+        let message = MemoryPressureToastStrings.message(app: app, programs: programs, groups: ListFormatter.localizedString(byJoining: parts))
         let show = CmuxToast.Action(title: MemoryPressureToastStrings.show)
         let toast = CmuxToast(id: Self.toastID, message: message, detail: MemoryPressureToastStrings.detail,
                               action: stoppable ? CmuxToast.Action(title: MemoryPressureToastStrings.stop(label)) : show,
-                              secondaryAction: stoppable && top.tabID != nil ? show : nil,
+                              secondaryAction: stoppable && tab != nil ? show : nil,
                               duration: CmuxToast.untilClosed, tone: level == .critical ? .error : .warning,
-                              oneWindow: true, cause: .background, placement: .bottomLeading)
+                              oneWindow: true, cause: .background)
         let handle = CmuxToastCenter.shared.show(toast, in: window)
-        let name = top.name, tab = top.tabID
-        let reveal: () -> Void = { [weak host] in if let tab { host?.memoryRevealTab(tab) } }
         if stoppable {
             handle.onAction = { [self] in stop(name, in: window) }
             handle.onSecondaryAction = reveal
@@ -125,12 +145,31 @@ public final class MemoryPressureToast {
             let message = stopped > 0 ? MemoryPressureToastStrings.stopped(label)
                 : keys.isEmpty ? MemoryPressureToastStrings.notRunning(name) : MemoryPressureToastStrings.notStopped(name)
             _ = CmuxToastCenter.shared.show(CmuxToast(id: Self.toastID, message: message, tone: stopped > 0 ? .success : .neutral,
-                                                      oneWindow: true, cause: .person, placement: .bottomLeading), in: window)
+                                                      oneWindow: true, cause: .person), in: window)
         }
     }
 }
 
-/// The memory pressure toast's text (Resources/Localizable.xcstrings).
+/// The memory pressure card the sidebar shows (the App makes it a `SidebarNoticeCard`; this module does not see the
+/// sidebar): a title, a detail, one line per program and up to two buttons.
+public struct MemoryPressureNotice: Sendable, Equatable {
+    public struct Action: Sendable, Equatable {
+        public var id: String
+        public var title: String
+        /// The call to action (filled).
+        public var prominent: Bool
+    }
+
+    public var id: String
+    public var title: String
+    public var detail: String
+    public var lines: [String]
+    public var actions: [Action]
+    /// The x's tooltip and VoiceOver label.
+    public var dismissLabel: String
+}
+
+/// The memory pressure notice's text (Resources/Localizable.xcstrings).
 enum MemoryPressureToastStrings {
     static func message(app: String, programs: String, groups: String) -> String {
         String(format: t("memoryPressure.toast.message", "cmux uses %1$@. Programs running in cmux use %2$@: %3$@."),
@@ -148,6 +187,16 @@ enum MemoryPressureToastStrings {
     static func group(_ group: String, in workspace: String) -> String {
         String(format: t("memoryPressure.toast.groupIn", "%1$@ in %2$@"), group, workspace)
     }
+
+    static var cardTitle: String { t("memoryPressure.card.title", "Your Mac is low on memory") }
+
+    /// The card's detail; the programs follow it, one per line.
+    static func cardDetail(app: String, programs: String) -> String {
+        String(format: t("memoryPressure.card.detail",
+                         "cmux uses %1$@. Programs running in cmux use %2$@, and macOS counts them as cmux:"), app, programs)
+    }
+
+    static var hide: String { t("memoryPressure.card.hide", "Hide") }
 
     static var detail: String {
         t("memoryPressure.toast.detail",

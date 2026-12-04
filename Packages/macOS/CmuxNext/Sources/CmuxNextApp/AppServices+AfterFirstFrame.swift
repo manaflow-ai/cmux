@@ -58,8 +58,7 @@ extension AppServices {
         memoryPressureReporter = memoryReporter
         // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
         memoryPressureObservations.append(memoryReporter.follow(memoryPressure))
-        // The bottom-leading toast that splits cmux's own memory from the programs that run in it.
-        memoryPressureObservations.append(MemoryPressureToast(host: self).follow(memoryPressure))
+        memoryPressureObservations.append(MemoryPressureToast(host: self).follow(memoryPressure)) // the sidebar's memory card
         memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
         if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
             Task.detached(priority: .utility) {
