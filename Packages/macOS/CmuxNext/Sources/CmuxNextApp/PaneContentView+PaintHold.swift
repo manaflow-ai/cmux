@@ -45,8 +45,7 @@ extension PaneContentView {
     var keptView: NSView? { paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil } } // what a hold keeps on screen here
     /// Whether ``show(_:)`` of `view` keeps what shows until it paints; the strip's cell then waits for the hold's end too.
     func holdsForPaint(_ view: NSView?) -> Bool { !isBandActive && PanePaintHold.holds(view, replacing: keptView ?? content.flatMap { $0.superview === contentHost ? $0 : nil }) }
-    /// `incoming` stays invisible until it paints; `outgoing` and the strip's cells stay shown until then (cx-f6i7: a strip that hides stays, `outgoing` keeps its place under it).
-    /// The end syncs the strip with its content only while it selects `tab` (`incoming`'s); another selection (a second cold Cmd-T) keeps both until its show.
+    /// `incoming` stays invisible until it paints; `outgoing` and the strip's cells stay shown until then (cx-f6i7), the cells synced at the end only while the strip selects `tab` (`incoming`'s).
     func beginPaintHold(outgoing: NSView, incoming: NSView, tab: String? = nil) {
         if hidesStrip, !stripView.isHidden, !isBandActive, outgoing.frame.height > 0 {
             holdKeepsStrip = true

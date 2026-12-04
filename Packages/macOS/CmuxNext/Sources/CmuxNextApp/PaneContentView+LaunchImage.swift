@@ -12,8 +12,7 @@ extension PaneContentView {
     /// Draws `image` (an agent page's last frame, `AgentPaneLaunchImages`)
     /// under the content, top-left at its point size, until the live page
     /// paints: an agent page is transparent until then, so the pane never
-    /// shows empty at launch. `row`: a picture of a page's own area (a New Tab page's, `AgentPaneNewTabFrame`) shows that far
-    /// under the top, where the page lies under its omnibar row: kept as the page gave it, no copy padded to the pane.
+    /// shows empty at launch. `row`: a page's own area (a New Tab page's, `AgentPaneNewTabFrame`) shows that far under the top, under its omnibar row.
     func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) { showPagePicture(image, row: 0, limit: limit) }
     func showPagePicture(_ image: NSImage, row: CGFloat, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
