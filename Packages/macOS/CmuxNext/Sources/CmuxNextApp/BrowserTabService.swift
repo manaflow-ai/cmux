@@ -136,33 +136,16 @@ final class BrowserTabService {
         self.privacy = privacy
         offTheRecord = cef.stores.offTheRecord
         // The service lives in the cache, which the App owns beside the local daemon (no cycle).
-        daemonForPane = { [local] _ in local }
-        daemonForTab = { [local] _ in local }
-        daemons = { [local] in [local] }
-        let sendCreate: @MainActor (DaemonService, PaneID, String, BrowserEngineTag, String?, Bool, SurfaceID?, TabPlace?, ClientTransactionID?, ConversationTabSplit?) async throws -> SurfaceID = {
-            daemon, pane, url, engine, profile, activate, after, place, transaction, split in
+        (daemonForPane, daemonForTab, daemons) = ({ [local] _ in local }, { [local] _ in local }, { [local] in [local] })
+        let sendCreate: @MainActor (DaemonService, PaneID, String, BrowserEngineTag, String?, Bool, SurfaceID?, TabPlace?, ClientTransactionID?, ConversationTabSplit?) async throws -> SurfaceID = { daemon, pane, url, engine, profile, activate, after, place, transaction, split in
             let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue)
             let slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
-            return try await daemon.perform(NewFrontendBrowserTabRequest.command) {
-                try await $0.newFrontendBrowserTab(url: url, engine: engine, in: pane, profileID: profile, activate: background ? false : nil, after: slot, place: place, transaction: transaction, split: split).surface
-            }
+            return try await daemon.perform(NewFrontendBrowserTabRequest.command) { try await $0.newFrontendBrowserTab(url: url, engine: engine, in: pane, profileID: profile, activate: background ? false : nil, after: slot, place: place, transaction: transaction, split: split).surface }
         }
-        create = { try await sendCreate($0, $1, $2, $3, $4, $5, $6, nil, nil, $7) }
-        createWithPlace = sendCreate
-        settled = { daemon in
-            guard let connection = daemon.connection else { return }
-            await daemon.appliedThroughReply(on: connection, after: "new browser tab")
-        }
-        update = { daemon, surface, update in
-            await daemon.run("update-frontend-browser-tab") { connection in
-                _ = try await connection.updateFrontendBrowserTab(surface, url: update.url, title: update.title, faviconURL: update.favicon)
-            }
-        }
-        updateState = { daemon, tab, update in
-            await daemon.run("tab.update") { connection in
-                try await connection.state.updateTabRecord(tab, zoom: update.zoom, back: update.back, forward: update.forward)
-            }
-        }
+        (create, createWithPlace) = ({ try await sendCreate($0, $1, $2, $3, $4, $5, $6, nil, nil, $7) }, sendCreate)
+        settled = { daemon in guard let connection = daemon.connection else { return }; await daemon.appliedThroughReply(on: connection, after: "new browser tab") }
+        update = { daemon, surface, update in await daemon.run("update-frontend-browser-tab") { _ = try await $0.updateFrontendBrowserTab(surface, url: update.url, title: update.title, faviconURL: update.favicon) } }
+        updateState = { daemon, tab, update in await daemon.run("tab.update") { try await $0.state.updateTabRecord(tab, zoom: update.zoom, back: update.back, forward: update.forward) } }
         keepsState = { _ in false }
         storeHistory = { daemon, surface, history in
             guard daemon.supports(DaemonCapability.frontendBrowserHistory.rawValue) else { return false }
@@ -323,8 +306,9 @@ final class BrowserTabService {
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
         defer { ended?() }
         let target = try await daemon.store.daemonTarget(pane), wireURL = offTheRecord ? Self.incognitoPlaceholderURL : url
-        let surface = try await createWithPlace?(daemon, target, wireURL, choice.engine, profile, activate, after, place, transaction, split)
-            ?? create(daemon, target, wireURL, choice.engine, profile, activate, after, split)
+        let surface: SurfaceID
+        if let createWithPlace { surface = try await createWithPlace(daemon, target, wireURL, choice.engine, profile, activate, after, place, transaction, split) }
+        else { surface = try await create(daemon, target, wireURL, choice.engine, profile, activate, after, split) }
         let key = key(daemon, surface)
         if offTheRecord { incognitoURLs[key] = url; if let tab = daemon.store.tab(surface: surface) { await onIncognitoStartURLStored(tab.id) } }
         // The tab's page may exist already (the store echoed the tab before

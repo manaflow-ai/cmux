@@ -474,9 +474,9 @@ extension TabLifecycle {
             ?? NewTerminalStart.inherited(besides: chat.selectedTab, in: pane, services: ctx.services)
         return ChatColumnPlacement.openTool(from: chat, services: ctx.services, kind: .terminal) { target, placed in
             guard target.daemon.connection != nil else { return false }
-            let resolved = placed == nil ? NewTabSlot.resolve(target.selectedTab.map { .after($0) }, in: target.pane, services: ctx.services) : (nil, nil)
-            let then = placed ?? NewTabSlot.placing(resolved.legacy, services: ctx.services, then: nil)
-            target.newTerminalTab(cwd: start, keep: keep, daemonResolvesCwd: true, placementOwner: placed != nil, place: resolved.place, then: then)
+            let (place, legacy) = placed == nil ? NewTabSlot.resolve(target.selectedTab.map { .after($0) }, in: target.pane, services: ctx.services) : (nil, nil)
+            let then = placed ?? NewTabSlot.placing(legacy, services: ctx.services, then: nil)
+            target.newTerminalTab(cwd: start, keep: keep, daemonResolvesCwd: true, placementOwner: placed != nil, place: place, then: then)
             return true
         }
     }
@@ -489,20 +489,20 @@ extension TabLifecycle {
         guard invocation.origin == .user, !invocation.besideCaller,
               let chat = ctx.services.paneController(for: pane) else { return false }
         return ChatColumnPlacement.openTool(from: chat, services: ctx.services, background: invocation.opensInBackground, kind: .browser) { target, placed in
-            let resolved = placed == nil ? NewTabSlot.resolve(target.selectedTab.map { .after($0) }, in: target.pane, services: ctx.services) : (nil, nil)
-            let then = placed ?? NewTabSlot.placing(resolved.legacy, services: ctx.services, then: nil)
+            let (place, legacy) = placed == nil ? NewTabSlot.resolve(target.selectedTab.map { .after($0) }, in: target.pane, services: ctx.services) : (nil, nil)
+            let then = placed ?? NewTabSlot.placing(legacy, services: ctx.services, then: nil)
             let background = placed != nil || invocation.opensInBackground
             switch profile {
             case .cascade:
-                return target.newBrowserTab(url: url, engine: engine, background: background, placementOwner: placed != nil, place: resolved.place, then: then)
+                return target.newBrowserTab(url: url, engine: engine, background: background, placementOwner: placed != nil, place: place, then: then)
             case .explicit(let id):
-                return target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, place: resolved.place, then: then)
+                return target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, place: place, then: then)
             case .agent:
                 let profiles = ctx.services.browserProfiles
                 ctx.registry.track(Task { @MainActor in
                     do {
                         let id = try await AgentBrowserProfile.ensure(profiles)
-                        target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, place: resolved.place, then: then)
+                        target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, place: place, then: then)
                         return nil
                     } catch {
                         return "agent-browser-profile: \(error)"
