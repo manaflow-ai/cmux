@@ -256,8 +256,10 @@ public final class ControlRouter: Sendable {
             return .failure(Self.methodNotFound(request.method, appCLIPath: identity.appCLIPath))
         }
         // The snapshot as of now: built first when a work-queue frame changed main-actor state since the last
-        // publish (a lazy publish: frames with no reader build nothing).
-        var snapshot = await snapshots.fresh()
+        // publish (a lazy publish: frames with no reader build nothing). A method that reads no snapshot gets the
+        // published one, so it does not wait for the main actor (a ping or a hang report during a stall).
+        var snapshot = snapshots.current
+        if method.readsSnapshot { snapshot = await snapshots.fresh() }
         let startsTerminal = method.startsTerminal(request, snapshot)
         let limit = method.limitOverride?(request, snapshot) ?? method.fixedLimit ?? (startsTerminal ? configuration.terminalStartDeadline : configuration.requestDeadline)
         var (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)

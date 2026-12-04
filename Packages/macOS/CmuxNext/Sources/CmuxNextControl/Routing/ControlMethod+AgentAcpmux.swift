@@ -16,6 +16,6 @@ extension ControlMethod {
         .async("agent.acpmux") { _ in
             guard let found = locate() else { return .null }
             return ["socket_path": .string(found.socketPath), "home": .string(found.home)]
-        }
+        }.readingNoSnapshot()
     }
 }

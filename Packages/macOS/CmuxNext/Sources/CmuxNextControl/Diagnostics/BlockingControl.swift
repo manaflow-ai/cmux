@@ -17,7 +17,7 @@ public struct BlockingControl: Sendable {
 
     /// The `debug.blocking` control method.
     public var method: ControlMethod {
-        .snapshot("debug.blocking") { [detector] call in Self.report(call.params, detector: detector) }
+        .snapshot("debug.blocking") { [detector] call in Self.report(call.params, detector: detector) }.readingNoSnapshot()
     }
 
     static func report(_ params: [String: JSONValue], detector: BlockingDetector) -> JSONValue {

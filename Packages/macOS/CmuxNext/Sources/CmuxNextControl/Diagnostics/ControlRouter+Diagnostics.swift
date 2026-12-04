@@ -10,7 +10,7 @@ extension ControlRouter {
             .snapshot(AppHangsControl.method) { [weak self] call in
                 guard let self else { throw Self.stopped }
                 return AppHangsControl.reply(watchdog: self.watchdog, limit: call.params["limit"]?.intValue)
-            },
+            }.readingNoSnapshot(),
             .snapshot("debug.hangs") { [weak self] call in
                 guard let self else { throw Self.stopped }
                 guard let watchdog = self.watchdog else {
@@ -48,19 +48,20 @@ extension ControlRouter {
                     "over_budget_count": JSONValue(overBudgetCount),
                     "over_budget": .array(overBudget.map(\.json)),
                 ]
-            },
+            }.readingNoSnapshot(),
             .snapshot("debug.queue") { [weak self] call in
                 guard let self else { throw Self.stopped }
                 var stats = self.workQueue.stats.json
                 if case .object(var members) = stats {
                     members["max_pending"] = JSONValue(self.workQueue.limits.maxPending)
                     members["frame_budget_ms"] = .number(self.workQueue.limits.frameBudget.fractionalMilliseconds)
+                    // The generation published now: this report builds no snapshot of its own.
                     members["snapshot_generation"] = JSONValue(Int(truncatingIfNeeded: call.snapshot.generation))
                     stats = .object(members)
                 }
                 if call.params["reset"]?.boolValue == true { self.workQueue.resetStats() }
                 return stats
-            },
+            }.readingNoSnapshot(),
         ]
     }
 }
@@ -83,7 +84,7 @@ extension ControlRouter {
                 report["timer_armed"] = .bool(health.isTimerArmed)
                 report["holds_replace"] = .bool(health.holdsReplace)
                 return .object(report)
-            },
+            }.readingNoSnapshot(),
             .async("debug.health.inject") { call in
                 guard let id = call.params["id"]?.stringValue, !id.isEmpty else { throw ControlError.invalidParams("id is required") }
                 guard let fault = call.params["fault"]?.stringValue, ["hang", "resume"].contains(fault) else {

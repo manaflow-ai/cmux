@@ -71,7 +71,7 @@ extension MacScreenPages {
                     return answer
                 }
                 return Self.stateReply(fresh.map { ($0, nil) } ?? cache.cached(), tab: call.params["tab"]?.stringValue, fresh: fresh != nil)
-            },
+            }.readingNoSnapshot(),
             .async(Self.releaseMethods[1]) { [weak self] call in
                 guard let self else { return .null }
                 return await replayAnswer(call.params)

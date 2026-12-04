@@ -2,6 +2,7 @@ import AppKit
 public import CmuxNextBrowser
 import CmuxNextCompat
 public import CmuxNextTabs
+import CmuxNextWakeups
 public import CoreGraphics
 import CryptoKit
 public import Foundation
@@ -19,10 +20,11 @@ import UniformTypeIdentifiers
 ///
 /// A read answers from memory at once and touches no file: a miss starts that origin's one disk read off the main
 /// thread (naming its file hashes the origin, there too) and answers nil. Reading a miss inside an observed scope
-/// observes that origin's own cell: the disk read that lands writes it, so the scopes that asked for that origin map
-/// again with its icon, and no other (a cold start with 1,100 sidebar rows mapped each row once per landed origin).
-/// ``keep(_:origin:profile:persist:)`` writes nothing observed (a read path calls it, and no other scope may map again
-/// in the middle of an update).
+/// observes that origin's own cell, and the scopes that asked for an origin map again with its icon, and no other (a
+/// cold start with 1,100 sidebar rows mapped each row once per landed origin), when an icon for it comes into memory,
+/// whatever put it there (``wake(_:)``): the disk read that lands, or a fresh icon kept for another tab of the origin.
+/// ``keep(_:origin:profile:persist:)`` writes nothing observed in its own turn (a read path calls it, and no other scope
+/// may map again in the middle of an update): its wake runs on the next turn.
 @MainActor
 @Observable
 public final class OriginFaviconKeeper {
@@ -33,7 +35,7 @@ public final class OriginFaviconKeeper {
 
     /// Counts disk reads that landed an icon (unobserved by reads: each reader observes its origin's ``landed`` cell).
     public private(set) var revision = 0
-    /// One cell per origin a read missed: true once its disk read landed an icon.
+    /// One cell per origin a read missed, until an icon for it comes into memory (``wake(_:)``).
     @ObservationIgnored private let landed = ObservedMap<Key, Bool>()
     /// Reads one stored icon file; runs off the main thread (tests count it).
     @ObservationIgnored private let readFile: @Sendable (URL) -> CGImage?
@@ -65,8 +67,8 @@ public final class OriginFaviconKeeper {
     public func kept(origin: String, profile: BrowserProfileID) -> TabImage? {
         let key = Key(profile: profile, origin: origin)
         if let image = memory.peek(key) { return image }
-        guard directory != nil else { return nil } // nothing on disk to land
         _ = landed[key]
+        guard directory != nil else { return nil } // nothing on disk to land; a kept fresh icon still wakes the reader
         loadFromDisk(key)
         return nil
     }
@@ -84,8 +86,11 @@ public final class OriginFaviconKeeper {
     public func keep(_ image: TabImage, origin: String, profile: BrowserProfileID, persist: Bool) {
         let key = Key(profile: profile, origin: origin)
         if memory.peek(key) !== image {
+            let missed = memory.peek(key) == nil
             memory.set(image, for: key)
             asked.insert(key)
+            // A reader that missed this origin (its disk read in flight, or done with no file) shows it now.
+            if missed { MainDelivery().later { [weak self] in self?.wake(key) } }
         }
         guard persist, let directory, written.peek(key) !== image else { return }
         let now = ContinuousClock.now
@@ -113,14 +118,22 @@ public final class OriginFaviconKeeper {
             }.value
             guard let self else { return }
             self.loading[key] = nil
+            // A fresh icon kept meanwhile wins, and its keep wakes the readers.
             guard let loaded, self.memory.peek(key) == nil else { return }
             let image = TabImage(loaded)
             self.memory.set(image, for: key)
             self.written.set(image, for: key)
-            self.landed[key] = true
+            self.wake(key)
             self.revision += 1
             self.onLoaded()
         }
+    }
+
+    /// An icon for `key` came into memory: wakes the readers that missed it (they read memory again), then drops the
+    /// cell, so the map holds only origins a reader waits for.
+    private func wake(_ key: Key) {
+        landed[key] = true
+        landed[key] = nil
     }
 
     /// The file `origin`'s icon for `profile` persists in under `directory`.

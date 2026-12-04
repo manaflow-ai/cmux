@@ -28,7 +28,7 @@ extension DaemonService {
                 }
             }
             return .object(report)
-        }
+        }.readingNoSnapshot()
     }
 
     /// `debug.daemon` (DEBUG builds; a release router drops every `debug.*`
