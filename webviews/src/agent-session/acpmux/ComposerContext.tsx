@@ -98,6 +98,7 @@ import {
 import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "./chatMachine";
 import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
+import { HybridIcon } from "./hybrid/HybridIcon";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
@@ -680,6 +681,8 @@ export function ComposerContext({
   // Auto picked (autoWhereModel.ts): the Where chip looks Auto until the daemon says where.
   const autoPicked = runMode?.auto?.picked === true && !readOnly;
   const autoLook = runMode?.auto?.look ?? AUTO_LOOK;
+  // Hybrid picked (hybrid/chatStartMode.ts): the Where chip says Hybrid; the chat starts here on Cloud's picker.
+  const hybridPicked = runMode?.auto?.hybrid?.picked === true && !readOnly;
   // The Cloud options chip: a new chat bound for Cloud, picked or by Auto with its Cloud leg (cloudOptions/).
   const cloudOptionsShown = !started && (cloudPicked || (autoPicked && runMode?.auto?.cloud === true));
   const newChats = started && onNewChat !== undefined;
@@ -1044,21 +1047,25 @@ export function ComposerContext({
     folderState === "cloudFresh" && startedCloudFolder === undefined ? t(FOLDERLESS_CLOUD_LABELS.detail) : undefined;
   // A saved environment on this Mac is This Mac's; on an SSH machine, Other devices'.
   const offMac = !cloudSide && !sandboxPicked && (pickedOff || (savedPick !== undefined && savedPick.kind !== "local"));
-  const whereName = autoPicked
-    ? t("composer.auto")
-    : sandboxPicked
-      ? t("composer.sandboxed")
-      : cloudSide
-        ? t("composer.cloud")
-        : offMac
-          ? t("composer.otherDevices")
-          : t("composer.thisMac");
+  const whereName = hybridPicked
+    ? t("hybrid.mode.hybrid")
+    : autoPicked
+      ? t("composer.auto")
+      : sandboxPicked
+        ? t("composer.sandboxed")
+        : cloudSide
+          ? t("composer.cloud")
+          : offMac
+            ? t("composer.otherDevices")
+            : t("composer.thisMac");
   // The Where control's accessible name and tooltip also name the machine, which a narrow strip shows only as an icon.
   const wherePlace =
     (offMac || savedPick !== undefined || (cloudSide && !cloudPicked && !pageOnCloud)) && placeName
       ? `${whereName} · ${placeName}`
       : whereName;
-  const whereIcon = autoPicked ? (
+  const whereIcon = hybridPicked ? (
+    <HybridIcon />
+  ) : autoPicked ? (
     <AutoIcon look={autoLook} />
   ) : sandboxPicked || cloudSide ? (
     <EnvironmentIcon kind="cloud" />
@@ -1269,15 +1276,19 @@ export function ComposerContext({
                 label={t("composer.computer")}
                 menu="Computer"
                 value={
-                  autoPicked
-                    ? t("composer.auto")
-                    : sandboxPicked || cloudPicked
-                      ? t(sandboxPicked ? "composer.sandboxed" : "composer.cloud")
-                      : placeName
+                  hybridPicked
+                    ? t("hybrid.mode.hybrid")
+                    : autoPicked
+                      ? t("composer.auto")
+                      : sandboxPicked || cloudPicked
+                        ? t(sandboxPicked ? "composer.sandboxed" : "composer.cloud")
+                        : placeName
                 }
                 face={
                   // Sandboxed (hq#3367) or Cloud picked: the control names it where the machine was.
-                  autoPicked ? (
+                  hybridPicked ? (
+                    <LocationFace icon={<HybridIcon />} value={t("hybrid.mode.hybrid")} chevron />
+                  ) : autoPicked ? (
                     <LocationFace icon={<AutoIcon look={autoLook} />} value={t("composer.auto")} chevron />
                   ) : sandboxPicked || cloudPicked ? (
                     <LocationFace

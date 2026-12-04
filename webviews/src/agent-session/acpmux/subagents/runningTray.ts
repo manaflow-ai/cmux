@@ -117,6 +117,10 @@ function childRetries(sessions: readonly StartedSession[]): (agent: Subagent) =>
 const liveSession = (session: StartedSession) =>
   session.state === "running" || session.state === "waiting" || sessionRetry(session).kind === "retrying";
 
+/// The composer's hat is off for now (Austin, 2026-12-03: "let's get rid of this for now"): what runs stays in the
+/// transcript and the Background tasks panel. True draws it again as before.
+export const COMPOSER_HAT_SHOWN: boolean = false;
+
 /// Whether the composer's hat shows. The hat lists the chat's own subagents, commands and started
 /// chats, so a pane that shows one subagent (its own pane right of the chat, or the chat's pane
 /// opened on it) draws none: the hat is the parent chat's, as its queue and turn controls are.

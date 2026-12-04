@@ -19,7 +19,12 @@
 // Session Info's machine row opens this same menu (`trigger="row"`, MachineRowMenu.tsx; Leo, 2026-12-01: "the device
 // name section can be like either context menu where it's like the bottom center composer thing"), with the chat's
 // place choices (Local, AutoCloud, Cloud) and the plan's gate at its foot.
-import { memo, useEffect, useId, useMemo, useRef } from "react";
+//
+// Its head (Austin, 2026-12-03, of another product's card: "stuff like this with a Move to cloud icon ... and then have
+// the green button for online"): the machine's name over what kind of chat this is (Hybrid, This Mac only), and its
+// state at the end, a green dot and Online, or Offline in grey. Move to Cloud has the cloud icon, and a row the app or
+// Hybrid's gate refuses says why at its end in muted ink (hybrid/chatStartMode.ts).
+import { memo, useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import {
   Menu,
   MenuButton,
@@ -34,6 +39,7 @@ import {
 import { Tooltip } from "../../../ui/Tooltip";
 import { gateAction } from "../hybrid/blockedAction";
 import type { HybridBlocked, HybridPin } from "../hybrid/hybridModel";
+import { useChatStartMode, type ChatStartMode } from "../hybrid/chatStartMode";
 import {
   MACHINE_PLACE_HINT_KEYS,
   MACHINE_PLACE_KEYS,
@@ -101,6 +107,8 @@ export type MachineChipProps = {
   trigger?: "chip" | "row";
   /// Session Info: the chat's place choices at the menu's foot (`place.modes`), the pick, and the plan's gate.
   choices?: MachineChoices | undefined;
+  /// How the chat started (hybrid/chatStartMode.ts): the head's second line says Hybrid or This Mac only.
+  startMode?: ChatStartMode | undefined;
 };
 
 /// The chat's place choices the menu offers at its foot: Local, AutoCloud, Cloud (`chatPlace.set`).
@@ -144,6 +152,27 @@ function refused(reason: string | undefined): { disabled?: true; subtitle?: stri
   return reason.trim() ? { disabled: true, subtitle: reason } : { disabled: true };
 }
 
+/// A reason this short sits at the row's end in muted ink (Device offline, Hybrid chats only); a longer one wraps under
+/// the row's title as before.
+const SHORT_REASON = 24;
+
+/// A refused row with an icon: its reason at the end when short, else under the title.
+function refusedAtEnd(reason: string | undefined): { disabled?: true; subtitle?: string; trailing?: ReactNode } {
+  const text = reason?.trim();
+  if (reason === undefined) return {};
+  if (!text) return { disabled: true };
+  if (text.length > SHORT_REASON) return { disabled: true, subtitle: text };
+  return { disabled: true, trailing: <span className="acpmux-machine-menu-why">{text}</span> };
+}
+
+/// The head's second line: what kind of chat this is on this Mac, else the machine's kind.
+function machineHeadNote(kind: MachineChipWhere["kind"], startMode: ChatStartMode | undefined, t: Translate): string {
+  if (kind === "local" && startMode === "hybrid") return t("hybrid.mode.hybrid");
+  if (kind === "local" && startMode === "local") return t("hybrid.pin.local");
+  if (kind === "local" && startMode === "auto") return t("composer.auto");
+  return t(MACHINE_KIND_LABELS[kind]);
+}
+
 /// The chip and its menu, from what the page holds. No state of its own beyond the menu's open state.
 export function MachineChipView({
   machine,
@@ -158,6 +187,7 @@ export function MachineChipView({
   actions,
   trigger = "chip",
   choices,
+  startMode,
 }: MachineChipProps) {
   const t = useT();
   const failedId = useId();
@@ -211,6 +241,11 @@ export function MachineChipView({
       ? { to: "", direction: place.status.move?.direction === "to_mac" ? ("toLocal" as const) : ("toCloud" as const) }
       : undefined);
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
+  // The head's end: a move's state word with its dot, else Online (green) or Offline (grey). This Mac is online while
+  // this page runs; another machine is as acpmux's link says (unknown counts as online, as the chip's dot does).
+  const online = state === "ready" && (where.kind === "local" || connected !== false);
+  const headDot = word ? machineChipDot(state) : online ? "live" : "idle";
+  const headWord = word ?? t(online ? "machineChip.online" : "machineLink.offline");
   // What happened, in plain words (Rust's cause, machineChipModel.ts failedLines), and its detail under it.
   const failed = move && failedLines(move, { thisMac, cloud: t("place.cloud") });
   const failedLine = failed ? t(failed.headline.key, failed.headline.params) : t("machineChip.lastFailedPlain");
@@ -287,11 +322,15 @@ export function MachineChipView({
             ))}
           </>
         ) : (
-          <div className="acpmux-machine-menu-head">
-            <EnvironmentIcon kind={where.kind} name={name} />
-            <MenuName className="acpmux-machine-menu-name">{name}</MenuName>
-            <StateDot state={state} />
-            {word && <span className="acpmux-machine-menu-state">{word}</span>}
+          <div className="acpmux-machine-menu-head" data-state={state}>
+            <span className="acpmux-machine-menu-title">
+              <MenuName className="acpmux-machine-menu-name">{name}</MenuName>
+              <span className="acpmux-machine-menu-sub">{machineHeadNote(where.kind, startMode, t)}</span>
+            </span>
+            <span className="acpmux-machine-menu-state" data-dot={headDot}>
+              <span className="acpmux-machine-chip-dot" data-dot={headDot} aria-hidden="true" />
+              {headWord}
+            </span>
           </div>
         )}
         {anyMachineMenuRow(rows) && <MenuSeparator />}
@@ -303,10 +342,14 @@ export function MachineChipView({
         {rows.toCloud && (
           <MenuItem
             data-value="machine-move-cloud"
-            {...refused(offloadReasons.move)}
+            className="acpmux-machine-menu-move"
+            {...refusedAtEnd(offloadReasons.move)}
             onSelect={() => actions.move("move")}
           >
-            {t("composer.moveToCloud")}
+            <span className="acpmux-machine-menu-row-label">
+              <EnvironmentIcon kind="cloud" />
+              {t("composer.moveToCloud")}
+            </span>
           </MenuItem>
         )}
         {rows.devices && (
@@ -444,6 +487,7 @@ function MachineChipMount({
   claims?: () => PlaceClaims;
 }) {
   const { place, moveTargets } = useHeaderState();
+  const startMode = useChatStartMode(session);
   const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
   const resources = useMemo<MachineResources | undefined>(
     () =>
@@ -488,6 +532,7 @@ function MachineChipMount({
       offloadReasons={offloadReasons}
       targets={onMoveTo ? moveTargets : []}
       actions={actions}
+      startMode={startMode}
     />
   );
 }

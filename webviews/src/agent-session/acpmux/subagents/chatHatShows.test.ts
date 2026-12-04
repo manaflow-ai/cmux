@@ -3,7 +3,7 @@
 // runningTray.ts `chatHatShows`, read by App.tsx `hasTray`.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { chatHatShows } from "./runningTray";
+import { chatHatShows, COMPOSER_HAT_SHOWN } from "./runningTray";
 
 const chat = { quick: false, freshView: false, subagent: undefined, running: 1, finished: 0 };
 
@@ -26,6 +26,10 @@ describe("chatHatShows", () => {
 
   test("the pane reads the subagent it shows or opens on", () => {
     const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
-    expect(app).toMatch(/const hasTray = chatHatShows\(\{[^}]*subagent: shownSubagentId,/);
+    expect(app).toMatch(/const hasTray =\s*COMPOSER_HAT_SHOWN &&\s*chatHatShows\(\{[^}]*subagent: shownSubagentId,/);
+  });
+
+  test("the hat is off for now: no chat draws it", () => {
+    expect(COMPOSER_HAT_SHOWN).toBe(false);
   });
 });
