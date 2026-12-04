@@ -549,7 +549,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page (the grid is about to show it).
     public func captureSnapshot() {
-        if let image = controller?.snapshot() {
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows rows.
+        if let image = controller?.snapshot(), snapshot == nil || !TerminalFrameKeep.isBlank(image) {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -571,7 +572,15 @@ public final class TerminalModel {
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()
         Task { @MainActor [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { capture.render() }.value
+            let hasCard = self?.snapshot != nil
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let image = capture.render()
+                // A blank frame (a page whose surface drew nothing yet: a live neighbour not
+                // streaming) never replaces a card that shows something: the dock's preview
+                // and the grid's card went empty (Aziz, 2026-12-03).
+                if hasCard, let image, TerminalFrameKeep.isBlank(image) { return nil }
+                return image
+            }.value
             // A newer card (another refresh, the grid opening) wins.
             guard let self, let image, serial == self.cardRenders else { return }
             self.snapshot = image
