@@ -722,9 +722,9 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
+        // Parked off screen or back in a pane, in the same window (no window move tells the probes): the socket, the
+        // owed pushes and the page's held ones hear whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
+        sightMayHaveChanged()
         onNativeToolOwnerChange?()
     }
 

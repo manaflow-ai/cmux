@@ -249,7 +249,7 @@ extension AgentPaneView: DrawnParkable {
     /// Shown again: the page is no longer drawn away.
     func cameBackDrawn() {
         page?.setDrawnAway(false)
-        transportPacer?.visibilityChanged()
+        sightMayHaveChanged()
         toastAvoidanceMoved()
     }
 }
