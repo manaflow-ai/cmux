@@ -311,15 +311,20 @@ def screen_panes():
     return b, sorted(cells, key=lambda p: p["cellS"]["x"])
 
 
+CALIB = []
+
+
 def calibrate(tab, cells, mx_script):
     """Which pane shows the page, and the page's client-to-screen offset: the real pointer moves over each pane's
     middle and the page reports clientX/Y when it is over the page."""
+    CALIB.clear()
     for index, cell in enumerate(cells):
         c = cell["borderS"]
         probe = (c["x"] + c["w"] * 0.5, c["y"] + c["h"] * 0.6)
         page_eval(tab, mx_script[1])
         mouse(5, *probe); time.sleep(0.15); mouse(5, probe[0] + 1, probe[1]); time.sleep(0.25)  # sleep-ok: real moves
         mx = page_eval(tab, mx_script[0])
+        CALIB.append({"pane": cell.get("pane"), "probe": probe, "mx": mx})
         if mx and mx[0] is not None:
             return index, (probe[0] + 1 - mx[0], probe[1] - mx[1])
     return None, None
@@ -388,6 +393,9 @@ def run_case(name, plan, expect):
         g = until(lambda: geometry(tab), 20, 0.5)
         if not g:
             case["error"] = "no geometry"
+            case["diag"] = {"bounds": window_bounds(), "panes": [[p.get("pane"), p.get("cell")] for p in panes()], "calib": list(CALIB),
+                            "page": page_eval(tab, "[location.href, document.readyState, document.hasFocus()]")}
+            shot(f"{name}-nogeo")
             return
         case["panes_before"] = len(g["panes"])
         tabs_before = {t.get("id") for t in tabs()}
