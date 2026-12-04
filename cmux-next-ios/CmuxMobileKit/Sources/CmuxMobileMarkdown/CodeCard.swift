@@ -36,6 +36,8 @@ public struct CodeCard: View {
                 Text(CodeHighlightCache.shared.highlighted(code, language: language))
                     .font(.system(size: codeSize, design: .monospaced))
                     .lineSpacing(codeSize * 0.46)
+                    // A hold selects the code; no transcript row has a long-press menu (Aziz, 2026-12-03).
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: !wrapCode, vertical: true)
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
@@ -67,14 +69,6 @@ public struct CodeCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
-        }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { copy() }
-            Button("Select Text", systemImage: "selection.pin.in.out") { SelectableTextView(code, monospaced: true).present() }
-            Button("Copy as Markdown", systemImage: "text.document") {
-                UIPasteboard.general.string = "```\(language ?? "")\n\(code)\n```"
-            }
-            ShareLink(item: code) { Label("Share", systemImage: "square.and.arrow.up") }
         }
     }
 
