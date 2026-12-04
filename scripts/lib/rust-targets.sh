@@ -45,7 +45,7 @@ ensure_rust_targets() {
   # so every target goes to the add, which reports the real error.
   installed="$(rustup target list ${toolchain_args[@]+"${toolchain_args[@]}"} --installed 2>/dev/null || true)"
   for target in "$@"; do
-    grep -Fxq -- "$target" <<<"$installed" || missing+=("$target")
+    grep -Fxq -- "$target" < <(printf '%s\n' "$installed") || missing+=("$target")
   done
   if [[ ${#missing[@]} -eq 0 ]]; then
     echo "Rust targets already installed: $*"
@@ -83,7 +83,7 @@ ensure_rust_toolchain() {
     else
       continue
     fi
-    IFS=',' read -r -a value <<<"$value"
+    IFS=',' read -r -a value < <(printf '%s\n' "$value")
     components+=("${value[@]}")
   done
   if rustup toolchain list 2>/dev/null | awk '{print $1}' | grep -Eq -- "^${toolchain//./\\.}(-|$)"; then
@@ -94,7 +94,7 @@ ensure_rust_toolchain() {
       installed_components="$(rustup component list --toolchain "$toolchain" --installed 2>/dev/null || true)"
     fi
     for component in ${components[@]+"${components[@]}"}; do
-      grep -Eq -- "^${component//./\\.}(-|$)" <<<"$installed_components" || { missing_component=1; break; }
+      grep -Eq -- "^${component//./\\.}(-|$)" < <(printf '%s\n' "$installed_components") || { missing_component=1; break; }
     done
     if [[ "$missing_component" -eq 0 ]]; then
       echo "Rust toolchain already installed: $toolchain${components[0]+ (components: ${components[*]})}"

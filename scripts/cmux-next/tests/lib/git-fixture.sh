@@ -40,7 +40,7 @@ if _git_fixture_names=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git re
   && [[ -n "$_git_fixture_names" ]]; then
   # Whitespace whatever the caller's IFS is: under IFS=: the list was one word and nothing was unset (the
   # differential sweep of the review of cmux#41810 / hq#9795).
-  IFS=$' \t\n' read -r -d '' -a _git_fixture_redirects <<<"$_git_fixture_names" || true
+  IFS=$' \t\n' read -r -d '' -a _git_fixture_redirects < <(printf '%s\n' "$_git_fixture_names") || true
 else
   _git_fixture_redirects=(GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE
     GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX

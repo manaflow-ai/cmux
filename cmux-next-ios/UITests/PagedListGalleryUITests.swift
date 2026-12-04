@@ -143,7 +143,10 @@ final class PagedListGalleryUITests: XCTestCase {
         }
         for direction in ["down", "up"] {
             lab = open("\(direction):normal", ["-cmux-mobile-paged-lab-sections"])
-            shot(lab, "sections-\(direction)", when: any(lab.app, "lab.tiles"))
+            // `.up` opens at its newest rows, far from the tiles above its oldest section: a section header shows it.
+            let sections = direction == "down" ? any(lab.app, "lab.tiles")
+                : lab.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "lab.list.header.")).firstMatch
+            shot(lab, "sections-\(direction)", when: sections)
             lab.app.terminate()
         }
         lab = open("grouped:paged", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
@@ -154,11 +157,12 @@ final class PagedListGalleryUITests: XCTestCase {
         lab = open("agentchats:pages")
         shot(lab, "agentchats-rows", when: any(lab.app, "agentChats.row.chat-0"))
         lab.app.terminate()
-        lab = open("agentchats:slow")
+        // The older page never answers here (`stall`), so the spinner is still there when it is shot.
+        lab = open("agentchats:stall")
         if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
             let loading = any(lab.app, "agentChats.list.edge.loading")
             for _ in 0..<4 where !loading.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-loading", when: loading, timeout: 3)
+            shot(lab, "agentchats-edge-loading", when: loading, timeout: 5)
         } else {
             missing.append("agentchats-edge-loading")
         }

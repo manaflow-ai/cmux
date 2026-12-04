@@ -251,7 +251,8 @@ export interface ComposerChipOptions {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Events. An event is an invalidation with no payload; the live lists below re-read on it.
+// Events. A `<family>.changed` event is an invalidation with no payload; the live lists below re-read
+// on it. A stream with a body (`terminal.input`) hands it to the listener.
 
 /** The streams an extension can subscribe to, with the read op (and so the scope) each needs. */
 export type EventStream = keyof typeof eventTable.events
@@ -270,13 +271,31 @@ export function scopeFor(stream: EventStream): string {
  * also unsubscribed when that render or effect is disposed. An unknown stream throws, so a typo
  * fails at load instead of never firing.
  */
-export function on(stream: EventStream, fn: () => void): () => void {
+export function on(stream: EventStream, fn: (body?: unknown) => void): () => void {
   if (!Object.hasOwn(eventTable.events, stream)) {
     throw new Error(`cmux-extension-sdk: unknown event stream ${JSON.stringify(stream)}; known: ${EVENT_STREAMS.join(", ")}`)
   }
-  const off = cmux.events.on(stream, () => fn())
+  const off = cmux.events.on(stream, (body: unknown) => fn(body))
   onCleanup(off)
   return off
+}
+
+/** One `terminal.input` event: the person typed into `terminal` `count` times since its last event. */
+export interface TerminalInput {
+  terminal: string
+  count: number
+}
+
+/**
+ * Calls `fn` while the person types: at most once per terminal every 50 ms, with that terminal's id
+ * and the inputs since its last call, never the keys. Needs `terminal_typing:read`. Input an extension
+ * sends, or an agent or script sends without attaching to the terminal, never counts.
+ */
+export function onTerminalInput(fn: (input: TerminalInput) => void): () => void {
+  return on("terminal.input" as EventStream, (body) => {
+    const input = body as Partial<TerminalInput> | undefined
+    if (typeof input?.terminal === "string" && typeof input.count === "number") fn({ terminal: input.terminal, count: input.count })
+  })
 }
 
 // ---------------------------------------------------------------------------------------------

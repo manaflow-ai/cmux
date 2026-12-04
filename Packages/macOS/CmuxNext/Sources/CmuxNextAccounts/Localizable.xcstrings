@@ -13775,127 +13775,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This permanently deletes your cmux account and sign-in, every Cloud machine you own with its disks, your saved sessions and backups in the vault, your paired devices, and teams where you are the only member. Active subscriptions are canceled. Teams you share stay. This can't be undone."
+            "value": "This permanently deletes your cmux account, your Cloud machines and their disks, your vault sessions and backups, your paired devices, and teams where you're the only member. Active subscriptions are canceled. Shared teams stay. This can't be undone."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يؤدي هذا إلى حذف حسابك في cmux وتسجيل الدخول نهائيًا، وكل جهاز Cloud تملكه مع أقراصه، وجلساتك المحفوظة ونسخك الاحتياطية في الخزنة، وأجهزتك المقترنة، والفرق التي أنت عضوها الوحيد. تُلغى الاشتراكات النشطة. تبقى الفرق المشتركة. لا يمكن التراجع عن ذلك."
+            "value": "يؤدي هذا إلى حذف حسابك في cmux نهائيًا، وأجهزة Cloud الخاصة بك وأقراصها، وجلساتك ونسخك الاحتياطية في الخزنة، وأجهزتك المقترنة، والفرق التي أنت عضوها الوحيد. تُلغى الاشتراكات النشطة. تبقى الفرق المشتركة. لا يمكن التراجع عن ذلك."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ovo trajno briše vaš cmux račun i prijavu, svaku Cloud mašinu koju posjedujete s njenim diskovima, sačuvane sesije i rezervne kopije u trezoru, uparene uređaje i timove u kojima ste jedini član. Aktivne pretplate se otkazuju. Zajednički timovi ostaju. Ovo se ne može poništiti."
+            "value": "Ovo trajno briše vaš cmux račun, vaše Cloud mašine i njihove diskove, sesije i rezervne kopije u trezoru, uparene uređaje i timove u kojima ste jedini član. Aktivne pretplate se otkazuju. Zajednički timovi ostaju. Ovo se ne može poništiti."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dette sletter permanent din cmux-konto og login, alle Cloud-maskiner du ejer med deres diske, dine gemte sessioner og sikkerhedskopier i boksen, dine parrede enheder og teams, hvor du er det eneste medlem. Aktive abonnementer annulleres. Teams, du deler, bliver. Det kan ikke fortrydes."
+            "value": "Dette sletter permanent din cmux-konto, dine Cloud-maskiner og deres diske, dine sessioner og sikkerhedskopier i boksen, dine parrede enheder og teams, hvor du er det eneste medlem. Aktive abonnementer annulleres. Delte teams bliver. Det kan ikke fortrydes."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dadurch werden dein cmux-Konto und deine Anmeldung, jede Cloud-Maschine, die dir gehört, samt Festplatten, deine gespeicherten Sitzungen und Backups im Tresor, deine gekoppelten Geräte und Teams, in denen du das einzige Mitglied bist, endgültig gelöscht. Aktive Abos werden gekündigt. Geteilte Teams bleiben. Das kann nicht rückgängig gemacht werden."
+            "value": "Dadurch werden dein cmux-Konto, deine Cloud-Maschinen samt Festplatten, deine Sitzungen und Backups im Tresor, deine gekoppelten Geräte und Teams, in denen du das einzige Mitglied bist, endgültig gelöscht. Aktive Abos werden gekündigt. Geteilte Teams bleiben. Das kann nicht rückgängig gemacht werden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esto elimina para siempre tu cuenta de cmux y tu inicio de sesión, cada máquina de Cloud que tengas con sus discos, tus sesiones guardadas y copias de seguridad en la bóveda, tus dispositivos vinculados y los equipos en los que eres el único miembro. Las suscripciones activas se cancelan. Los equipos que compartes se mantienen. No se puede deshacer."
+            "value": "Esto elimina para siempre tu cuenta de cmux, tus máquinas de Cloud y sus discos, tus sesiones y copias de seguridad de la bóveda, tus dispositivos vinculados y los equipos en los que eres el único miembro. Las suscripciones activas se cancelan. Los equipos compartidos se mantienen. No se puede deshacer."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cela supprime définitivement votre compte cmux et votre connexion, chaque machine Cloud que vous possédez avec ses disques, vos sessions enregistrées et sauvegardes dans le coffre, vos appareils associés et les équipes dont vous êtes le seul membre. Les abonnements actifs sont résiliés. Les équipes partagées restent. Cette action est irréversible."
+            "value": "Cela supprime définitivement votre compte cmux, vos machines Cloud et leurs disques, vos sessions et sauvegardes du coffre, vos appareils associés et les équipes dont vous êtes le seul membre. Les abonnements actifs sont résiliés. Les équipes partagées restent. Cette action est irréversible."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elimina in modo permanente il tuo account cmux e l'accesso, ogni macchina Cloud che possiedi con i suoi dischi, le sessioni salvate e i backup nel vault, i dispositivi associati e i team in cui sei l'unico membro. Gli abbonamenti attivi vengono annullati. I team condivisi restano. L'operazione non si può annullare."
+            "value": "Elimina in modo permanente il tuo account cmux, le tue macchine Cloud e i loro dischi, le sessioni e i backup nel vault, i dispositivi associati e i team in cui sei l'unico membro. Gli abbonamenti attivi vengono annullati. I team condivisi restano. L'operazione non si può annullare."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux アカウントとサインイン、所有するすべての Cloud マシンとそのディスク、Vault に保存したセッションとバックアップ、ペアリングしたデバイス、あなただけがメンバーのチームが完全に削除されます。有効なサブスクリプションは解約されます。共有チームは残ります。元に戻せません。"
+            "value": "cmux アカウント、Cloud マシンとそのディスク、Vault のセッションとバックアップ、ペアリングしたデバイス、あなただけがメンバーのチームが完全に削除されます。有効なサブスクリプションは解約されます。共有チームは残ります。元に戻せません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "វានឹងលុបគណនី cmux និងការចូលរបស់អ្នកជាអចិន្ត្រៃយ៍ ម៉ាស៊ីន Cloud ទាំងអស់ដែលអ្នកមាន រួមទាំងថាសរបស់វា វគ្គដែលបានរក្សាទុក និងការបម្រុងទុកក្នុងឃ្លាំង ឧបករណ៍ដែលបានផ្គូផ្គង និងក្រុមដែលមានតែអ្នកជាសមាជិក។ ការជាវសកម្មត្រូវបានបោះបង់។ ក្រុមដែលចែករំលែកនៅដដែល។ មិនអាចត្រឡប់វិញបានទេ។"
+            "value": "វានឹងលុបគណនី cmux របស់អ្នកជាអចិន្ត្រៃយ៍ ម៉ាស៊ីន Cloud របស់អ្នក និងថាសរបស់វា វគ្គ និងការបម្រុងទុកក្នុងឃ្លាំង ឧបករណ៍ដែលបានផ្គូផ្គង និងក្រុមដែលមានតែអ្នកជាសមាជិក។ ការជាវសកម្មត្រូវបានបោះបង់។ ក្រុមដែលចែករំលែកនៅដដែល។ មិនអាចត្រឡប់វិញបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 계정과 로그인, 소유한 모든 Cloud 머신과 디스크, 금고에 저장된 세션과 백업, 페어링된 기기, 혼자 속한 팀이 영구적으로 삭제됩니다. 활성 구독은 취소됩니다. 공유 팀은 유지됩니다. 되돌릴 수 없습니다."
+            "value": "cmux 계정, Cloud 머신과 디스크, 금고의 세션과 백업, 페어링된 기기, 혼자 속한 팀이 영구적으로 삭제됩니다. 활성 구독은 취소됩니다. 공유 팀은 유지됩니다. 되돌릴 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dette sletter cmux-kontoen og påloggingen din permanent, alle Cloud-maskiner du eier med diskene deres, lagrede økter og sikkerhetskopier i hvelvet, sammenkoblede enheter og team der du er eneste medlem. Aktive abonnementer kanselleres. Team du deler, blir værende. Dette kan ikke angres."
+            "value": "Dette sletter cmux-kontoen din permanent, Cloud-maskinene dine med diskene deres, økter og sikkerhetskopier i hvelvet, sammenkoblede enheter og team der du er eneste medlem. Aktive abonnementer kanselleres. Delte team blir værende. Dette kan ikke angres."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spowoduje to trwałe usunięcie Twojego konta cmux i logowania, każdej Twojej maszyny Cloud wraz z dyskami, zapisanych sesji i kopii zapasowych w sejfie, sparowanych urządzeń oraz zespołów, w których jesteś jedynym członkiem. Aktywne subskrypcje zostaną anulowane. Wspólne zespoły pozostaną. Tego nie można cofnąć."
+            "value": "Spowoduje to trwałe usunięcie Twojego konta cmux, Twoich maszyn Cloud wraz z dyskami, sesji i kopii zapasowych w sejfie, sparowanych urządzeń oraz zespołów, w których jesteś jedynym członkiem. Aktywne subskrypcje zostaną anulowane. Wspólne zespoły pozostaną. Tego nie można cofnąć."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Isso exclui permanentemente sua conta cmux e seu login, cada máquina do Cloud que você possui com os discos, suas sessões salvas e backups no cofre, seus dispositivos pareados e as equipes em que você é o único membro. As assinaturas ativas são canceladas. Equipes compartilhadas permanecem. Não é possível desfazer."
+            "value": "Isso exclui permanentemente sua conta cmux, suas máquinas do Cloud e os discos delas, suas sessões e backups do cofre, seus dispositivos pareados e as equipes em que você é o único membro. As assinaturas ativas são canceladas. Equipes compartilhadas permanecem. Não é possível desfazer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Это навсегда удалит ваш аккаунт cmux и вход, все ваши машины Cloud с дисками, сохранённые сеансы и резервные копии в хранилище, сопряжённые устройства и команды, где вы единственный участник. Активные подписки будут отменены. Общие команды останутся. Это нельзя отменить."
+            "value": "Это навсегда удалит ваш аккаунт cmux, ваши машины Cloud с дисками, сеансы и резервные копии в хранилище, сопряжённые устройства и команды, где вы единственный участник. Активные подписки будут отменены. Общие команды останутся. Это нельзя отменить."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "การดำเนินการนี้จะลบบัญชี cmux และการลงชื่อเข้าใช้ของคุณอย่างถาวร รวมถึงเครื่อง Cloud ทุกเครื่องที่คุณเป็นเจ้าของพร้อมดิสก์ เซสชันที่บันทึกไว้และข้อมูลสำรองในห้องนิรภัย อุปกรณ์ที่จับคู่ และทีมที่คุณเป็นสมาชิกเพียงคนเดียว การสมัครใช้งานที่ใช้งานอยู่จะถูกยกเลิก ทีมที่แชร์จะยังอยู่ ไม่สามารถเลิกทำได้"
+            "value": "การดำเนินการนี้จะลบบัญชี cmux ของคุณอย่างถาวร รวมถึงเครื่อง Cloud ของคุณพร้อมดิสก์ เซสชันและข้อมูลสำรองในห้องนิรภัย อุปกรณ์ที่จับคู่ และทีมที่คุณเป็นสมาชิกเพียงคนเดียว การสมัครใช้งานที่ใช้งานอยู่จะถูกยกเลิก ทีมที่แชร์จะยังอยู่ ไม่สามารถเลิกทำได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu işlem cmux hesabınızı ve oturum açma bilginizi, sahip olduğunuz tüm Cloud makinelerini diskleriyle birlikte, kasadaki kayıtlı oturumlarınızı ve yedeklerinizi, eşleştirilmiş cihazlarınızı ve tek üyesi olduğunuz ekipleri kalıcı olarak siler. Etkin abonelikler iptal edilir. Paylaştığınız ekipler kalır. Bu işlem geri alınamaz."
+            "value": "Bu işlem cmux hesabınızı, Cloud makinelerinizi diskleriyle birlikte, kasadaki oturumlarınızı ve yedeklerinizi, eşleştirilmiş cihazlarınızı ve tek üyesi olduğunuz ekipleri kalıcı olarak siler. Etkin abonelikler iptal edilir. Paylaşılan ekipler kalır. Bu işlem geri alınamaz."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Це назавжди видалить ваш обліковий запис cmux і вхід, усі ваші машини Cloud із дисками, збережені сеанси й резервні копії у сховищі, спарені пристрої та команди, де ви єдиний учасник. Активні підписки буде скасовано. Спільні команди залишаться. Цю дію не можна скасувати."
+            "value": "Це назавжди видалить ваш обліковий запис cmux, ваші машини Cloud із дисками, сеанси й резервні копії у сховищі, спарені пристрої та команди, де ви єдиний учасник. Активні підписки буде скасовано. Спільні команди залишаться. Цю дію не можна скасувати."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thao tác này xóa vĩnh viễn tài khoản cmux và thông tin đăng nhập của bạn, mọi máy Cloud bạn sở hữu cùng ổ đĩa, các phiên đã lưu và bản sao lưu trong kho, thiết bị đã ghép nối và các nhóm mà bạn là thành viên duy nhất. Các gói đăng ký đang hoạt động sẽ bị hủy. Các nhóm dùng chung vẫn giữ nguyên. Không thể hoàn tác."
+            "value": "Thao tác này xóa vĩnh viễn tài khoản cmux của bạn, các máy Cloud của bạn cùng ổ đĩa, các phiên và bản sao lưu trong kho, thiết bị đã ghép nối và các nhóm mà bạn là thành viên duy nhất. Các gói đăng ký đang hoạt động sẽ bị hủy. Các nhóm dùng chung vẫn giữ nguyên. Không thể hoàn tác."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这会永久删除你的 cmux 账户和登录、你拥有的所有 Cloud 机器及其磁盘、保管库中已保存的会话和备份、已配对的设备，以及只有你一人的团队。有效订阅会被取消。共享团队保留。此操作无法撤销。"
+            "value": "这会永久删除你的 cmux 账户、你的 Cloud 机器及其磁盘、保管库中的会话和备份、已配对的设备，以及只有你一人的团队。有效订阅会被取消。共享团队保留。此操作无法撤销。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這會永久刪除你的 cmux 帳號和登入、你擁有的所有 Cloud 機器及其磁碟、保管庫中已儲存的工作階段和備份、已配對的裝置，以及只有你一人的團隊。有效訂閱會被取消。共用團隊會保留。此動作無法復原。"
+            "value": "這會永久刪除你的 cmux 帳號、你的 Cloud 機器及其磁碟、保管庫中的工作階段和備份、已配對的裝置，以及只有你一人的團隊。有效訂閱會被取消。共用團隊會保留。此動作無法復原。"
           }
         }
       }
