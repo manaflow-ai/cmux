@@ -196,6 +196,160 @@
         "ko": {"stringUnit": {"state": "translated", "value": "Mobile을 다시 활성화하거나 해당 Mac에서 다시 로그인하세요."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Mobile を再び有効にするか、その Mac で再度サインインしてください。"}}
       }
+    },
+    "mobile.link.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connection"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connexion"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الاتصال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続"}}
+      }
+    },
+    "mobile.link.row.path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Path"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Pfad"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chemin"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المسار"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ruta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "路徑"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "路径"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "경로"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "経路"}}
+      }
+    },
+    "mobile.link.row.roundTrip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Round trip"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Umlaufzeit"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aller-retour"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زمن الذهاب والإياب"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ida y vuelta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "往返時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "往返时间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "왕복 시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "往復時間"}}
+      }
+    },
+    "mobile.link.row.echo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Keystroke echo"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tastenecho"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Écho des frappes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صدى ضغطة المفتاح"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eco de teclas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "按鍵回顯"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按键回显"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "키 입력 에코"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キー入力のエコー"}}
+      }
+    },
+    "mobile.link.row.candidates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Candidates"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Kandidaten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Candidats"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المرشحون"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Candidatos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "候選"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "候选"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "후보"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "候補"}}
+      }
+    },
+    "mobile.link.withMedian": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ (median %2$@)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ (Median %2$@)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ (médiane %2$@)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%1$@ (الوسيط %2$@)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ (mediana %2$@)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@（中位數 %2$@）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@（中位数 %2$@）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@ (중앙값 %2$@)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@（中央値 %2$@）"}}
+      }
+    },
+    "mobile.link.noEcho": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No keystrokes yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Noch keine Tastenanschläge"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucune frappe pour l’instant"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد ضغطات مفاتيح بعد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no hay pulsaciones"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚無按鍵"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "尚无按键"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 키 입력 없음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "まだキー入力がありません"}}
+      }
+    },
+    "mobile.link.measuring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Measuring…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gemessen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mesure…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ القياس…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Midiendo…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在測量…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在测量…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "측정 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "測定中…"}}
+      }
+    },
+    "mobile.link.notConnected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not connected to a Mac."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Mit keinem Mac verbunden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connecté à aucun Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متصل بأي جهاز Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No hay conexión con ningún Mac."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未連線到任何 Mac。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未连接到任何 Mac。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결된 Mac이 없습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続していません。"}}
+      }
+    },
+    "mobile.link.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein direkter Pfad erreicht deinen Mac ohne Relay. Ein Relay leitet jeden Tastenanschlag über einen Server, was Verzögerung verursacht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un chemin direct atteint votre Mac sans relais. Un relais fait passer chaque frappe par un serveur, ce qui ajoute du délai."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يصل المسار المباشر إلى جهاز Mac دون مرحّل. أما المرحّل فيمرّر كل ضغطة مفتاح عبر خادم، مما يضيف تأخيرًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Una ruta directa llega a tu Mac sin relé. Un relé lleva cada pulsación a través de un servidor, lo que añade retraso."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "直接路徑不經中繼即可連到你的 Mac；中繼會讓每次按鍵經過伺服器，因而增加延遲。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "直连路径无需中继即可到达你的 Mac；中继会让每次按键经过服务器，从而增加延迟。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "직접 경로는 릴레이 없이 Mac에 연결됩니다. 릴레이는 모든 키 입력을 서버를 거쳐 전달하므로 지연이 늘어납니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直接経路はリレーを使わずに Mac に届きます。リレーではキー入力ごとにサーバーを経由するため、遅延が増えます。"}}
+      }
+    },
+    "mobile.link.median": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "median %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Median %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "médiane %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الوسيط %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "mediana %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "中位數 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "中位数 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중앙값 %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "中央値 %@"}}
+      }
     }
   },
   "version": "1.0"

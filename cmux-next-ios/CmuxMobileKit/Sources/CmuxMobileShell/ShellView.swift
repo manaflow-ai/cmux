@@ -92,6 +92,10 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed path report for Settings → Transport → Connection and the DEV link overlay.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                LinkOverlayHost.applyLaunchDemo(demo, to: store)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -116,6 +120,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))

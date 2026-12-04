@@ -38,5 +38,6 @@ extension DevSwitches {
         .uiSpinnerConnecting,
         .stressMockAgents,
         .settingsAppearanceCards,
+        .debugLinkOverlay,
     ]
 }
