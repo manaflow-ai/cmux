@@ -88,10 +88,10 @@
     },
     {
       "id": "workspace-row-selection-clears",
-      "title": "Going back from a workspace leaves no row highlighted",
+      "title": "Opening or going back from a workspace leaves no row highlighted",
       "source": ["regression:3"],
       "kit": [],
-      "ui": [],
+      "ui": ["WorkspaceRowNoHighlightUITests"],
       "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
@@ -482,6 +482,19 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
+      "id": "list-refresh-keeps-rows",
+      "title": "Pull to refresh on the iPhone's lists (Workspaces, Home's Chiefs, PagedList) never moves the rows: the wheel turns over them under the search field while the rows spring back to their top, then shrinks away",
+      "source": ["regression:30"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"],
+      "ui": ["HomePullToRefreshUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift"
       ]
     },
     {

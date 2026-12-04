@@ -24,6 +24,25 @@ struct LinkOverlayHost: ViewModifier {
             }
         }
     }
+
+    /// A fixed link report for captures of Settings → Transport → Connection and this overlay
+    /// (`-cmux-mobile-link-report-demo turn`): a path name, `fresh` (linked, nothing measured yet) or
+    /// `two` (a second Mac on TURN beside one on the LAN). Never a real link's numbers.
+    @MainActor
+    static func applyLaunchDemo(_ demo: String, to store: AppStore) {
+        let macs = store.activeTeam?.macs ?? []
+        switch demo {
+        case "fresh":
+            if let mac = macs.first {
+                store.macLinkReport[mac.id] = MacLinkReport(transport: "wireguard", path: .directLAN,
+                                                            localCandidate: "host", remoteCandidate: "host")
+            }
+        case "two":
+            for (mac, path) in zip(macs, [MacLinkReport.Path.directLAN, .turn]) { store.macLinkReport[mac.id] = .demo(path) }
+        default:
+            if let mac = macs.first, let path = MacLinkReport.Path(rawValue: demo) { store.macLinkReport[mac.id] = .demo(path) }
+        }
+    }
 }
 
 /// The overlay's card: one block per connected Mac (its name only when there are several).
