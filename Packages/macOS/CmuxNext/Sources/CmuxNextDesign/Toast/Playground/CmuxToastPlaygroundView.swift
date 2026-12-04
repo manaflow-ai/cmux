@@ -36,12 +36,12 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
         self.openTooltips = openTooltips
         super.init(frame: .zero)
         let tuning = center.tuning
-        rows = focus.styles.map { style in
+        // Screenshot only (CMUX-1240): the picked style alone, no Corner row, so the memory toast is the shot.
+        rows = [center.style].map { style in
             CmuxToastPlaygroundRow(style: style, number: (CmuxToastStyle.allCases.firstIndex(of: style) ?? 0) + 1, themes: themes, tuning: tuning, onFire: fire) { [weak center] in
                 center?.pick($0)
             }
         }
-        corners = CmuxToastPlaygroundCorners(themes: themes, tuning: tuning)
         build()
         center.styles.follow(self)
         toastStyleDidChange(center.style)
@@ -58,7 +58,7 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
             + "Pick makes it the style of every toast and prompt in the app, now and after a relaunch.")
         intro.font = Typography.body
         intro.themeColor = { Palette.textSecondary }
-        let column = NSStackView(views: [pickedLabel, intro] + keycapsRow() + cardsRow() + [corners].compactMap { $0 } + rows)
+        let column = NSStackView(views: [pickedLabel, intro] + rows)
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 28
