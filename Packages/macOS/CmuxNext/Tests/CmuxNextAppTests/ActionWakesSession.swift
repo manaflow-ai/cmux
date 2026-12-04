@@ -121,12 +121,16 @@ final class ActionWakesSession {
     }
 
     /// Runs `body` on a whole window of the acted workspace and `others` other workspaces, then closes it.
-    static func open<T>(others: Int, _ body: @MainActor (ActionWakesSession) async throws -> T) async throws -> T {
+    /// `agentPages`: the environment the agent pages read; nil gives them an address that loads nothing, `[:]` the
+    /// bundled page (``LoadedAgentPageWakesDoNotGrowWithSessionTests``).
+    static func open<T>(others: Int, agentPages: [String: String]? = nil,
+                        _ body: @MainActor (ActionWakesSession) async throws -> T) async throws -> T {
         _ = NSApplication.shared
-        // An inert address for the agent pages: no page loads, so none subscribes. A page that loaded registered its
-        // view with the machine link, the link places and the chat header watch at the turn its load ended, a
-        // wall-clock time: in the large session's later steps, after the small session's last one.
-        let services = AppServices(environment: AppEnvironment.current([:]), agentPaneEnvironment: [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"])
+        // By default an inert address for the agent pages: no page loads, so none subscribes. A page that loaded
+        // registered its view with the machine link, the link places and the chat header watch at the turn its load
+        // ended, a wall-clock time: in the large session's later steps, after the small session's last one.
+        let pages = agentPages ?? [AgentPaneSource.devURLVariable: "http://127.0.0.1:9"]
+        let services = AppServices(environment: AppEnvironment.current([:]), agentPaneEnvironment: pages)
         let keys = (1..<(others + 2)).map(key)
         return try await LargeSessionWindowFixture.withController(tree: tree(others: others), keys: keys, services: services) { store, controller in
             // The wiring of `AppServices.startNonPaintServices` for the link places, alone (as WorkspaceListChangeWakeTests).
