@@ -49,6 +49,7 @@ pub const RUNS: [(&str, &str); 10] = [
     ),
     ("git status --short", " M src/net/retry.rs\n M tests/retry_test.rs\n?? notes.md\n"),
     (
+        // retry-prompt-ok: fake `git log` output a mock tool call prints, not a prompt the person answers.
         "git log --oneline -5",
         "a1b2c3d fix: keep the retry budget per host\n9f8e7d6 test: cover jittered backoff\n5a4b3c2 chore: bump link to 0.4.2\n1d2e3f4 feat: resume a session after sleep\n0c9b8a7 docs: retry policy\n",
     ),
@@ -126,6 +127,7 @@ pub const TITLES: [&str; 16] = [
     "Release script guard",
     "Snapshot diff allocs",
     "Branch review",
+    // retry-prompt-ok: made-up chat titles for the mock Codex, not a prompt the person answers.
     "Reconnect port",
     "Retry policy docs",
     "Stale unread dot",
