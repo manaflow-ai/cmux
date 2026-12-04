@@ -27,6 +27,7 @@ extension DaemonStore {
     /// it held.
     func holdOverlayPublication() -> HeldOverlayPublication {
         if listBeforeLift == nil { listBeforeLift = workspaceList }
+        index.holdWorkspaceIDWaits() // a reader of one workspace id hears the net change too
         var held = HeldOverlayPublication()
         for entry in intentLog.entries {
             if let handle = entry.undo?.heldScreen, let screen = screensByHandle[handle] {
@@ -62,6 +63,7 @@ extension DaemonStore {
                 adoptUnread(from: before)
             }
         }
+        index.publishWorkspaceIDWaits()
         for workspace in held.workspaces { workspace.publishHeldScreens() }
         for screen in held.screens { screen.publishHeldTree() }
         for pane in held.panes { pane.publishHeldTabs() }

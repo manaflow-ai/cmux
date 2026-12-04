@@ -43,12 +43,20 @@ import Foundation
     private(set) var workspacesByKey: [WorkspaceKey: WorkspaceModel] = [:]
     private(set) var workspacesByID: [String: WorkspaceModel] = [:]
     private(set) var workspacesByResource: [ResourceID: WorkspaceModel] = [:]
+    /// The home workspace (kind `home`, ``WorkspaceSnapshot/isHome``): a New Workspace's slot rule asks for it at each press.
+    private(set) var homeWorkspace: WorkspaceModel?
     /// The cells of the waits for one workspace public id (``DaemonStore/listedWorkspace(resourceID:)``): touched each
     /// time a workspace is keyed under an id it did not hold, or dropped from one. Kept by ``rebuild(_:)``.
     private(set) var workspaceResourceWaits = IDWaitCells<ResourceID>()
     /// The cells of the waits for one workspace key (``DaemonStore/listsConversationTab(inWorkspace:)``): touched each
     /// time a workspace is keyed under a key it did not hold, or dropped from one. Kept by ``rebuild(_:)``.
     private(set) var workspaceKeyWaits = IDWaitCells<WorkspaceKey>()
+    /// The cells of the readers of one workspace id (``DaemonStore/workspace(id:)``): touched when the id's record
+    /// changes (it comes, goes, or another record takes the id); while the overlay is lifted, once at the end, and only
+    /// when the record is not the one of before the lift (``holdWorkspaceIDWaits()``). Kept by ``rebuild(_:)``.
+    private(set) var workspaceIDWaits = IDWaitCells<String>()
+    /// While the overlay is lifted: the record each changed id had before the lift (``holdWorkspaceIDWaits()``).
+    var heldIDs: [String: WorkspaceModel?]?
     private(set) var tabGroupsByID: [TabGroupID: TabGroupModel] = [:]
     /// Indexed tabs the intent overlay shows (``isOverlayTab(id:surface:)``).
     private(set) var provisionalTabCount = 0
@@ -145,6 +153,8 @@ import Foundation
         let keyWaits = workspaceKeyWaits
         let keysBefore: [WorkspaceKey: WorkspaceModel] = workspacesByKey
         let takenPanes = takenPaneMembership
+        let idsBefore: [String: WorkspaceModel] = workspacesByID
+        let (idWaits, held) = (workspaceIDWaits, heldIDs)
         self = StoreIndex() // its own new cells, which no wait reads: the inserts below touch none of `waits`
         indexedRecords = counted
         takenPaneMembership = takenPanes // the same panes indexed again are no pane list change
@@ -156,6 +166,9 @@ import Foundation
         workspaceKeyWaits = keyWaits
         for (key, record) in keysBefore where workspacesByKey[key] !== record { keyWaits.touch(key) }
         for (key, record) in workspacesByKey where keysBefore[key] !== record { keyWaits.touch(key) }
+        (workspaceIDWaits, heldIDs) = (idWaits, held)
+        for (id, record) in idsBefore where workspacesByID[id] !== record { noteID(id, before: record) }
+        for (id, record) in workspacesByID where idsBefore[id] !== record { noteID(id, before: idsBefore[id]) }
         tabOrderChanged = true
     }
 
@@ -210,9 +223,13 @@ import Foundation
     }
 
     mutating func insert(_ workspace: WorkspaceModel) {
+        // Indexed again under the same id (an update, a move): its id's readers are not woken (``noteID(_:before:)``).
+        let holds = heldIDs == nil
+        if holds { holdWorkspaceIDWaits() }
         remove(workspace)
         add(workspace, .workspace(handle: workspace.handle, key: workspace.key, id: workspace.id, resource: workspace.resourceID), parent: nil)
         for screen in workspace.screens { insert(screen, in: workspace) }
+        if holds { publishWorkspaceIDWaits() }
     }
 
     mutating func insert(_ screen: ScreenModel, in workspace: WorkspaceModel) {
@@ -272,7 +289,9 @@ import Foundation
         case .workspace(let handle, let key, let id, let resource):
             guard let workspace = record as? WorkspaceModel else { return }
             workspacesByHandle[handle] = workspace
+            if workspacesByID[id] !== workspace { noteID(id, before: workspacesByID[id]) }
             workspacesByID[id] = workspace
+            if workspace.kind == "home" { homeWorkspace = workspace }
             if let key {
                 if workspacesByKey[key] !== workspace { workspaceKeyWaits.touch(key) }
                 workspacesByKey[key] = workspace
@@ -312,7 +331,11 @@ import Foundation
         switch keys {
         case .workspace(let handle, let key, let id, let resource):
             Self.drop(handle, from: &workspacesByHandle, if: record)
-            Self.drop(id, from: &workspacesByID, if: record)
+            if homeWorkspace === record { homeWorkspace = nil }
+            if workspacesByID[id] === record {
+                workspacesByID[id] = nil
+                noteID(id, before: record as? WorkspaceModel)
+            }
             if let key, workspacesByKey[key] === record {
                 workspacesByKey[key] = nil
                 workspaceKeyWaits.touch(key)

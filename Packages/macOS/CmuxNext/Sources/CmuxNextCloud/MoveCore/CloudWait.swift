@@ -616,7 +616,7 @@ public struct CloudMachineWorkspace {
                                  create: (WorkspaceKey) async throws -> Tab) async throws -> (key: WorkspaceKey, tab: Tab, created: Bool) {
         guard await live(store, within: limit) else { throw notConnected() }
         let key = chatKey(tabKey: tabKey)
-        if let listed = store.workspaces.first(where: { $0.key == key }) { return (key, try await open(listed.handle), false) }
+        if let listed = store.workspace(key: key) { return (key, try await open(listed.handle), false) }
         return (key, try await create(key), true)
     }
 

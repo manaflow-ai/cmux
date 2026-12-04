@@ -1853,7 +1853,11 @@ impl Brain {
             // wakes past it. The awake-clock timeout stays as a backstop, a
             // little after the deadline, so a lost tick never stalls the
             // timers; without the timer it is the only wait.
-            let backstop = if timer.is_some() { TIMER_SLACK } else { Duration::ZERO };
+            let backstop = if timer.is_some() {
+                TIMER_SLACK
+            } else {
+                Duration::ZERO
+            };
             let input = match deadline {
                 Some(at) => {
                     let wait = at.saturating_duration_since(Instant::now()) + backstop;

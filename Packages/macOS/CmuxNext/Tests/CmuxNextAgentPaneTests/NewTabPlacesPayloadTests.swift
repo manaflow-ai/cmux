@@ -28,10 +28,14 @@ struct NewTabPlacesPayloadTests {
             actions: actions, commands: ["make"], history: history))
     }
 
+    /// A page someone sees, whose held pushes run at once (a page nobody sees gets its places when it shows).
     private static func view(_ page: AgentPaneNewTab) throws -> AgentPaneView {
         _ = NSApplication.shared
-        return try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: page),
-                                          source: .bundled(URL(filePath: "/dev/null"))))
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: page),
+                                              source: .bundled(URL(filePath: "/dev/null"))))
+        view.shownPushes.isHidden = { _ in false }
+        view.shownPushes.nextTurn = { $0() }
+        return view
     }
 
     /// The event's `detail` object, parsed from the script the refresh sent.
@@ -93,6 +97,31 @@ struct NewTabPlacesPayloadTests {
         #expect(page.omnibar.history == original.omnibar.history)
         #expect(page.omnibar.commands == original.omnibar.commands)
         #expect(page.omnibar.folders == original.omnibar.folders)
+    }
+
+    /// A New Tab page nobody sees (behind another tab, parked, reserved) gets no script per change: its model takes
+    /// the lists at once, and the page gets one event with the newest lists when it shows.
+    @Test func aPageNobodySeesGetsTheNewestPlacesOnceWhenItShows() throws {
+        let view = try Self.view(Self.page())
+        var scripts: [String] = []
+        view.evaluateScript = { scripts.append($0) }
+        var hidden = true
+        var later: [@MainActor () -> Void] = []
+        view.shownPushes.isHidden = { _ in hidden }
+        view.shownPushes.nextTurn = { later.append($0) }
+
+        for index in 1...3 {
+            view.refreshNewTabPlaces(tabs: [AgentPaneOmnibar.Tab(id: "tab_\(index)", kind: .terminal, title: "t\(index)")], workspaces: [])
+            while !later.isEmpty { later.removeFirst()() }
+        }
+        #expect(scripts.isEmpty, "a page nobody sees got \(scripts.count) places scripts")
+        #expect(view.model.newTab?.omnibar.tabs.map(\.id) == ["tab_3"], "the model did not take the newest lists at once")
+
+        hidden = false
+        view.shownPushes.flush(view) // what the pane's visibility probe calls when it shows
+        #expect(scripts.count == 1)
+        let tabs = try #require(try Self.detail(try #require(scripts.first))["tabs"] as? [[String: Any]])
+        #expect(tabs.map { $0["id"] as? String } == ["tab_3"])
     }
 
     @Test func unchangedPlacesSendNothing() throws {

@@ -32,6 +32,7 @@ final class SidebarRows {
     /// The band groups this window leaves out (`SidebarDocProjection.bandGroupsNotListedHere`) as last shown:
     /// a move of a workspace to another window changes them with no row of this one (#25776), a space switch too.
     private var elsewhere: Set<String>?
+    private(set) var setMemo = SidebarSetMemo() // what it last set (an equal set is skipped), and the sets run
     /// The chats moving to another machine (``ChatMoves``): their rows go to that machine's section, over everything
     /// else here, until the move ends.
     var chatMoves: [SidebarChatMove] = [] {
@@ -103,7 +104,7 @@ final class SidebarRows {
         edits.applyFolds(to: &sections)
         sections = SidebarChatMove.applying(chatMoves, to: sections, moving: CloudMoveStrings.movingRow)
         // Manual order only (Leo 2026-10-20): a row state shows as a badge; attention order is the Priority view's.
-        model.setSections(sections)
+        setMemo.set(sections, on: model, elsewhere: self.elsewhere)
     }
 
     /// The live rows are a projection behind the sidebar document (`NewWorkspaceDefaultSlot.layoutCatchingUp`).

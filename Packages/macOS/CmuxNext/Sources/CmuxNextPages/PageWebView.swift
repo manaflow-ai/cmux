@@ -29,12 +29,31 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The engine options the page was made with (``PageEngineOptions``).
     public let engineOptions: PageEngineOptions
     public let router: PageRouter
-    let webView: PageWKWebView
-    public var webKitView: WKWebView { webView }
+    var _webView: PageWKWebView?
+    /// The underlying WebKit view if it has been materialized; nil on healthy Chromium pages that
+    /// never fell back to WebKit (avoids ~15 ms main-thread `WKWebView` construction & window attach).
+    var webViewIfLoaded: PageWKWebView? { _webView }
+    public var webKitViewIfLoaded: WKWebView? { _webView }
+    var webView: PageWKWebView { ensureWebView() }
+    public var webKitView: WKWebView { ensureWebView() }
     /// Whether the document can take typing yet (the dispatcher's type-ahead).
     public let inputReadiness: PageInputReadiness
-    /// The WebKit bridge (installed on every view, so a Chromium page can fall back at once).
-    let bridge: any PageHostBridge
+    /// The WebKit bridge, materialized lazily on Chromium pages only if WebKit is ever needed.
+    var webKitBridge: (any PageHostBridge)?
+    var bridge: any PageHostBridge { ensureWebKitBridge() }
+    /// Blueprint kept on Chromium-first pages so WebKit can still materialize on fallback or
+    /// explicit `webKitView` access with identical configuration and document scripts.
+    struct WebKitBlueprint {
+        let root: URL
+        let documentAttributes: [String: String]
+        let overlayProcess: PageOverlayProcess?
+    }
+    var webKitBlueprint: WebKitBlueprint?
+    var storedDocumentAttributes: [String: String] = [:]
+    var storedRefusesKeyFocus = false
+    var storedPassesScrollWheel = false
+    var storedFileDrop: PageFileDrop?
+    var storedContextMenuEditor: (@MainActor (NSMenu) -> Void)?
     /// Delivers router envelopes in order, rendering large ones off the main actor.
     let scripts: PageScriptPipeline
     /// The bridge the script FIFO and ``evaluateInPage(_:)`` use: WebKit's, or Chromium's while a
@@ -103,17 +122,24 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The last theme script sent (its payload inside), so a redraw that changes nothing sends nothing.
     private var appliedTheme: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
-    /// shown after a change paints its first frame in the new colors (cx-8w027.12).
-    private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
+    /// shown after a change paints its first frame in the new colors (cx-8w027.12); in no window, when it joins one.
+    private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.shownPushes.pushTheme() }
     /// The wallpaper still the page's glass lenses (`cmuxTheme.backdrop`), pushed after each theme.
     private lazy var glassFeed = GlassBackdropFeed(host: self, zoom: { [weak self] in self?.pageZoom ?? 1 }) { [weak self] in self?.evaluateInPage($0) }
-    private var uiScaleObservation: Task<Void, Never>?
-    /// The static status look (`WebTheme.statusIndicators`): the setting and Reduce Motion.
-    private var statusLookObservation: Task<Void, Never>?
-    private var reduceMotionObservers: [MainActorObservation] = []
+    /// The interface scale and the status look wait while the page is hidden (``PageShownPushes``, PATTERNS.md P10).
+    private(set) lazy var shownPushes = PageShownPushes(self)
+    /// The theme encoded once per theme: a park, an unpark or a redraw with the same theme encodes nothing.
+    let themeScripts = WebThemeScriptMemo()
+    /// The theme script installed at document start (``refreshDocumentStartTheme(script:)``).
+    var documentStartTheme: String?
+    /// Its superview changes in this move: ``viewDidMoveToSuperview()`` applies the theme, once, after the window move.
+    private var superviewMoves = false
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
     public var onZoomChange: (() -> Void)?
+    /// Optional document-start script evaluated once when Chromium sets up the initial document
+    /// (e.g. injecting `window.__cmuxNewTabContext` so cold New Tab loads skip the `newTab.context` round trip).
+    public var initialDocumentScript: (() -> String?)?
     public var additionalZoom: Double = 1 {
         didSet { if additionalZoom != oldValue { applyUIScale() } }
     }
@@ -123,15 +149,21 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The page never becomes first responder (``PageWKWebView/refusesKeyFocus``): a strip of chrome
     /// such as the bookmarks bar, whose clicks leave the keys where they were.
     public var refusesKeyFocus: Bool {
-        get { webView.refusesKeyFocus }
-        set { webView.refusesKeyFocus = newValue }
+        get { _webView?.refusesKeyFocus ?? storedRefusesKeyFocus }
+        set {
+            storedRefusesKeyFocus = newValue
+            _webView?.refusesKeyFocus = newValue
+        }
     }
 
     /// The page never scrolls itself; scrolls over it go to the native scroll view around it
     /// (``PageWKWebView/passesScrollWheel``): a strip inside a native list, such as the sidebar's chat history.
     public var passesScrollWheel: Bool {
-        get { webView.passesScrollWheel }
-        set { webView.passesScrollWheel = newValue }
+        get { _webView?.passesScrollWheel ?? storedPassesScrollWheel }
+        set {
+            storedPassesScrollWheel = newValue
+            _webView?.passesScrollWheel = newValue
+        }
     }
 
     public var followsUIScale = true {
@@ -143,7 +175,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var followsChatZoom = false {
         didSet {
             guard followsChatZoom != oldValue else { return }
-            observeUIScale() // track `agentPane.zoom` only while the page follows it
+            shownPushes.followUIScale() // track `agentPane.zoom` only while the page follows it
             applyUIScale()
         }
     }
@@ -214,8 +246,11 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
     /// File drops the host opens itself (``PageFileDrop``); nil gives every drop to the page.
     public var fileDrop: PageFileDrop? {
-        get { (webView as? PageWKWebView)?.fileDrop }
-        set { (webView as? PageWKWebView)?.fileDrop = newValue }
+        get { _webView?.fileDrop ?? storedFileDrop }
+        set {
+            storedFileDrop = newValue
+            _webView?.fileDrop = newValue
+        }
     }
     /// Called with their file URLs when files are dropped on the page itself (not a ``fileDrop`` the
     /// host opens): a real gesture page script can't make. In WebKit, with the drop's event in
@@ -224,7 +259,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// ``PageChromiumEvent/dragEnded(dropped:)``, within ``chromiumDropConfirmation``), its files
     /// once, with that drop's event in ``droppedEvent``.
     public var onFilesDropped: (@MainActor ([URL]) -> Void)? {
-        didSet { (webView as? PageWKWebView)?.onFilesDropped = onFilesDropped }
+        didSet { _webView?.onFilesDropped = onFilesDropped }
     }
     /// Called with their file URLs when the person picks files in the page's file input
     /// (``PageOpenPanel``, or the app's panel for a Chromium page), before the page gets them: a
@@ -239,7 +274,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// WebKit from the view; in Chromium from its Cmd-V and our own menu's Paste
     /// (``chromiumPasted()``), each with the person's event in dispatch.
     public var onPaste: (@MainActor () -> Void)? {
-        didSet { (webView as? PageWKWebView)?.onPaste = onPaste }
+        didSet { _webView?.onPaste = onPaste }
     }
     /// The files of the last drag from outside that entered the Chromium page, with when it
     /// entered; the page's drop reports them once (``onFilesDropped``).
@@ -274,7 +309,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// it), the event behind `PageCallContext.userGesture`. A host that grants one action per
     /// gesture (a file page's "Open <path>?" sheet) records the value it used.
     public var lastUserEventUptime: TimeInterval? {
-        chromiumSession != nil ? chromiumUserEventUptime : (webView as? PageWKWebView)?.lastUserEventUptime
+        chromiumSession != nil ? chromiumUserEventUptime : _webView?.lastUserEventUptime
     }
     /// When a real key or mouse event last reached the Chromium page (``PageChromiumEvent/userInput(_:)``).
     var chromiumUserEventUptime: TimeInterval?
@@ -283,7 +318,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// bar's page lent from one tab to the next) calls it, so no call in the new owner's page
     /// spends a gesture made in the old one.
     public func forgetUserActivation() {
-        (webView as? PageWKWebView)?.forgetUserActivation()
+        _webView?.forgetUserActivation()
         chromiumUserEventUptime = nil
     }
     /// The host's extra message handlers (``addMessageHandler(_:handler:)``), for a Chromium page.
@@ -332,6 +367,15 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
                              surface: SurfaceKind? = nil, dynamicResources: (any PageDynamicResourceSource)? = nil,
                              overlayProcess: PageOverlayProcess? = nil) {
         guard let root = Self.servedRoot(for: descriptor) else { return nil }
+        let hosting = PageWebView.chromiumHosting
+        let decision = Self.engineDecision(for: descriptor, options: options, hosting: hosting)
+        if decision.engine == .cef, let hosting {
+            self.init(chromiumDescriptor: descriptor, root: root, routes: routes, route: route,
+                      documentAttributes: documentAttributes, options: options, surface: surface,
+                      dynamicResources: dynamicResources, hosting: hosting, overlayProcess: overlayProcess,
+                      decision: decision)
+            return
+        }
         let handler = PageSchemeHandler(page: descriptor, root: root, dynamicSource: dynamicResources)
         let host = Self.hostConfiguration(handler: handler, documentAttributes: documentAttributes, options: options,
                                           overlayProcess: overlayProcess)
@@ -427,6 +471,14 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
                              chromium: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
                              overlayProcess: PageOverlayProcess? = nil) {
         guard Self.mayServe(descriptor, from: root, testRoot: testRoot) else { return nil }
+        let decision = Self.engineDecision(for: descriptor, options: options, hosting: chromium)
+        if decision.engine == .cef, let hosting = chromium {
+            self.init(chromiumDescriptor: descriptor, root: root, routes: routes, route: route,
+                      documentAttributes: documentAttributes, options: options, surface: surface,
+                      dynamicResources: dynamicResources, hosting: hosting, overlayProcess: overlayProcess,
+                      decision: decision)
+            return
+        }
         let host = Self.hostConfiguration(handler: PageSchemeHandler(page: descriptor, root: root,
                                                                        dynamicSource: dynamicResources),
                                           documentAttributes: documentAttributes, options: options,
@@ -435,6 +487,33 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
                   routes: routes, route: route, options: options, surface: surface,
                   dynamicResources: dynamicResources, pooled: false, load: true, chromium: chromium,
                   overlayProcess: overlayProcess)
+    }
+
+    /// Chromium-first initializer: avoids allocating an unused hidden `PageWKWebView` and
+    /// `WKWebViewConfiguration` on the main thread (~15 ms + window attach/detach commit) while
+    /// keeping `webKitBlueprint` ready for instant lazy materialization on fallback.
+    private init(chromiumDescriptor descriptor: PageDescriptor, root: URL, routes: [PageRoute], route: String?,
+                 documentAttributes: [String: String], options: PageEngineOptions, surface: SurfaceKind?,
+                 dynamicResources: (any PageDynamicResourceSource)?, hosting: any PageChromiumHosting,
+                 overlayProcess: PageOverlayProcess?, decision: PageEngineDecision) {
+        self.descriptor = descriptor
+        engineOptions = options
+        isPooled = false
+        pooledOwner = nil
+        themeSurface = surface
+        self.dynamicResources = dynamicResources
+        router = PageRouter(descriptor: descriptor, routes: routes)
+        inputReadiness = PageInputReadiness()
+        webKitBlueprint = WebKitBlueprint(root: root, documentAttributes: documentAttributes, overlayProcess: overlayProcess)
+        storedDocumentAttributes = documentAttributes
+        let target = PageScriptTarget(DeferredPageHostBridge())
+        scriptTarget = target
+        scripts = PageScriptPipeline { envelopeText in target.receive(envelopeText) }
+        engineDecision = decision
+        super.init(frame: .zero)
+        fileChooser = Self.openPanel.map { PageOpenPanel(openPanel: $0) }
+        finishCommonInit(route: route, healthFeed: hosting.healthFeed)
+        startChromium(hosting: hosting)
     }
 
     init(descriptor: PageDescriptor, configuration: WKWebViewConfiguration,
@@ -451,44 +530,42 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         self.inputReadiness = inputReadiness
         overlayProcess?.prepare(configuration)
         // webview-allow: the page host's WebKit engine; PageEnginePolicy picks it
-        webView = PageWKWebView(frame: .zero, configuration: configuration)
-        overlayProcess?.joined(webView)
-        inputReadiness.attach(webView)
-        if options.keepsLoadedWeb { WebBundleServedViews.shared.keepLoadedTree(webView) }
-        let webKitBridge = WebKitPageHostBridge(webView: webView)
-        bridge = webKitBridge
-        let target = PageScriptTarget(webKitBridge)
+        let madeWebView = PageWKWebView(frame: .zero, configuration: configuration)
+        _webView = madeWebView
+        overlayProcess?.joined(madeWebView)
+        inputReadiness.attach(madeWebView)
+        if options.keepsLoadedWeb { WebBundleServedViews.shared.keepLoadedTree(madeWebView) }
+        let madeBridge = WebKitPageHostBridge(webView: madeWebView)
+        webKitBridge = madeBridge
+        let target = PageScriptTarget(madeBridge)
         scriptTarget = target
         scripts = PageScriptPipeline { envelopeText in target.receive(envelopeText) }
         let decision = Self.engineDecision(for: descriptor, options: options, hosting: chromium)
         engineDecision = pooled || !load ? decision.webKitOnly : decision
         super.init(frame: .zero)
-        // The web view got the keyboard: WebKit focuses no element by itself, so the page focuses its
-        // primary input (Monaco) when nothing has focus (pane-focus-DESIGN.md P1).
-        webView.onBecameFirstResponder = { [weak self] in self?.send(command: PageNativeOp.focusContent) }
-        webView.contextMenuTail = { [weak self] menu in self?.appendDeveloperTools(to: menu) }
-        SystemScrollers.observe(self) { [weak self] _ in self?.applyTheme() } // theme carries data-scrollers
-        observeStatusLook()
-        wantsLayer = true
-        webView.autoresizingMask = [.width, .height]
-        webView.allowsBackForwardNavigationGestures = false
-        webView.allowsLinkPreview = false
-        Self.clearBackground(of: webView)
-        // Web Inspector in every build (Inspect Element, Cmd-Opt-I), but never on a page that refuses probes.
-        webView.isInspectable = true
-        webView.navigationDelegate = self
         fileChooser = Self.openPanel.map { PageOpenPanel(openPanel: $0) }
-        webView.uiDelegate = fileChooser
-        webView.onUserEvent = { [weak self] press in self?.noteTouch(press: press) }
-        webView.pageAcceptsFirstMouse = { [weak self] in
-            guard let self else { return false }
-            return descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse
+        configureWebView(madeWebView, bridge: madeBridge, hidden: false)
+        finishCommonInit(route: route, healthFeed: chromium?.healthFeed)
+        installDocumentStartTheme()
+        allowHealthInjection()
+        guard load else { return }
+        if engineDecision.engine == .cef, let hosting = chromium {
+            startChromium(hosting: hosting)
+        } else {
+            #if DEBUG || CMUX_BENCH_HOOKS
+            traceMark(.navigationStart)
+            #endif
+            madeWebView.load(URLRequest(url: descriptor.url(route: route)))
         }
+    }
+
+    private func finishCommonInit(route: String?, healthFeed: (any PageHealthFeed)?) {
+        SystemScrollers.observe(self) { [weak self] _ in self?.applyTheme() } // theme carries data-scrollers
+        wantsLayer = true
         setAccessibilityIdentifier("cmux.page.\(descriptor.id)")
-        addSubview(webView)
         followsChatZoom = descriptor.followsChatZoom
         applyUIScale()
-        observeUIScale()
+        shownPushes.follow()
         PageRegistry.add(self)
         let scripts = scripts
         router.send = { envelope in scripts.send(envelope) }
@@ -504,41 +581,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         router.hostGlass = { [weak self] surfaces in self?.applyHostGlass(surfaces) }
         router.contextMenu = { [weak self] params in await self?.contextMenu(params) ?? .object(["picked": .null]) }
         router.userGestureEvent = { [weak self] in self?.recentUserGestureEvent() }
-        healthFeed = chromium?.healthFeed
+        self.healthFeed = healthFeed
         wireHealthOps()
-        #if DEBUG || CMUX_BENCH_HOOKS
-        // Automation launches (no activation, a GUI host whose windows macOS reports occluded):
-        // WebKit stops drawing an occluded window, so captures saw an empty page. DEBUG only;
-        // users keep WebKit's occlusion throttling.
-        if Self.rendersWhenCovered(ProcessInfo.processInfo.environment) { keepRenderingWhenCovered() }
-        #endif
-        // Console errors, uncaught errors and rejections go to the error journal (`cmux errors`).
-        ConsoleErrorCapture(page: descriptor.id).install(in: webView.configuration.userContentController)
-        PagePaintProbe.install(in: webView.configuration.userContentController) { [weak self] in
-            self?.notePainted()
-        }
-        // A page the router serves no host ops (an app page) gets no title row press either: its report
-        // would move, zoom or minimize the window, a host op outside its namespace.
-        if descriptor.servesHostOps {
-            PageTitleRowPress.install(in: webView.configuration.userContentController) { [weak self] in self?.titleRowPressed($0) }
-        }
-        // A VoiceOver press sends the view no event; its trusted click in the page counts instead (manaflow-ai/cmux#37809).
-        PageAccessibilityPress.install(on: webView) { [weak self] in self?.webView.noteAccessibilityPress() }
-        bridge.install { [weak self] message in
-            await self?.receive(message)
-        }
         self.route = route.map { $0.hasPrefix("#") ? $0 : "#" + $0 }
-        installDocumentStartTheme()
-        allowHealthInjection()
-        guard load else { return }
-        if engineDecision.engine == .cef, let hosting = chromium {
-            startChromium(hosting: hosting)
-        } else {
-            #if DEBUG || CMUX_BENCH_HOOKS
-            traceMark(.navigationStart)
-            #endif
-            webView.load(URLRequest(url: descriptor.url(route: route)))
-        }
     }
 
     /// The current document painted its first frame (``PagePaintProbe``, either engine).
@@ -555,58 +600,13 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            uiScaleObservation?.cancel()
-            statusLookObservation?.cancel()
-        }
-    }
-
-    /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar
-    /// cards' sizes (`--cmux-sidebar-card-*`): a change of the setting, of Reduce Motion or of the
-    /// sidebar's density or text size pushes the theme again.
-    private func observeStatusLook() {
-        statusLookObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (DesignSettings.shared.statusIndicator.animation, SidebarRowTokens.current.card) }) {
-                guard let self else { return }
-                self.applyTheme()
-            }
-        }
-        // Reduce Motion is not observable through Observation.
-        reduceMotionObservers = [
-            MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
-                self?.applyTheme()
-            },
-            MainActorObservation(Motion.reduceMotionDidChange) { [weak self] in
-                self?.applyTheme()
-            },
-            // The master motion switch, a category switch or the speed: `data-cmux-motion` follows.
-            MainActorObservation(Motion.speedDidChange) { [weak self] in
-                self?.applyTheme()
-            },
-        ]
-    }
-
-    private func observeUIScale() {
-        uiScaleObservation?.cancel()
-        let chatZoom = followsChatZoom
-        uiScaleObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, chatZoom ? DesignSettings.shared.agentPaneZoom : 1, DesignSettings.shared.pageMetrics) }) {
-                guard let self else { return }
-                self.applyUIScale()
-            }
-        }
-    }
-
     /// Page zoom follows `uiScale` times this page's additional zoom (and Agent Chat Zoom for a page that
     /// ``followsChatZoom``); the chrome multiplier remains
     /// a separate `--cmux-interface-scale` token.
     func applyUIScale() {
         let rendererScale = chromiumSession == nil ? "" : chromiumZoomScript
         evaluateInPage(rendererScale + DesignSettings.shared.interfaceScaleScript(pageZoom: pageZoom))
-        webView.pageZoom = pageZoom
+        _webView?.pageZoom = pageZoom
         chromiumSession?.page.setZoom(pageZoom)
         if loaded { glassFeed.refresh() } // the zoom moves the art's rect in CSS px
         onZoomChange?()
@@ -633,9 +633,13 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     nonisolated public override var isFlipped: Bool { true }
 
+    public override var acceptsFirstResponder: Bool {
+        chromiumSession == nil && webViewIfLoaded == nil && !storedRefusesKeyFocus
+    }
+
     public override func layout() {
         super.layout()
-        webView.frame = bounds
+        _webView?.frame = bounds
         // Window entry can precede the offscreen page's first nonempty frame under an alpha-zero workspace.
         setChromiumVisibility(true)
         if !nativeRects.isEmpty { applyNativeRects() } // the unflipped Chromium view's rects move with the height
@@ -692,7 +696,11 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             chromiumSession.page.setFocused(true)
             return
         }
-        window?.makeFirstResponder(webView)
+        if let webView = webViewIfLoaded {
+            window?.makeFirstResponder(webView)
+        } else {
+            window?.makeFirstResponder(self)
+        }
     }
 
     /// When the current document painted its first frame (``PagePaintProbe``), in
@@ -717,7 +725,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// snapshot, call and list) never reach it, as screen capture never does, and no Web Inspector attaches
     /// to it (one reads the DOM and calls the page's bridge).
     public var refusesProbes = false {
-        didSet { webView.isInspectable = !refusesProbes }
+        didSet { _webView?.isInspectable = !refusesProbes }
     }
     public var hasPainted: Bool { paintedUptime != nil }
     /// Callbacks for the current document's first frame (`whenPainted`).
@@ -726,7 +734,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// only once it drew at its own size (``claimDocument(documentAttributes:)``, ``layout()``).
     var repaintsAtNextLayout = false
 
-    func receive(_ message: PageHostMessage) async -> Any? {
+    /// `asText`: Chromium's bridge writes the reply's JSON text into its script (``PageReplyText``).
+    func receive(_ message: PageHostMessage, asText: Bool = false) async -> Any? {
         guard PageHostTrust.isTrusted(message, page: descriptor) else {
             logger.error("page \(self.descriptor.id, privacy: .public) message from an untrusted frame refused: main=\(message.isMainFrame, privacy: .public) url=\(message.frameURL?.absoluteString ?? "-", privacy: .public)")
             return nil
@@ -747,6 +756,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         defer { gate?.open() }
         await gate?.reached()
         if reply.isNull { return nil }
+        if asText { return await PageReplyText.make(reply, large: large) } // inside the gate: replies keep their order
         guard large else { return reply.foundationObject }
         return await PageReplyObject.convert(reply).object
     }
@@ -774,6 +784,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        shownPushes.noteVisibility() // what a hidden page was owed goes before it is told it shows
         if chromiumSession != nil { evaluateInPage(chromiumZoomScript) }
         // Its tab or window closed: the page's popup ends with it.
         if window == nil { popupHost?.dismiss() }
@@ -782,7 +793,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
-        applyTheme()
+        if !superviewMoves { applyTheme() } // else viewDidMoveToSuperview applies it: one theme build per move
         windowDidChangeChrome()
         if shouldFocusOnAttach, window != nil {
             shouldFocusOnAttach = false
@@ -799,6 +810,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Another tab took the pane: the page's popup ends.
     public override func viewDidHide() {
         super.viewDidHide()
+        shownPushes.noteVisibility()
         chromiumSession?.questionKeys?.invalidate()
         popupHost?.dismiss()
         setChromiumVisibility(false)
@@ -808,6 +820,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
+        shownPushes.noteVisibility()
         let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         setChromiumVisibility(true)
         onVisibilityChanged?(visible)
@@ -820,8 +833,15 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         applyTheme()
     }
 
+    public override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        superviewMoves = true
+    }
+
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
+        superviewMoves = false
+        shownPushes.noteVisibility()
         themeFollower.rebind(); if superview != nil { applyTheme() }
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
@@ -830,7 +850,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     func applyTheme(force: Bool = false) {
-        themeFollower.rebind(); let script = currentTheme().applyScript // one build and encode per call (each park and unpark)
+        themeFollower.rebind(); let script = themeScripts.applyScript(currentTheme()) // encoded only when the theme changed
         refreshDocumentStartTheme(script: script)
         guard loaded else { return }
         if force || script != appliedTheme {

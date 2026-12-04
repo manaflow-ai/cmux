@@ -1,13 +1,14 @@
 ---
 name: send-agents
-description: Send Claude or Codex on a task as an agent chat in the cmux app, each in its own workspace at the top of the sidebar, and follow it until its pull request lands. Use when the person says "send Claude", "send Codex", "start Claude on X" or "an agent for each of these", and when an agent's pull request merges.
+description: Send Claude or Codex on a task as an agent chat in the cmux app, each in its own workspace at the top of the sidebar, and follow it until its work lands the way the person's landing rule says. Use when the person says "send Claude", "send Codex", "start Claude on X" or "an agent for each of these", and when an agent's pull request merges.
 cmux-managed: true
 ---
 
 # Sending agents
 
 "Send Claude on X" means a new agent chat the person sees in the cmux app,
-one per task, that does the work and opens a pull request. Do it yourself,
+one per task, that does the work and lands it the way the person's landing
+rule for that repository says. Do it yourself,
 now, one chat per task: never a subagent whose job is to start agents,
 never a terminal (unless the person says terminal), never a message to a
 chat that is already open on something else.
@@ -40,13 +41,20 @@ repository the conversation is about.
 ## 2. Start the chat
 
 ```sh
-cmux --json agents chat new --top --harness claude --model claude-opus-5-5 \
-  --effort medium --cwd <repo> --name "<title>" -- "<prompt>"
+cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>" -- "<prompt>"
 ```
 
-- Claude runs on Opus 5.5 at medium effort, as above. Codex: `--harness
-  codex` with its default model and effort. A model or effort the person
-  names wins.
+- The person's agent rules come first (Chief's notes/agents.md: which
+  agent, how it starts, its model, effort, approval mode and gateway, and
+  whether one is at its usage limit). Add `--model`, `--effort`, `--mode`
+  or `--policy` only as the person chose them for this task, or as
+  notes/agents.md says for every chat (Claude's `auto` is `--mode auto`
+  on each chat); other standing choices are already in `acpmux defaults`
+  and `acpmux config`. Without a rule, leave them
+  out: the agent's own defaults (and `acpmux defaults`) apply, so a new
+  model needs no change here. Codex: `--harness codex`. A model or effort
+  the person names for the task wins. The `agent-harnesses` skill has the
+  approval modes and how to check a model id or flag before using it.
 - `--top` makes a new workspace first in the sidebar, under Home, holding
   only the chat. Never `cmux workspace create` first (it adds a terminal),
   and add no terminal to it.
@@ -61,20 +69,27 @@ cmux --json agents chat new --top --harness claude --model claude-opus-5-5 \
 
 The person's own words for the task first, then these lines (they are the
 standing rules for every agent you send; add the person's own rules that
-apply, in their words):
+apply, in their words). PROOF is the person's proof rule for that project
+(a preview or localhost URL, a dev build, screenshots, a command run); with
+none yet, the best fit for the project. LANDING_RULE is the person's landing rule for that
+repository; with none yet, it is "commit on a work branch, push nothing and
+open no pull request; report the branch", and you ask the person the landing
+question when the work is ready:
 
 ```
 Do the work yourself: never start other agent chats or workspaces; use
 in-process subagents only if you need them.
 Make a complete fix, not only an investigation. Work on your own: make
 the choices you can make yourself instead of asking. Verify it yourself as
-far as you can (tests, a dev build) before you call it done.
-Open a pull request when it works, and open it in a browser in the right
+far as you can before you call it done, and end your report with PROOF,
+checked to work and linked, with one line on what to look at.
+Land it the way these rules say: LANDING_RULE. When that is a pull
+request, open it when it works, and open it in a browser in the right
 split of your own workspace: `cmux identify --json` gives your pane
 (.caller.pane); split it with `cmux --json pane <pane_…> split --right
 --ratio 0.5` and `cmux browser open <PR URL> --pane <new pane_…>`. Never
 use the `current` or `focused` selectors and never pass --focus.
-Keep going until the pull request is ready: checks your change broke are
+When that is a pull request: Keep going until the pull request is ready: checks your change broke are
 fixed, review comments answered, merge conflicts resolved and pushed into
 the pull request (not only resolved locally). Then stop.
 If you launch a dev build, quit it once you are done verifying it, or when

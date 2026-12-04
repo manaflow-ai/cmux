@@ -1,6 +1,6 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextWakeups
 public import Foundation
 
@@ -30,7 +30,8 @@ public import Foundation
 /// its workspace again at once, and observed again: in a session of about 1,200 workspaces that was 13% of
 /// the main thread's busy time, and single stalls past one second, with no page reading the result. Now
 /// such a write costs one stale mark per workspace, once (a stale workspace is not observed until it is
-/// named again), and the naming waits for a reader.
+/// named again), and the naming waits for a reader. That reader names the stale workspaces by their marks,
+/// with no walk of the list, and only those whose places a page holds (the first ``maximumPlaces``).
 @MainActor
 public final class AgentPaneLinkPlaces {
     /// The App's list is ``AgentPaneAttentionTabs/places``; a test may use its own.
@@ -41,6 +42,7 @@ public final class AgentPaneLinkPlaces {
     public var places: [Place] {
         refresh()
         if let joined { return joined }
+        holdNamed()
         let list = Array(slices.joined().prefix(Self.maximumPlaces))
         joined = list
         return list
@@ -76,6 +78,15 @@ public final class AgentPaneLinkPlaces {
     /// The workspaces listed last, in order, and the machine name of each (nil for this Mac).
     private var listed: [WorkspaceModel] = []
     private var hosts: [ObjectIdentifier: String] = [:]
+    /// Each listed workspace's index in ``listed`` and ``slices``, and the workspace of each current naming's
+    /// generation: a fired generation finds its slice without a walk.
+    private var position: [ObjectIdentifier: Int] = [:]
+    private var byGeneration: [UInt64: ObjectIdentifier] = [:]
+    /// How many slices start inside the first ``maximumPlaces`` places (counted at the last join); nil after a
+    /// change of the list or of a slice's places, until the next join counts them.
+    private var heldSlices: Int?
+    /// Stale workspaces past ``heldSlices``, not named again: no page holds their places.
+    private var deferred: Set<ObjectIdentifier> = []
     private var titles = Titles.records
 
     /// One workspace's places, as named for its machine name `host`, and the generation of that naming.
@@ -101,59 +112,6 @@ public final class AgentPaneLinkPlaces {
 
     /// Most places one push carries (the page keeps as many, `MAX_PLACES`).
     public static let maximumPlaces = 4_096
-
-    /// One workspace, pane or tab as a chip names it.
-    public nonisolated struct Place: Hashable, Sendable {
-        public enum Kind: String, Sendable { case workspace, pane, tab }
-        /// `ws_…`, `pane_…` or `tab_…`.
-        public var id: String
-        public var kind: Kind
-        public var title: String
-        /// The machine it is on, nil for this Mac.
-        public var host: String?
-        /// A pane's or tab's workspace, by its title.
-        public var workspace: String?
-
-        public init(id: String, kind: Kind, title: String, host: String? = nil, workspace: String? = nil) {
-            self.id = id
-            self.kind = kind
-            self.title = title
-            self.host = host
-            self.workspace = workspace
-        }
-
-        var json: CmuxNextSettings.JSONValue {
-            var object: [String: CmuxNextSettings.JSONValue] = ["id": .string(id), "kind": .string(kind.rawValue), "title": .string(title)]
-            if let host { object["host"] = .string(host) }
-            if let workspace { object["workspace"] = .string(workspace) }
-            return .object(object)
-        }
-    }
-
-    /// The names the person sees (review of #38166, F4): a workspace as its sidebar row and title bar
-    /// name it (an unnamed one by its front tab), a tab as its strip names it (an agent chat by its
-    /// chat's title, a page by its page's, never the `about:blank` its record carries). The App passes
-    /// the sidebar's sources (`shownWorkspaceName`, `SidebarBridge.tabTitle`); ``records`` reads the
-    /// records alone.
-    public struct Titles {
-        public var workspace: @MainActor (WorkspaceModel) -> String
-        /// A tab's name in its workspace, made once per workspace's places (the sidebar's rule reads live stores).
-        public var tabs: @MainActor () -> (WorkspaceModel, TabModel) -> String
-
-        public init(workspace: @escaping @MainActor (WorkspaceModel) -> String,
-                    tabs: @escaping @MainActor () -> (WorkspaceModel, TabModel) -> String) {
-            self.workspace = workspace
-            self.tabs = tabs
-        }
-
-        /// The records' own names (tests): an unnamed workspace by its front tab's record.
-        public static var records: Titles {
-            Titles(workspace: { workspace in
-                let front = workspace.screens.flatMap(\.panes).first.flatMap { AgentPaneLinkPlaces.frontTab(of: $0) }?.displayTitle
-                return workspace.isUnnamed ? (front.flatMap { $0.isEmpty ? nil : $0 } ?? workspace.displayName) : workspace.displayName
-            }, tabs: { { _, tab in tab.displayTitle } })
-        }
-    }
 
     /// Keeps ``places`` on `workspaces` (every machine's workspaces, each with its machine's name when it
     /// is not this Mac), named by `titles`, observed: nothing polls. The list is observed without reading
@@ -190,10 +148,11 @@ public final class AgentPaneLinkPlaces {
         }
     }
 
-    /// Brings ``slices`` up to the listed workspaces: names each workspace new to the list (or listed under
-    /// another machine name) and, with `namingStale`, each one whose observation fired since its naming; keeps
-    /// every other naming. Notes what each page is owed and answers whether the places changed. Costs one
-    /// lock when nothing changed.
+    /// Brings ``slices`` up to date: after a list change, ``relist(naming:)``; else, with `namingStale`, names each
+    /// workspace whose observation fired since its naming, found by its generation (no walk of the list). A stale
+    /// workspace whose places start past what a page holds (``maximumPlaces``) stays stale until a join reaches it
+    /// (``holdNamed()``): no page shows it. Notes what each page is owed and answers whether the places changed.
+    /// Costs one lock when nothing changed, else the stale workspaces a page holds.
     @discardableResult
     private func refresh(namingStale: Bool = true) -> Bool {
         var fired: Set<UInt64> = []
@@ -203,35 +162,95 @@ public final class AgentPaneLinkPlaces {
                 return stale.generations
             }
         }
-        guard listChanged || !fired.isEmpty else { return false }
+        if listChanged { return relist(naming: fired) }
+        guard !fired.isEmpty else { return false }
+        ObservationWork.visited(fired.count, "AgentPaneLinkPlaces.refresh")
+        var was: [[Place]] = [], now: [[Place]] = []
+        for generation in fired {
+            guard let key = byGeneration.removeValue(forKey: generation), let index = position[key], index < slices.count,
+                  let old = named[key], let model = old.model else { continue }
+            if let held = heldSlices, index >= held { deferred.insert(key); continue }
+            let naming = name(model, host: old.host)
+            named[key] = naming
+            guard naming.places != slices[index] else { continue }
+            was.append(slices[index])
+            now.append(naming.places)
+            slices[index] = naming.places
+        }
+        guard !now.isEmpty else { return false }
+        changed(renamed: Self.renamed(from: was, to: now))
+        return true
+    }
+
+    /// Makes ``slices`` from the list again: names each workspace new to it (or listed under another machine name)
+    /// and each one in `fired`, keeps every other naming (a deferred one stays stale). The list itself is the walk.
+    private func relist(naming fired: Set<UInt64>) -> Bool {
         listChanged = false
-        var next: [[Place]] = []
+        ObservationWork.visited(listed.count, "AgentPaneLinkPlaces.relist")
+        var next: [[Place]] = [], kept: [ObjectIdentifier: Named] = [:], positions: [ObjectIdentifier: Int] = [:]
         next.reserveCapacity(listed.count)
-        var kept: [ObjectIdentifier: Named] = [:]
         kept.reserveCapacity(listed.count)
+        positions.reserveCapacity(listed.count)
         for workspace in listed {
             let key = ObjectIdentifier(workspace), host = hosts[key]
             let naming: Named
-            if let was = named[key], was.model === workspace, was.host == host, !fired.contains(was.generation) {
+            if let was = named[key], was.model === workspace, was.host == host, deferred.contains(key) || !fired.contains(was.generation) {
                 naming = was
             } else {
                 naming = name(workspace, host: host)
+                deferred.remove(key)
             }
+            positions[key] = next.count
             kept[key] = naming
             next.append(naming.places)
         }
         named = kept
+        position = positions
+        deferred.formIntersection(kept.keys)
+        byGeneration = [:]
+        for (key, naming) in kept where !deferred.contains(key) { byGeneration[naming.generation] = key }
+        heldSlices = nil
         guard next != slices else { return false }
         let renamed = Self.renamed(from: slices, to: next)
         slices = next
+        changed(renamed: renamed)
+        return true
+    }
+
+    /// The places changed: `renamed` the renamed ones, nil for a change that adds, drops or moves places. Notes
+    /// what each page is owed.
+    private func changed(renamed: [Place]?) {
         joined = nil
+        if renamed == nil { heldSlices = nil }
         if let renamed, byID != nil, !renamed.contains(where: { listedTwice.contains($0.id) }) {
             for place in renamed where byID?[place.id] != nil { byID?[place.id] = place }
         } else {
             byID = nil
         }
         for view in views.allObjects { owed[ObjectIdentifier(view), default: .wholeList].note(renamed: renamed) }
-        return true
+    }
+
+    /// Counts the workspaces whose places start inside the first ``maximumPlaces`` (what a page holds), naming each
+    /// deferred one among them first. Runs before a join, which reads as many places.
+    private func holdNamed() {
+        var count = 0, index = 0, was: [[Place]] = [], now: [[Place]] = []
+        while index < slices.count, index < listed.count, count < Self.maximumPlaces {
+            let key = ObjectIdentifier(listed[index])
+            if !deferred.isEmpty, deferred.remove(key) != nil, let old = named[key], let model = old.model {
+                let naming = name(model, host: old.host)
+                named[key] = naming
+                if naming.places != slices[index] {
+                    was.append(slices[index])
+                    now.append(naming.places)
+                    slices[index] = naming.places
+                }
+            }
+            count += slices[index].count
+            index += 1
+        }
+        ObservationWork.visited(index, "AgentPaneLinkPlaces.join")
+        if !now.isEmpty { changed(renamed: Self.renamed(from: was, to: now)) }
+        heldSlices = index
     }
 
     /// Names `workspace`'s places now, observed once: a change of anything the naming read marks this naming
@@ -241,6 +260,7 @@ public final class AgentPaneLinkPlaces {
         lastGeneration &+= 1
         let generation = lastGeneration, titles = self.titles
         let naming = Named(model: workspace, host: host, generation: generation)
+        byGeneration[generation] = ObjectIdentifier(workspace)
         naming.places = naming.tracking.track(shape: []) {
             Self.places(of: workspace, host: host, titles: titles)
         } onChange: { [weak self] in self?.markStale(generation) }
@@ -271,56 +291,11 @@ public final class AgentPaneLinkPlaces {
         }
     }
 
-    /// The places of `new` whose title, host or workspace name differ from `old`'s, when the two
-    /// lists hold the same places in the same order; nil when a place came, went or moved.
-    static func renamed(from old: [[Place]], to new: [[Place]]) -> [Place]? {
-        guard old.count == new.count else { return nil }
-        var renamed: [Place] = []
-        for (before, after) in zip(old, new) where before != after {
-            guard before.count == after.count else { return nil }
-            for (was, now) in zip(before, after) where was != now {
-                guard was.id == now.id, was.kind == now.kind else { return nil }
-                renamed.append(now)
-            }
-        }
-        return renamed
-    }
-
-    /// The places of `workspace` on machine `host`, named by `titles`: the workspace by its shown name, a
-    /// pane by its name or the tab it opens on, a tab by its shown title. An item with no resource id (an
-    /// older daemon) or no name names no link and is left out.
-    static func places(of workspace: WorkspaceModel, host: String?, titles: Titles = .records) -> [Place] {
-        var places: [Place] = []
-        let tabTitle = titles.tabs()
-        let name = titles.workspace(workspace)
-        if let id = workspace.resourceID?.rawValue, !name.isEmpty {
-            places.append(Place(id: id, kind: .workspace, title: name, host: host))
-        }
-        for pane in workspace.screens.flatMap(\.panes) {
-            let title = pane.name.flatMap { $0.isEmpty ? nil : $0 } ?? Self.frontTab(of: pane).map { tabTitle(workspace, $0) } ?? ""
-            if let id = pane.resourceID?.rawValue, !title.isEmpty {
-                places.append(Place(id: id, kind: .pane, title: title, host: host, workspace: name))
-            }
-            for tab in pane.tabs {
-                guard let id = tab.resourceID?.rawValue else { continue }
-                let title = tabTitle(workspace, tab)
-                if !title.isEmpty { places.append(Place(id: id, kind: .tab, title: title, host: host, workspace: name)) }
-            }
-            if places.count >= maximumPlaces { break }
-        }
-        return places
-    }
-
-    /// The tab `pane` opens on (the daemon's default), else its first.
-    fileprivate static func frontTab(of pane: PaneModel) -> TabModel? {
-        pane.tabs.enumerated().first { $0.offset == pane.defaultTabIndex }?.element ?? pane.tabs.first
-    }
-
     /// The list, read now, as a page host event; `view` then also gets every change.
     func event(for view: AgentPaneView) -> AgentPageEvent {
-        refresh()
+        let list = places
         add(view)
-        return .linkPlaces(places)
+        return .linkPlaces(list)
     }
 
     /// Pushes the list, read now, to `view`'s page; `view` then also gets every change.
@@ -337,8 +312,10 @@ public final class AgentPaneLinkPlaces {
 
     /// What `view` is owed since its last push: the renamed places, or the whole list.
     private func send(to view: AgentPaneView) {
-        // Names what went stale first: that notes what each page is owed, this one's too.
+        // Names what went stale first: that notes what each page is owed, this one's too. After a change of the list
+        // or of a slice's size, a deferred workspace may be in what the page holds again: named before the debt is read.
         refresh()
+        if heldSlices == nil, !deferred.isEmpty { holdNamed() }
         let key = ObjectIdentifier(view)
         let due = owed[key] ?? .wholeList
         if due.whole { return sendWhole(to: view) }
@@ -349,11 +326,11 @@ public final class AgentPaneLinkPlaces {
     }
 
     private func sendWhole(to view: AgentPaneView) {
-        refresh()
+        let list = places // names what went stale first, which notes what each page is owed
         owed[ObjectIdentifier(view)] = .current
         // A page gone since keeps no debt (an identifier is only reused by a page added anew).
         owed = owed.filter { key, _ in views.allObjects.contains { ObjectIdentifier($0) == key } }
-        let event = AgentPageEvent.linkPlaces(places)
+        let event = AgentPageEvent.linkPlaces(list)
         view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyLinkPlaces?.(\(event.value.compactText));"])
     }
 
@@ -370,18 +347,5 @@ public final class AgentPaneLinkPlaces {
             listedTwice = twice
         }
         return byID.map { index in ids.compactMap { index[$0] } }
-    }
-}
-
-extension AgentPageEvent {
-    /// The places a cmux link can name (`linkPlaces`): `[{id, kind, title, host?, workspace?}]`.
-    static func linkPlaces(_ places: [AgentPaneLinkPlaces.Place]) -> AgentPageEvent {
-        AgentPageEvent(kind: "linkPlaces", value: .array(places.map(\.json)))
-    }
-
-    /// Places renamed since the page's last push (`linkPlacesChanged`), in the same shape: the page
-    /// updates the places it holds and keeps every other one.
-    static func linkPlacesChanged(_ places: [AgentPaneLinkPlaces.Place]) -> AgentPageEvent {
-        AgentPageEvent(kind: "linkPlacesChanged", value: .array(places.map(\.json)))
     }
 }

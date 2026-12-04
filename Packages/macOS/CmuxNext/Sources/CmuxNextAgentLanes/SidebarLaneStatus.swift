@@ -8,11 +8,11 @@ extension SidebarRowFeed {
     /// This feed as the mapping's row source, each row's activity merged with this Mac's acpmux
     /// lanes (`SidebarLaneStatus`, `sidebar.laneStatus`).
     @MainActor public var laneRowSource: SidebarMapping.RowSource {
-        SidebarLaneStatus.applying(rowSource, lanes: .shared, turns: .shared, marks: .shared)
+        SidebarLaneStatus.applying(rowSource, lanes: .shared, turns: .shared, marks: .shared, shared: self)
     }
 
     @MainActor public func laneRowSource(chiefAvatar: @escaping (String) -> SidebarChiefAvatar?) -> SidebarMapping.RowSource {
-        SidebarLaneStatus.applying(rowSource, lanes: .shared, turns: .shared, marks: .shared, chiefAvatar: chiefAvatar)
+        SidebarLaneStatus.applying(rowSource, lanes: .shared, turns: .shared, marks: .shared, chiefAvatar: chiefAvatar, shared: self)
     }
 }
 
@@ -30,10 +30,25 @@ enum SidebarLaneStatus {
     /// merged with its lanes, and its Priority chip (`sidebar.rowStatus`), and always its lanes'
     /// usage warnings (the row's warning badge). The toggles, the lanes and the read marks are read
     /// inside the row's mapping, so flipping a toggle, a lane change or a mark maps that row again.
+    ///
+    /// With `shared` (the row feed), the read marks and the Chiefs' participants are read once outside the rows
+    /// (``SidebarRowFeed/sharedInput(_:read:)``) and each row reads the keys of its own lanes: a Mark Read or a Chief
+    /// coming maps the rows of those lanes, not every agent row. Without it a row reads the dictionaries itself.
     static func applying(_ rows: SidebarMapping.RowSource?, lanes: AgentLaneStore,
                          turns: AgentTurnStateStore, marks: AgentPriorityMarks = .shared,
-                         chiefLanes: AgentLaneStore = .chief, chiefAvatar: ((String) -> SidebarChiefAvatar?)? = nil) -> SidebarMapping.RowSource {
-        { workspace, machine, make in
+                         chiefLanes: AgentLaneStore = .chief, chiefAvatar: ((String) -> SidebarChiefAvatar?)? = nil,
+                         shared feed: SidebarRowFeed? = nil) -> SidebarMapping.RowSource {
+        // Made (or found) here, in the pass: the feed reads their dictionaries later, outside the pass and the rows.
+        let readMarks = feed?.sharedInput(["priority.read", ObjectIdentifier(marks)] as [AnyHashable], read: { marks.state.read })
+        let owners: [(store: AgentLaneStore, input: SidebarRowSharedInput?)] = [lanes, chiefLanes].map { store in
+            (store: store, input: feed?.sharedInput(["chief.participants", ObjectIdentifier(store)] as [AnyHashable],
+                                                    read: { store.chiefParticipants }))
+        }
+        func readStamp(_ id: String) -> String? {
+            guard let readMarks else { return marks.state.read[id] }
+            return readMarks.value(id)
+        }
+        return { workspace, machine, make in
             let merged = make.then { row in
                 var row = row
                 let mergesState = SidebarTunables.laneStatus.value, namesState = SidebarTunables.rowStatus.value
@@ -47,9 +62,9 @@ enum SidebarLaneStatus {
                         guard let ref = tab.agentSession, let id = ref.session,
                               ref.host == turns.localHost || ref.host.hasPrefix("chief:") else { return nil }
                         // UUID identity, not display names. A Chief-home session can be mirrored in either store.
-                        for store in [lanes, chiefLanes] {
+                        for (store, input) in owners {
                             guard let lane = store.lane(id), lane.peer == nil, let parent = lane.parent,
-                                  let chief = store.chiefParticipants[parent] else { continue }
+                                  let chief = input?.value(parent) ?? (input == nil ? store.chiefParticipants[parent] : nil) else { continue }
                             return chief
                         }
                         return nil
@@ -58,7 +73,7 @@ enum SidebarLaneStatus {
                 }
                 // `experiments.agentBadges`' Done pill: a chat's finished turn nobody has seen, as the Priority view ranks it.
                 row.agentDone = local.contains { lane in
-                    let read = marks.state.read[lane.id] == AgentPriorityMarks.stamp(lane)
+                    let read = readStamp(lane.id) == AgentPriorityMarks.stamp(lane)
                     if case .done = AgentPriorityRanking.state(lane, read: read) { return true }
                     return false
                 }
@@ -68,7 +83,7 @@ enum SidebarLaneStatus {
                 // A superseded failure keeps its lane's own failing checks (Red CI): only its turn failure goes.
                 if namesState {
                     let superseded = Set(local.map(\.id)).subtracting(standing.map(\.id))
-                    row.agentChip = chip(local, marks: marks.state, superseded: superseded)
+                    row.agentChip = chip(local, readStamp: readStamp, superseded: superseded)
                 }
                 if saysStep { row.agentStep = step(local) }
                 return row
@@ -130,11 +145,19 @@ enum SidebarLaneStatus {
     static func chip(_ lanes: [AgentActivityLane], marks: AgentPriorityMarks.State,
                      failingChecks: ((AgentActivityLane) -> Bool)? = nil,
                      superseded: Set<String> = []) -> SidebarPriorityEntry.State? {
+        chip(lanes, readStamp: { marks.read[$0] }, failingChecks: failingChecks, superseded: superseded)
+    }
+
+    /// ``chip(_:marks:failingChecks:superseded:)`` with each lane's read stamp from `readStamp` (a row reads its own
+    /// lanes' keys, not every mark).
+    static func chip(_ lanes: [AgentActivityLane], readStamp: (String) -> String?,
+                     failingChecks: ((AgentActivityLane) -> Bool)? = nil,
+                     superseded: Set<String> = []) -> SidebarPriorityEntry.State? {
         lanes.compactMap { lane -> SidebarPriorityEntry.State? in
             let failing = failingChecks?(lane) ?? SidebarSessionTreeFeed.shared.checksFailing(lane)
             // A failure another chat went on past (`withoutSupersededFailures`) says only its failing checks.
             if superseded.contains(lane.id) { return failing ? .ciFailing : nil }
-            switch AgentPriorityRanking.state(lane, read: marks.read[lane.id] == AgentPriorityMarks.stamp(lane), failingChecks: failing) {
+            switch AgentPriorityRanking.state(lane, read: readStamp(lane.id) == AgentPriorityMarks.stamp(lane), failingChecks: failing) {
             case .done: return failing ? .ciFailing : nil
             case .working, .idle: return nil
             case let state: return state

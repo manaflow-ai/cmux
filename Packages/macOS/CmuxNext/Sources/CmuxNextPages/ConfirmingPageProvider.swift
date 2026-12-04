@@ -44,4 +44,6 @@ public final class ConfirmingPageProvider: PageProvider {
                           onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
         try await inner.subscribe(stream, filter: filter, context: context, onEvent: onEvent)
     }
+
+    public func keepsNewestOnly(stream: String) -> Bool { inner.keepsNewestOnly(stream: stream) }
 }

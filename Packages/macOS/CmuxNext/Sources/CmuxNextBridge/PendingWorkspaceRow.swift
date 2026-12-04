@@ -37,7 +37,8 @@ public struct PendingWorkspaceRow: Equatable {
     public static func adding(_ rows: [PendingWorkspaceRow], to sections: [SidebarRowSection], home: String?, catchingUp: Bool) -> [SidebarRowSection] {
         guard !rows.isEmpty else { return sections }
         var sections = sections
-        let listed = Set(sections.flatMap(\.workspaces).map(\.id.rawValue))
+        // Which pending rows the window lists already: one walk asking about their ids, not a set of every row.
+        let listed = SidebarRowSection.listed(Set(rows.map(\.id)), in: sections)
         for row in rows where !listed.contains(row.id) {
             let section = SectionID.machine(row.machine)
             // An explicit slot is ready at the press. A default slot whose

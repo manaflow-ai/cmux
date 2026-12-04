@@ -66,10 +66,8 @@ enum NewWorkspacePlacements {
         return key
     }
 
-    /// The local home workspace (`workspace-kind-v1`), whose row `top` stays below.
-    static func home(_ machines: MachineRegistry) -> String? {
-        machines.local.store.workspaces.first { $0.kind == SidebarMapping.homeKind }?.id
-    }
+    /// The local home workspace (`workspace-kind-v1`), whose row `top` stays below: the store's index, no walk of the list.
+    static func home(_ machines: MachineRegistry) -> String? { machines.local.store.homeWorkspaceID }
 
     /// The index a group formed for a new workspace takes (`createGroup`'s `index`, New Workspace in
     /// New Group): last (`Int.max`) only under `workspaces.newPlacement` `bottom`, else first: under

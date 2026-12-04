@@ -34,28 +34,27 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// The drop position that puts `moving` at this slot of `section` in
     /// `sections`, counted after `moving`'s own rows are removed
     /// (`DropPosition`). Nil when the anchor or group is not listed there.
+    /// The section's nodes are read in place, `moving`'s loose rows counted out, never copied into a list without
+    /// them: a New Workspace asks this several times, and each copy was every row of the section (1,200 at scale).
     public func position(moving: Set<String>, section: SectionID, in sections: [SidebarRowSection]) -> DropPosition? {
         guard let listed = sections.first(where: { $0.id == section }) else { return nil }
-        let nodes = listed.nodes.filter { node in
-            if case let .workspace(workspace) = node { return !moving.contains(workspace.id.rawValue) }
-            return true
-        }
+        let nodes = listed.nodes
         switch self {
         case .top(let anchor?), .bottom(let anchor?):
             if let group = Self.group(containing: anchor, in: nodes) {
                 return DropPosition(section: section, group: group.id, index: isTop ? 0 : Self.members(group, moving).count)
             }
-            return Self.loose(isTop, nodes: nodes, section: section)
+            return Self.loose(isTop, nodes: nodes, moving: moving, section: section)
         case .top(nil), .bottom(nil):
-            return Self.loose(isTop, nodes: nodes, section: section)
+            return Self.loose(isTop, nodes: nodes, moving: moving, section: section)
         case .above(let anchor), .below(let anchor):
             let offset = if case .below = self { 1 } else { 0 }
             if let group = Self.group(containing: anchor, in: nodes) {
                 guard let index = Self.members(group, moving).firstIndex(of: anchor) else { return nil }
                 return DropPosition(section: section, group: group.id, index: index + offset)
             }
-            guard let index = nodes.firstIndex(where: { $0.workspaceID == anchor }) else { return nil }
-            return DropPosition(section: section, index: index + offset)
+            guard !moving.contains(anchor), let index = nodes.firstIndex(where: { $0.workspaceID == anchor }) else { return nil }
+            return DropPosition(section: section, index: Self.kept(index, in: nodes, moving) + offset)
         case .at(let position):
             return position.section == section ? position : nil
         case .gap(let gap):
@@ -147,12 +146,18 @@ public enum WorkspaceSlot: Hashable, Sendable {
         return false
     }
 
-    /// First slot, or the slot after the last loose row.
-    private static func loose(_ top: Bool, nodes: [SidebarNode], section: SectionID) -> DropPosition {
-        guard !top, let last = nodes.lastIndex(where: { $0.workspaceID != nil }) else {
+    /// First slot, or the slot after the last loose row that is not `moving`'s.
+    private static func loose(_ top: Bool, nodes: [SidebarNode], moving: Set<String>, section: SectionID) -> DropPosition {
+        guard !top, let last = nodes.lastIndex(where: { $0.workspaceID.map { !moving.contains($0) } ?? false }) else {
             return DropPosition(section: section, index: 0)
         }
-        return DropPosition(section: section, index: last + 1)
+        return DropPosition(section: section, index: kept(last, in: nodes, moving) + 1)
+    }
+
+    /// Index `index` of `nodes` as counted once `moving`'s loose rows are removed (rows before it that move leave).
+    private static func kept(_ index: Int, in nodes: [SidebarNode], _ moving: Set<String>) -> Int {
+        guard !moving.isEmpty else { return index }
+        return index - nodes[..<index].count { $0.workspaceID.map(moving.contains) ?? false }
     }
 
     private static func group(containing id: String, in nodes: [SidebarNode]) -> SidebarGroup? {

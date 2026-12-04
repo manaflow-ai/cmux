@@ -59,6 +59,7 @@ public final class SidebarModel {
     // when a structural/configuration change already needs a projection.
     @ObservationIgnored private var sourceRowPatches: [WorkspaceID: SidebarWorkspace] = [:]
     @ObservationIgnored private var isReprojecting = false
+    let arrangeMemo = SidebarArrangeMemo() // `arranged(_:)`
     /// The last projection showed the selected workspace only because it is selected: the settings hide it or its
     /// section (`SidebarCustomizationPlanner.Projection.selectionSpared`).
     @ObservationIgnored private var selectionSpared = false
@@ -397,7 +398,7 @@ public final class SidebarModel {
     /// The sidebar document's drag half (sidebar-v2 S5), set by the App
     /// while the document is active.
     @ObservationIgnored public var docDrag: SidebarDocDrag? {
-        didSet { if docDrag != nil { awaitsDocument = false } } // the document is back
+        didSet { arrangeMemo.dragChanged(); if docDrag != nil { awaitsDocument = false } } // the document is back
     }
     /// The launch's saved sidebar drew the document (`SidebarSnapshot.drawsDocument`) and it is not back yet: the
     /// apps after the list wait for it rather than take the band below, which the list's blocks would take from them
@@ -571,7 +572,7 @@ public final class SidebarModel {
         SidebarPerfCounters.add(.sectionSets) // each set arranges and compares every row
         SidebarPerfCounters.add(.rowsWalked, new.reduce(0) { $0 + $1.nodes.count })
         // The sidebar document places every item: links in machine lists, Pinned and custom groups in their own list sections.
-        let projected = docDrag.flatMap { drag in drag.document?.shown.map { $0.arrange(new, drag: drag) } } ?? new
+        let projected = arranged(new) // the last answer for the same rows, document and drag (`arrangeMemo`)
         let projection = SidebarCustomizationPlanner.apply(projected, customization: sectionCustomization, selected: activeWorkspaceID)
         let shown = projection.sections
         selectionSpared = projection.selectionSpared
@@ -608,22 +609,6 @@ public final class SidebarModel {
         isReprojecting = true
         defer { isReprojecting = false }
         sections = next
-    }
-
-    /// Whether `sections` list workspace `id` once (a scan that stops at a second listing; no index is built).
-    private static func listsOnce(_ id: WorkspaceID, in sections: [SidebarSection]) -> Bool {
-        var seen = 0
-        for section in sections {
-            for node in section.nodes {
-                switch node {
-                case let .workspace(ws): if ws.id == id { seen += 1 }
-                case let .group(group): seen += group.workspaces.lazy.filter { $0.id == id }.count
-                case .item: break
-                }
-                if seen > 1 { return false }
-            }
-        }
-        return seen == 1
     }
 
     /// The one loose workspace row `next` takes out of the stored sections, or moves, with nothing else changed: the

@@ -1,9 +1,10 @@
 extension DaemonStore {
     /// The workspace with `WorkspaceModel.id` `id`, in O(1) from the index
-    /// the store keeps (StoreIndex). It reads `workspaces` first, so a tracked
-    /// caller still hears a workspace come or go.
+    /// the store keeps (StoreIndex). It reads only `id`'s own cell (``IDWaitCells``), not `workspaces`: a tracked
+    /// caller hears the workspace come, go or be replaced by another record, and no other workspace's change and
+    /// no reorder of the list (a New Workspace in a session of 1,200 wakes no reader of an old workspace).
     public func workspace(id: String) -> WorkspaceModel? {
-        _ = workspaces
+        index.workspaceIDWaits.read(id)
         return index.workspacesByID[id]
     }
 
@@ -13,6 +14,9 @@ extension DaemonStore {
     public func workspace(indexedID id: String) -> WorkspaceModel? {
         index.workspacesByID[id]
     }
+
+    /// The home workspace's id (kind `home`), in O(1) from the index, reading no observable: no walk of the list.
+    public var homeWorkspaceID: String? { index.homeWorkspace?.id }
 
     /// The ids ``workspace(indexedID:)`` answers, without reading ``workspaces``: for a pass that asks which of
     /// several stores lists each of many ids (`WindowManager.reconcileMembership`) and builds one set instead.

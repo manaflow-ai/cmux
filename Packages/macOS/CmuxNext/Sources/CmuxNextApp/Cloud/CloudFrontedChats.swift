@@ -31,6 +31,7 @@ extension CloudFrontedChats {
             // task-owner: one main hop; it shows nothing once the app's services went
             Task { [weak services] in if let services { showSelected(mac.key, services: services) } }
         }
+        fronts.chatReady = { [weak services] front in services?.machines.session(front.machine).map { CloudFrontedChatAvailability.pageReady(connected: $0.daemon.connection != nil, store: $0.daemon.store, tab: front.key) } ?? false }
         fronts.restore()
         fronts.installObservers(
             machine: CloudFrontedChatAvailability.observeMachines(
@@ -78,6 +79,7 @@ extension CloudFrontedChats {
     /// stays tracked in its store, so its close ends the chat (``AgentTabStore/release(_:machine:)``).
     static func view(of mac: AgentTabKey, _ front: Front, in tabs: AgentTabStore) -> AgentPaneView? {
         if tabs.tabStores[mac] == nil, let (_, store) = tabs.record(for: mac) { tabs.track(mac.key, in: store, machine: mac.machine) }
+        if let view = tabs.views[front.tab] { return view }; guard tabs.frontedChats.chatReady(front) else { return nil } // a paused or unconnected machine: its notice (``unavailableNotice``) until the chat lists
         return tabs.view(for: front.key, machine: front.machine)
     }
 
@@ -96,24 +98,21 @@ extension CloudFrontedChats {
             for pane in controller.content?.panes.values.map({ $0 }) ?? [] where pane.currentTabKey == key { pane.showSelected() }
         }
     }
-}
 
-extension CloudFrontedChats {
+    /// The Cloud chat agent tab `tab` (a start in place begins on one) shows, by its id: a front wakes that tab's title alone.
+    private static func front(shownBy tab: TabModel, _ tabs: AgentTabStore) -> Front? {
+        tab.agentSession == nil ? nil : tabs.frontedChats.front(ofTab: tab.id) { tabs.daemonListing(tab)?.machineID }
+    }
+
     /// The Cloud tab Mac tab `tab` shows in place, as its machine's store lists it (nil once that machine is gone).
     static func shown(by tab: TabModel, services: AppServices) -> TabModel? {
-        let tabs = services.agentTabs
-        guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID,
-              let front = tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id)) else { return nil }
-        return services.machines.session(front.machine)?.daemon.store.tab(id: front.key)
+        front(shownBy: tab, services.agentTabs).flatMap { services.machines.session($0.machine)?.daemon.store.tab(id: $0.key) }
     }
 
     /// Fallback title for a Mac tab fronting a Cloud chat whose machine isn't connected yet,
     /// so the tab strip shows the machine name (or "Cloud Chat") instead of "New Tab".
     static func fallbackTitle(for tab: TabModel, services: AppServices) -> String? {
-        let tabs = services.agentTabs
-        guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID,
-              let front = tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id)) else { return nil }
-        return services.machines.machineName(front.machine) ?? "Cloud Chat"
+        front(shownBy: tab, services.agentTabs).map { services.machines.machineName($0.machine) ?? "Cloud Chat" }
     }
 }
 

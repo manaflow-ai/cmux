@@ -40,8 +40,8 @@ public enum CmuxMobilePreferences {
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
         /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
-        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back, the grid's New and
-        /// Done in its top row). `bottom`: the thumb row at the bottom edge, as before.
+        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back). `bottom`: the dock
+        /// at the bottom edge, as before. The grid's bottom bar (+, N Tabs, Done) stays in both.
         public static let toolbarPlacement = "devswitch.shell.toolbarPlacement"
     }
 

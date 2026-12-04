@@ -147,7 +147,7 @@ final class CEFExtensionStores {
         runtime.omniboxKeywords.invalidate()
         var profiles: Set<BrowserProfileID> = []
         if let tab = runtime.tabsByBrowser[browser] { profiles.insert(tab.profileID) }
-        for host in runtime.hosts.values where host.owns(window: window) { profiles.insert(host.key.profile) }
+        for host in runtime.windowHosts.hosts(owning: window, in: runtime) { profiles.insert(host.key.profile) }
         guard !profiles.isEmpty else { return refreshAll() }
         for profile in profiles { stores[profile]?.refresh() }
     }
