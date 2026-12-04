@@ -180,9 +180,9 @@ extension CEFTab {
     }
 }
 
-/// What ``CEFTab/applyPageBackground()`` last sent to the tab's browser. A new browser, and a new document
-/// (``CEFTab/resetPageBackdrop()``: a renderer swap or a reload after a crash comes with one), start with no color known,
-/// so the next apply sends it once.
+/// What ``CEFTab/applyPageBackground()`` last sent to the tab's browser. A new browser, a new document
+/// (``CEFTab/resetPageBackdrop()``: a cross-site renderer swap or a reload after a crash comes with one) and an ended
+/// renderer (`renderTerminated`, `CEFTab+Events`) start with no color known, so the next apply sends it once.
 struct CEFPageBackgroundSent {
     /// The browser the values below were sent to.
     private var browser: Int32?

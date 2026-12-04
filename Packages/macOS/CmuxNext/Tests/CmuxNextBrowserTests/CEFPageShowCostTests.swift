@@ -106,6 +106,31 @@ import Testing
         #expect(ShowSpyShim.backgrounds.isEmpty, "background colors sent on switches: \(ShowSpyShim.backgrounds)")
     }
 
+    /// The hidden page's renderer ends (a crash): the new renderer need not have its background color, so its next show
+    /// sends it once again, and the shows after that send nothing.
+    @Test func aPageWhoseRendererEndedSendsItsBackgroundOnceAgainAtItsNextShow() throws {
+        let pane = try Self.pane()
+        defer { pane.close() }
+        pane.hide(pane.first)
+        pane.show(pane.second)
+        pane.hide(pane.second)
+        pane.show(pane.first)
+        ShowSpyShim.backgrounds = []
+
+        pane.runtime.handle(.renderTerminated(browser: 11, status: 2, code: 11, text: "crashed"))
+        pane.hide(pane.first)
+        pane.show(pane.second)
+
+        #expect(ShowSpyShim.backgrounds == [11], "background colors sent at the show after the renderer ended: \(ShowSpyShim.backgrounds)")
+
+        pane.hide(pane.second)
+        pane.show(pane.first)
+        pane.hide(pane.first)
+        pane.show(pane.second)
+
+        #expect(ShowSpyShim.backgrounds == [11], "background colors sent on the later switches: \(ShowSpyShim.backgrounds)")
+    }
+
     /// The pane is resized while the second tab is hidden; the switch to it gives the page no other size than the pane's.
     @Test func aPaneResizedWhileAPageIsHiddenShowsItAtTheNewSizeWithoutASecondResize() throws {
         let pane = try Self.pane()
