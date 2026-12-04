@@ -142,6 +142,19 @@ struct LinkShiftDragTests {
         #expect(!f.root.linkHint.isShowing)
     }
 
+    /// Over a column gap or the window's edge (no pane under the pointer) the hint stays up: the 2026-12-04 live run
+    /// hid it there ("hint_hides": {"hit": 1}), the very place a Shift drop opens a new column.
+    @Test func theHintStaysOverTheWindowsEdge() throws {
+        let f = Fixture()
+        defer { f.close() }
+        f.dragLink()
+        _ = try f.hit(f.point("p2", x: 0.5))
+        #expect(f.root.linkHint.isShowing)
+        let edge = f.root.convert(CGPoint(x: f.root.bounds.maxX - 1, y: f.root.bounds.midY), to: nil)
+        _ = f.hit(edge)
+        #expect(f.root.linkHint.isShowing)
+    }
+
     // MARK: With Shift: the layout's targets at the edges, the page keeps its middle
 
     @Test func shiftTakesPaneEdgesAndLeavesThePageItsMiddle() throws {

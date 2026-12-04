@@ -62,12 +62,20 @@ extension LayoutRootView {
     func noteLinkDrag(_ url: URL, at local: CGPoint, shift: Bool) {
         linkShift.seen = CACurrentMediaTime()
         defer { armLinkHintDeadline() }
-        guard !shift, let pane = linkHintPane(at: local), linkTakes(url, at: .pane(pane, .right)), let rect = frame(of: pane) else {
-            if linkHint.isShowing { linkShift.hides["hit", default: 0] += 1 }
-            linkHint.hide()
+        guard !shift else { return hideLinkHint("shift") }
+        // Over a column gap or the window's edge no pane is under the pointer: the hint stays where it is (a Shift
+        // drop there opens a new column), or shows over the whole layout when the drag came in there.
+        guard let pane = linkHintPane(at: local) else {
+            if !linkHint.isShowing { linkHint.show(LayoutStrings.linkDragHoldShift, centeredIn: bounds, within: bounds) }
             return
         }
+        guard linkTakes(url, at: .pane(pane, .right)), let rect = frame(of: pane) else { return hideLinkHint("refused") }
         linkHint.show(LayoutStrings.linkDragHoldShift, centeredIn: rect, within: bounds)
+    }
+
+    private func hideLinkHint(_ why: String) {
+        if linkHint.isShowing { linkShift.hides[why, default: 0] += 1 }
+        linkHint.hide()
     }
 
     /// The pane under `local`, nil over a column gap or a band.
