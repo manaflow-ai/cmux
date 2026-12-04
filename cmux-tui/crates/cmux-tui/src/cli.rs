@@ -392,6 +392,8 @@ mod skill;
 #[cfg(unix)]
 mod status;
 mod stream_output;
+#[cfg(unix)]
+mod stress_mock;
 mod surface;
 mod tab_capabilities;
 // `cmux theme` (16-color schemes); dispatched with the other Unix scopes in `run`.

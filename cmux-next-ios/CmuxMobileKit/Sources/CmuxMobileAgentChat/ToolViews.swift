@@ -29,6 +29,7 @@ struct ToolRowView: View {
     @Environment(\.openSessionFile) private var openFile
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let wording = ToolWording()
 
     /// Kept by the transcript when it has a store (its rows are reused cells), else here.
@@ -70,30 +71,36 @@ struct ToolRowView: View {
 
     private var header: some View {
         let (verb, object) = wording.verb(call)
-        return HStack(spacing: 8) {
+        // At accessibility sizes the object goes under the verb and wraps: on one line beside
+        // the verb, "LinkDialer.swift" read "Li…ft" at AX5 (I35 audit).
+        let stacked = typeSize.isAccessibilitySize
+        let words = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(alignment: stacked ? .firstTextBaseline : .center, spacing: 8) {
             Image(systemName: wording.symbol(call))
                 .font(.system(size: 14))
                 .foregroundStyle(call.isFailed ? Color.cmuxMobileDanger : .secondary)
                 .frame(width: 18)
-            Group {
-                if call.isRunning {
-                    WorkingLabel(verb, font: .subheadline)
-                } else {
-                    Text(verb).font(.subheadline).foregroundStyle(.secondary)
+            words {
+                Group {
+                    if call.isRunning {
+                        WorkingLabel(verb, font: .subheadline)
+                    } else {
+                        Text(verb).font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .layoutPriority(1)
-            if let object {
-                Text(object)
-                    .font(.subheadline.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    // Commands cut at the tail (a token cut in the middle reads wrong);
-                    // paths keep the middle cut so the file name stays.
-                    .truncationMode(call.kind == .execute ? .tail : .middle)
-            }
-            if let code = call.exitCode, code != 0 {
-                Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
+                .layoutPriority(1)
+                if let object {
+                    Text(object)
+                        .font(.subheadline.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(stacked ? 4 : 1)
+                        // Commands cut at the tail (a token cut in the middle reads wrong);
+                        // paths keep the middle cut so the file name stays.
+                        .truncationMode(call.kind == .execute ? .tail : .middle)
+                }
+                if let code = call.exitCode, code != 0 {
+                    Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
+                }
             }
             Spacer(minLength: 4)
             if call.isRunning {
