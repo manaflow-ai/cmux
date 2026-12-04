@@ -508,7 +508,7 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
 
     /// Each frame while `held` shows: lets go once the layer shows the awaited picture.
     @objc private func watchHeld(_ link: CADisplayLink) {
-        let shown = video.sampleBufferRenderer.copyDisplayedPixelBuffer()
+        let shown = video.sampleBufferRenderer.displayedPixelBuffer()
             .map { CGSize(width: CVPixelBufferGetWidth($0), height: CVPixelBufferGetHeight($0)) }
         let drawn = shown != nil && shown == awaitedPicture
         guard drawn || link.timestamp >= heldUntil else { return }
