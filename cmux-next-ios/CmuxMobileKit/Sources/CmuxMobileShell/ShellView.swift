@@ -120,12 +120,6 @@ struct ShellView: View {
         .sheet(item: $shell.cloudChats) { item in
             CloudChatsScreen(shell: shell, attention: item.attention)
         }
-        .sheet(item: $shell.messagingChief) { subject in
-            ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
-        }
-        .sheet(item: $shell.messagingChiefText) { draft in
-            ChiefMessageAboutSheet(subject: nil, initialText: draft.text, sending: shell.sendingToChief) { text in shell.sendToChief(text) }
-        }
         .sheet(item: $shell.editingTeam) { team in
             TeamAppearanceEditor(team: team) { shell.saveAppearance($0, for: team) }
         }
@@ -208,6 +202,7 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            NewTabLiveProbe.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
             MockStripMac.start(shell.store)
             #endif
@@ -392,8 +387,8 @@ private struct LiveCallHost: ViewModifier {
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
                 AgentChatLauncher.shared.handler = { [shell] prompt in shell.startAgentChat(prompt: prompt) }
-                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
-                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
+                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messageChief(about: subject) }
+                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
             }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
