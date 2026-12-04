@@ -185,6 +185,10 @@ struct Stub {
     pattern: String,
     stdout: String,
     exit: i32,
+    /// Answers only once an earlier call of the case (any command) contained
+    /// this text: a read-back after a change (`workspace list` after a
+    /// rename) shows the change. Put it before the stub it replaces.
+    after: String,
 }
 
 #[derive(Deserialize, Clone, Default, serde::Serialize)]
@@ -214,9 +218,12 @@ fn shim(name: &str, args: &[String]) -> ! {
     let stubs: Vec<Stub> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("stubs.json")).unwrap_or_default())
             .unwrap_or_default();
-    let hit = stubs
-        .iter()
-        .find(|s| s.cmd == name && (s.pattern.is_empty() || argv.contains(&s.pattern)));
+    let earlier = std::fs::read_to_string(dir.join("calls.jsonl")).unwrap_or_default();
+    let hit = stubs.iter().find(|s| {
+        s.cmd == name
+            && (s.pattern.is_empty() || argv.contains(&s.pattern))
+            && (s.after.is_empty() || called_before(&earlier, &s.after))
+    });
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -230,6 +237,13 @@ fn shim(name: &str, args: &[String]) -> ! {
         }
         None => std::process::exit(0),
     }
+}
+
+/// Whether a logged call (a `calls.jsonl` line) has `text` in its argv.
+fn called_before(log: &str, text: &str) -> bool {
+    log.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|c| c["argv"].as_str().is_some_and(|a| a.contains(text)))
 }
 
 // ------------------------------------------------------------------ compactor
