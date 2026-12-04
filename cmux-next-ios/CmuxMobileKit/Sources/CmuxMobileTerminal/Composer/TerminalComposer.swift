@@ -171,7 +171,8 @@ struct TerminalComposer: View {
                 text: $model.composerText,
                 placeholder: model.composerPlaceholder,
                 focusRequest: model.composerFocusRequest,
-                focusOnAppear: model.composerFocusOnAppear,
+                focusOnAppear: model.composerFocusesOnAppear,
+                focusAllowed: { [weak model] in model?.composerFocusAllowed ?? true },
                 isDisabled: false,
                 onFocusChange: { isFocused in
                     model.composerFocused = isFocused

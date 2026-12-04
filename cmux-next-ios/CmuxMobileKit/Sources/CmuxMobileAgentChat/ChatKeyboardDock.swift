@@ -298,13 +298,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // Above a docked keyboard (the guide's top is the view's bottom when
         // it is hidden). With a hardware keyboard the guide can report a
         // 0-wide 44 pt frame near the top of the screen (the terminal's
-        // composer jumped there, feat-cnx-ios-e2e); `keyboardPinApplies`
-        // switches the pin off for such a frame and the stack rests.
+        // composer jumped there, feat-cnx-ios-e2e); for such a frame the
+        // stack follows the keyboard's notified frame instead
+        // (`ChatKeyboardSource`, `followKeyboardSource`).
         let pin = dockGuide.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Self.dockGap)
         pin.isActive = !Self.layoutGuideStalls
         keyboardPin = pin
         // The same pin against the keyboard's frame from its notifications,
-        // for when the layout guide stalls (see `layoutGuideStalls`).
+        // for when the layout guide does not follow the keyboard
+        // (`ChatKeyboardSource`).
         view.addLayoutGuide(notifiedKeyboard)
         let notifiedTop = notifiedKeyboard.topAnchor.constraint(equalTo: view.bottomAnchor)
         notifiedKeyboardTop = notifiedTop
@@ -388,11 +390,27 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #endif
     }
 
-    /// A keyboard frame worth following: as wide as the view and touching
-    /// its bottom (a docked software keyboard, or the guide at rest).
-    private var keyboardPinApplies: Bool {
-        let frame = view.keyboardLayoutGuide.layoutFrame
-        return frame.width >= view.bounds.width - 1 && frame.maxY >= view.bounds.maxY - 1
+    /// The keyboard layout guide's frame. Tests set it: no keyboard moves the guide in a unit test.
+    var keyboardGuideFrame: @MainActor (UIView) -> CGRect = { $0.keyboardLayoutGuide.layoutFrame }
+
+    /// The keyboard frame the stack follows this layout pass (`ChatKeyboardSource`).
+    private var keyboardSource: ChatKeyboardSource {
+        .current(guideStalls: Self.layoutGuideStalls, guide: keyboardGuideFrame(view), bounds: view.bounds)
+    }
+
+    /// The stack follows the keyboard's notified frame, not the layout guide.
+    var followsNotifiedKeyboard: Bool { fallbackPin?.isActive ?? Self.layoutGuideStalls }
+
+    /// Pins the stack to the keyboard frame it should follow (`keyboardSource`). Returns whether
+    /// the pins changed. In the layout pass that finds the guide gone (a tab New Tab opened
+    /// becoming the Mac's, I24), so no frame is drawn with the stack resting under the keyboard.
+    private func followKeyboardSource() -> Bool {
+        guard let pin = keyboardPin, let fallback = fallbackPin else { return false }
+        let guide = keyboardSource == .layoutGuide
+        guard pin.isActive != guide || fallback.isActive == guide else { return false }
+        pin.isActive = guide
+        fallback.isActive = !guide
+        return true
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -404,8 +422,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         list.boundsMayHaveChanged()
-        if let pin = keyboardPin, !Self.layoutGuideStalls, pin.isActive != keyboardPinApplies {
-            pin.isActive = keyboardPinApplies
+        if followKeyboardSource() {
             view.setNeedsLayout()
             view.layoutIfNeeded()
             return
@@ -495,9 +512,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// keyboard (`keyboardDismissPadding`).
     private var keyboardDragging: Bool {
         guard scrollView.isTracking else { return false }
-        let keyboardTop = Self.layoutGuideStalls
+        let keyboardTop = followsNotifiedKeyboard
             ? view.bounds.maxY + (notifiedKeyboardTop?.constant ?? 0)
-            : view.keyboardLayoutGuide.layoutFrame.minY
+            : keyboardGuideFrame(view).minY
         guard keyboardTop < view.bounds.maxY - 1 else { return false }
         return scrollView.panGestureRecognizer.location(in: view).y >= dockGuide.layoutFrame.minY
     }
@@ -733,11 +750,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             self.view.layoutIfNeeded()
             // A docked keyboard the guide did not follow: switch to the
             // notified frame, in this same animation.
-            if !Self.layoutGuideStalls, top < self.view.bounds.maxY - 40,
-               self.view.keyboardLayoutGuide.layoutFrame.minY > top + 40 {
+            if !Self.layoutGuideStalls,
+               ChatKeyboardSource.guideStalls(guide: self.keyboardGuideFrame(self.view), keyboardTop: top, bounds: self.view.bounds) {
                 Self.layoutGuideStalls = true
-                self.keyboardPin?.isActive = false
-                self.fallbackPin?.isActive = true
+                _ = self.followKeyboardSource()
                 self.view.setNeedsLayout()
                 self.view.layoutIfNeeded()
             }
@@ -759,10 +775,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         return min(view.bounds.maxY, frame.minY)
     }
 
-    /// While the guide stalls and a drag dismisses the keyboard, the stack
-    /// follows the keyboard as drawn, every display frame.
+    /// While the stack follows the notified keyboard and a drag dismisses
+    /// the keyboard, the stack follows the keyboard as drawn, every display frame.
     private func followDraggedKeyboard(_ on: Bool) {
-        guard Self.layoutGuideStalls, on != (dragLink != nil) else { return }
+        let on = on && followsNotifiedKeyboard
+        guard on != (dragLink != nil) else { return }
         if on {
             let link = CADisplayLink(target: DragLinkTarget(self), selector: #selector(DragLinkTarget.tick))
             link.add(to: .main, forMode: .common)
