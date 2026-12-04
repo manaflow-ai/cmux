@@ -143,6 +143,21 @@ import UIKit
         #expect(index.shift(keeping: []) == nil)
     }
 
+    /// `session-start` moves to the top of each older page that goes in, so it is never the row kept in
+    /// place: with it skipped the reader's first message row is, and the page landing above moves the
+    /// content by the page's height, the rows on screen staying where they were.
+    @Test func aRowThatMovesByDesignIsNeverTheAnchor() {
+        let index = BLayoutIndex()
+        index.reset(ids: ["session-start", "a", "b"], gaps: [0, 16, 10], heights: [28, 100, 100])
+        let anchors = index.anchors(below: 0, through: 250, skipping: ["session-start"])
+        #expect(anchors.map(\.id) == ["a", "b"])
+        index.reset(ids: ["session-start", "p1", "p2", "a", "b"], gaps: [0, 16, 10, 16, 10], heights: [28, 200, 300, 100, 100])
+        #expect(index.shift(keeping: anchors) == 28 + 16 + 200 + 10 + 300 - 28)
+        let alone = BLayoutIndex()
+        alone.reset(ids: ["session-start"], gaps: [0], heights: [28])
+        #expect(alone.anchors(below: 0, through: 250, skipping: ["session-start"]).map(\.id) == ["session-start"])
+    }
+
     /// An offset set with no animation (the first position at the bottom, a jump to the oldest row) leaves
     /// the presentation layer at the old place until the next commit: the drawn region is then what shows,
     /// never the span between the two (every row in it placed and drawn on the spot).

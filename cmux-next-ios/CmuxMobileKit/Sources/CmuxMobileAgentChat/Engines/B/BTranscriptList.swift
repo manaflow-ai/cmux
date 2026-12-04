@@ -134,10 +134,14 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     ///
     /// Also while following the newest row: a row above the screen that changes moves nothing on it
     /// (the offset moves with it), and only growth at the bottom is left for the follow animation.
+    /// Rows that change place by design, never the row a reader is kept on: `session-start` heads the
+    /// oldest turn loaded, so it moves to the top of each older page that goes in.
+    static let movingRows: Set<String> = ["session-start"]
+
     func keepingAnchor(_ change: () -> Void) {
         let readTop = view.contentOffset.y + view.adjustedContentInset.top
         let anchors = !loaded || view.bounds.height == 0
-            ? [] : index.anchors(below: readTop, through: view.contentOffset.y + view.bounds.height)
+            ? [] : index.anchors(below: readTop, through: view.contentOffset.y + view.bounds.height, skipping: Self.movingRows)
         change()
         view.syncContentSize()
         if let shift = index.shift(keeping: anchors), abs(shift) > 0.25 {
@@ -556,6 +560,7 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
         }
         var held: [String] = []
         var heldMissing: [String] = []
+        var carriedStart: (String, ChatRow)?
         // The newest rows on the first reload: laid out and drawn now on every core.
         if !primed {
             primed = true
@@ -610,10 +615,22 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
                 if !unlaid.isEmpty {
                     held += turnIDs
                     heldMissing += unlaid
+                    // `session-start` is the first turn's row: the page held out took it from the turn below.
+                    // It stays where it showed until the page goes in, so nothing above the reader shrinks
+                    // (a shorter content clamps an offset at the top: 28 pt of drift in a still frame).
+                    if let start = turnRows.firstIndex(where: { $0.id == "session-start" }), shownIDs.contains("session-start") {
+                        carriedStart = (turnIDs[start], turnRows[start])
+                    }
                     continue
                 }
             }
             shownTurns[turn.turnID] = ShownTurn(generation: turn.generation, ids: turnIDs, rows: turnRows)
+            if let carried = carriedStart {
+                carriedStart = nil
+                ids.append(carried.0)
+                gaps.append(carried.1.gap)
+                rowHeights.append(heights[carried.0] ?? carried.1.estimatedHeight(width: width))
+            }
             for (id, row) in zip(turnIDs, turnRows) {
                 ids.append(id)
                 gaps.append(row.gap)
