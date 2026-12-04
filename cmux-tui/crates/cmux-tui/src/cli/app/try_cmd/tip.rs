@@ -220,22 +220,26 @@ impl Pool {
     /// Idle slots that do not carry the newest publication.
     pub(super) fn behind(&self) -> Vec<usize> {
         let Some((newest, _, _)) = &self.newest else { return Vec::new() };
-        (0..self.slots.len())
-            .filter(|&index| {
-                let slot = &self.slots[index];
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
                 slot.state == State::Idle && slot.publication.is_none_or(|at| at < *newest)
             })
+            .map(|(index, _)| index)
             .collect()
     }
 
     /// Leases older than [`LEASE_MAX_SECS`]: their holder is gone.
     pub(super) fn abandoned(&self, now: u64) -> Vec<usize> {
-        (0..self.slots.len())
-            .filter(|&index| {
-                let slot = &self.slots[index];
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
                 slot.state == State::Leased
                     && slot.leased_at.is_some_and(|at| now.saturating_sub(at) > LEASE_MAX_SECS)
             })
+            .map(|(index, _)| index)
             .collect()
     }
 }
@@ -480,7 +484,7 @@ pub(super) fn lease(
     let mut probe_ms = 0;
     let mut skipped = Vec::new();
     loop {
-        let Some(index) = pool.pick() else {
+        let Some(slot) = pool.pick().and_then(|index| pool.slots.get_mut(index)) else {
             let idle = pool.slots.iter().filter(|slot| slot.state == State::Idle).count();
             return Err(format!(
                 "no idle tip copy is ready ({} slots, {idle} idle{}); is the keeper running? `cmux app try tip --keep`",
@@ -493,16 +497,15 @@ pub(super) fn lease(
             ));
         };
         let probe = Instant::now();
-        let socket = pool.slots[index].socket.clone().unwrap_or_default();
+        let socket = slot.socket.clone().unwrap_or_default();
         let ok = host.answers(&socket);
         probe_ms += ms(probe);
         if !ok {
             // A copy that stopped answering goes back to the keeper.
-            skipped.push(pool.slots[index].name.clone());
-            pool.slots[index].state = State::Missing;
+            skipped.push(slot.name.clone());
+            slot.state = State::Missing;
             continue;
         }
-        let slot = &mut pool.slots[index];
         slot.state = State::Leased;
         slot.holder = holder.clone();
         slot.leased_at = Some(now());
@@ -532,7 +535,7 @@ pub(super) fn drop_slot(store: &Store, named: Option<&str>) -> Result<Value, Str
     let _lock = store.lock()?;
     let mut pool = store.read()?;
     let index = pool.to_drop(named, None)?;
-    let slot = &mut pool.slots[index];
+    let slot = pool.slots.get_mut(index).ok_or_else(|| format!("no copy {index} in the pool"))?;
     slot.state = State::Dirty;
     slot.holder = None;
     slot.leased_at = None;
@@ -552,7 +555,9 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let mut pool = store.read()?;
         pool.sized(size);
         for index in pool.abandoned(now()) {
-            pool.slots[index].state = State::Dirty;
+            if let Some(slot) = pool.slots.get_mut(index) {
+                slot.state = State::Dirty;
+            }
         }
         for slot in &mut pool.slots {
             if slot.state == State::Idle && !host.running(&slot.name) {

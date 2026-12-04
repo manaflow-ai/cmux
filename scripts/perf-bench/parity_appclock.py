@@ -11,6 +11,12 @@ process is /usr/local/bin/tailscaled), this tool measures the rows that need no 
               display time and keeps exact pixel rows and columns of it. A response frame is a frame whose kept
               pixels changed INSIDE the row's response region; a change elsewhere (sidebar, tab titles) is not one.
   Chrome arm  parity_chrome_cdp.py: DevTools input, Chrome's own trace (EventLatency / presented frames).
+  key-field, scroll-page and tab-switch find the Chromium page by its child window (page_box: debug.layers
+  child_windows) and send it debug.key / debug.mouse with target page; that window exists only with in-tree pages off
+  (on by default). The other rows show a Chromium page too (cmdt-first, window-resize, every loaded row's CPU page). So
+  `run` launches every cmux app with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py), whatever rows it measures, until
+  debug.key and debug.mouse scroll have in-tree routes; a launch whose app reports another mode is "not run", and
+  each cmux entry that launched records the mode it read (`in_tree_requested`, `in_tree`), a "not run" one too.
 
 Every latency sample is "the bench's send stamp -> the frame's time" in both arms (Chrome: `send_ms`). The hop from
 the keyboard through WindowServer to the app is in NO number, and the two frame clocks differ (cmux: the display
@@ -73,6 +79,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "cmux-next"))
 import chrome_parity as cp  # noqa: E402
 import parity_chrome_cdp as chrome_arm  # noqa: E402
 from bench_launch import BenchApp, LaunchError, account_home  # noqa: E402
+import in_tree_mode  # noqa: E402
 from made_workspace import made_workspace  # noqa: E402
 
 METHOD = ("app-clock: socket input (no OS event), frames from the app's own ScreenCaptureKit recorder (display "
@@ -225,6 +232,8 @@ class Cmux:
     # `run --keep-movies`: stop_recording keeps each recording's movie; `prune_movies` then leaves the first and the
     # worst of an entry, so a person can open what the numbers measured.
     keep_movies = False
+    # `run`: "off" for every launch of the run (one mode in one table, module doc); launch() refuses another.
+    in_tree = "keep"
 
     def __init__(self, bundle, out, server, screen):
         self.server = server
@@ -244,6 +253,13 @@ class Cmux:
             self.app.launch(timeout=180)
         except LaunchError as error:
             raise NotRun(f"cmux did not launch: {error.reason}") from error
+        self.in_tree_requested, self.in_tree_status = self.in_tree, in_tree_mode.read(self.app.rpc)
+        problem = in_tree_mode.mismatch(self.in_tree_requested, self.in_tree_status)
+        if problem:
+            self.quit()
+            error = NotRun(f"cmux: {problem}")
+            error.fields = in_tree_mode.record(self.in_tree_requested, self.in_tree_status)  # cmux_row keeps the mode
+            raise error
         pause(3.0)
         return self
 
@@ -759,13 +775,15 @@ def cmux_row(bundle, out, server, screen, hz, row, load, run_index, note="", dis
     try:
         cmux = Cmux(bundle, os.path.join(out, "work", f"cmux-{row}-{load}-{run_index}"), server, screen).launch()
         base["gui_session"] = cmux.app.gui_session
+        base.update(in_tree_mode.record(cmux.in_tree_requested, cmux.in_tree_status))
         result = RUNNERS[row](cmux, server, hz, load == "load", random.Random(f"{row}-{load}-{run_index}"))
         fault = screen_fault(result, hz, display_wanted)
         if fault:
             return row_movie({**base, "status": "invalid", **result, "reason": fault}, cmux.movies)
         return row_movie({**base, "status": "measured", **result}, cmux.movies)
     except NotRun as error:
-        return row_movie({**base, "status": "not run", "reason": str(error)}, cmux.movies if cmux else [])
+        return row_movie({**base, **getattr(error, "fields", {}), "status": "not run", "reason": str(error)},
+                         cmux.movies if cmux else [])
     except Exception as error:  # noqa: BLE001  one run's failure is that run's "not run", never the bench's end
         return row_movie({**base, "status": "not run", "reason": f"{type(error).__name__}: {error}"[:300]},
                          cmux.movies if cmux else [])
@@ -857,6 +875,8 @@ def run(args):
     log(f"console {machine['console']}; displays {machine['displays']}")
     results = open(os.path.join(out, "results.jsonl"), "a")
     Cmux.keep_movies = bool(getattr(args, "keep_movies", False))
+    Cmux.in_tree = "off"  # every row shows a Chromium page (module doc), so one mode for the whole run
+    in_tree_mode.apply(Cmux.in_tree)  # BenchApp passes it to every cmux launch of the run
     filmed = {}  # (row, load) -> [(movie or None, samples)] of the cmux arm, one item for each round (`filmed_round`)
 
     def record(entry):

@@ -3,6 +3,7 @@
 # workload (WORKLOADS), one host and a marker bench per carrier (CARRIERS), then one table row each:
 # g2g p50/p95/p99 ms, frames/s, Mbit/s, lost, decode p50. Builds the bench binary first. Run from
 # this crate (cmux-tui/crates/cmux-rd-host); reports land in $OUT (default $FAST_CHECKS_OUT or /tmp/rd-matrix).
+# bash32-parse: skip (the Linux loopback matrix under Xvfb; ${a[-1]})
 set -u
 cd "$(dirname "$0")/.."
 OUT=${OUT:-${FAST_CHECKS_OUT:-/tmp/rd-matrix}}

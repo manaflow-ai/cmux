@@ -59,14 +59,15 @@ import { RowFrameCache } from "./conversation/rowFrameCache";
 import { railOwnsWheel } from "./threadMinimap/railWheel";
 import { animateScroll, MOTION_SCROLL_EVENT, stopScroll, scrollRunning } from "./threadMinimap/scrollMotion";
 import { holdMomentum, installMomentumHold } from "./threadMinimap/momentumHold";
-import { JUMP_CURVE, jumpDuration, jumpGlideStart, transcriptFadeReach } from "./threadMinimap/model";
+import { JUMP_CURVE, jumpDuration, jumpGlideStart } from "./threadMinimap/model";
 import { cssTimeMs, foldMotion, foldMs } from "./conversation/fold";
 import { threadTransaction, transactionOn } from "./conversation/motionTransaction";
 import { drawTranscriptShell } from "./transcript/transcriptShell";
+import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
 import type { RowsChange } from "./threadMinimap/model";
-import { preserveScrollAnchorTop, scrollAnchorBase, fadesBelow } from "./conversation/scrollAnchor";
+import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "./conversation/userScroll";
 import {
@@ -78,7 +79,8 @@ import {
   writeAnchorScrollTop,
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
-import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
+import { AnchoredList } from "./list/AnchoredList";
+import { anchoredListEnabled } from "./list/listFlag";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
 import {
@@ -109,10 +111,7 @@ import { transition, type MotionList, registerListScroll, runningTransition } fr
 import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
 import { useCountedRender } from "./perfRender";
-import { drewStreamingRow, useStreamingRowCatchUp } from "./streamingRow";
-import { drewThoughts, lineHeardNow, liveThoughtHeard, rowsDrawnNow } from "./liveThought";
-import { drewLiveLine, liveCallLineHeard } from "./liveCallLine";
-import { drewHiddenRows } from "./hiddenReply";
+import { rowsDrawnNow } from "./liveThought";
 import { followTrace } from "./followTrace";
 import {
   FIELD_GROWTH_EVENT,
@@ -128,7 +127,8 @@ import { useEndedReplyCheck } from "./conversation/replyJudge";
 import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "./scrollPacer";
 import { transcriptScrollPacer } from "./transcriptScrollPacer.experiment";
 import { FrameGuard } from "./conversation/frameGuard";
-import { STAND_IN_VIEWPORTS, standInRanges } from "./conversation/standIns";
+import { standInRanges, standInRun } from "./conversation/standIns";
+import { paintSoftEdges } from "./transcript/softEdges";
 import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
 import { TRAY_GHOST } from "./subagents/trayMotionModel";
@@ -195,14 +195,12 @@ import {
 } from "./conversation/chatFind";
 import {
   LIVE_THINKING,
-  THINKING,
   foldCovers,
   turnFooterFrom,
   retryScanOf,
   type RetryScan,
   NEXT_STEP,
 } from "./conversation/turns";
-import { createLiveLinePulse } from "./conversation/liveLinePulse";
 import { installWheelGlide } from "./wheelGlide";
 import { installDockWheelHold, installWheelPassThrough } from "./wheelPassThrough";
 import { type TranscriptNeedsYou } from "./needsYou/JumpPill";
@@ -330,7 +328,6 @@ import { useStreamAppendDeclaration } from "./devMotionAudit";
 export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
 export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
-import { JumpToLatest } from "./transcript/JumpButtons";
 import { cssEscape } from "../../cssEscape";
 
 /// The live-resize window and the width hold before a whole-chat measure live in
@@ -775,27 +772,9 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
-  // The anchored list (clean slate step 4) draws a live chat's transcript behind its flag.
-  if (props.streams && anchoredListEnabled()) {
-    const given = stable as VirtualTranscriptProps;
-    return (
-      <AnchoredTranscript
-        rows={given.rows}
-        sessionId={given.sessionId}
-        expanded={given.expanded}
-        onToggleActivity={given.onToggleActivity}
-        onOpenDiff={given.onOpenDiff}
-        registry={given.registry}
-        githubRepository={given.githubRepository}
-        canLoadOlder={given.canLoadOlder}
-        onLoadOlder={given.onLoadOlder}
-        dock={given.dock}
-        jumpButton={given.jumpButton}
-        working={given.working}
-        JumpButton={JumpToLatest}
-      />
-    );
-  }
+  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws a live chat's transcript behind its flag.
+  if (props.streams && anchoredListEnabled())
+    return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
 }
 
@@ -1059,70 +1038,10 @@ function TranscriptView({
   // Debug measurement (acpmuxPerf): committed transcript renders (perf.ts `renders`); tests count
   // them (test/composer-smooth-grow.test.ts).
   useCountedRender("transcript");
-  // The streaming reply's newer text when the pane has not redrawn (streamingRow.ts): that row only,
-  // in place, version advanced by the chunks it is ahead. `catchUpLive` places a grown row (`observer`).
-  const { live, catchUp: catchUpLive } = useStreamingRowCatchUp(Boolean(streams));
-  const rows = useMemo(() => {
-    if (!streams || !live) return paneRows;
-    for (let index = paneRows.length - 1; index >= 0; index -= 1) {
-      const row = paneRows[index]!;
-      if (row.id !== live.row.id) continue;
-      if (row.text !== live.drawnText) return paneRows;
-      const next = paneRows.slice();
-      const version = row.version + live.ahead;
-      next[index] = { ...row, text: live.row.text, version };
-      // The live line stays quiet while the reply's text moves (turns.ts `quietKey`: reply id and version);
-      // it moves with the newer version here.
-      const stale = `${row.id}:${row.version}`;
-      for (let below = index + 1; below < next.length; below += 1) {
-        const line = next[below]!;
-        if (line.kind === THINKING && line.quietKey === stale)
-          next[below] = {
-            ...line,
-            quietKey: `${row.id}:${version}`,
-            version: line.version + live.ahead,
-          };
-      }
-      return next;
-    }
-    return paneRows;
-  }, [paneRows, live, streams]);
-  // The live line hears each pass's chunk and event; its frame draws only when what it shows changes
-  // (conversation/liveLinePulse.ts). After the line's own effects, so a line mounted this pass listens.
-  const [livePulse] = useState(createLiveLinePulse);
-  // A thought's chunk drawn without the pane renders neither pane nor transcript (liveThought.ts):
-  // the line hears it from that store (`lineHeardNow`).
-  useLayoutEffect(() => livePulse.note(rows, streams ? lineHeardNow : undefined), [livePulse, rows, streams]);
-  useEffect(() => {
-    if (!streams) return;
-    const thoughts = liveThoughtHeard.subscribe(() => livePulse.heardChunk());
-    const calls = liveCallLineHeard.subscribe(() => livePulse.heardChunk());
-    return () => {
-      thoughts();
-      calls();
-    };
-  }, [livePulse, streams]);
-  // What this transcript drew of the streaming reply and running turn's thoughts: the pane takes its
-  // fast paths only while those match what the client holds.
-  useLayoutEffect(() => {
-    if (!streams) return;
-    drewThoughts(paneRows);
-    drewHiddenRows(paneRows);
-    for (let index = paneRows.length - 1; index >= 0; index -= 1) {
-      const row = paneRows[index]!;
-      if (row.kind === "assistant" && row.streaming) {
-        drewStreamingRow(row.id, row.text);
-        return;
-      }
-      if (row.kind === "user") break;
-    }
-    drewStreamingRow(undefined, undefined);
-  }, [paneRows, streams]);
-  // The live line this transcript drew (`rows`): the pane keeps its hidden-call snapshot only while
-  // the line is drawn from the pane's rows (liveCallLine.ts).
-  useLayoutEffect(() => {
-    if (streams) drewLiveLine(rows);
-  }, [rows, streams]);
+  // The rows drawn: the streaming reply's newer text when the pane has not redrawn, the live line's
+  // pulse, and what the pane hears this transcript drew (transcript/useLiveRows.ts). `catchUpLive`
+  // places a grown row (`observer`).
+  const { rows, livePulse, catchUp: catchUpLive } = useLiveRows(paneRows, Boolean(streams));
   const registry = givenRegistry ?? (readOnly ? readOnlyRegistry : defaultRegistry);
   const t = useT();
   // Debug measurement (acpmuxPerf): off until the first debug call.
@@ -1133,6 +1052,64 @@ function TranscriptView({
   // `transcript_per_stream_event` read 2.6 instead of ~1.25 (composer-typing.bench.ts).
   if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   const scrollRef = useRef({ top: 0, delta: 0 });
+  /// What the scroll handler reads between commits for the soft edges and the rows on screen: the last
+  /// commit's layout, rows, viewport height and lift, and the chat and callback its seen rows go to.
+  const scrollInputs = useRef<{
+    layout?: PlacedLayout;
+    rows: readonly AcpmuxRow[];
+    height: number;
+    lift: number;
+    session?: string;
+    onSeen?: typeof onSeenRows;
+  }>({ rows: [], height: 0, lift: 0 });
+  /// The rows on screen last told to `onSeenRows`, so a commit or a scroll frame that shows the same rows
+  /// tells nothing.
+  const seenReported = useRef<{ first: number; last: number; rows: readonly AcpmuxRow[]; session?: string }>(undefined);
+  const seenFrame = useRef(0);
+  /// `rowsNow`, `session` and `report` come from the same commit as `onScreen`: a commit passes its own,
+  /// a scroll frame the last commit's (`scrollInputs`), so a range never slices another commit's rows.
+  const reportSeenRows = (
+    onScreen: { first: number; last: number },
+    rowsNow: readonly AcpmuxRow[],
+    session: string | undefined,
+    report: typeof onSeenRows,
+  ) => {
+    if (!report || session === undefined || onScreen.last <= onScreen.first) return;
+    const before = seenReported.current;
+    if (
+      before &&
+      before.first === onScreen.first &&
+      before.last === onScreen.last &&
+      before.rows === rowsNow &&
+      before.session === session
+    )
+      return;
+    seenReported.current = { first: onScreen.first, last: onScreen.last, rows: rowsNow, session };
+    report(rowsNow.slice(onScreen.first, onScreen.last));
+  };
+  /// The scroll handler's half of the soft edges and the rows on screen, from the live offset: a scroll frame
+  /// that mounts nothing new commits nothing, and these still follow it. Seen rows once a frame at most.
+  const paintScrolled = (node: HTMLDivElement) => {
+    const { layout: drawnLayout, height: drawnHeight } = scrollInputs.current;
+    if (!drawnLayout || drawnHeight <= 0) return;
+    const top = node.scrollTop - scrollOrigin(node);
+    paintSoftEdges(node, top, drawnLayout.totalHeight - drawnHeight - top, followingRef.current);
+    if (!onSeenRows || seenFrame.current !== 0) return;
+    seenFrame.current = requestAnimationFrame(() => {
+      seenFrame.current = 0;
+      const live = scrollInputs.current;
+      if (!live.layout || !ref.current) return;
+      const shown = ref.current.scrollTop - live.lift - scrollOrigin(ref.current);
+      reportSeenRows(visibleLayoutRange(live.layout, shown, live.height, 0), live.rows, live.session, live.onSeen);
+    });
+  };
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(seenFrame.current);
+      seenFrame.current = 0;
+    },
+    [],
+  );
   /// What the last commit drew from the scroll offset (`scrollDrawsAt`): a scroll frame drawing the same
   /// skips the render (`scrollUnchanged`).
   const scrollDrawn = useRef<ScrollDrawn | undefined>(undefined);
@@ -4534,9 +4511,8 @@ function TranscriptView({
   // Overscan rows are mounted for smooth scrolling but unseen by the reader.
   const onScreen = visibleLayoutRange(layout, shownTop, height, 0);
   useLayoutEffect(() => {
-    if (!onSeenRows || sessionId === undefined || onScreen.last <= onScreen.first) return;
-    onSeenRows(rows.slice(onScreen.first, onScreen.last));
-  }, [onSeenRows, rows, sessionId, onScreen.first, onScreen.last]);
+    reportSeenRows(onScreen, rows, sessionId, onSeenRows);
+  });
   const range = ahead.find((each) => each.first <= view.first && view.first < each.last) ?? view;
   // Rows a viewport either side of the reader also mount, in a deferred render between frames, so a
   // scroll finds them drawn and measured. A jump past them mounts only what it shows.
@@ -4696,10 +4672,7 @@ function TranscriptView({
   const standIns =
     flowing || sessionChanged || rowsReleased
       ? []
-      : standInRanges(
-          visibleLayoutRange(layout, shownTop - height * STAND_IN_VIEWPORTS, height * (1 + 2 * STAND_IN_VIEWPORTS), 0),
-          mountedRanges,
-        );
+      : standInRanges(standInRun(layout, shownTop, height, warmStep), mountedRanges);
   // Find highlights repaint only when the query/target, row content, or mounted DOM window changes. A
   // primitive signature keeps scroll/layout updates that leave mounted rows alone from rewalking text nodes.
   const mountedRangeKey = mountedRanges.map(({ first, last }) => `${first}:${last}`).join(",");
@@ -6650,6 +6623,7 @@ function TranscriptView({
     // A hidden scroller has no height, so every offset would read as scrolled up (cx-t0zqt): the view
     // keeps following until the reader scrolls a visible one.
     if (hidden) return;
+    paintScrolled(node);
     // The room above the loaded rows holds history still to load (conversation/olderReserve.ts): the
     // reader stops at the loaded rows' top, as at the chat's top, until a page lands into it; a view
     // inside it showed nothing and pages landed under it unseen. Once it went (`roomGone`), what is
@@ -7731,6 +7705,10 @@ function TranscriptView({
   };
   // Jump to latest stays shown once far behind, avoiding flicker near the threshold.
   const below = layout.totalHeight - height - (renderScroll.top - origin);
+  useLayoutEffect(() => {
+    scrollInputs.current = { layout, rows, height, lift, session: sessionId, onSeen: onSeenRows };
+    if (ref.current) paintSoftEdges(ref.current, renderScroll.top - origin, below, renderFollowing);
+  });
   // A fold closed at the very bottom pins the view to its end each frame (`beginBottomStackFold`; an open
   // grows down and stops following): a mid-fold render laid out ahead of that pin is not the reader falling
   // behind and must not bring the arrow up (Leo, 2026-11-06: "way too discontinuous", the arrow came up
@@ -7823,13 +7801,7 @@ function TranscriptView({
       height * SCROLL_TRAIL_VIEWPORTS,
     );
     const inView = visibleLayoutRange(layout, shown, height);
-    const seen = visibleLayoutRange(layout, shown, height, 0);
-    const standInRun = visibleLayoutRange(
-      layout,
-      shown - height * STAND_IN_VIEWPORTS,
-      height * (1 + 2 * STAND_IN_VIEWPORTS),
-      0,
-    );
+    const standIns = standInRun(layout, shown, height, warmStep);
     const run = lead.find((each) => each.first <= inView.first && inView.first < each.last) ?? inView;
     const liveAt = Math.round((top - at) / warmStep) * warmStep;
     const outrun = Math.abs(delta) * SCROLL_LEAD_STEPS > height * WARM_VIEWPORTS;
@@ -7860,16 +7832,11 @@ function TranscriptView({
     return [
       mounted.map(({ first, last }) => `${first}:${last}`).join(","),
       `${inView.first}:${inView.last}:${run.first}`,
-      `${seen.first}:${seen.last}`,
-      `${standInRun.first}:${standInRun.last}`,
+      `${standIns.first}:${standIns.last}`,
       anchor,
       outrun,
       followed,
       jump,
-      top - at > 0.5,
-      fadesBelow(followed, left),
-      transcriptFadeReach(top - at),
-      followed ? 0 : transcriptFadeReach(left - FOLLOW_BOTTOM_DEADBAND_PX),
     ].join("|");
   };
   const drawnScroll: ScrollDrawn | undefined =
@@ -8024,7 +7991,6 @@ function TranscriptView({
     renderScroll,
     origin,
     renderFollowing,
-    below,
     jumpButton,
     behind,
     dockSpace,
@@ -8081,3 +8047,4 @@ function TranscriptView({
 }
 
 const TranscriptViewMemo = React.memo(TranscriptView);
+const AnchoredListMemo = React.memo(AnchoredList);

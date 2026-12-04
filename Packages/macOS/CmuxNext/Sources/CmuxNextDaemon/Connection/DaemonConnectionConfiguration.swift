@@ -21,7 +21,8 @@ public struct DaemonConnectionConfiguration: Sendable {
     /// Heartbeat a local daemon too: an owner stopped (SIGSTOP) or wedged
     /// keeps its socket open, so no EOF ends the connection (cx-jniyz.4).
     /// Only the app's main connection sets it (it drives the not-answering
-    /// state and the Restart offer), so page relays and short reads add no idle wakeups.
+    /// state and the Restart offer), so page relays and short reads add no idle wakeups. A local
+    /// heartbeat asks only while a request waits on a reply (``ConnectionHeartbeat``).
     public var localHeartbeat = false
     /// Extra events that may let a reconnect succeed (network, sign-in).
     /// The connection also watches its daemon socket through it.
