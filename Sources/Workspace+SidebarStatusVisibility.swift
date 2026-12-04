@@ -2,6 +2,17 @@ import CmuxSidebar
 import Foundation
 
 extension Workspace {
+    func sidebarStatusEntriesInDisplayOrder() -> [SidebarStatusEntry] {
+        sidebarStatusEntriesVisibleForDisplay().sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            let lhsUrgency = sidebarStatusUrgencyRank(forKey: lhs.key)
+            let rhsUrgency = sidebarStatusUrgencyRank(forKey: rhs.key)
+            if lhsUrgency != rhsUrgency { return lhsUrgency > rhsUrgency }
+            if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
+            return lhs.key < rhs.key
+        }
+    }
+
     /// The workspace row is an aggregate of every pane: each visible key shows
     /// its most urgent pane's entry (see `mostUrgentPanelStatusEntry`), not
     /// whichever pane wrote last or the focused one.

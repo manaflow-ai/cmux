@@ -7089,17 +7089,6 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         ).first
     }
 
-    func sidebarStatusEntriesInDisplayOrder() -> [SidebarStatusEntry] {
-        return sidebarStatusEntriesVisibleForDisplay().sorted { lhs, rhs in
-            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
-            let lhsUrgency = sidebarStatusUrgencyRank(forKey: lhs.key)
-            let rhsUrgency = sidebarStatusUrgencyRank(forKey: rhs.key)
-            if lhsUrgency != rhsUrgency { return lhsUrgency > rhsUrgency }
-            if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
-            return lhs.key < rhs.key
-        }
-    }
-
     func sidebarMetadataBlocksInDisplayOrder() -> [SidebarMetadataBlock] {
         sidebarMetadata.metadataBlocksInDisplayOrder()
     }
