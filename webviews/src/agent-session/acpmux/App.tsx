@@ -78,6 +78,7 @@ import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } f
 import { pageHostClient } from "./pageHost";
 import { type NewTabChat, type NewTabHost, pickedNewTabApp } from "./newTabModel";
 import type { NewTabScreenActions } from "./newtab/NewTabScreen";
+import { useNewTabShownReport } from "./newtab/shownReport";
 import type { NewTabStartFailure } from "./newtab/StartFailure";
 import { startFailureCause, startFailureCode } from "./startFailure";
 import { HarnessesScreen } from "./lazyScreens";
@@ -9473,6 +9474,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (newTabStartPage === newTabGeneration ||
       ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
     (handshaken || hostError === undefined);
+  // The app's omnibar row over a New Tab page leaves with the New Tab screen (cmux#74085).
+  useNewTabShownReport(showNewTab, newTab !== undefined);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.

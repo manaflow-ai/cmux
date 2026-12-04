@@ -183,6 +183,7 @@
     "newTab.inputReady": "newTab.inputReady",
     "newTab.remember": "newTab.remember",
     "newTab.setTemplate": "newTab.setTemplate",
+    "newTab.shown": "newTab.shown",
     "newTab.touched": "newTab.touched",
     "newTab.warm": "newTab.warm",
     "nowPlaying.command": "nowPlaying.command",

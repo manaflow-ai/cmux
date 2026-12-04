@@ -94,6 +94,15 @@ public final class AgentPaneModel {
         }
     }
     @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page (the view's bar on top)
+    /// The page draws its New Tab screen (`newTab.shown`): true until it says otherwise, as every page document
+    /// starts. A New Tab page that sent a chat leaves the screen at the Send, and its session (which clears
+    /// ``newTab``) comes only once the start answers: a Cloud start, a slow harness. Until then the page drew
+    /// its chat under the New Tab's omnibar row (cmux#74085). The row shows only while both hold.
+    public private(set) var newTabScreenShown = true {
+        didSet { if oldValue != newTabScreenShown, newTab != nil { onNewTabChange?() } }
+    }
+    /// A new page document draws the New Tab screen for a New Tab page again (``AgentPaneView/pageLoadedAgain()``).
+    func newTabDocumentLoaded() { newTabScreenShown = true }
     /// Receives the current opening’s focused-field acknowledgement.
     @ObservationIgnored public var onNewTabInputReady: ((String) -> Void)?
     /// The new tab page chose a terminal or browser (`tab.open`).
@@ -691,6 +700,8 @@ public final class AgentPaneModel {
         // kept every subagent, side chat and sender open off the prewarmed page ("touched by
         // featureTips"), each one making a cold page instead.
         case .featureTips(.read): break
+        // The page shows its New Tab screen again (a failed start gave it back): that is no use of the page.
+        case .newTabShown(true): break
         // A claim is the page's own question (may this install see the tip now), sent with no input of the
         // person, and the X of a tip keeps one record. Both change the app's records
         // (``AgentPaneFeatureTipRecords``) and nothing a page keeps past its next adoption (cloudChatHintModel.ts
@@ -787,6 +798,7 @@ public final class AgentPaneModel {
         case .invalidRunAttach: return AgentPaneRunAttach.invalidReply
         case .typeAhead(let text): return AgentPaneOpenTab.typeAhead(text, in: self)
         case .touched: return AgentPaneReply.success()
+        case .newTabShown(let shown): newTabScreenShown = shown; return AgentPaneReply.success()
         // A chat on another machine runs its commands there, never on this Mac (cx-k21v).
         case .shellRun, .shellRead, .shellStop:
             return await respondToShell(request)
