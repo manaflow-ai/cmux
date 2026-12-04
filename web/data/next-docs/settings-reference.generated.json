@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 898,
+  "count": 900,
   "sections": [
     {
       "id": "general",
@@ -1972,9 +1972,25 @@
           "group": "Screenshots"
         },
         {
+          "key": "sessions.agentResumeNeverAsk",
+          "title": "Never Offer Resume For",
+          "help": "Agents cmux never asks about turning on resume, such as [\"antigravity\"].",
+          "kind": "json",
+          "default": [],
+          "group": "Agent Sessions"
+        },
+        {
           "key": "sessions.allowFullAccess",
           "title": "Allow Full-Access Modes",
           "help": "Off, cmux won't switch an agent into a mode that skips approvals.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Agent Sessions"
+        },
+        {
+          "key": "sessions.askAgentResume",
+          "title": "Offer Resume for Other Agents",
+          "help": "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
           "kind": "toggle",
           "default": true,
           "group": "Agent Sessions"
