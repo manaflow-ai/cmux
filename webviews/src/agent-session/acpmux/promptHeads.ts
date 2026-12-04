@@ -136,6 +136,11 @@ const seqAt = (heads: PromptHeads, index: number): number => {
 const sliceOf = (column: string | undefined, starts: Uint32Array | undefined, local: number): string =>
   column === undefined || !starts ? "" : column.slice(starts[local]!, starts[local + 1]!);
 
+/// A slice handed out of the parts, detached from its column. V8 keeps a slice of 13 or more characters as a view of
+/// the whole joined column, so one prompt's text a rail row held kept its part's every text and reply alive, and a
+/// growing chat's rows held one dead part (or, before parts, one dead column) per shed.
+const detached = (value: string): string => (value.length < 13 ? value : (JSON.parse(JSON.stringify(value)) as string));
+
 /// The prompt at `local` in `part` with its promptId as stored (a repeat not yet dropped).
 function storedHead(part: PromptHeadsPart, local: number): PromptHead {
   const id = sliceOf(part.promptIds, part.promptIdStarts, local);
@@ -284,7 +289,7 @@ function indexOfPromptId(heads: PromptHeads, id: string): number {
 const text = (heads: PromptHeads, index: number): string => {
   const part = partAt(heads, index);
   const columns = heads.parts[part]!;
-  return sliceOf(columns.texts, columns.textStarts, index - heads.partStarts[part]!);
+  return detached(sliceOf(columns.texts, columns.textStarts, index - heads.partStarts[part]!));
 };
 
 /// The promptId of the prompt at `index`, or undefined when it has none or an earlier prompt has the same one.
@@ -292,13 +297,13 @@ const promptId = (heads: PromptHeads, index: number): string | undefined => {
   const part = partAt(heads, index);
   const columns = heads.parts[part]!;
   const id = sliceOf(columns.promptIds, columns.promptIdStarts, index - heads.partStarts[part]!);
-  return id && indexOfPromptId(heads, id) === index ? id : undefined;
+  return id && indexOfPromptId(heads, id) === index ? detached(id) : undefined;
 };
 
 const reply = (heads: PromptHeads, index: number): string => {
   const part = partAt(heads, index);
   const columns = heads.parts[part]!;
-  return sliceOf(columns.replies, columns.replyStarts, index - heads.partStarts[part]!);
+  return detached(sliceOf(columns.replies, columns.replyStarts, index - heads.partStarts[part]!));
 };
 
 const isOthers = (heads: PromptHeads, index: number): boolean => {
@@ -373,9 +378,14 @@ export const PromptHeads = {
   },
   /// The prompt at `index` as one head.
   head(heads: PromptHeads, index: number): PromptHead {
-    const { promptId: _, ...stored } = storedAt(heads, index);
+    const { promptId: _, text: shown, reply: replyHead, ...stored } = storedAt(heads, index);
     const id = promptId(heads, index);
-    return { ...stored, ...(id ? { promptId: id } : {}) };
+    return {
+      ...stored,
+      text: detached(shown),
+      ...(id ? { promptId: id } : {}),
+      ...(replyHead ? { reply: detached(replyHead) } : {}),
+    };
   },
   /// `heads`' prompts with seq in [from, before) and `extra`'s there, one a seq (`heads`' wins), oldest first: a
   /// window of the chat keeps the prompts it let go of beside the index's (direct.ts `shedPrompts`, `newerLeft`).
