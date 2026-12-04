@@ -32,8 +32,9 @@ import Testing
         Self.echo(Self.split(.leaf(2), Self.split(.leaf(1), .leaf(3))), in: shown)
         #expect(shown.content.focus.currentState().pane == (try shown.key(1)), "set-up: the script's splits moved the focus")
         _ = try #require(try shown.controller(1).showPaneClose(), "A did not close in the key's turn")
-        #expect(shown.content.focus.currentState().pane == (try shown.key(3)),
-                "focus: \(String(describing: shown.content.focus.state.pane)), S (the sibling) is \(try shown.key(3)), X (the previous pane) \(try shown.key(2))")
+        let (sibling, previous) = (try shown.key(3), try shown.key(2))
+        #expect(shown.content.focus.currentState().pane == sibling,
+                "focus: \(String(describing: shown.content.focus.state.pane)), S (the sibling) is \(sibling), X (the previous pane) \(previous)")
         #expect(shown.content.layoutModel.focusedPane?.rawValue == (try shown.key(3)), "the ring is not on the keys' pane")
         Self.echo(Self.split(.leaf(2), .leaf(3)), in: shown)
         #expect(shown.content.focus.currentState().pane == (try shown.key(3)), "the echo moved the focus")

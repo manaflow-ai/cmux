@@ -56,19 +56,20 @@ struct ReplayedTabSwitchCloseRuleTests {
         try await body(services, try #require(controller.window), pane)
     }
 
-    /// The tab the pane selects when A, its third tab, closes: the strip's own close rule.
-    private static func successorOfA(in pane: PaneController) throws -> StripTabID? {
+    /// The tab the pane selects when A, its third tab, closes: the strip's own close rule (the tab's id).
+    private static func successorOfA(in pane: PaneController) throws -> String? {
         let tabs = pane.orderedIDs, closer = try #require(pane.stripModel.closeSuccessor)
         let surviving = tabs.filter { $0 != tabs[2] }
-        return closer(tabs[2], tabs, surviving, Set(surviving), [:])
+        return closer(tabs[2], tabs, surviving, Set(surviving), [:])?.rawValue
     }
 
     /// Ctrl-<number>, the shipped Select Tab by Number key.
     private static func controlDigit(_ digit: Int, in window: NSWindow) throws -> NSEvent {
         let codes: [Int: UInt16] = [1: 18, 2: 19, 3: 20, 4: 21]
+        let code = try #require(codes[digit])
         return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control], timestamp: ProcessInfo.processInfo.systemUptime,
                                              windowNumber: window.windowNumber, context: nil, characters: "\(digit)",
-                                             charactersIgnoringModifiers: "\(digit)", isARepeat: false, keyCode: try #require(codes[digit])))
+                                             charactersIgnoringModifiers: "\(digit)", isARepeat: false, keyCode: code))
     }
 
     /// A person's Ctrl-4 (X) then Ctrl-3 (A), held during a New Tab creation and run again by the router: the switch
@@ -82,7 +83,7 @@ struct ReplayedTabSwitchCloseRuleTests {
                 try #require(pane.stripModel.selectedID == tab, "the replayed Ctrl-\(digit) did not select tab \(digit): \(String(describing: pane.stripModel.selectedID))")
             }
             let pick = try Self.successorOfA(in: pane)
-            #expect(pick == tabs[3], "Cmd-W on A selects \(String(describing: pick)); X is \(tabs[3]), B (the kept relation) \(tabs[1])")
+            #expect(pick == tabs[3].rawValue, "Cmd-W on A selects \(String(describing: pick)); X is \(tabs[3].rawValue), B (the kept relation) \(tabs[1].rawValue)")
         }
     }
 
@@ -97,7 +98,7 @@ struct ReplayedTabSwitchCloseRuleTests {
                 try #require(pane.stripModel.selectedID == tab, "the CLI's select \(number) did not select it: \(String(describing: pane.stripModel.selectedID))")
             }
             let pick = try Self.successorOfA(in: pane)
-            #expect(pick == tabs[1], "Cmd-W on A selects \(String(describing: pick)); B is \(tabs[1])")
+            #expect(pick == tabs[1].rawValue, "Cmd-W on A selects \(String(describing: pick)); B is \(tabs[1].rawValue)")
         }
     }
 }
