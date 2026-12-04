@@ -728,16 +728,26 @@ impl Hub {
         // they do for an ordinary respawn or fork.
         // A transcript fork has no agent session yet, but its first agent still inherits
         // its parent's settings; the same applies to a fork of that fork.
-        if saved.agent_session_id.is_some()
+        let replays = saved.agent_session_id.is_some()
             || saved.fork_before.is_some()
             || saved.remote_origin
             || forked_here
             || (saved.parent_id.is_some()
                 && (saved.modes.is_some()
                     || saved.config_options.is_some()
-                    || saved.models.is_some()))
-        {
-            self.replay_config(session, &child, &saved, off).await;
+                    || saved.models.is_some()));
+        if replays && self.replay_config(session, &child, &saved, off).await {
+            // Its account had not loaded: every prompt would fail on a model it does offer. This
+            // agent ends, the chat keeps the modes and options it had (not this agent's reports
+            // of them), and the start is tried again (`start_retry.rs`).
+            {
+                let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                m.modes = saved.modes.clone();
+                m.config_options = saved.config_options.clone();
+            }
+            self.save_meta(session);
+            self.stop_started_agent(session, false, "agent_unready", json!({})).await;
+            return Err(super::held_mode::agent_unready(&meta.harness));
         }
         self.cap_full_access(session, &child, profile, off).await?;
         self.set_status(session, NotWaiting::Ready);
@@ -763,45 +773,27 @@ impl Hub {
     /// Re-assert the saved mode, then model, then every config option on a
     /// respawned ACP session, in that order. The model is sent even when
     /// unchanged: its acknowledgement reconciles sibling options such as
-    /// Codex's reasoning effort. Failures are logged, never fatal.
+    /// Codex's reasoning effort. Failures are logged, never fatal; a refused mode is held for
+    /// the next start (`held_mode.rs`). True when the agent came up without its models
+    /// (`held_mode::started_without_models`).
     async fn replay_config(
         &self,
         session: &Arc<Session>,
         child: &Arc<ChildAgent>,
         saved: &SessionMeta,
         off: &super::full_access_bound::OffLatch,
-    ) {
-        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
-        // A resumed chat saved in a full-access mode does not get it back while the setting is off.
-        if let Some(mode) = saved
-            .modes
-            .as_ref()
-            .and_then(|m| m.get("currentModeId"))
-            .and_then(Value::as_str)
-            .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
-        {
-            let wire_standin = {
-                let meta = session.meta();
-                let family = crate::web_modes::family_of(&meta);
-                super::start_mode::standin_wire_mode(&family, &meta, mode).map(str::to_owned)
-            };
-            let _synthetic_guard = (wire_standin.is_some()
-                && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                .then(|| session.begin_synthetic_full_access());
-            let wire = wire_standin.as_deref().unwrap_or(mode);
-            if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
-                .await
-            {
-                tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);
+    ) -> bool {
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return false };
+        // The chat's mode from before this start, or the one it holds since a start that did not
+        // take it (`held_mode.rs`). A resumed chat saved in a full-access mode does not get it
+        // back while the setting is off, nor keeps holding it.
+        let last = session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
+        let replayed_mode = super::held_mode::mode_to_replay(saved, last.as_deref());
+        if let Some((mode, by_cmux)) = &replayed_mode {
+            if !super::start_mode::is_full_access(mode) || off.allows_full_access() {
+                self.replay_mode(session, child, &sid, mode, *by_cmux).await;
             } else {
-                let last =
-                    session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
-                let mut writes = vec![ModeWrite::CurrentMode(json!(mode))];
-                if last.as_deref() == Some(mode) {
-                    writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
-                }
-                self.write_mode_state(session, writes);
+                session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held = None;
             }
         }
         let opts: Vec<(String, Value)> = saved
@@ -825,6 +817,7 @@ impl Hub {
             .and_then(|m| m.get("currentModelId"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let mut model_refused = false;
         if let Some(model) = legacy_model.as_deref() {
             match child
                 .request(method::SESSION_SET_MODEL, json!({"sessionId": sid, "modelId": model}))
@@ -842,12 +835,19 @@ impl Hub {
                     }
                 }
                 Err(e) => {
+                    model_refused = true;
                     tracing::warn!(session = %session.id, "replay model {model}: {}", e.message)
                 }
             }
         }
-        let ordered: Vec<(String, Value)> =
-            opts.iter().filter(|(k, _)| legacy_model.is_none() || k != "model").cloned().collect();
+        // The `mode` option is the mode replayed above: the agent's own report of it, which a
+        // start that did not take the mode left at its start mode, would undo that replay.
+        let ordered: Vec<(String, Value)> = opts
+            .iter()
+            .filter(|(k, _)| legacy_model.is_none() || k != "model")
+            .filter(|(k, _)| replayed_mode.is_none() || k != "mode")
+            .cloned()
+            .collect();
         for (id, value) in ordered {
             if value.is_null() {
                 continue;
@@ -879,5 +879,6 @@ impl Hub {
             }
         }
         self.append(session, "mux", "config", json!({"replayed": true}));
+        super::held_mode::started_without_models(saved, &session.meta(), model_refused)
     }
 }
