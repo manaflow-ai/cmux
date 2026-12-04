@@ -5139,7 +5139,7 @@
       "type" : "string"
     },
     "experiments.quietConnect" : {
-      "default" : false,
+      "default" : true,
       "description" : "Hide Resuming… and connection waits that end within 10 seconds.",
       "title" : "Quiet Connections",
       "type" : "boolean"
