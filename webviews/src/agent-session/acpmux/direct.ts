@@ -6,7 +6,10 @@ import {
   browserDeviceIsCurrent,
   connectBrowserDevice,
   invalidateBrowserDevice,
+  noteBrowserChatRefusal,
   prepareBrowserDevice,
+  browserSignInNeeded,
+  subscribeBrowserSignIn,
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
@@ -65,6 +68,7 @@ import {
 import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "./tokenSplit";
 import { continuesTurn } from "./turnStart";
 import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "./hostRetry";
+import { KeptRowKeys } from "./rows/keptKeys";
 import { SELF_RESEND_FIRST_MS, SELF_RESEND_MAX_MS, sendsHeldForHost, untilHostAnswers } from "./sendWhenReady";
 import { mergeModelCatalog } from "./modelCatalog";
 import { commandsFromUpdate, type SlashCommand } from "./slashCommands";
@@ -339,6 +343,7 @@ import {
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
+  HELD_IN_VIEW,
   HELD_RECORDS,
   HELD_RETRY,
   type HeldSplit,
@@ -1368,6 +1373,8 @@ export class AcpmuxDirectClient {
   private socket?: WebSocket;
   private browserIdentity?: BrowserDeviceIdentity;
   private browserDeviceReady = false;
+  /// The browser sign-in gate's subscription (browserDevice.ts): a new sign-in reconnects now, a sign-out drops the socket.
+  private browserSignInWatch?: () => void;
   private nextRequest = 1;
   private pending = new Map<
     number | string,
@@ -1839,6 +1846,10 @@ export class AcpmuxDirectClient {
   private cleared?: ShownRows & { cause: string; landings: number };
   /// Attaches that landed on this client, so a re-read knows whether its answer is in.
   private attachLandings = 0;
+  /// The keys rows read again from another source keep (rows/keptKeys.ts), and whether the last frame's
+  /// rows came from the row store.
+  private readonly keptKeys = new KeptRowKeys();
+  private drawnFromStore = false;
   /// Delisted tab chat's tail (`select`).
   private leftTail?: { sessionId: string; tail: KeptTail };
   /// Rows shown at reset (`shownRowsToKeep`): a same-chat resync reuses unchanged row objects and
@@ -2628,6 +2639,7 @@ export class AcpmuxDirectClient {
     this.workspaceRead += 1;
     this.browserWorkspaces = undefined;
     if (this.host.browserDevice) {
+      this.browserSignInWatch ??= subscribeBrowserSignIn(this.browserSignInChanged);
       if (this.host.transport !== "acpmux-websocket" || !this.host.endpoint) throw browserDeviceError();
       this.browserIdentity = prepareBrowserDevice(new URL(this.host.endpoint));
     }
@@ -2932,6 +2944,7 @@ export class AcpmuxDirectClient {
               )
                 return;
               this.openRefusal = reason;
+              if (this.host.browserDevice) noteBrowserChatRefusal(reason);
               this.resetSessionState("unlisted chat refused");
               this.emit();
             });
@@ -3965,6 +3978,18 @@ export class AcpmuxDirectClient {
       void this.open().catch(() => this.scheduleReconnect());
     }, delay);
   }
+
+  /// Signed in: a waiting reconnect runs now and enrolls. Signed out: the socket's identity is gone, so it drops.
+  private browserSignInChanged = (): void => {
+    if (this.closed) return;
+    if (browserSignInNeeded() === undefined) return this.reconnectNow();
+    const socket = this.socket;
+    if (socket && this.browserIdentity && !browserDeviceIsCurrent(this.browserIdentity) && this.browserDeviceReady) {
+      this.browserDeviceReady = false;
+      this.connectionEnded(socket, "browser signed out");
+      socket.close();
+    }
+  };
 
   /// `online` or page shown: a waiting reconnect runs now, so chats catch up after sleep.
   private reconnectNow = (): void => {
@@ -6855,6 +6880,7 @@ export class AcpmuxDirectClient {
       this.selectionGeneration += 1;
       this.resetSessionState("attach refused");
       this.openRefusal = reason;
+      if (this.host.browserDevice) noteBrowserChatRefusal(reason);
       this.emit();
       return [];
     }
@@ -7999,13 +8025,13 @@ export class AcpmuxDirectClient {
       });
     cut = unspanned(cut);
     // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
-    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_KEPT`
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_IN_VIEW`
     // extra records; else the count cuts. keepAt: held index of the view row's oldest record; rows with no id
-    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_KEPT`.
+    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_IN_VIEW`.
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
     if (keepAt !== undefined && cut > 0 && keepAt < cut) {
       const kept = unspanned(keepAt);
-      if (cut - kept <= HELD_KEPT) cut = kept;
+      if (cut - kept <= HELD_IN_VIEW) cut = kept;
     }
     // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
@@ -12132,20 +12158,35 @@ export class AcpmuxDirectClient {
     const indexedRows = actualIds ? [...placeholders.values()].filter((row) => !actualIds.has(row.id)) : [];
     // Placeholders (prompt text only) go in at their seq, keeping rail slots as a sparse page fills.
     // Held rows keep `OrderedRows` order: most lack `seq`, so a seq sort piled them after footers.
-    const publishedRows =
+    const rowsToDraw =
       indexedRows.length === 0
         ? actualRows
         : withPlaceholders(actualRows, indexedRows, (row) =>
             fromStore ? (row.seq ?? Number.POSITIVE_INFINITY) : this.rows.orderOf(row.id),
           );
     // A re-read of the chat on screen that has drawn nothing yet keeps its rows up (`rowsWhileRereading`).
-    const rereading = this.rowsWhileRereading(publishedRows);
+    const rereading = this.rowsWhileRereading(rowsToDraw);
+    let shownRows: AcpmuxRow[];
     if (rereading) {
       const { cause: _cause, landings: _landings, ...shown } = this.cleared!;
       this.drawn = shown;
-    } else this.noteReplace(publishedRows);
-    // The rows drawn before the reset, as the snapshot carries them (never changed in place).
-    const shownRows = (rereading as AcpmuxRow[] | undefined) ?? publishedRows;
+      shownRows = rereading as AcpmuxRow[];
+    } else {
+      // Rows read again from another source (a reset of the same chat, the store's window for v1's rows or
+      // back) keep the keys they were drawn under (rows/keptKeys.ts).
+      const chat = this.selectedSessionId ?? this.missingSession;
+      const sourceTurned =
+        this.drawn !== undefined && this.drawn.sessionId === chat && this.drawnFromStore !== (fromStore !== undefined);
+      const before =
+        this.cleared && this.cleared.sessionId === chat
+          ? this.cleared.rows
+          : sourceTurned
+            ? this.drawn?.rows
+            : undefined;
+      this.drawnFromStore = fromStore !== undefined;
+      shownRows = this.keptKeys.draw(chat, rowsToDraw, before);
+      this.noteReplace(shownRows);
+    }
     const progressSource = this.subagents.progressSource;
     markAgentProgressSource(shownRows, progressSource);
     const changedProgress = progressSource.takeChangedProgress();
@@ -18494,6 +18535,8 @@ export class AcpmuxDirectClient {
   }
   /// onclose skips a let-go socket; settle here.
   close(): void {
+    this.browserSignInWatch?.();
+    this.browserSignInWatch = undefined;
     if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
     this.promptStartTimer = undefined;
     this.raceListeners.clear();

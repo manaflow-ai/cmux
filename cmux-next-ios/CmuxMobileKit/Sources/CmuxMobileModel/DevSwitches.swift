@@ -69,6 +69,17 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // A pick in the New Tab menu opens its tab here at once and the Mac's tab takes it over,
+        // or waits for the Mac's tab (WorkspaceTabsSource.newTabNowKey; paged strip lane).
+        DevSwitch("tabs.newTabNow", title: "Instant New Tab", default: "on", [
+            "on": "Open at once", "off": "Wait for the Mac",
+        ]),
+        // One gesture to any tab of the strip, the last tab and New Tab included (CmuxTabsKit
+        // `TabsKitQuickSlide`; WorkspaceScreen reads it). Release builds default to off in code.
+        DevSwitch("tabs.quickSlide", title: "Quick Slide", default: "dock", [
+            "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
+            "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
+        ]),
         // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
