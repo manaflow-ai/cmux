@@ -41,7 +41,9 @@ REQUIRED = ("id", "since", "old", "new", "new_paths", "why")
 # use it. Lines inside an old path count whatever they are (new comments there are new investment too).
 COMMENT = re.compile(r"^\s*(//|#|\*|/\*|--|<!--)")
 # Tests that pin an old path's behavior while it is removed are not new uses of it.
-TEST_FILE = re.compile(r"(^|/)([Tt]ests?/|[^/]*_tests?\.(rs|py|swift|ts)$|[^/]*Tests?\.swift$|[^/]*\.test\.ts$)")
+TEST_FILE = re.compile(
+    r"(^|/)([Tt]ests?/|(tests?|[^/]*_tests?)\.(rs|py|swift|ts)$|[^/]*Tests?\.swift$|[^/]*\.test\.ts$)"
+)
 
 
 @dataclass
