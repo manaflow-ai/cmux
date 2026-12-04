@@ -56,7 +56,7 @@ final class ScreenSharingSheetUITests: XCTestCase {
         XCTAssertTrue(app.buttons["screenSharing.done"].firstMatch.waitForNonExistence(timeout: 10), "the sheet closes")
         // The workspace screen's identifier covers its pages' own, so the tab shows by its
         // address pill and the page by the viewer's Touch picker.
-        let pill = app.buttons["Screen Sharing, Your Macs"].firstMatch
+        let pill = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "tabs.strip.chip.phone:screen-sharing", "Screen Sharing, Your Macs")).firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 15), "the Screen Sharing tab's address\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["Touch"].firstMatch.waitForExistence(timeout: 10), "the tab's page: the viewer's choices\n\(app.debugDescription)")
         settle(1)

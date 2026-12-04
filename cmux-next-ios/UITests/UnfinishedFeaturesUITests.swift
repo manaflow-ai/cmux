@@ -77,7 +77,7 @@ final class UnfinishedFeaturesUITests: XCTestCase {
             pause(1.5)
             attach(app, "shown-\(appearance)-3-sheet")
             open.tap()
-            let pill = app.buttons["Screen Sharing, Your Macs"].firstMatch
+            let pill = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "tabs.strip.chip.phone:screen-sharing", "Screen Sharing, Your Macs")).firstMatch
             XCTAssertTrue(pill.waitForExistence(timeout: 15), "\(appearance): the Screen Sharing tab\n\(app.debugDescription)")
             pause(1)
             attach(app, "shown-\(appearance)-4-tab")
