@@ -178,7 +178,7 @@ public final class SidebarSameTurn {
 
     /// No pass has a change it has not run for: every pass's observation is armed (a test that counts wakes per step
     /// brings the sidebar here with `syncNow`, so the count does not depend on when the passes' own hops ran).
-    public var isAtRest: Bool { !changes.contains { $0.isStale } }
+    var isAtRest: Bool { !changes.contains { $0.isStale } }
 
     public func cancel() {
         for task in tasks { task.cancel() }

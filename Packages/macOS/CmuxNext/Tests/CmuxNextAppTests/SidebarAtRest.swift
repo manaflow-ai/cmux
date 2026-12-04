@@ -1,5 +1,5 @@
 @testable import CmuxNextApp
-import CmuxNextSidebar
+@testable import CmuxNextSidebar
 import Testing
 
 extension WindowController {

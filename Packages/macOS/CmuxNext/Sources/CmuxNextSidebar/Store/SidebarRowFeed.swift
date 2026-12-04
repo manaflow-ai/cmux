@@ -364,7 +364,7 @@ public final class SidebarRowFeed {
     /// Runs now the flush and the listing check that wait for the next frame: every row and listing whose observation
     /// fired maps or runs again and is armed. True when there was such work. The frame that was asked for finds nothing.
     /// A test that counts wakes per step settles here, so the count does not depend on how many display frames ran.
-    @discardableResult public func settleNow() -> Bool {
+    @discardableResult func settleNow() -> Bool {
         let pending = flushScheduled || listingCheckScheduled
         if flushScheduled { flush() }
         if listingCheckScheduled { checkListings() }
