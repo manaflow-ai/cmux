@@ -1859,7 +1859,11 @@ export class ListEngine {
     // near the end the view is.
     const kept = followed && this.delta >= 0 && this.pressHolds();
     this.why = "reader-scroll";
-    this.settleMode(top, max, kept);
+    // Only the reader's own scroll down brings following back at the end. A press, a sideways wheel,
+    // a wheel a scroller inside a row takes or a key up holds their input too, and an offset that
+    // lands at the end inside that hold (a layout change) is not theirs: they stay where they are
+    // (the shipped list's `readerDown`, test/support/transcriptScrolledUpStays.ts).
+    this.settleMode(top, max, kept, this.trace.wentDown(this.clock.now(), USER_SCROLL_INTENT_MS));
     this.why = undefined;
     this.trace.scrolled(followed, this.pinned, {
       top,
@@ -1876,14 +1880,15 @@ export class ListEngine {
   }
 
   /// The mode and the anchor for a view the reader left at `top`, of a scroller that ends at `max`.
-  /// `kept`: the view follows whatever its place (a press's hold, `readOffset`).
-  private settleMode(top: number, max: number, kept = false) {
+  /// `kept`: the view follows whatever its place (a press's hold, `readOffset`). `down`: a move down
+  /// that reaches the end follows again.
+  private settleMode(top: number, max: number, kept = false, down = true) {
     const current = this.current;
     if (!current) return;
     // A reader on the way up who left the end (`heard`) stays where they are, also inside the end's
     // dead band: slow steps of a few px each are not pulled back to the end. A view that still
     // follows, and a move down, follow there.
-    this.pinned = kept || (top >= max - FOLLOW_BOTTOM_DEADBAND_PX && (this.pinned || this.delta >= 0));
+    this.pinned = kept || (top >= max - FOLLOW_BOTTOM_DEADBAND_PX && (this.pinned || (this.delta >= 0 && down)));
     this.slack = undefined;
     this.lost = undefined;
     // A step into the room above the loaded rows is given back and stays so: the view's place is the
@@ -2341,7 +2346,7 @@ export class ListEngine {
     if (event?.type === "wheel" && (event as WheelEvent).deltaY > 0) this.nudge.up = 0;
     // A drag's way is read against its press, so each press and move is kept whatever the view does.
     const drag = event ? this.drag.heard(event) : undefined;
-    if (event) this.trace.heard(event, drag);
+    if (event) this.trace.heard(event, drag, this.clock.now(), this.scroller);
     this.press.heard(event);
     if (event && this.scroller) this.thumb(userScrollIntent(this.scroller).isScrollbarDragging());
     if (event?.type === "wheel") this.giveTrayRoom(event as WheelEvent);

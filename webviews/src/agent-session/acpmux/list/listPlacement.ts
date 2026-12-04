@@ -21,10 +21,12 @@ export const PIN_SLOP = 2;
 /// Viewports past each edge of the view that the mounted window grows to.
 const WINDOW_MARGIN = 1.5;
 /// Viewports of rows over the view that the window grows to: history to scroll up into, as the
-/// shipped list holds it (VirtualTranscript.tsx `HISTORY_VIEWPORTS`). A reader's first move up from
-/// rest lands on rows that are drawn, also one that no input comes before (a scrollbar's thumb
-/// dragged after a pause: its first step is a frame callback's, and its scroll event a frame away).
-const WINDOW_ABOVE = 4;
+/// shipped list holds it (VirtualTranscript.tsx `HISTORY_VIEWPORTS`, and its viewport of margin). A
+/// reader's first move up from rest lands on rows that are drawn, also one that no input comes
+/// before (a scrollbar's thumb dragged after a pause: its first step is a frame callback's, and its
+/// scroll event a frame away). With four, a first step of 2,400 px in a view 592 px high showed 32 px
+/// with no row (test/transcript-scroll-no-blank.test.ts "drag").
+const WINDOW_ABOVE = 5;
 /// Viewports past each edge whose rows mount in the frame that needs them, whatever the step.
 const WINDOW_MUST = 0.5;
 /// Viewports past the wanted window that stay mounted before they are let go.

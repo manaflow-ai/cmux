@@ -528,7 +528,8 @@ for (const list of LISTS) {
       await keyDown(doc.activeElement!, "Home");
       await chat.scrollEvent();
       expect(tabStops(chat)).toEqual([rows[0]!.id]);
-      await chat.wheel(3000);
+      // Past the history a view at rest holds over it, and the viewport more that it keeps.
+      await chat.wheel(4500);
       await settle(12);
       expect(chat.rowNode(rows[0]!.id)).toBeUndefined();
       // One mounted row holds it, so Tab still reaches the transcript.

@@ -4,7 +4,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { dockClearSpans, dockClearStops } from "../conversation/dockClear";
-import { watchDockMotion } from "./listDockMotion";
+import { type DockMotionView, watchDockMotion } from "./listDockMotion";
 import { type RetryScan, retryScanOf } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
 import { DOCK_NOTICE } from "../noticeSlotModel";
@@ -118,6 +118,19 @@ export function useQueued(
 export const dockTrayOf = (dock: HTMLElement) =>
   dock.querySelector<HTMLElement>(`:scope > .acpmux-running-tray:not(.${TRAY_GHOST})`);
 
+/// The running tray's share of the stack's height: its box, less what a margin under 0 draws of it
+/// over its neighbors. While its crown enters, the box reaches its corner radius down behind the
+/// composer under a margin of that much (subagents/crownHat.css `acpmux-crown-settle-in`). Read as
+/// the box alone, the tray was that much shorter once its entrance ended, with no change of the
+/// stack's reach: a line that left, whose room stayed blank under the rows until the view was still.
+function dockTrayHeight(dock: HTMLElement): number {
+  const tray = dockTrayOf(dock);
+  if (!tray) return 0;
+  const style = getComputedStyle(tray);
+  const over = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(style.marginBottom) || 0);
+  return Math.max(0, tray.getBoundingClientRect().height + over);
+}
+
 /// The height of the stack's notices (noticeSlotModel.ts `DOCK_NOTICE`: the host's line, an app notice,
 /// Retrying…): each box with its vertical margins.
 function dockNoticeHeight(dock: HTMLElement): number {
@@ -150,6 +163,7 @@ export function useListDock(
   ref: React.RefObject<HTMLElement | null>,
   chat?: string,
   queueIds?: readonly string[],
+  list?: DockMotionView,
 ): ListDock {
   const [measured, setMeasured] = useState(NO_DOCK);
   /// The chat drawn, and the mounted stack's queue read (set by the effect below).
@@ -171,7 +185,7 @@ export function useListDock(
       const holes = drawn > 0 ? dockClearStops(dockClearSpans(dock, box.bottom)) : "";
       const height = Math.max(0, stack.height) + toGrow;
       // Its parts are read only while it reaches over the view: in the page's flow it is no room.
-      const tray = drawn > 0 ? (dockTrayOf(dock)?.getBoundingClientRect().height ?? 0) : 0;
+      const tray = drawn > 0 ? dockTrayHeight(dock) : 0;
       const notice = drawn > 0 ? dockNoticeHeight(dock) : 0;
       const card = drawn > 0 ? dockCardHeight(dock) + toGrow : 0;
       const now = { space, height, holes, tray, notice, card, queued: dockQueued(dock), chat: shown.chat };
@@ -190,7 +204,7 @@ export function useListDock(
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
-    const motion = watchDockMotion(dock, view, (yet) => measure(true, yet));
+    const motion = watchDockMotion(dock, view, (yet) => measure(true, yet), list);
     toGrow = motion.toGrow;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(dock);
@@ -203,7 +217,7 @@ export function useListDock(
       motion.stop();
       unmounted();
     };
-  }, [dock, ref]);
+  }, [dock, ref, list]);
   useLayoutEffect(() => {
     drawnRef.current.chat = chat;
     drawnRef.current.queue?.();

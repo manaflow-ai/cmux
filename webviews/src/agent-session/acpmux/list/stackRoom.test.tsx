@@ -153,6 +153,7 @@ const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
+const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
 
 afterAll(async () => {
   dom.window.location.hash = "";
@@ -303,6 +304,8 @@ type Play = {
 /// with its first and last `translate`. A motion a list scrubs itself (paused, filled) counts the same.
 function playsOnThread() {
   const list: Play[] = [];
+  /// What a list did to the thread's motions after it started them.
+  const calls: string[] = [];
   const noted = new Map<object, Play>();
   (proto as unknown as { animate: unknown }).animate = function (
     this: HTMLElement,
@@ -317,6 +320,8 @@ function playsOnThread() {
       composite: options.composite,
       startTime: null,
     };
+    const onThread = this.classList.contains("acpmux-thread");
+    const call = (name: string) => void (onThread && calls.push(name));
     const animation = {
       currentTime: 0,
       playState: "running",
@@ -328,18 +333,18 @@ function playsOnThread() {
       set startTime(value: number | null) {
         play.startTime = value;
       },
-      cancel() {},
-      pause() {},
-      play() {},
+      cancel: () => call("cancel"),
+      pause: () => call("pause"),
+      play: () => call("play"),
       finish() {},
       addEventListener() {},
       removeEventListener() {},
     };
     noted.set(animation, play);
-    if (this.classList.contains("acpmux-thread")) list.push(play);
+    if (onThread) list.push(play);
     return animation;
   };
-  return { list, stop: () => void delete (proto as unknown as { animate?: unknown }).animate };
+  return { list, calls, stop: () => void delete (proto as unknown as { animate?: unknown }).animate };
 }
 /// The prompt field's growth motion starts (composer/fieldGrowth.ts): it draws from the height it shows
 /// to `to` px, and tells what moves with it.
@@ -477,6 +482,34 @@ for (const list of ["shipped", "anchored"] as const) {
         expect(moved(before, chat.tops())).toEqual([]);
         await quiet();
         expect(chat.gap()).toBeCloseTo(rest, 0);
+        expect(chat.under()).toBe(0);
+      } finally {
+        await chat.unmount();
+      }
+    });
+
+    // The crown hat's entrance (subagents/crownHat.css `acpmux-crown-settle-in`): its box reaches its
+    // corner radius down behind the composer, under a margin of that much, until the entrance ends
+    // (test/agent-chat-hat-no-jump-browser.test.ts "thinking while it builds": the rows went up 16 px
+    // as the entrance ended, and came down 16 px once the view was still).
+    test("a tray whose entrance ends, its box shorter by what lay behind the composer, moves no row", async () => {
+      const chat = await mount("tray-crown", { tray: 37 }, { rows: history, working: true });
+      const tray = chat.stack.dock.querySelector<HTMLElement>(".acpmux-running-tray")!;
+      try {
+        const rest = chat.gap();
+        // Entering: the same 37 px of the stack, with 16 px more of its box behind the composer.
+        chat.stack.dock.dataset.height = String(chat.stack.height());
+        tray.style.marginBottom = "-16px";
+        await chat.stack.set({ tray: 53 });
+        const before = chat.tops();
+        expect(offBy(chat.gap(), rest)).toBeLessThan(1);
+        // The entrance ends.
+        tray.style.marginBottom = "";
+        await chat.stack.set({ tray: 37 });
+        expect(moved(before, chat.tops())).toEqual([]);
+        await quiet();
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(offBy(chat.gap(), rest)).toBeLessThan(1);
         expect(chat.under()).toBe(0);
       } finally {
         await chat.unmount();
@@ -1079,6 +1112,47 @@ for (const list of ["shipped", "anchored"] as const) {
         await chat.unmount();
       }
     });
+
+    // The shipped list holds the rise on its follow chase (VirtualTranscript `freezeGrowthRise`), a
+    // mechanism of its own: test/agent-pane-composer-dock-motion.test.ts reads both in a browser.
+    if (list === "anchored") {
+      test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
+        const chat = await mount("rise-held", { card: 88 }, { rows: history });
+        const plays = playsOnThread();
+        try {
+          await act(async () => fieldGrows(chat.stack.field, 62));
+          expect(plays.list.length).toBe(1);
+          await chat.wheelBy(-600);
+          expect(plays.calls).toEqual(["pause"]);
+          // More of the same scroll holds it on.
+          await chat.wheelBy(-100);
+          expect(plays.calls).toEqual(["pause"]);
+          await chat.wheelBy(4000);
+          expect(chat.under()).toBe(0);
+          expect(plays.calls).toEqual(["pause", "play"]);
+        } finally {
+          plays.stop();
+          await chat.unmount();
+        }
+      });
+
+      test("a held rise goes once the reader's scroll is quiet up in the chat: it is not played on under them", async () => {
+        const chat = await mount("rise-quiet", { card: 88 }, { rows: history });
+        const plays = playsOnThread();
+        try {
+          await act(async () => fieldGrows(chat.stack.field, 62));
+          await chat.wheelBy(-600);
+          const before = chat.tops();
+          // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
+          await act(async () => new Promise((resolve) => setTimeout(resolve, HELD_RISE_QUIET_MS + 100)));
+          expect(plays.calls).toEqual(["pause", "cancel"]);
+          expect(moved(before, chat.tops())).toEqual([]);
+        } finally {
+          plays.stop();
+          await chat.unmount();
+        }
+      });
+    }
 
     test("scrolled up, a new line or an ask moves no row and plays nothing", async () => {
       const chat = await mount("up-motion", { card: 88 }, { rows: history });

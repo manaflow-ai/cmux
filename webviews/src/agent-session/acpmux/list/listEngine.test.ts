@@ -283,6 +283,29 @@ describe("the reader scrolled up", () => {
     expect(rig.scroller.scrollTop).toBe(END + 40);
   });
 
+  // test/support/transcriptScrolledUpStays.ts, "then a layout change to the end": a press on text, a
+  // sideways wheel, a wheel a scroller inside a row takes and a key up hold the reader's input, and
+  // none of them scrolls the list down.
+  test("an offset that lands at the end with no input of the reader's that scrolls down leaves them where they are", () => {
+    for (const input of [
+      { deltaY: 0, deltaX: 60 },
+      { deltaY: -1, deltaX: 0 },
+    ]) {
+      const { rig } = scrolledUp();
+      rig.scroller.dispatch("wheel", input);
+      // A layout change moves the offset to the end: no wheel down came before it.
+      rig.scroll(1000, false);
+      expect(rig.scroller.scrollTop).toBe(END);
+      expect(rig.engine.following).toBe(false);
+      // The reply grows under the reader, and they stay.
+      rig.resize("row-99", 90);
+      expect(rig.scroller.scrollTop).toBe(END);
+      // Their own wheel down there follows again.
+      rig.scroll(1000);
+      expect(rig.engine.following).toBe(true);
+    }
+  });
+
   test("a scroll mounts a few rows a frame, and every row in view is mounted in its frame", () => {
     const { rig } = scrolledUp();
     for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
@@ -323,12 +346,12 @@ describe("the reader scrolled up", () => {
     expect(rig.frame.window.last).toBeGreaterThanOrEqual(152);
   });
 
-  test("at rest the window grows to four viewports over the view and a viewport and a half under it, then renders no more", () => {
+  test("at rest the window grows to five viewports over the view and a viewport and a half under it, then renders no more", () => {
     const { rig } = scrolledUp();
     for (let frame = 0; frame < 40; frame += 1) rig.advance(16);
-    // The view is [4415, 4815): the history and the margin [2815, 5415) hold rows 48 to 93, and rows
-    // mounted on the way here stay within a viewport more (from row 41).
-    expect(rig.frame.window).toEqual({ first: 41, last: 94 });
+    // The view is [4415, 4815): the history and the margin are [2415, 5415), to row 93, and rows
+    // mounted on the way here stay within a viewport more (from row 37).
+    expect(rig.frame.window).toEqual({ first: 37, last: 94 });
     const renders = rig.renders;
     for (let frame = 0; frame < 10; frame += 1) rig.advance(16);
     rig.scroll(-30);
@@ -2192,7 +2215,7 @@ describe("the offset read before each frame paints (the frame guard)", () => {
   test("at rest it asks for no frame: a first step of three viewports up lands on the history the window holds", () => {
     const rig = makeRig({ rows: makeRows(400) });
     rig.render();
-    for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
+    for (let frame = 0; frame < 24; frame += 1) rig.advance(16);
     expect(rig.pendingFrames).toBe(0);
     const renders = rig.renders;
     // A thumb dragged after a pause: no input comes before its first step, and no scroll event yet.
@@ -2204,7 +2227,7 @@ describe("the offset read before each frame paints (the frame guard)", () => {
   test("the reader's input starts it before any scroll event", () => {
     const rig = makeRig({ rows: makeRows(400) });
     rig.render();
-    for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
+    for (let frame = 0; frame < 24; frame += 1) rig.advance(16);
     expect(rig.pendingFrames).toBe(0);
     // A press on the scrollbar, then the thumb's first step in a frame callback.
     rig.scroller.dispatch("pointerdown", { clientX: 10, clientY: 300, pointerType: "mouse" });
@@ -2824,9 +2847,9 @@ describe("a hidden page's rows are let go (released)", () => {
     rig.update({ released: false });
     settle(rig);
     // The rows mounted then are back. Over them the window grows to the history of a view at rest
-    // (four viewports, from row 113), not to the scroll's lead (from row 103).
+    // (five viewports, from row 106), not to the scroll's lead (from row 103).
     expect(before.window.first).toBe(121);
-    expect(rig.frame.window).toEqual({ first: 113, last: before.window.last });
+    expect(rig.frame.window).toEqual({ first: 106, last: before.window.last });
     expect(rig.scroller.scrollTop).toBe(before.top);
   });
 

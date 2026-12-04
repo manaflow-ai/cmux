@@ -16,6 +16,11 @@
 //   the room takes the new height at once, and the rows glide home on the fold's clock.
 // The running tray, the queue and an ask that folds move on clocks of their own, frame by frame: the
 // room takes each frame's height and the rows ride with it, with no glide on top.
+//
+// The reader's wheel up wins over the rise: the rows stop where they are drawn (the rise is held, not
+// played on under their scroll), as the shipped list's `freezeGrowthRise` holds them on its chase.
+// Back at the latest row the rise plays on and the rows go home. Left up in the chat, what the rise
+// had yet to draw goes into the offset once the scroll is quiet: a write that moves nothing on screen.
 // Scrolled up, the room stays as it was (listStackRoom.ts), so no row moved and nothing plays.
 
 import {
@@ -28,6 +33,13 @@ import { TRAY_GHOST } from "../subagents/trayMotionModel";
 import { TRANSCRIPT_ROW } from "../transcriptSelectors";
 import { playRoomGiven } from "./useListTailRoom";
 
+/// How long the view's offset is quiet before a held rise goes into it.
+export const HELD_RISE_QUIET_MS = 1200;
+
+/// The list as the stack's motion needs it: whether the view follows the latest row, and the reader's
+/// move of `delta` px made for them (listEngine.ts `moveBy`), which returns how far the view went.
+export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number };
+
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
 export type DockMotion = { resized: () => void; toGrow: () => number; stop: () => void };
@@ -36,7 +48,12 @@ export type DockMotion = { resized: () => void; toGrow: () => number; stop: () =
  * Watches `dock` for what moves the rows of `view` with it. `measure(toGrow)` measures the stack and
  * draws the list over it before it returns (useListView.ts `useListDock`).
  */
-export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (toGrow: number) => void): DockMotion {
+export function watchDockMotion(
+  dock: HTMLElement,
+  view: HTMLElement,
+  measure: (toGrow: number) => void,
+  list?: DockMotionView,
+): DockMotion {
   const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
   /// Reads where the rows are drawn: the top of the last row drawn, the one the room under the rows
   /// moves. The thread's own box moves with each height read over the view too (a row that mounts
@@ -52,12 +69,60 @@ export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (
   let growth: { field: HTMLElement; to: number } | undefined;
   /// The rows' move with the field.
   let rise: Animation | undefined;
+  /// The rise the reader's wheel holds, and its timer and listener.
+  let held: { move: Animation; timer: ReturnType<typeof setTimeout> | undefined } | undefined;
+  /// How far the thread is drawn from its layout, in px (the moves on it, composed).
+  const drawnY = (rows: HTMLElement) => {
+    const value = getComputedStyle(rows).translate;
+    return value && value !== "none" ? Number.parseFloat(value.split(" ")[1] ?? "") || 0 : 0;
+  };
+  /// Ends the hold. `home`: the rise plays on from where it stopped. Else it goes, and what it drew
+  /// goes into the offset, so no row moves on screen.
+  const release = (home: boolean) => {
+    const hold = held;
+    if (!hold) return;
+    held = undefined;
+    clearTimeout(hold.timer);
+    view.removeEventListener("scroll", scrolled);
+    if (rise !== hold.move) return;
+    if (home) return hold.move.play();
+    const rows = thread();
+    const before = rows ? drawnY(rows) : 0;
+    hold.move.cancel();
+    rise = undefined;
+    if (rows) list?.moveBy(drawnY(rows) - before);
+  };
+  const quietSoon = () => {
+    if (!held) return;
+    clearTimeout(held.timer);
+    held.timer = setTimeout(() => release(list?.follows() === true), HELD_RISE_QUIET_MS);
+  };
+  /// The view's offset moved under a held rise: back at the latest row the rows go home.
+  function scrolled() {
+    // At the end by the scroller's own measure too: this event can come before the list hears it.
+    const atEnd = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
+    if (atEnd && list?.follows()) release(true);
+    else quietSoon();
+  }
+  /// The reader's wheel up while the rows rise with the field: the rise stops where it is drawn.
+  const wheeled = (event: WheelEvent) => {
+    if (!list || event.deltaY >= 0 || event.ctrlKey) return;
+    if (held) return quietSoon();
+    const move = rise;
+    if (!move || move.playState !== "running") return;
+    move.pause();
+    held = { move, timer: undefined };
+    view.addEventListener("scroll", scrolled, { passive: true });
+    quietSoon();
+  };
+  view.addEventListener("wheel", wheeled, { capture: true, passive: true });
   const toGrow = () => {
     if (!growth) return 0;
     if (growth.field.isConnected && growth.field.getAnimations().length > 0)
       return growth.to - growth.field.getBoundingClientRect().height;
     growth = undefined;
     // A motion cut short (Reduce Motion turned on, the chat left) lands the rows with the field.
+    release(false);
     rise?.cancel();
     rise = undefined;
     return 0;
@@ -108,6 +173,8 @@ export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (
     queueMicrotask(() => {
       const rows = thread();
       if (!rows || growth?.field !== target) return;
+      // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
+      release(false);
       const top = drawnAt(rows);
       const before = top();
       rise?.cancel();
@@ -134,6 +201,10 @@ export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (
     toGrow,
     stop: () => {
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      view.removeEventListener("wheel", wheeled, { capture: true });
+      view.removeEventListener("scroll", scrolled);
+      clearTimeout(held?.timer);
+      held = undefined;
       if (waited) cancelAnimationFrame(waited);
       rise?.cancel();
       growth = undefined;

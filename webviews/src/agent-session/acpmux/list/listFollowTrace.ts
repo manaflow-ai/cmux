@@ -3,19 +3,29 @@
 // browser tests ask, the same on both lists. The engine keeps the state; the trace reads it when
 // asked, so a pass tells it nothing. It hears only the turns of following, the reader's inputs and
 // the engine's own writes of the offset.
+import { editableTarget, wheelScrollsDown } from "../conversation/wheelChain";
 import { followTrace, type FollowStop, type FollowView } from "../followTrace";
 import type { DragWay } from "./listDrag";
 
-/// The label of an input that scrolls down ("wheel 40", "keydown End", "pointermove mouse",
-/// "touchmove"), as the shipped list names it. Undefined for any other input.
-export function downInputOf(event: Event, drag: DragWay | undefined): string | undefined {
+/// The label of an input that scrolls `scroller` itself down ("wheel 40", "keydown End", "pointermove
+/// mouse", "touchmove"), as the shipped list names it (VirtualTranscript `readerDownInput`). Undefined
+/// for any other input: a sideways wheel, a wheel a scroller inside a row takes, a key in a text field.
+export function downInputOf(
+  event: Event,
+  drag: DragWay | undefined,
+  scroller?: HTMLElement | null,
+): string | undefined {
   if (event.type === "wheel") {
     const wheel = event as WheelEvent;
-    return wheel.deltaY > 0 ? `wheel ${Math.round(wheel.deltaY)}` : undefined;
+    if (wheel.deltaY <= 0 || Math.abs(wheel.deltaY) < Math.abs(wheel.deltaX ?? 0)) return undefined;
+    const own = !scroller || typeof wheel.composedPath !== "function" || wheelScrollsDown(wheel, scroller);
+    return own ? `wheel ${Math.round(wheel.deltaY)}` : undefined;
   }
   if (event.type === "keydown") {
     const key = event as KeyboardEvent;
-    return !key.shiftKey && ["ArrowDown", "PageDown", "End", " ", "Spacebar"].includes(key.key)
+    return !key.shiftKey &&
+      !editableTarget(key.target) &&
+      ["ArrowDown", "PageDown", "End", " ", "Spacebar"].includes(key.key)
       ? `keydown ${key.metaKey ? "Meta+" : ""}${key.key}`
       : undefined;
   }
@@ -31,8 +41,9 @@ function goesUp(event: Event, drag: DragWay | undefined): boolean {
 }
 
 export class ListFollowTrace {
-  /// The reader's last input that scrolls down, until one that goes up.
+  /// The reader's last input that scrolls down, until one that goes up, and when it came.
   private down: string | undefined;
+  private downAt = Number.NEGATIVE_INFINITY;
   /// The reader's input turned following off before its scroll came (`leaving`): that scroll is the stop.
   private owed = false;
 
@@ -47,14 +58,29 @@ export class ListFollowTrace {
   stop() {
     followTrace.unwatch(this.view);
     this.down = undefined;
+    this.downAt = Number.NEGATIVE_INFINITY;
     this.owed = false;
   }
 
-  /// The reader's input. `drag`: the way a pressed move takes the view (listDrag.ts).
-  heard(event: Event, drag: DragWay | undefined) {
+  /// The reader's input, at `now`. `drag`: the way a pressed move takes the view (listDrag.ts).
+  /// `scroller`: the list's scroller, which a wheel down has to scroll itself to count.
+  heard(event: Event, drag: DragWay | undefined, now = 0, scroller?: HTMLElement | null) {
     followTrace.input();
-    if (goesUp(event, drag)) this.down = undefined;
-    else this.down = downInputOf(event, drag) ?? this.down;
+    if (goesUp(event, drag)) {
+      this.down = undefined;
+      this.downAt = Number.NEGATIVE_INFINITY;
+      return;
+    }
+    const down = downInputOf(event, drag, scroller);
+    if (down === undefined) return;
+    this.down = down;
+    this.downAt = now;
+  }
+
+  /// Whether the reader gave an input that scrolls down within `within` ms before `now`, with none
+  /// that goes up since.
+  wentDown(now: number, within: number): boolean {
+    return this.down !== undefined && now - this.downAt <= within;
   }
 
   /// The engine wrote the offset `top`.

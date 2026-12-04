@@ -163,7 +163,12 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
 
   // The view: the scroller's box, the bottom stack's reach, the column the look gives the rows.
   const box = useListBox(scroller);
-  const stack = useListDock(dock, scroller, sessionId, queueIds);
+  // The reader's wheel over a rise of the rows with the prompt field (listDockMotion.ts).
+  const [riseView] = useState(() => ({
+    follows: () => engine.following,
+    moveBy: (delta: number) => engine.moveBy(delta),
+  }));
+  const stack = useListDock(dock, scroller, sessionId, queueIds, riseView);
   // The rows beside the stack stay in sight (conversation/useBesideStack.ts).
   useBesideStack(dock, scroller, TRAY_GHOST);
   const { scale: chatScale } = useChatSizing();
