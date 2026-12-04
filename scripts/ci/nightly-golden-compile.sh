@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# nightly-golden-compile.yml: the NEXT nightly's Release compile of the checked-out commit, nothing else (no web
+# bundles, signing, notarization or packaging). It runs the same checks and the same xcodebuild settings as
+# nightly-steps/app-build-release.sh on the same Xcode and SDK, so a commit it passes is one the nightly compiles.
+#
+#   nightly-golden-compile.sh LOG
+#
+# Env: RUNNER_TEMP. Exit 0 compiled, else xcodebuild's status (the log is the caller's to read).
+set -euo pipefail
+log="${1:?usage: nightly-golden-compile.sh LOG}"
+cd "$(git rev-parse --show-toplevel)"
+# The app-ffi-op-pin check, as the nightly runs it first: a lagging pin is moved in this tree to the published
+# release of HEAD's FFI sources, and the check runs again.
+{
+  if [[ "${CMUX_SKIP_APP_FFI_OP_PIN:-0}" != 1 && -f scripts/cmux-next/check_app_ffi_ops.py ]]; then
+    if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
+      bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
+      python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+    fi
+  fi
+} 2>&1 | tee "$log"
+[[ "${PIPESTATUS[0]}" -eq 0 ]] || exit 1
+# The nightly's Swift defines and its size-optimization settings (the same two libraries).
+# shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
+source scripts/cmux-next/lib/nightly-swift-defines.sh
+# shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+source scripts/cmux-next/lib/swift-size-opt.sh
+size_opt_args=()
+while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
+# The managed fleet compilation cache, as the nightly's first build uses it; a host without it builds uncached.
+cache_settings=()
+while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null || true)
+derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
+mkdir -p "$derived"
+# Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there).
+set +e
+env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 \
+  ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
+  xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
+    -destination 'generic/platform=macOS' \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
+    "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES" \
+    ${cache_settings[@]+"${cache_settings[@]}"} \
+    ${size_opt_args[@]+"${size_opt_args[@]}"} \
+    build 2>&1 | tee -a "$log"
+status=${PIPESTATUS[0]}
+set -e
+exit "$status"

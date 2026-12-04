@@ -6912,6 +6912,7 @@ jobs:
       contents: write
       actions: write
       pull-requests: read
+      issues: write
       attestations: write
       id-token: write
     outputs:
@@ -7146,6 +7147,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         timeout-minutes: 60
         env:
+          GH_TOKEN: ${{ github.token }}
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
           SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
           EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}

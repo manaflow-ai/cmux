@@ -11,7 +11,42 @@ end_build_daemons() {
     python3 "$end_build_daemons_script" --end-build-daemons || true
   fi
 }
-trap end_build_daemons EXIT
+hedge_watcher=""
+trap 'end_build_daemons; [[ -z "$hedge_watcher" ]] || kill "$hedge_watcher" 2>/dev/null || true' EXIT
+# Fail fast (Leo, 2026-12-04: "why couldnt we fail faster there?"): a Release compile that fails on a compiler error
+# alerts at once, naming the error line and the merged PRs since the last golden commit (nightly_golden.py), and the
+# hedge, which builds the same commit and would fail the same way, ends its build when the primary did. The macOS
+# matrix is another job and runs on.
+nightly_fail_fast() { # LOG
+  [[ "${BUILD_TRACK:-}" == nightly-next && "${GITHUB_JOB:-}" == nightly-next-one && -f scripts/ci/nightly_golden.py ]] || return 0
+  python3 -I scripts/ci/nightly_golden.py error-line --log "$1" | grep -q . || return 0
+  python3 -I scripts/ci/nightly_golden.py alert --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+    --log "$1" --source "nightly primary build" || true
+}
+kill_descendants() { # PID
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do
+    [[ "$c" == "$hedge_watcher" ]] && continue
+    kill_descendants "$c"
+    kill -TERM "$c" 2>/dev/null || true
+  done
+}
+hedge_marker="${RUNNER_TEMP:-/tmp}/hedge-primary-compile-failed"
+rm -f "$hedge_marker"
+if [[ "${GITHUB_JOB:-}" == nightly-next-hedge && -f scripts/ci/nightly_golden.py ]]; then
+  main_pid=$$
+  (
+    while sleep 20; do
+      if python3 -I scripts/ci/nightly_golden.py watch-primary; then
+        echo "::warning title=hedge build ended::the primary build failed on a compiler error; this build has the same input and the same error"
+        : > "$hedge_marker"
+        kill_descendants "$main_pid"
+        exit 0
+      fi
+    done
+  ) &
+  hedge_watcher=$!
+fi
 # cx-f58x: compile out browser-import code as `decide` chose (the
 # notary tests, and every nightly-next build when nightly.yml sets
 # NIGHTLY_NEXT_BROWSER_DATA_IMPORT=compiled-out).
@@ -227,6 +262,10 @@ set +e
 run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build.log"
 release_status=${PIPESTATUS[0]}
 set -e
+if [[ -e "$hedge_marker" ]]; then fail_host_build "$release_status"; exit 3; fi
+# A compiler error is the commit's, so the alert goes out now, before the one retry below (a retry on another cache
+# fails the same way on a real error).
+[[ "$release_status" -eq 0 ]] || nightly_fail_fast "$RUNNER_TEMP/nightly-release-build.log"
 release_retry=""
 retry_mode=1
 # Status 124: run-xcodebuild-with-diagnostics.sh ended a build that had stopped. In run 43673773157 the build
@@ -256,6 +295,7 @@ if [[ -n "$release_retry" ]]; then
   run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
   retry_status=${PIPESTATUS[0]}
   set -e
+  if [[ -e "$hedge_marker" ]]; then fail_host_build "$retry_status"; exit 3; fi
   if [[ "$retry_status" -eq 124 ]]; then
     stall_samples="$(find "$CMUX_XCODEBUILD_STALL_DIR" -name '*.sample.txt' 2>/dev/null | sort | paste -sd' ' - || true)"
     echo "::error::the Release build stalled again on its retry, with a new build service; the build service's stacks: ${stall_samples:-none taken (see $CMUX_XCODEBUILD_STALL_DIR)}"

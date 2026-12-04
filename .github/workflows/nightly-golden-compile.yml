@@ -1,0 +1,74 @@
+name: nightly golden compile
+
+# Leo, 2026-12-04: "cant we just pick a golden compileable like god damn our fuckng fail fast ... why couldnt we
+# fail faster tehre?" #74123 merged into feat-cmux-next at 03:22Z, the promote took the tip at 03:24Z, and the
+# nightly's own Release compile (Xcode 27.2) failed at 03:34Z on a Swift error the build fleet's check, on other
+# Xcode labels and with superseded verdicts, had passed. Nobody acted until a person looked at 03:40Z.
+#
+# This compiles every feat-cmux-next push in Release on the nightly's own Xcode and SDK, with its Swift defines,
+# size-optimization settings and app-ffi-op-pin check (scripts/ci/nightly-golden-compile.sh), no web bundles, no
+# signing, no notarization, with the fleet compilation cache. It records the commit status
+# `nightly-golden/compile` and, on success, moves refs/golden/compile forward (scripts/ci/nightly_golden.py).
+# request-nightly-next.sh promotes only a commit with that status green, so a tip that does not compile is skipped,
+# never published broken. A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
+# the merged PRs since the last golden commit (leo-workspace's nightly_fail_fast watcher puts it in the fleet
+# coordinator's inbox and on NOW).
+#
+# One compile runs and the newest push waits (a burst skips the middle commits; each skipped commit is compiled
+# by the push after it, and the promote takes the newest commit that has its own green status).
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "A feat-cmux-next commit to compile (default: the branch tip)"
+        required: false
+        default: ""
+
+concurrency:
+  group: nightly-golden-compile
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    if: github.repository == 'manaflow-ai/cmux'
+    name: golden Release compile
+    runs-on: ${{ vars.CMUX_GOLDEN_COMPILE_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER }}
+    timeout-minutes: 45
+    permissions:
+      contents: write # refs/golden/compile
+      statuses: write # nightly-golden/compile
+      issues: write # the nightly-fail-fast issue
+    env:
+      CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
+      GH_TOKEN: ${{ github.token }}
+      BUILD_SHA: ${{ inputs.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+          submodules: false
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+      - name: Select the SDK of the selected Xcode
+        shell: bash
+        run: |
+          SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
+          [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"; exit 1; }
+          echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
+      - name: Pending status
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null || true
+      - name: Release compile (the nightly's Xcode, defines and settings)
+        id: compile
+        run: bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
+      - name: Record the verdict and alert on a failure
+        if: always() && steps.compile.outcome != 'skipped'
+        env:
+          RESULT: ${{ steps.compile.outcome }}
+        run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --log "$RUNNER_TEMP/golden-compile.log"
