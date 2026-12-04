@@ -35,6 +35,16 @@ final class ChatCodeCardFlingUITests: XCTestCase {
         return nil
     }
 
+    /// A point on the capped card's code: under its Copy code button (the card's header), which stays
+    /// on screen when the card's lower half (and its Show all button) has moved under the composer.
+    @MainActor
+    private func onTheCode(_ app: XCUIApplication, showAll: XCUIElement) throws -> CGPoint {
+        let copies = app.buttons.matching(NSPredicate(format: "label == %@", "Copy code")).allElementsBoundByIndex
+        let header = try XCTUnwrap(copies.map(\.frame).filter { $0.maxY < showAll.frame.minY }.max { $0.minY < $1.minY },
+                                   "the capped card's Copy code button\n\(app.debugDescription)")
+        return CGPoint(x: app.windows.firstMatch.frame.midX, y: header.maxY + 70)
+    }
+
     /// A fling from `y` (window points) on the code, `dy` points down (toward older rows) or up.
     @MainActor
     private func fling(_ app: XCUIApplication, x: CGFloat, y: CGFloat, dy: CGFloat) {
@@ -91,9 +101,10 @@ final class ChatCodeCardFlingUITests: XCTestCase {
 
         // 2. On the code, a fling toward newer rows. The card's own scroll area has code below what it
         // shows, so while it scrolled vertically it took this fling and the transcript stayed.
-        var x = showAll.frame.midX
-        var y = showAll.frame.minY - 120
-        XCTAssertTrue(window.contains(CGPoint(x: x, y: y)), "the code is on screen at \(x), \(y)")
+        var point = try onTheCode(app, showAll: showAll)
+        var x = point.x
+        var y = point.y
+        XCTAssertTrue(y < window.maxY - 220, "the code is on screen above the composer at \(x), \(y)")
         attach(app, "code-card-2-moved-away")
         fling(app, x: x, y: y, dy: -320)
         pause(2.5)
@@ -104,10 +115,10 @@ final class ChatCodeCardFlingUITests: XCTestCase {
                              "a fling that starts on a capped code card moves the transcript toward newer rows (offset \(away) -> \(newer))")
 
         // 3. On the code again, a fling toward older rows.
-        XCTAssertTrue(showAll.waitForExistence(timeout: 5), "the card is on screen again")
-        x = showAll.frame.midX
-        y = showAll.frame.minY - 140
-        XCTAssertTrue(window.contains(CGPoint(x: x, y: y)), "the code is on screen at \(x), \(y)")
+        point = try onTheCode(app, showAll: showAll)
+        x = point.x
+        y = point.y
+        XCTAssertTrue(y > window.minY + 120 && y < window.maxY - 220, "the code is on screen at \(x), \(y)")
         let before = try XCTUnwrap(offset(app))
         fling(app, x: x, y: y, dy: 320)
         pause(2.5)
