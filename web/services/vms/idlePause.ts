@@ -28,7 +28,12 @@ import { CMUX_TUI_PORT, cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./dri
  *   the API within the timeout ({@link VM_LAST_API_ACTIVITY_KEY});
  * - only after every probe for the whole timeout said idle does the machine
  *   pause, through the same pause path the Pause Machine action uses
- *   (workflows.ts pauseVm), with pause reason `idle`.
+ *   (workflows.ts pauseVm), with pause reason `idle`;
+ * - except once every chat is done: when the agent's last action is the
+ *   newest activity (no person's input or API call after it) and a whole probe
+ *   interval after it measured quiet, the machine pauses then, without waiting
+ *   out the timeout (decision reason `chats_done`, pause reason `idle`;
+ *   {@link VM_CHATS_DONE_SETTLE_MS}).
  *
  * Anything the probe cannot read (a daemon that does not answer, a failed
  * exec, a row without a private address) is unknown, and unknown never pauses.
@@ -144,6 +149,16 @@ export const VM_IDLE_PROBE_INTERVAL_MS = 5 * 60_000;
  * vouches for the time since. Two missed runs and some slack.
  */
 export const VM_IDLE_OBSERVATION_MAX_GAP_MS = 12 * 60_000;
+/**
+ * Once every chat is done, how long after the agent's last action the machine
+ * may pause (reason `chats_done`) instead of waiting out the idle timeout. The
+ * pause also needs one whole probe interval measured quiet after that action
+ * (no turn, pending permission, live agent, terminal command, ssh, inbound
+ * connection or CPU work), so a background job a chat left running keeps it
+ * awake. With the 5-minute cron that is the second quiet probe after the chat
+ * ended, 5 to 10 minutes after it.
+ */
+export const VM_CHATS_DONE_SETTLE_MS = 2 * 60_000;
 /** The guest kills the probe after this; the cron bounds the whole exec a little above it. */
 export const VM_IDLE_PROBE_TIMEOUT_MS = 15_000;
 
@@ -423,7 +438,36 @@ export function decideVmIdlePause(input: {
     ...(isCpuMs(probe.cpuBusyMs) ? { cpuBusyMs: probe.cpuBusyMs } : {}),
   };
   if (now - lastActivity >= input.minutes * 60_000) return { pause: true, reason: `idle_timeout${legacy}`, observation };
+  if (chatsDone({ daemon, acpmuxUpdatedAt: probe.acpmux.lastUpdatedAt, lastApiActivityAt: input.lastApiActivityAt, previous, cpu, now })) {
+    return { pause: true, reason: "chats_done", observation };
+  }
   return { pause: false, reason: `idle${legacy}`, observation };
+}
+
+/**
+ * Every chat is done: the agent's last action (a finished turn, an acpmux
+ * session change) is the newest activity, no person's input or API call came
+ * after it, it is at least {@link VM_CHATS_DONE_SETTLE_MS} old, and the
+ * previous probe, taken after it, measured a quiet interval up to now (the
+ * caller already found nothing active). A legacy daemon reports no agent
+ * times, so it never takes this path.
+ */
+function chatsDone(input: {
+  readonly daemon: VmIdleDaemonActivity | null;
+  readonly acpmuxUpdatedAt: number | null;
+  readonly lastApiActivityAt: number | null | undefined;
+  readonly previous: VmIdleObservation | null;
+  readonly cpu: number | "reset" | null;
+  readonly now: number;
+}): boolean {
+  const { daemon, previous, now } = input;
+  if (daemon === null || previous === null || typeof input.cpu !== "number") return false;
+  const agentTimes = [daemon.lastAgentActionAt, input.acpmuxUpdatedAt].filter((at): at is number => typeof at === "number");
+  if (agentTimes.length === 0) return false;
+  const doneAt = Math.min(Math.max(...agentTimes), now);
+  const personAt = Math.max(0, ...[daemon.lastUserInputAt, input.lastApiActivityAt].filter((at): at is number => typeof at === "number"));
+  if (personAt > doneAt) return false;
+  return now - doneAt >= VM_CHATS_DONE_SETTLE_MS && previous.observedAt >= doneAt;
 }
 
 type KnownVmIdleProbe = VmIdleProbe & {
