@@ -252,8 +252,10 @@ struct ChatComposer: View {
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
+                // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
                 if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty || !voice.isAvailable { primaryButton }
+                if primaryState != .empty { primaryButton }
             }
             .padding(.horizontal, 8)
             // CMUX-46: the collapsed "Reply to <agent>" capsule is the 44 pt row plus 2 pt each
