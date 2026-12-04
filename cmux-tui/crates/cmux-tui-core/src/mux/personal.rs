@@ -13,10 +13,7 @@ pub use bookmarks::BookmarksChange;
 impl Mux {
     #[track_caller]
     pub fn personal_snapshot(&self) -> anyhow::Result<PersonalSnapshot> {
-        self.workspace_registry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .personal_snapshot()
+        self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner).personal_snapshot()
     }
 
     /// Run one personal mutation under the registry lock. When it changed
@@ -64,7 +61,7 @@ impl Mux {
     ) -> anyhow::Result<(T, bool)> {
         let (value, changed, revision) = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let (value, changed) = mutation(&mut registry)?;
             (value, changed, registry.personal_revision()?)
         };

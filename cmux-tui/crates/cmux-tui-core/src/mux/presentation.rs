@@ -249,15 +249,14 @@ pub struct WorkspaceGroupChange {
 
 impl Mux {
     pub fn presentation_snapshot(&self) -> Arc<PresentationSnapshot> {
-        self.presentation.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.presentation.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Reload the presentation snapshot from the registry. The caller holds
     /// the registry lock, so no other commit can interleave.
     pub(crate) fn reload_presentation(&self, registry: &WorkspaceRegistry) -> anyhow::Result<()> {
         let snapshot = registry.presentation_snapshot()?;
-        *self.presentation.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Arc::new(snapshot);
+        *self.presentation.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(snapshot);
         Ok(())
     }
 
@@ -532,7 +531,7 @@ impl Mux {
         }
         let decorations = self.tab_tree_decorations(&placements);
         let deltas = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             placements
                 .iter()
                 .filter_map(|surface| tab_changed_delta(&state, &decorations, *surface))
@@ -624,8 +623,7 @@ impl Mux {
         index: Option<usize>,
     ) -> anyhow::Result<WorkspaceGroupChange> {
         let id = id.unwrap_or_else(new_workspace_group_id);
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let (group, changed) =
             registry.create_workspace_group(&id, &name, color.as_deref(), collapsed, index)?;
         self.reload_presentation(&registry)?;
@@ -641,8 +639,7 @@ impl Mux {
         color: Option<Option<String>>,
         collapsed: Option<bool>,
     ) -> anyhow::Result<WorkspaceGroupChange> {
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let before = self.presentation_snapshot().group(id).cloned();
         let group = registry.update_workspace_group(
             id,
@@ -659,8 +656,7 @@ impl Mux {
     /// Delete a group. Its workspaces keep their registry order and become
     /// ungrouped. Returns the keys of the ungrouped workspaces.
     pub fn delete_workspace_group(&self, id: &str) -> anyhow::Result<Vec<String>> {
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let ungrouped = registry.delete_workspace_group(id)?;
         self.reload_presentation(&registry)?;
         drop(registry);
@@ -676,8 +672,7 @@ impl Mux {
         id: &str,
         index: usize,
     ) -> anyhow::Result<WorkspaceGroupChange> {
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let before = self.presentation_snapshot().group_index(id);
         registry.move_workspace_group(id, index)?;
         self.reload_presentation(&registry)?;
@@ -739,8 +734,7 @@ impl Mux {
             "group": group,
             "index": index,
         });
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(commit) = registry.replay(mutation, &fingerprint)? {
             return workspace_mutation_result(&commit);
         }
@@ -890,8 +884,7 @@ impl Mux {
         if let Some(keep_awake) = update.keep_awake {
             fingerprint.set("keep_awake", keep_awake.into());
         }
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(commit) = registry.replay(mutation, &fingerprint)? {
             return workspace_mutation_result(&commit);
         }
@@ -1082,7 +1075,7 @@ impl Mux {
         let browser_id = BrowserPublicId::random()?;
         {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             registry.put_frontend_browser(browser_id.as_str(), &record, None)?;
             self.reload_presentation(&registry)?;
         }
@@ -1097,10 +1090,8 @@ impl Mux {
                 Ok(surface)
             }
             Err(error) => {
-                let mut registry = self
-                    .workspace_registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut registry =
+                    self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                 if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
                     let _ = self.reload_presentation(&registry);
                 }
@@ -1132,7 +1123,7 @@ impl Mux {
         surface: SurfaceId,
     ) -> anyhow::Result<TabNotificationAck> {
         let (terminal, placements) = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let runtime = state
                 .surfaces
                 .get(&surface)
@@ -1167,7 +1158,7 @@ impl Mux {
         let ids = self
             .notification_ledger
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|entry| match terminal {
                 Some(terminal) => entry.terminal_id.as_ref() == Some(terminal),
@@ -1200,7 +1191,7 @@ impl Mux {
         let acked = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .acked_notification_ids()?;
         Ok(rows
             .into_iter()

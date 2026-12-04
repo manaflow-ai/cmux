@@ -8,7 +8,7 @@ pub(super) use staged::StagedNotification;
 
 impl Mux {
     pub fn surface_notification(&self, surface: SurfaceId) -> Option<SurfaceNotification> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let terminal_id =
             match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
                 Some(runtime) => runtime.terminal_public_id().cloned(),
@@ -23,13 +23,13 @@ impl Mux {
             Some(terminal_id) => self
                 .terminal_notifications
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .get(&terminal_id)
                 .copied(),
             None => self
                 .placement_notifications
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .get(&surface)
                 .copied(),
         }
@@ -41,13 +41,13 @@ impl Mux {
     ) -> Option<SurfaceNotification> {
         self.terminal_notifications
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .get(terminal_id)
             .copied()
     }
 
     pub fn surface_notifications(&self) -> HashMap<SurfaceId, SurfaceNotification> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         self.surface_notifications_in_state(&state)
     }
 
@@ -177,7 +177,7 @@ impl Mux {
         {
             const NOTIFICATION_LEDGER_CAPACITY: usize = 256;
             let mut ledger =
-                self.notification_ledger.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.notification_ledger.lock().unwrap_or_else(PoisonError::into_inner);
             ledger.push_back(ResourceNotification {
                 id: public_id,
                 title,
@@ -205,16 +205,14 @@ impl Mux {
                     posts.remove(id);
                 }
                 drop(posts);
-                let mut reads = self
-                    .notification_reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut reads =
+                    self.notification_reads.lock().unwrap_or_else(PoisonError::into_inner);
                 for id in &evicted {
                     reads.remove(id);
                 }
                 self.notification_read_prunes
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .extend(evicted);
             }
         }
@@ -227,13 +225,13 @@ impl Mux {
         let mut notifications = self
             .notification_ledger
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .rev()
             .take(limit.min(256))
             .cloned()
             .collect::<Vec<_>>();
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         for notification in &mut notifications {
             if let Some(terminal_id) = &notification.terminal_id {
                 notification.surface = state
@@ -282,7 +280,7 @@ impl Mux {
     pub fn notification_read_by(&self, notification: &NotificationPublicId) -> Vec<String> {
         self.notification_reads
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .get(notification)
             .map(|clients| clients.iter().cloned().collect())
             .unwrap_or_default()
@@ -344,7 +342,7 @@ impl Mux {
             && let Some(ContentPublicId::Browser(browser)) = self
                 .state
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .surfaces
                 .get(&surface)
                 .and_then(|surface| surface.resource_identity())
@@ -420,10 +418,7 @@ impl Mux {
     /// ids still retained durably stay queued for a later create.
     pub(crate) fn prune_evicted_notification_reads(&self) {
         let candidates = std::mem::take(
-            &mut *self
-                .notification_read_prunes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            &mut *self.notification_read_prunes.lock().unwrap_or_else(PoisonError::into_inner),
         );
         if candidates.is_empty() {
             return;
@@ -431,7 +426,7 @@ impl Mux {
         let remaining = match self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .prune_notification_reads(&candidates)
         {
             Ok(remaining) => remaining,
@@ -443,7 +438,7 @@ impl Mux {
         if !remaining.is_empty() {
             self.notification_read_prunes
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .extend(remaining);
         }
     }
@@ -467,8 +462,7 @@ impl Mux {
             "client_id": client_id,
             "notifications": notifications,
         });
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(replay) = registry.replay_resource_patch(mutation, OPERATION, &fingerprint)? {
             return Ok(replay);
         }
@@ -477,10 +471,8 @@ impl Mux {
         let mut unknown: Vec<NotificationPublicId> = Vec::new();
         let mut deltas = Vec::new();
         {
-            let ledger =
-                self.notification_ledger.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let reads =
-                self.notification_reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let ledger = self.notification_ledger.lock().unwrap_or_else(PoisonError::into_inner);
+            let reads = self.notification_reads.lock().unwrap_or_else(PoisonError::into_inner);
             for id in notifications {
                 if acknowledged.contains(id) || unknown.contains(id) {
                     continue;
@@ -521,18 +513,14 @@ impl Mux {
         )?;
         if !commit.replayed {
             {
-                let mut reads = self
-                    .notification_reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut reads =
+                    self.notification_reads.lock().unwrap_or_else(PoisonError::into_inner);
                 for id in &acknowledged {
                     reads.entry(id.clone()).or_default().insert(client_id.to_string());
                 }
             }
-            self.state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .resource_revision = commit.revision;
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).resource_revision =
+                commit.revision;
         }
         drop(registry);
         if !commit.replayed {
@@ -651,14 +639,12 @@ impl Mux {
             }
             NotificationClearScope::Session | NotificationClearScope::Terminal(_) => {}
         }
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(replay) = registry.replay_resource_patch(mutation, OPERATION, &fingerprint)? {
             return Ok(replay);
         }
         let candidates: Vec<NotificationPublicId> = {
-            let ledger =
-                self.notification_ledger.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let ledger = self.notification_ledger.lock().unwrap_or_else(PoisonError::into_inner);
             ledger
                 .iter()
                 .filter(|entry| cleared_scope.covers_entry(entry))
@@ -692,17 +678,13 @@ impl Mux {
         )?;
         if !commit.replayed {
             {
-                let mut ledger = self
-                    .notification_ledger
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut ledger =
+                    self.notification_ledger.lock().unwrap_or_else(PoisonError::into_inner);
                 ledger.retain(|entry| !cleared.contains(&entry.id));
             }
             {
-                let mut reads = self
-                    .notification_reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut reads =
+                    self.notification_reads.lock().unwrap_or_else(PoisonError::into_inner);
                 for id in &cleared {
                     reads.remove(id);
                 }
@@ -735,7 +717,7 @@ impl Mux {
                 {
                     self.terminal_notifications
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .remove(terminal_id);
                 }
                 (NotificationClearScope::Terminal(_), _) => {}
@@ -745,13 +727,13 @@ impl Mux {
                 ) => {
                     self.terminal_notifications
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .retain(|terminal, _| {
                             !members.terminals.contains(terminal) || terminal_unread(terminal)
                         });
                     self.placement_notifications
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .retain(|surface, _| {
                             !members.surfaces.contains(surface)
                                 || tab_unread(&members.tabs, surface)
@@ -765,18 +747,16 @@ impl Mux {
                     let tabs = self.with_state(|state| state.resource_indexes.tab_ids.clone());
                     self.terminal_notifications
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .retain(|t, _| terminal_unread(t));
                     self.placement_notifications
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .retain(|surface, _| tab_unread(&tabs, surface));
                 }
             }
-            self.state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .resource_revision = commit.revision;
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).resource_revision =
+                commit.revision;
         }
         drop(registry);
         Ok(commit)
@@ -865,8 +845,7 @@ impl Mux {
     ) -> WorkspaceNotificationMembers {
         let mut members = WorkspaceNotificationMembers::default();
         let source = {
-            let ledger =
-                self.notification_ledger.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let ledger = self.notification_ledger.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(row) = ledger.iter().find(|entry| entry.id == *notification) else {
                 return members;
             };

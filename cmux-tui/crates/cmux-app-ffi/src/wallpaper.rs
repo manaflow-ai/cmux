@@ -421,7 +421,7 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_manifest_json(
     catch_unwind(AssertUnwindSafe(|| {
         static_text(cmux_wallpaper::first_party_at(index).map(|w| w.manifest_json), len)
     }))
-    .unwrap_or(std::ptr::null())
+    .unwrap_or_else(|_| static_text(None, len))
 }
 
 /// First-party wallpaper `index`'s program (`wallpaper.wgsl`): static UTF-8
@@ -437,7 +437,7 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_source(
     catch_unwind(AssertUnwindSafe(|| {
         static_text(cmux_wallpaper::first_party_at(index).map(|w| w.source), len)
     }))
-    .unwrap_or(std::ptr::null())
+    .unwrap_or_else(|_| static_text(None, len))
 }
 
 /// First-party wallpaper `index`'s program in Metal Shading Language 2.1,
@@ -457,7 +457,7 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_msl(
     catch_unwind(AssertUnwindSafe(|| {
         static_text(cmux_wallpaper::first_party_at(index).map(|w| w.msl), len)
     }))
-    .unwrap_or(std::ptr::null())
+    .unwrap_or_else(|_| static_text(None, len))
 }
 
 fn manifest_result(json: &[u8]) -> CmuxWallpaperManifestResult {
@@ -1119,7 +1119,7 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_engine_msl(len: *mut usize) -> *co
     catch_unwind(AssertUnwindSafe(|| {
         static_text(Some(cmux_wallpaper::first_party::SCENE_ENGINE_MSL), len)
     }))
-    .unwrap_or(std::ptr::null())
+    .unwrap_or_else(|_| static_text(None, len))
 }
 
 #[cfg(test)]

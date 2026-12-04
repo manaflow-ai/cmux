@@ -8,8 +8,7 @@ impl Mux {
         requested: Option<(u16, u16)>,
         default: (u16, u16),
     ) -> (u16, u16) {
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((cols, rows)) = requested {
             let size = clamp_terminal_size(cols, rows);
             sizing.record_explicit_size(size);
@@ -28,7 +27,7 @@ impl Mux {
         let size = clamp_terminal_size(cols, rows);
         self.client_sizing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .record_explicit_size(size);
         size
     }
@@ -58,8 +57,7 @@ impl Mux {
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());
         // Serialize the report and its application. Otherwise an older
         // effective size can reach the PTY after a newer shared minimum.
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached_clients = self.clients.attached_client_ids_for_surface(id);
         let result = self.resize_surface_for_client_locked(
             &mut sizing,
@@ -112,8 +110,7 @@ impl Mux {
         // Keep registration, report insertion, and reducer insertion in one
         // critical section. Disconnect and final stream detach remove their
         // leases through this same sizing lock after dropping the registry lock.
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached = self.clients.record_size(client, id, requested.0, requested.1)?;
         let result = self.resize_surface_for_prepared_control_client_locked(
             &mut sizing,
@@ -148,8 +145,7 @@ impl Mux {
     ) -> anyhow::Result<ControlClientResize> {
         let requested = clamp_terminal_size(requested.0, requested.1);
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let result = self.resize_surface_for_prepared_control_client_locked(
             &mut sizing,
             PreparedControlClientResize {
@@ -378,8 +374,7 @@ impl Mux {
         if !self.clients.contains(client) {
             return;
         }
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let current_size =
             sizing.surfaces.get(&id).and_then(|viewers| viewers.get(&client).copied());
         let current_report_order = sizing.report_order.get(&(id, client)).copied();
@@ -513,8 +508,7 @@ impl Mux {
         if !self.clients.contains(client) {
             return;
         }
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached_clients = self.clients.attached_client_ids_for_surface(id);
         if sizing.rollback_token(id, Some(&attached_clients)) != rollback_token {
             return;
@@ -583,8 +577,7 @@ impl Mux {
     pub fn remove_surface_size_client(&self, id: SurfaceId, client: u64) {
         // Removal participates in the same ordering as size reports.
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached_clients = self.clients.attached_client_ids_for_surface(id);
         // Final-stream cleanup runs after the registry removes this
         // attachment. Reconstruct the preceding attachment set so an
@@ -646,8 +639,7 @@ impl Mux {
         client: u64,
         attached_surfaces: impl IntoIterator<Item = SurfaceId>,
     ) {
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         sizing.detached_views.retain(|(viewer, _)| *viewer != client);
         let attached_clients = self.clients.attached_client_ids_by_surface();
         // The registry snapshot no longer contains this client. Reconstruct
@@ -754,7 +746,7 @@ impl Mux {
     pub fn client_surface_size(&self, id: SurfaceId, client: u64) -> Option<(u16, u16)> {
         self.client_sizing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .surfaces
             .get(&id)
             .and_then(|viewers| viewers.get(&client).copied())

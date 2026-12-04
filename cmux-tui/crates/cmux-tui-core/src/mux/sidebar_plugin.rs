@@ -5,8 +5,7 @@ use super::*;
 impl Mux {
     pub fn configure_sidebar_plugin(&self, options: Option<SidebarPluginOptions>) {
         let old_surface = {
-            let mut runtime =
-                self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut runtime = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
             if runtime.options == options {
                 return;
             }
@@ -17,11 +16,7 @@ impl Mux {
             runtime.surface.take()
         };
         if let Some(surface) = old_surface.and_then(|id| {
-            self.state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .surfaces
-                .remove(&id)
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).surfaces.remove(&id)
         }) {
             surface.kill();
             self.emit(MuxEvent::SurfaceExited(surface.id, None));
@@ -38,8 +33,7 @@ impl Mux {
         // The view's terminal runs in the daemon: the one size rule applies.
         let size = clamp_terminal_size(cols, rows);
         let spawn_options = {
-            let mut runtime =
-                self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut runtime = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(options) = runtime.options.clone() else {
                 return SidebarPluginStatus { surface: None, error: None, retry_after: None };
             };
@@ -72,10 +66,8 @@ impl Mux {
             Ok(surface) => {
                 let surface_id = surface.id;
                 {
-                    let mut runtime = self
-                        .sidebar_plugin
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut runtime =
+                        self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
                     runtime.surface = Some(surface_id);
                     runtime.last_error = None;
                     runtime.failures = 0;
@@ -86,7 +78,7 @@ impl Mux {
             }
             Err(err) => {
                 let mut runtime =
-                    self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
                 runtime.surface = None;
                 runtime.failures = runtime.failures.saturating_add(1);
                 let delay = sidebar_retry_delay(runtime.failures);
@@ -119,15 +111,14 @@ impl Mux {
     }
 
     pub(crate) fn sidebar_plugin_surface(&self) -> Option<Arc<Surface>> {
-        let surface =
-            self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner).surface?;
+        let surface = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner).surface?;
         self.surface(surface)
     }
 
     pub(crate) fn sidebar_plugin_resource_status(
         &self,
     ) -> (SidebarPluginStatus, Option<(u16, u16)>, bool) {
-        let runtime = self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let runtime = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         let surface = runtime
             .surface
@@ -151,8 +142,7 @@ impl Mux {
         rows: u16,
     ) -> SidebarPluginStatus {
         let old_surface = {
-            let mut runtime =
-                self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut runtime = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
             runtime.last_size = Some(clamp_terminal_size(cols, rows));
             runtime.last_error = None;
             runtime.failures = 0;
@@ -160,11 +150,7 @@ impl Mux {
             runtime.surface.take()
         };
         if let Some(surface) = old_surface.and_then(|id| {
-            self.state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .surfaces
-                .remove(&id)
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).surfaces.remove(&id)
         }) {
             self.purge_surface_side_tables(surface.id);
             surface.kill();
@@ -193,7 +179,7 @@ impl Mux {
         if let Some(replay) = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .replay_resource_patch(mutation, "sidebar_view.resize", &fingerprint)?
         {
             return Ok(replay);
@@ -213,14 +199,13 @@ impl Mux {
                 return Err(anyhow::Error::new(ResourceError::not_found("sidebar_view", raw)));
             }
         }
-        let mut runtime =
-            self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut runtime = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
         anyhow::ensure!(runtime.options.is_some(), "sidebar view is not configured");
         let surface_id = runtime.surface.context("sidebar view is not running")?;
         let surface = self
             .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .surfaces
             .get(&surface_id)
             .cloned()
@@ -282,8 +267,7 @@ impl Mux {
 
 impl Mux {
     pub(super) fn sidebar_surface_exited(&self, id: SurfaceId) -> bool {
-        let mut runtime =
-            self.sidebar_plugin.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut runtime = self.sidebar_plugin.lock().unwrap_or_else(PoisonError::into_inner);
         if runtime.surface != Some(id) {
             return false;
         }
@@ -293,7 +277,7 @@ impl Mux {
         runtime.last_error = Some("sidebar plugin exited".to_string());
         runtime.retry_at = Some(Instant::now() + delay);
         drop(runtime);
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).surfaces.remove(&id);
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).surfaces.remove(&id);
         true
     }
 }

@@ -133,8 +133,7 @@ impl Mux {
         // The delta serializes the new empty workspace only: no surface of the session.
         let mut notifications = self.tree_decorations_of_new_empty_workspace();
         let reloads_presentation = mark.shows_in_tree();
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let mut fingerprint = serde_json::json!({
             "op": "create-workspace",
             "name": requested_name,

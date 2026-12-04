@@ -244,10 +244,8 @@ impl Mux {
         )?;
         if !commit.replayed {
             {
-                let registry = self
-                    .workspace_registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let registry =
+                    self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                 self.reload_presentation(&registry)?;
             }
             for (surface, _, key) in retarget {

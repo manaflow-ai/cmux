@@ -13,7 +13,7 @@ impl Mux {
         expected_revision: Option<u64>,
     ) -> anyhow::Result<Option<(u64, bool)>> {
         {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(old_index) = state.workspace_index(workspace) else {
                 return Ok(None);
             };
@@ -61,8 +61,7 @@ impl Mux {
         });
         // The delta serializes the moved workspace only.
         let notifications = self.tree_decorations_of_target(workspace, requested_key);
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(commit) = registry.replay(mutation, &fingerprint)? {
             return workspace_mutation_result(&commit);
         }

@@ -72,6 +72,7 @@ pub struct CmuxTerminalClient {
     state: Arc<Mutex<ClientState>>,
     updates: Arc<ClientUpdates>,
     raw_output: Arc<RawOutput>,
+    terminal_lifecycle: tokio::sync::Mutex<()>,
     terminal: Mutex<TerminalSlot>,
     mux: tokio::sync::Mutex<Option<Arc<MuxLineClient>>>,
     next_request: AtomicU64,
@@ -420,115 +421,124 @@ impl CmuxTerminalClient {
         terminal_id: TerminalPublicId,
         timeout: Option<StdDuration>,
     ) -> Result<(), String> {
-        let (stale, attach_generation) = {
-            let mut slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if slot.disconnected {
-                return Err("terminal client disconnected".into());
+        let notify = self.runtime.block_on(async {
+            // Lock order: `terminal_lifecycle` outside `terminal` outside `state`.
+            // Never hold `terminal` or `state` across `.await` so `enqueue_command`
+            // and `queue_resize` never block on network I/O.
+            let _lifecycle = self.terminal_lifecycle.lock().await;
+            let (stale, attach_generation) = {
+                let mut slot =
+                    self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if slot.disconnected {
+                    return Err("terminal client disconnected".into());
+                }
+                if attach_target_already_satisfied(
+                    slot.active
+                        .as_ref()
+                        .map(|active| (&active.terminal_id, active.closed.load(Ordering::Acquire))),
+                    &terminal_id,
+                )? {
+                    return Ok(false);
+                }
+                slot.generation = slot.generation.wrapping_add(1);
+                (slot.active.take(), slot.generation)
+            };
+            if let Some(stale) = stale {
+                stale.close().await;
+                self.terminal
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .check_attach_generation(attach_generation)?;
             }
-            if attach_target_already_satisfied(
-                slot.active
-                    .as_ref()
-                    .map(|active| (&active.terminal_id, active.closed.load(Ordering::Acquire))),
+            // Viewer-size priority, like the delivery mode below, is fixed per
+            // attach and repeated by every reconnect of this attachment.
+            let open_options = TerminalOpenOptions {
+                viewer_size_priority: self.viewer_size_priority.load(Ordering::Acquire),
+                priority_unsupported: self.viewer_size_priority_unsupported.clone(),
+            };
+            let stream = open_terminal_stream_with_timeout(
+                &self.multiplexer,
                 &terminal_id,
-            )? {
-                return Ok(());
-            }
-            slot.generation = slot.generation.wrapping_add(1);
-            (slot.active.take(), slot.generation)
-        };
-        if let Some(stale) = stale {
-            self.runtime.block_on(stale.close());
-            self.terminal
+                &open_options,
+                timeout,
+            )
+            .await?;
+            let generation_check = self
+                .terminal
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .check_attach_generation(attach_generation)?;
-        }
-        // Viewer-size priority, like the delivery mode below, is fixed per
-        // attach and repeated by every reconnect of this attachment.
-        let open_options = TerminalOpenOptions {
-            viewer_size_priority: self.viewer_size_priority.load(Ordering::Acquire),
-            priority_unsupported: self.viewer_size_priority_unsupported.clone(),
-        };
-        let stream = self.runtime.block_on(open_terminal_stream_with_timeout(
-            &self.multiplexer,
-            &terminal_id,
-            &open_options,
-            timeout,
-        ))?;
-        let generation_check = self
-            .terminal
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .check_attach_generation(attach_generation);
-        if let Err(error) = generation_check {
-            self.runtime.block_on(async {
+                .check_attach_generation(attach_generation);
+            if let Err(error) = generation_check {
                 let _ = stream.close().await;
-            });
-            return Err(error);
-        }
-        let snapshot = self.runtime.block_on(self.connection.snapshot());
-        let path = snapshot
-            .transport
-            .selected_path
-            .as_ref()
-            .map(|path| format!("{:?}", path.kind).to_lowercase())
-            .unwrap_or_else(|| snapshot.transport.route.clone());
-        let mut next_state = match ClientState::new(
-            snapshot.transport.provider,
-            path,
-            snapshot.generation,
-            terminal_id.clone(),
-        ) {
-            Ok(state) => state,
-            Err(error) => {
-                self.runtime.block_on(async {
-                    let _ = stream.close().await;
-                });
                 return Err(error);
             }
-        };
-        // The delivery mode is fixed per attach: a renderer that installs its
-        // callback after the snapshot would miss the replay.
-        next_state.raw_mode = self.raw_output.is_installed();
-        let superseded = {
-            let mut slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Err(error) = slot.check_attach_generation(attach_generation) {
-                Some((stream, error))
-            } else {
-                *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next_state;
-                slot.active = Some(start_terminal_tasks(
-                    &self.runtime,
-                    stream,
-                    self.multiplexer.clone(),
-                    terminal_id,
-                    self.state.clone(),
-                    self.updates.clone(),
-                    self.raw_output.clone(),
-                    open_options,
-                ));
-                None
-            }
-        };
-        if let Some((stream, error)) = superseded {
-            self.runtime.block_on(async {
+            let snapshot = self.connection.snapshot().await;
+            let path = snapshot
+                .transport
+                .selected_path
+                .as_ref()
+                .map(|path| format!("{:?}", path.kind).to_lowercase())
+                .unwrap_or_else(|| snapshot.transport.route.clone());
+            let mut next_state = match ClientState::new(
+                snapshot.transport.provider,
+                path,
+                snapshot.generation,
+                terminal_id.clone(),
+            ) {
+                Ok(state) => state,
+                Err(error) => {
+                    let _ = stream.close().await;
+                    return Err(error);
+                }
+            };
+            // The delivery mode is fixed per attach: a renderer that installs its
+            // callback after the snapshot would miss the replay.
+            next_state.raw_mode = self.raw_output.is_installed();
+            let superseded = {
+                let mut slot =
+                    self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Err(error) = slot.check_attach_generation(attach_generation) {
+                    Some((stream, error))
+                } else {
+                    *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        next_state;
+                    slot.active = Some(start_terminal_tasks(
+                        &self.runtime,
+                        stream,
+                        self.multiplexer.clone(),
+                        terminal_id,
+                        self.state.clone(),
+                        self.updates.clone(),
+                        self.raw_output.clone(),
+                        open_options,
+                    ));
+                    None
+                }
+            };
+            if let Some((stream, error)) = superseded {
                 let _ = stream.close().await;
-            });
-            return Err(error);
+                return Err(error);
+            }
+            Ok(true)
+        })?;
+        if notify {
+            self.updates.notify();
         }
-        self.updates.notify();
         Ok(())
     }
 
     fn detach_terminal(&self) {
-        let (terminal, detach_generation) = {
-            let mut slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            slot.generation = slot.generation.wrapping_add(1);
-            (slot.active.take(), slot.generation)
-        };
-        if let Some(terminal) = terminal {
-            self.runtime.block_on(terminal.close());
-        }
-        let updated = {
+        let updated = self.runtime.block_on(async {
+            let _lifecycle = self.terminal_lifecycle.lock().await;
+            let (terminal, detach_generation) = {
+                let mut slot =
+                    self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                slot.generation = slot.generation.wrapping_add(1);
+                (slot.active.take(), slot.generation)
+            };
+            if let Some(terminal) = terminal {
+                terminal.close().await;
+            }
             let slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.disconnected || slot.generation != detach_generation {
                 false
@@ -543,7 +553,7 @@ impl CmuxTerminalClient {
                 state.status = "detached".into();
                 true
             }
-        };
+        });
         if updated {
             self.updates.notify();
         }
@@ -705,6 +715,7 @@ unsafe fn connect_terminal_client(
                 state,
                 updates,
                 raw_output,
+                terminal_lifecycle: tokio::sync::Mutex::new(()),
                 terminal: Mutex::new(TerminalSlot::new(Some(terminal))),
                 mux: tokio::sync::Mutex::new(None),
                 next_request: AtomicU64::new(1),
@@ -905,17 +916,17 @@ pub unsafe extern "C" fn cmux_terminal_client_disconnect(client: *mut CmuxTermin
         let client = unsafe { Box::from_raw(client) };
         client.updates.set_callback(None, std::ptr::null_mut());
         client.raw_output.set_callback(None, std::ptr::null_mut());
+        let terminal = {
+            let mut slot =
+                client.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.disconnected = true;
+            slot.generation = slot.generation.wrapping_add(1);
+            slot.active.take()
+        };
         // Connection teardown may wait on the carrier. Transfer ownership to a
         // background thread so the C call is nonblocking for AppKit.
         let _ =
             std::thread::Builder::new().name("cmux-terminal-disconnect".into()).spawn(move || {
-                let terminal = {
-                    let mut slot =
-                        client.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    slot.disconnected = true;
-                    slot.generation = slot.generation.wrapping_add(1);
-                    slot.active.take()
-                };
                 client.runtime.block_on(async {
                     if let Some(terminal) = terminal {
                         terminal.close().await;
@@ -1540,6 +1551,7 @@ unsafe fn connect_route_from_ffi(
                 state,
                 updates,
                 raw_output: Arc::new(RawOutput::default()),
+                terminal_lifecycle: tokio::sync::Mutex::new(()),
                 terminal: Mutex::new(TerminalSlot::new(None)),
                 mux: tokio::sync::Mutex::new(None),
                 next_request: AtomicU64::new(1),

@@ -136,10 +136,13 @@ const SECRET_RULES: &[(&str, &str)] = &[
 static SECRETS: LazyLock<Option<RegexSet>> =
     LazyLock::new(|| RegexSet::new(SECRET_RULES.iter().map(|(_, pattern)| *pattern)).ok());
 
-/// The first secret shape `text` matches, by name.
+/// The first secret shape `text` matches, by name. Fails closed if the rule set failed to compile.
 pub(super) fn secret_in(text: &str) -> Option<&'static str> {
-    let index = SECRETS.as_ref()?.matches(text).iter().next()?;
-    SECRET_RULES.get(index).map(|(name, _)| *name)
+    let Some(secrets) = SECRETS.as_ref() else {
+        return Some("secret scanner unavailable");
+    };
+    let index = secrets.matches(text).iter().next()?;
+    SECRET_RULES.get(index).map(|(name, _)| *name).or(Some("unknown secret"))
 }
 
 /// Claude's folder name for a working folder: every character that is not

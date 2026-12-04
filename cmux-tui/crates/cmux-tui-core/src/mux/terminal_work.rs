@@ -57,7 +57,7 @@ impl TerminalWorkPool {
     /// could start, so the caller can run it inline.
     pub(crate) fn try_submit(&self, job: TerminalJob) -> Result<(), TerminalJob> {
         let spawn = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if state.queue.len() >= MAX_QUEUED_TERMINAL_JOBS {
                 return Err(job);
             }
@@ -79,7 +79,7 @@ impl TerminalWorkPool {
         if started.is_ok() {
             return Ok(());
         }
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.workers -= 1;
         if state.workers > 0 {
             // A running worker drains the queue, including this job.
@@ -91,7 +91,7 @@ impl TerminalWorkPool {
     fn work(state: &Mutex<TerminalWorkState>) {
         loop {
             let job = {
-                let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
                 match state.queue.pop_front() {
                     Some(job) => job,
                     None => {
@@ -190,7 +190,7 @@ impl Mux {
                 return Ok(None);
             }
             let target = {
-                let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
                 match pane {
                     Some(pane) => state.panes.contains_key(&pane).then_some(pane),
                     None => state.active_pane(),
@@ -269,7 +269,7 @@ impl Mux {
             let terminal_hex = terminal_id.to_hex();
             self.prelaunched_terminals
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .insert(terminal_hex.clone(), PrelaunchedTerminal { launch_opts, host });
             Ok(Some(terminal_hex))
         }
@@ -289,7 +289,7 @@ impl Mux {
     ) -> Option<PrelaunchedTerminal> {
         self.prelaunched_terminals
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .remove(terminal_hex)
     }
 
@@ -302,7 +302,7 @@ impl Mux {
             let unclaimed = self
                 .prelaunched_terminals
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .remove(terminal_hex);
             drop(unclaimed);
         }
@@ -351,8 +351,7 @@ impl Mux {
         size: Option<(u16, u16)>,
         env: &[(String, String)],
     ) -> (SurfaceOptions, (u16, u16)) {
-        let mut opts =
-            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let mut opts = self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if cwd.is_some() {
             opts.cwd = cwd;
         }
@@ -383,7 +382,7 @@ impl Mux {
         opts.rows = rows;
         let cell_pixels = {
             let cell_pixel_lifecycle =
-                self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.cell_pixel_lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
             let cell_pixels = self.cell_pixel_creation_size();
             drop(cell_pixel_lifecycle);
             cell_pixels

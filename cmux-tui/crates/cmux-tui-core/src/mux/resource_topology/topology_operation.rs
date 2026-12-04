@@ -11,7 +11,7 @@ impl Mux {
         self.reconcile_interrupted_resource_creation(correlation_key)?;
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .resolve_resource_creation(correlation_key)
     }
 
@@ -19,7 +19,7 @@ impl Mux {
         let recoveries = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .interrupted_resource_creation_recoveries()?;
         let mut pending = false;
         for recovery in recoveries {
@@ -61,7 +61,7 @@ impl Mux {
         let recovery = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .resource_creation_recovery(correlation_key)?;
         if let Some(recovery) = recovery.filter(|recovery| recovery.interrupted) {
             let _ = self.settle_resource_creation(recovery, None)?;
@@ -101,8 +101,7 @@ impl Mux {
         // workspace only: no surface of the session.
         let mut notifications = self.tree_decorations_of_new_empty_workspace();
         let reloads_presentation = mark.shows_in_tree();
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state = self.lock_state_pinned(&registry).unwrap();
         self.resolve_resource_path_in_state(&state, &registry, ResourceTarget::Session, &selectors)
             .map_err(anyhow::Error::new)?;
@@ -335,8 +334,7 @@ impl Mux {
         direction: &str,
     ) -> anyhow::Result<Option<PanePublicId>> {
         let direction = parse_direction(direction)?;
-        let registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let state = self.lock_state_pinned(&registry).unwrap();
         let resolved = self
             .resolve_resource_path_in_state(&state, &registry, ResourceTarget::Pane, selectors)

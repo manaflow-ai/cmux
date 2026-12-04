@@ -128,6 +128,13 @@ fn every_never_carried_name_is_left_out_with_its_reason() {
 }
 
 #[test]
+fn secret_rules_all_compile_and_secret_in_classifies_text() {
+    assert!(SECRETS.is_some(), "all SECRET_RULES patterns must compile");
+    assert_eq!(secret_in("plain markdown notes"), None);
+    assert_eq!(secret_in("token ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), Some("github token"));
+}
+
+#[test]
 fn a_secret_in_an_allowed_file_refuses_that_file_and_names_the_kind() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();

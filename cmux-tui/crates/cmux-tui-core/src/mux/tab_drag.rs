@@ -330,7 +330,7 @@ impl Mux {
     ) -> anyhow::Result<TabDragOutcome> {
         validate_split_ratio(ratio)?;
         let model = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             anyhow::ensure!(
                 state.panes.get(&pane).is_some_and(|candidate| candidate.tabs == [surface]),
                 "bad request: respawn applies only to a split of the pane's only tab"
@@ -438,8 +438,7 @@ impl Mux {
         // A used pane id is refused before the fresh tab is made, so a refusal consumes no
         // terminal id the caller would retry with; the commit checks it again for races.
         if let Some(pane_id) = &pane_id {
-            let registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let state = self.lock_state_pinned(&registry).unwrap();
             resource_topology::ensure_client_pane_id_unused(&state, &registry, pane_id)?;
         }
@@ -666,7 +665,7 @@ impl Mux {
         }
         let mut undoable = false;
         if let Some((origin_pane, origin_index)) = origin {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             // A non-structural move leaves the layout unchanged, so the
             // current layout is the one undo restores.
             if state.pane_of(surface) == Some(pane)
@@ -704,7 +703,7 @@ impl Mux {
         {
             hook();
         }
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let presentation = self.presentation.lock().unwrap_or_else(|e| e.into_inner());
         decorations.presentation = Arc::clone(&presentation);
         let delta = presentation::tab_changed_delta(&state, &decorations, surface);

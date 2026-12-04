@@ -289,7 +289,7 @@ impl Mux {
             let host_root = self
                 .surface_options
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .terminal_host_root
                 .clone();
             self.terminal_host_closes.enqueue(PendingHostClose {
@@ -316,7 +316,7 @@ impl Mux {
             let host_root = self
                 .surface_options
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .terminal_host_root
                 .clone();
             for runtime in runtimes {

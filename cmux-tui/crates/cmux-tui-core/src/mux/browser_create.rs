@@ -12,12 +12,11 @@ impl Mux {
         mut transaction: Option<Arc<str>>,
     ) -> anyhow::Result<Arc<Surface>> {
         let lifecycle = self.workspace_lifecycle(workspace);
-        let workspace_lifecycle =
-            lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let workspace_lifecycle = lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
         if self
             .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .workspace_by_id(workspace)
             .is_none()
         {
@@ -33,7 +32,7 @@ impl Mux {
         let notifications = self.tree_decorations();
         let active_at = self.next_active_at();
         let (delta, selection_resync) = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(wi) = state.workspace_index(workspace) else {
                 state.surfaces.remove(&surface.id);
                 surface.kill();
@@ -161,7 +160,7 @@ impl Mux {
         let cell_pixel_lifecycle =
             self.cell_pixel_lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
         let (pane_id, size) = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(pane_id) = state.pane_of(opener_surface) else {
                 return Ok(None);
             };
@@ -169,8 +168,7 @@ impl Mux {
             (pane_id, size)
         };
         let id = self.next_id();
-        let opts =
-            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let opts = self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let size = size.unwrap_or((opts.cols, opts.rows));
         let cell_pixels = self.cell_pixel_creation_size();
         let surface =
@@ -232,7 +230,7 @@ impl Mux {
     ) -> BrowserSurfaceAttach {
         let notifications = self.tree_decorations();
         let attached = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             match state.panes.get_mut(&pane_id) {
                 Some(pane) => {
                     pane.tabs.push(surface.id);

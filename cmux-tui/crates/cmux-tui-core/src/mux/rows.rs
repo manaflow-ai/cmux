@@ -165,10 +165,8 @@ impl Mux {
         transaction: Option<String>,
     ) -> anyhow::Result<Arc<Surface>> {
         let height = checked_height(height)?;
-        let _creation_handoff = self
-            .resource_creation_handoff
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_handoff =
+            self.resource_creation_handoff.read().unwrap_or_else(PoisonError::into_inner);
         let selectors = self
             .ordinary_pane_selectors(target)
             .with_context(|| format!("unknown pane {target}"))?;

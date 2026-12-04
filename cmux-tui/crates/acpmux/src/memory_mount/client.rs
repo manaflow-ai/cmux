@@ -275,6 +275,9 @@ async fn wrote(response: reqwest::Response, if_match: u64, what: &str) -> Result
             return Ok(Wrote::Ok { version: if_match + 1 });
         }
         let bytes = response.bytes().await.with_context(|| format!("memory {what} body"))?;
+        if bytes.is_empty() {
+            return Ok(Wrote::Ok { version: if_match + 1 });
+        }
         let body: PutBody =
             serde_json::from_slice(&bytes).with_context(|| format!("memory {what} body"))?;
         return Ok(Wrote::Ok { version: body.version.unwrap_or(if_match + 1) });

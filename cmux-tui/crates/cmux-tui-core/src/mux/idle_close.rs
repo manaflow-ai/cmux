@@ -109,7 +109,7 @@ impl Mux {
     ) -> anyhow::Result<()> {
         let result = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             registry.set_terminal_idle_policy(terminal_id, idle_close_seconds)
         };
         self.wake_idle_close_reaper();
@@ -120,7 +120,7 @@ impl Mux {
     pub fn terminal_idle_policy(&self, terminal_id: &str) -> anyhow::Result<Option<u64>> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_idle_policy(terminal_id)
     }
 
@@ -139,7 +139,7 @@ impl Mux {
     ) -> (Vec<String>, Option<Instant>) {
         let (pruned, policies) = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             (registry.prune_terminal_idle_policies(), registry.live_terminal_idle_policies())
         };
         if let Err(error) = pruned {
@@ -154,7 +154,7 @@ impl Mux {
             }
         };
         if policies.is_empty() {
-            self.idle_close.lock().unwrap_or_else(std::sync::PoisonError::into_inner).due(now, &[]);
+            self.idle_close.lock().unwrap_or_else(PoisonError::into_inner).due(now, &[]);
             return (Vec::new(), None);
         }
         let placements = self.terminal_placements_by_host();
@@ -171,21 +171,15 @@ impl Mux {
                 }
             })
             .collect();
-        let due = self
-            .idle_close
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .due(now, &candidates);
+        let due =
+            self.idle_close.lock().unwrap_or_else(PoisonError::into_inner).due(now, &candidates);
         let any_due = !due.is_empty();
         let mut closed = Vec::with_capacity(due.len());
         for terminal_id in due {
             // Whatever happens next, this terminal's idle period is over: a
             // late attach resets it, and a failed close is retried after
             // another full period instead of on every tick.
-            self.idle_close
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .forget(&terminal_id);
+            self.idle_close.lock().unwrap_or_else(PoisonError::into_inner).forget(&terminal_id);
             if self.clients.attach_observation(views(&placements, &terminal_id)).0 {
                 continue;
             }
@@ -211,7 +205,7 @@ impl Mux {
         let next = self
             .idle_close
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .next_deadline(&candidates);
         // A due terminal was forgotten even when its close failed or a view
         // attached at the recheck; without a pass now it would never be
@@ -229,7 +223,7 @@ impl Mux {
     /// Wakes the idle-close reaper (a policy or an attachment changed).
     pub(crate) fn wake_idle_close_reaper(&self) {
         if let Some(waker) =
-            self.idle_close_waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+            self.idle_close_waker.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
         {
             let _ = waker.send(ReaperMessage::Wake);
         }
@@ -239,7 +233,7 @@ impl Mux {
     /// stable host id it presents: placed views plus the catalog runtime,
     /// which resource clients attach to even when the terminal is unplaced.
     pub(super) fn terminal_placements_by_host(&self) -> HashMap<String, Vec<SurfaceId>> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut placements: HashMap<String, Vec<SurfaceId>> = HashMap::new();
         let surfaces = state.surfaces.values().chain(state.terminal_catalog.values());
         for surface in surfaces {
@@ -304,8 +298,7 @@ pub fn start_idle_terminal_reaper(
 ) -> std::io::Result<IdleTerminalReaper> {
     let (stop, messages) = mpsc::channel::<ReaperMessage>();
     if let Some(owner) = mux.upgrade() {
-        *owner.idle_close_waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(stop.clone());
+        *owner.idle_close_waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(stop.clone());
         let waker = stop.clone();
         owner.clients.set_detach_waker(Box::new(move || {
             let _ = waker.send(ReaperMessage::Wake);

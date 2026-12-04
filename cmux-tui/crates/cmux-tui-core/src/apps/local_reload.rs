@@ -335,7 +335,7 @@ impl Supervisor {
             removed: removed.clone(),
         };
         let outs = {
-            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let mut outs = Vec::new();
             // A refused folder is said once: when it is new or its reason
             // changed. Base red: every other app's save logged every refused

@@ -353,7 +353,13 @@ pub unsafe extern "C" fn cmux_goo_plan(
         }
         count
     }))
-    .unwrap_or(0)
+    .unwrap_or_else(|_| {
+        if !duration.is_null() {
+            // SAFETY: `duration` is non-null and writable per the contract above.
+            unsafe { duration.write(0.0) };
+        }
+        0
+    })
 }
 
 /// The drag neck: `slot` is the dragged tab's blob in the strip, `tab_*` the lifted tab's rect (same coordinates).

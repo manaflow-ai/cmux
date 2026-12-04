@@ -9,13 +9,12 @@ impl Mux {
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<RestoredTerminalBinding>> {
-        let registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(public_id) = registry.terminal_resource_id(terminal_id)? else {
             return detached_terminals::detached_adoption_binding(&registry, terminal_id);
         };
         drop(registry);
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let content_id = ContentPublicId::Terminal(public_id.clone());
         let placements = state
             .placements_of_content(&content_id)
@@ -78,8 +77,7 @@ impl Mux {
 
     #[cfg(any(unix, windows))]
     pub(super) fn adopt_terminal_hosts(self: &Arc<Self>) -> anyhow::Result<()> {
-        let options =
-            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let options = self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let exit_records = match options.terminal_host_root.as_deref() {
             Some(root) => crate::terminal_host_runtime::load_terminal_host_exit_records(root)?,
             None => Vec::new(),
@@ -128,7 +126,7 @@ impl Mux {
             let Some(terminal) = self
                 .workspace_registry
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .terminal_record(&record.terminal_id)?
             else {
                 continue;
@@ -210,7 +208,7 @@ impl Mux {
                     && self
                         .state
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .workspace_by_key(&record.workspace_key)
                         .is_some();
                 if workspace_exists {
@@ -223,10 +221,8 @@ impl Mux {
                         exit: None,
                         on_exit: TerminalOnExit::Close,
                     };
-                    let mut registry = self
-                        .workspace_registry
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut registry =
+                        self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                     let revision = commit_terminal_transition(
                         &mut registry,
                         "terminal-imported",
@@ -296,7 +292,7 @@ impl Mux {
                 let current = self
                     .workspace_registry
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .terminal_record(&terminal_id)?;
                 if current.as_ref().is_some_and(|terminal| {
                     matches!(
@@ -398,7 +394,7 @@ impl Mux {
         let snapshot = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_snapshot()?;
         // The terminal holder is asked one time, and it gets one deadline
         // for all its terminals together (mux/holder_adoption.rs).
@@ -500,7 +496,7 @@ impl Mux {
         let terminal = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_record(terminal_id)?;
         // A recovered terminal (cx-0tgl LC) is placed the same way; only a
         // Cloud template gets the identity binding below.
@@ -532,7 +528,7 @@ impl Mux {
         let bound_file = self
             .surface_options
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .template_bound_file
             .clone();
         if let Some(path) = bound_file.filter(|_| is_template_terminal(&terminal)) {
@@ -578,8 +574,7 @@ impl Mux {
             exit: None,
             on_exit: TerminalOnExit::Close,
         };
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let revision = commit_terminal_transition(
             &mut registry,
             "terminal-template-claimed",
@@ -625,7 +620,7 @@ impl Mux {
     ) -> anyhow::Result<()> {
         let session_id = self.session_public_id();
         let terminal_public_id = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state
                 .surfaces
                 .iter()
@@ -676,7 +671,7 @@ impl Mux {
         let terminal = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_record(terminal_id)?;
         let Some(terminal) = terminal else { return Ok(()) };
         if terminal.lifecycle == TerminalLifecycle::Tombstoned {
@@ -745,8 +740,7 @@ impl Mux {
             self.persist_terminal_exit(terminal_id, Some(incarnation), &end)?;
             anyhow::bail!("terminal host exited during adoption");
         }
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state = self.lock_state_pinned(&registry).unwrap();
         let terminal = registry
             .terminal_record(terminal_id)?
@@ -950,7 +944,7 @@ impl Mux {
         if !self
             .terminal_adoptions
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(terminal_id.clone())
         {
             return;
@@ -1031,7 +1025,7 @@ impl Mux {
                     let Ok(terminal) = mux
                         .workspace_registry
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .terminal_record(&terminal_id)
                     else {
                         delay = (delay * 2).min(Duration::from_secs(5));
@@ -1228,7 +1222,7 @@ impl Mux {
                 mux.clear_adopting_marker(&terminal_id);
                 mux.terminal_adoptions
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .remove(&terminal_id);
                 mux.terminal_adoption_ended.notify_all();
                 // After the id left the set: no input joins the queue from now on.
@@ -1237,7 +1231,7 @@ impl Mux {
         if spawn_result.is_err() {
             self.terminal_adoptions
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .remove(&cleanup_id);
             self.terminal_adoption_ended.notify_all();
             self.clear_pending_terminal(&cleanup_id);

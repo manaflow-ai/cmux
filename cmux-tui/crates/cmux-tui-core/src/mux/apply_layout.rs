@@ -12,7 +12,7 @@ impl Mux {
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<AppliedLayout> {
         let target_workspace = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(id) = workspace
                 && !state.workspaces.iter().any(|ws| ws.id == id)
             {
@@ -36,11 +36,11 @@ impl Mux {
         };
         let workspace_lifecycle = self.workspace_lifecycle(target_workspace);
         let workspace_lifecycle_guard =
-            workspace_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            workspace_lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
         let workspace_key = self
             .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .workspace_by_id(target_workspace)
             .map(|workspace| workspace.key.clone())
             .ok_or_else(|| anyhow::anyhow!("layout workspace disappeared"))?;
@@ -85,7 +85,7 @@ impl Mux {
         let screen_id = self.next_id();
         let notifications = self.tree_decorations();
         let delta = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(workspace_index) = state.workspace_index(target_workspace) else {
                 drop(state);
                 self.discard_spawned(actor, spawned);
@@ -285,8 +285,7 @@ impl Mux {
             .filter_map(|surface| self.resource_terminal_host_identity(surface))
             .map(|identity| (identity.terminal_id, Some(identity.incarnation)))
             .collect::<Vec<_>>();
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let close = Self::terminal_public_ids_for_hosted(&registry, &hosted).and_then(
             |closed_public_ids| {
                 registry
@@ -351,7 +350,7 @@ impl Mux {
             }
         };
         let removed = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut removed = Vec::new();
             for surface in &spawned {
                 removed.extend(remove_terminal_runtime_from_state(self, &mut state, surface).0);

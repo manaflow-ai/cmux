@@ -125,7 +125,7 @@ impl Mux {
     ) -> anyhow::Result<Option<(WorkspaceId, String, u64)>> {
         let authority = self.authorize_workspace_lifecycle_mutation(authorization, "rename")?;
         let resolved = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             Self::require_workspace_revision(&state, expected_revision)?;
             Self::resolve_workspace_selector(&state, id, key)?
         };
@@ -213,8 +213,7 @@ impl Mux {
         }
         // The delta serializes the renamed workspace only.
         let notifications = self.tree_decorations_of_target(target, requested_key);
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(commit) = registry.replay(mutation, &fingerprint)? {
             return workspace_mutation_result(&commit);
         }

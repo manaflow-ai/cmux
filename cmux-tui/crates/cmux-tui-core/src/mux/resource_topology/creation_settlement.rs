@@ -58,7 +58,7 @@ impl Mux {
         let effect_fields = creation_effect_fields(fields);
         let preparation = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             crate::debug_spans::mark("creation.registry_locked");
             match registry.lookup_resource_creation(
                 correlation_key,
@@ -139,7 +139,7 @@ impl Mux {
                 let recovery = self
                     .workspace_registry
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .resource_creation_recovery(correlation_key)?
                     .context("executing resource creation omitted its recovery record")?;
                 crate::debug_spans::mark("creation.executing_marked");
@@ -263,7 +263,7 @@ impl Mux {
         let terminal_id =
             TerminalPublicId::parse(terminal_id.to_string()).map_err(anyhow::Error::new)?;
         let (runtime, tab_left) = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let tab_left = result
                 .get("tab_id")
                 .and_then(Value::as_str)
@@ -467,7 +467,7 @@ impl Mux {
         if self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .resource_topology_snapshot()?
             .active_screens
             .iter()
@@ -478,7 +478,7 @@ impl Mux {
         let workspace = self
             .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .resource_indexes
             .workspaces
             .get(&public_id)
@@ -521,7 +521,7 @@ impl Mux {
         let preparation = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .lookup_resource_creation(
                 &recovery.correlation_key,
                 &recovery.idempotency_key,
@@ -570,7 +570,7 @@ impl Mux {
     ) -> anyhow::Result<ResourceCreationEvidence> {
         let expected = self.effect_browser_reservation(intent)?;
         let surface = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut matches = state
                 .surfaces
                 .values()
@@ -654,7 +654,7 @@ impl Mux {
         Ok(self
             .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .workspaces
             .iter()
             .any(|workspace| workspace.key == key))

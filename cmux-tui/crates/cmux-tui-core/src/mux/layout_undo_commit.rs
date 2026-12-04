@@ -29,7 +29,7 @@ impl Mux {
                 Some(
                     self.workspace_registry
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .unwrap_or_else(PoisonError::into_inner)
                         .resource_revision()?,
                 )
             };

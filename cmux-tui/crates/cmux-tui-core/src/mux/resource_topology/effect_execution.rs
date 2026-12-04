@@ -795,7 +795,7 @@ impl Mux {
         surface: SurfaceId,
         name: String,
     ) -> anyhow::Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let pane = state.pane_of(surface).context("created screen surface has no pane")?;
         let (workspace, screen) = state.screen_of(pane).context("created pane has no screen")?;
         state.workspaces[workspace].screens[screen].name = Some(name);
@@ -892,7 +892,7 @@ impl Mux {
             .and_then(|fields| fields.get(AROUND_SPLIT_FIELD))
             .and_then(Value::as_u64);
         let attached = (|| -> anyhow::Result<(TreeDelta, ScreenId, CreatedTerminalEffect)> {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             // A reserved pane id that became taken since preparation is
             // refused before the layout changes (release builds too).
             anyhow::ensure!(
@@ -1088,7 +1088,7 @@ impl Mux {
         path: &ResolvedResourcePath,
         document: &Value,
     ) -> anyhow::Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let slots = self.effect_slots_in_state(&state, path)?;
         apply_resource_layout_document(self, &mut state, slots, document)
     }

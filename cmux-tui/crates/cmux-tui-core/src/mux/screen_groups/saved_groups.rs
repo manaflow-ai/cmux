@@ -64,8 +64,7 @@ impl Mux {
             updated_at_ms: crate::workspace_registry::unix_epoch_ms()?,
             icon: record.icon,
         };
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         registry.put_saved_screen_group(&saved)?;
         self.reload_presentation(&registry)
     }
@@ -102,7 +101,7 @@ impl Mux {
     pub fn delete_saved_screen_group(&self, saved: &str) -> anyhow::Result<bool> {
         let removed = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let removed = registry.delete_saved_screen_group(saved)?;
             self.reload_presentation(&registry)?;
             removed

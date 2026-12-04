@@ -6,11 +6,11 @@ use super::*;
 impl Mux {
     /// The launch snapshot file (`launch-snapshot-v1`) while its writer runs.
     pub fn launch_snapshot_path(&self) -> Option<std::path::PathBuf> {
-        self.launch_snapshot_path.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.launch_snapshot_path.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub(crate) fn set_launch_snapshot_path(&self, path: Option<std::path::PathBuf>) {
-        *self.launch_snapshot_path.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = path;
+        *self.launch_snapshot_path.lock().unwrap_or_else(PoisonError::into_inner) = path;
     }
 
     pub(crate) fn set_launch_snapshot_flush(

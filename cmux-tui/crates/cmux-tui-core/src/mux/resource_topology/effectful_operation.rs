@@ -24,19 +24,15 @@ impl Mux {
             );
         }
         let _creation_handoff = is_resource_close_operation(operation).then(|| {
-            self.resource_creation_handoff
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            self.resource_creation_handoff.write().unwrap_or_else(PoisonError::into_inner)
         });
         let _creation_fence = is_resource_close_operation(operation).then(|| {
-            self.resource_creation_execution
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            self.resource_creation_execution.lock().unwrap_or_else(PoisonError::into_inner)
         });
         let operation_name = operation_name(operation);
         let preparation = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(preparation) =
                 registry.lookup_resource_effect(&mutation.id, &operation_name, fingerprint)?
             {

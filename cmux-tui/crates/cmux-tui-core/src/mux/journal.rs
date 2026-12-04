@@ -28,8 +28,7 @@ impl Mux {
     pub(crate) fn publish_journal_event(&self) {
         self.journal_kernel.notify_commit();
         self.journal_maintenance_control.note_change();
-        let mut epoch =
-            self.journal_event_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut epoch = self.journal_event_epoch.lock().unwrap_or_else(PoisonError::into_inner);
         *epoch = epoch.wrapping_add(1);
         self.journal_event_changed.notify_all();
     }
@@ -414,7 +413,7 @@ impl Mux {
     }
 
     pub(crate) fn journal_event_epoch(&self) -> u64 {
-        *self.journal_event_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        *self.journal_event_epoch.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(test)]
@@ -434,8 +433,7 @@ impl Mux {
         epoch: u64,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
     ) -> u64 {
-        let mut current =
-            self.journal_event_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut current = self.journal_event_epoch.lock().unwrap_or_else(PoisonError::into_inner);
         while *current == epoch && !interrupt.is_fired() {
             current = self.journal_event_changed.wait(current).unwrap();
         }
@@ -480,7 +478,7 @@ impl Mux {
     ) -> anyhow::Result<crate::workspace_registry::ResourceEventPage> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .resource_events_after(revision)
     }
 
@@ -492,8 +490,7 @@ impl Mux {
         &self,
     ) -> anyhow::Result<Option<(crate::workspace_registry::SessionJournalReader, String)>> {
         let (database_path, generation) = {
-            let registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             (registry.session_journal_database_path(), registry.generation().to_owned())
         };
         database_path
@@ -507,7 +504,7 @@ impl Mux {
     pub(crate) fn session_journal_head(&self) -> anyhow::Result<u64> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .session_journal_head()
     }
 
@@ -518,7 +515,7 @@ impl Mux {
     ) -> anyhow::Result<crate::workspace_registry::SessionJournalPage> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .session_journal_after(sequence, limit)
     }
 
@@ -544,7 +541,7 @@ impl Mux {
         let database_path = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .session_journal_database_path();
         database_path
             .as_deref()
@@ -582,7 +579,7 @@ impl Mux {
     ) -> anyhow::Result<Vec<crate::JournalProducerManifest>> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .journal_producer_manifests()
     }
 
@@ -591,7 +588,7 @@ impl Mux {
     ) -> anyhow::Result<Vec<crate::JournalProducerManifest>> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .userland_journal_producer_manifests()
     }
 
@@ -605,7 +602,7 @@ impl Mux {
         let commit = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .put_journal_producer(manifest, origin, idempotency_key)?;
         if !commit.replayed {
             // Installation is version-monotonic, so concurrent successful
@@ -629,10 +626,8 @@ impl Mux {
                 // may name a superseded manifest after a producer upgrade,
                 // while a new ingress must still pass current validation.
                 let replay = {
-                    let registry = self
-                        .workspace_registry
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let registry =
+                        self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                     registry.replay_journal_ingress(ingress, origin, idempotency_key)?
                 };
                 if let Some(commit) = replay {
@@ -669,7 +664,7 @@ impl Mux {
             let appended = self
                 .workspace_registry
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .append_journal_ingress(ingress, &validated, origin, idempotency_key);
             if appended.as_ref().is_ok_and(|commit| !commit.replayed) {
                 self.publish_journal_event();
@@ -745,7 +740,7 @@ impl Mux {
                 if let Err(_bookkeeping_error) = self
                     .workspace_registry
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .enqueue_agent_hook_pending(
                         &ingress.producer_id,
                         origin,

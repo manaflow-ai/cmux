@@ -111,7 +111,13 @@ pub unsafe extern "C" fn cmux_hover_card_reduce(
         unsafe { effect_count.write(result.effects) };
         result.events
     }))
-    .unwrap_or(0)
+    .unwrap_or_else(|_| {
+        if !effect_count.is_null() {
+            // SAFETY: `effect_count` is non-null and writable per the contract.
+            unsafe { effect_count.write(0) };
+        }
+        0
+    })
 }
 
 /// Writes a new tooltip hover intent (`delay` and `warm_for` in ns) to `out`.

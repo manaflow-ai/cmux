@@ -242,6 +242,9 @@ pub struct Gateway {
     /// Every task of the gateway and its servers' readers.
     scope: Arc<cmux_scope::Scope>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
+    /// Incremented under `chats` by [`Self::forget_chat`] so a concurrent disk reload in
+    /// [`Self::chat`] cannot resurrect a forgotten session.
+    forget_gen: AtomicU64,
     /// Looks for idle servers made ([`reap`]); tests read it.
     reap_passes: AtomicUsize,
     /// A chat had a request: [`reap`] looks again while it may hold a server.
@@ -607,6 +610,7 @@ pub async fn bind_at(
         idle,
         scope: Arc::new(cmux_scope::Scope::new("mcp gateway")),
         chats: Mutex::new(HashMap::new()),
+        forget_gen: AtomicU64::new(0),
         reap_passes: AtomicUsize::new(0),
         used: Arc::new(tokio::sync::Notify::new()),
         shared: Arc::default(),
@@ -917,7 +921,11 @@ impl Gateway {
     /// Drops the chat and stops its server (closed stdin, then SIGTERM and SIGKILL past
     /// [`STOP_GRACE`]), a request in flight or not: nothing will ask it anything again.
     fn forget_chat(&self, session: &str) {
-        let chat = self.chats.lock().unwrap_or_else(PoisonError::into_inner).remove(session);
+        let chat = {
+            let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
+            self.forget_gen.fetch_add(1, Ordering::Relaxed);
+            chats.remove(session)
+        };
         if let (Some(chat), Ok(_)) = (chat, tokio::runtime::Handle::try_current()) {
             chat.release_tools();
             let scope = chat.scope.clone();
@@ -982,16 +990,21 @@ impl Gateway {
 
     /// The chat, from memory or from its kept launch (a chat an earlier daemon registered).
     fn chat(&self, session: &str) -> Option<Arc<Chat>> {
-        if let Some(chat) =
-            self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned()
-        {
-            return Some(chat);
-        }
+        let forget_gen = {
+            let chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(chat) = chats.get(session) {
+                return Some(chat.clone());
+            }
+            self.forget_gen.load(Ordering::Relaxed)
+        };
         let file = launch_path(&self.home, session);
         let kept: Kept = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
         let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(chat) = chats.get(session) {
             return Some(chat.clone());
+        }
+        if self.forget_gen.load(Ordering::Relaxed) != forget_gen {
+            return None;
         }
         let chat = Arc::new(Chat::new(session, file, kept, self));
         chats.insert(session.to_owned(), chat.clone());

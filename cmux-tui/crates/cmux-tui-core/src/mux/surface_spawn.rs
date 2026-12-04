@@ -110,10 +110,8 @@ impl Mux {
                     .unwrap_or_default(),
             };
             let reserve_replayed = {
-                let mut registry = self
-                    .workspace_registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut registry =
+                    self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                 let (replayed, revision) = if let Some(reservation) = reservation.as_ref() {
                     let commit = registry.commit_terminal(
                         &reservation.mutation,
@@ -248,10 +246,8 @@ impl Mux {
                 anyhow::bail!("terminal host changed registry-reserved identity");
             }
             {
-                let mut registry = self
-                    .workspace_registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut registry =
+                    self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                 let ready = commit_terminal_lifecycle(
                     &mut registry,
                     "terminal-ready",
@@ -316,10 +312,8 @@ impl Mux {
                 on_exit: reservation.on_exit,
             };
             {
-                let mut registry = self
-                    .workspace_registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut registry =
+                    self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                 let commit = registry.commit_terminal(
                     &reservation.mutation,
                     &reservation.fingerprint,
@@ -399,10 +393,8 @@ impl Mux {
                 incarnation: incarnation.clone(),
             };
             {
-                let mut registry = self
-                    .workspace_registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut registry =
+                    self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
                 let (_, revision) = match commit_terminal_lifecycle(
                     &mut registry,
                     "terminal-ready",
@@ -453,7 +445,7 @@ impl Mux {
             }
             self.reserved_in_process_terminals
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .insert(surface.id, identity);
             return Ok(surface);
         }
@@ -471,7 +463,7 @@ impl Mux {
             Err(error) => {
                 self.pending_workspace_surfaces
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .remove(&id);
                 return Err(error);
             }
@@ -481,21 +473,21 @@ impl Mux {
             Err(error) => {
                 self.pending_workspace_surfaces
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .remove(&id);
                 surface.kill();
                 return Err(error);
             }
         };
         let insert_result = insert_surface_checked(
-            &mut self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            &mut self.state.lock().unwrap_or_else(PoisonError::into_inner),
             surface.clone(),
         );
         drop(cell_pixel_lifecycle);
         if let Err(error) = insert_result {
             self.pending_workspace_surfaces
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
             surface.kill();
             return Err(error);
@@ -512,8 +504,7 @@ impl Mux {
             anyhow::bail!("sidebar plugin command is empty");
         }
         let id = self.next_id();
-        let mut opts =
-            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let mut opts = self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         opts.command = Some(options.command.clone());
         opts.cwd = options.cwd.clone();
         opts.cols = size.0.max(1);
@@ -521,7 +512,7 @@ impl Mux {
         opts.extra_env.push(("CMUX_SIDEBAR".to_string(), "1".to_string()));
         let cell_pixels = {
             let cell_pixel_lifecycle =
-                self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.cell_pixel_lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
             let cell_pixels = self.cell_pixel_creation_size();
             drop(cell_pixel_lifecycle);
             cell_pixels
@@ -548,7 +539,7 @@ impl Mux {
             }
         };
         let insert_result = insert_surface_checked(
-            &mut self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            &mut self.state.lock().unwrap_or_else(PoisonError::into_inner),
             surface.clone(),
         );
         drop(cell_pixel_lifecycle);
@@ -567,16 +558,15 @@ impl Mux {
         resource_identity: Option<TabResourceIdentity>,
     ) -> anyhow::Result<Arc<Surface>> {
         let _cell_pixel_lifecycle =
-            self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.cell_pixel_lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
         let id = self.next_id();
         if let Some(workspace) = pending_workspace {
             self.pending_workspace_surfaces
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .insert(id, workspace);
         }
-        let opts =
-            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let opts = self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let size = self.resolve_client_size(size, (opts.cols, opts.rows));
         let cell_pixels = self.cell_pixel_creation_size();
         let surface = match resource_identity {
@@ -599,7 +589,7 @@ impl Mux {
             )?,
         };
         insert_surface_checked(
-            &mut self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            &mut self.state.lock().unwrap_or_else(PoisonError::into_inner),
             surface.clone(),
         )?;
         let tab_id = surface

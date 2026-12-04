@@ -11,8 +11,7 @@ impl Mux {
         directory: Option<String>,
     ) -> anyhow::Result<bool> {
         let Some(id) = source.terminal_public_id() else { return Ok(true) };
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state = self.lock_state_pinned(&registry).unwrap();
         let Some(current) = state.terminal_catalog.get(id).cloned() else { return Ok(false) };
         if current.terminal_runtime_id() != source.terminal_runtime_id() {
@@ -100,7 +99,7 @@ impl Mux {
         let pending = self
             .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_catalog
             .values()
             .filter(|surface| surface.directory_publication_pending())

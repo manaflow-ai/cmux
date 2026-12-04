@@ -716,8 +716,7 @@ impl Mux {
         // frontend has a chance to install its reporter. Recheck under the
         // pending slot lock so a concurrent setter cannot leave this message
         // stranded between the initial lookup and the store.
-        let mut pending =
-            self.pending_diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut pending = self.pending_diagnostics.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
             drop(pending);
             reporter(&message);
@@ -757,10 +756,7 @@ impl Mux {
             return false;
         }
         let pending = std::mem::take(
-            &mut *self
-                .pending_diagnostics
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            &mut *self.pending_diagnostics.lock().unwrap_or_else(PoisonError::into_inner),
         );
         for message in pending {
             pending_reporter(&message);
@@ -861,7 +857,7 @@ impl Mux {
         let checkpoint = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .journal_checkpoint(selector)?
             .with_context(|| format!("journal checkpoint {selector:?} does not exist"))?;
         let mut reducer = crate::journal_checkpoint::RestoreReducer::new(&checkpoint)?;
@@ -931,7 +927,7 @@ impl Mux {
         let database_path = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .session_journal_database_path()
             .context("journal segment sealing requires a persistent session")?;
         let reader = crate::workspace_registry::SessionJournalReader::open(&database_path)?;

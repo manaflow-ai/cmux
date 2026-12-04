@@ -98,14 +98,10 @@ impl Mux {
         if let Some(surface) = self.surface(id) {
             self.settle_terminal_publications(&surface);
         }
-        let _creation_handoff = self
-            .resource_creation_handoff
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _creation_fence = self
-            .resource_creation_execution
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_handoff =
+            self.resource_creation_handoff.write().unwrap_or_else(PoisonError::into_inner);
+        let _creation_fence =
+            self.resource_creation_execution.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(surface) = self.surface(id)
             && let Some(identity) = self.resource_terminal_host_identity(&surface)
         {
@@ -258,8 +254,7 @@ impl Mux {
         #[cfg(any(unix, windows))]
         let respawn_candidate =
             settle_until_ms.is_none().then(|| self.respawn_candidate(incarnation, end)).flatten();
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let terminal = registry
             .terminal_record(terminal_id)?
             .ok_or_else(|| anyhow::anyhow!("unknown terminal {terminal_id}"))?;
@@ -444,7 +439,7 @@ impl Mux {
                 if let Err(error) = self
                     .workspace_registry
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .put_terminal_exit_snapshot(
                         snapshot_terminal_id.as_str(),
                         &generation,
@@ -529,8 +524,7 @@ impl Mux {
     }
 
     fn detach_exited_terminal_topology_only(&self, terminal_id: &str) -> anyhow::Result<bool> {
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let terminal = registry
             .terminal_record(terminal_id)?
             .with_context(|| format!("unknown terminal {terminal_id}"))?;

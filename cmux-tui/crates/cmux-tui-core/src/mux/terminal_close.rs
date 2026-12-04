@@ -20,8 +20,7 @@ impl Mux {
         terminal_id: &str,
     ) -> anyhow::Result<Option<TerminalResolution>> {
         let (terminal, terminal_revision) = {
-            let registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(host_id) = Self::resolve_terminal_host_id(&registry, terminal_id)? else {
                 return Ok(None);
             };
@@ -30,7 +29,7 @@ impl Mux {
         let Some(terminal) = terminal else {
             return Ok(None);
         };
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let surface = self
             .catalog_terminal_by_host(&state, &terminal.terminal_id)?
             .and_then(|runtime| terminal_placement_for_runtime(&state, &runtime));
@@ -125,7 +124,7 @@ impl Mux {
         }
         let (commit, terminal_incarnation, public_id, notify_public_id) = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.requires_unplaced() {
                 let (placed, attached) = {
                     let state = self.lock_state_pinned(&registry).unwrap();
@@ -166,7 +165,7 @@ impl Mux {
         };
         self.notify_terminal_exit_waiters(notify_public_id);
         let (target, removed, runtime, changed_screens, empty_revision) = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let catalog_public_id = public_id.or_else(|| {
                 state.terminal_catalog.iter().find_map(|(public_id, surface)| {
                     self.resource_terminal_host_identity(surface)
@@ -255,8 +254,7 @@ impl Mux {
     ) -> anyhow::Result<()> {
         let Some(identity) = self.resource_terminal_host_identity(surface) else {
             let removed = {
-                let mut state =
-                    self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
                 remove_terminal_runtime_from_state(self, &mut state, surface).0
             };
             for placement in removed {
@@ -274,7 +272,7 @@ impl Mux {
             &TerminalEnd::launch_failed(reason),
         )?;
         let removed = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             remove_terminal_runtime_from_state(self, &mut state, surface).0
         };
         for placement in removed {
@@ -298,7 +296,7 @@ impl Mux {
             let root = self
                 .surface_options
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .terminal_host_root
                 .clone();
             let Some(root) = root else { return };

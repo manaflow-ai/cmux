@@ -23,14 +23,10 @@ impl Mux {
         mutation: &WorkspaceMutation,
         env: Vec<(String, String)>,
     ) -> anyhow::Result<TerminalPlacementResult> {
-        let _creation_handoff = self
-            .resource_creation_handoff
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _creation_execution = self
-            .resource_creation_execution
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_handoff =
+            self.resource_creation_handoff.write().unwrap_or_else(PoisonError::into_inner);
+        let _creation_execution =
+            self.resource_creation_execution.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(workspace) = workspace else {
             let fingerprint = terminal_create_fingerprint(
                 workspace_key,

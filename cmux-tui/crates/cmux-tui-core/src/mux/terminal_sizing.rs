@@ -170,8 +170,7 @@ impl Mux {
 
     /// Push a client's changed identity into every engine it participates in.
     pub(crate) fn refresh_terminal_client_identity(&self, client: u64) {
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let identity = self.client_sizing_identity(client);
         let runtimes = sizing.terminal_sizing.keys().copied().collect::<Vec<_>>();
         for runtime in runtimes {
@@ -305,7 +304,7 @@ impl Mux {
         &self,
         participant: &str,
     ) -> Option<(u64, SurfaceId, Option<String>)> {
-        let sizing = self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         sizing.terminal_sizing.values().find_map(|entry| {
             entry
                 .members
@@ -322,7 +321,7 @@ impl Mux {
         participant: &str,
     ) -> Option<(u64, SurfaceId, Option<String>)> {
         let runtime = self.surface(surface)?.terminal_runtime_id()?;
-        let sizing = self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         sizing
             .terminal_sizing
             .get(&runtime)?
@@ -458,8 +457,7 @@ impl Mux {
             self.with_state(|state| state.workspaces.iter().any(|w| w.id == workspace)),
             "unknown workspace {workspace}"
         );
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         match policy {
             Some(policy) => sizing.workspace_size_policies.insert(workspace, policy),
             None => sizing.workspace_size_policies.remove(&workspace),
@@ -527,8 +525,7 @@ impl Mux {
     /// The terminal's published size state, creating its engine on demand.
     pub fn terminal_size_state(&self, surface: SurfaceId) -> Option<TerminalSizingState> {
         let runtime = self.surface(surface)?.terminal_runtime_id()?;
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         Some(self.terminal_sizing_entry(&mut sizing, runtime, surface).engine.state().clone())
     }
 
@@ -756,8 +753,7 @@ impl Mux {
         participants_may_change: bool,
         mutate: impl FnOnce(&Self, &mut ClientSizingState) -> R,
     ) -> R {
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let owners_before = sizing.terminal_owner_clients(runtime);
         let result = mutate(self, &mut sizing);
         if participants_may_change {
@@ -778,7 +774,7 @@ impl Mux {
         let publications = self
             .client_sizing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .take_size_state_publications();
         for publication in publications {
             for placement in publication.placements {
@@ -825,7 +821,7 @@ impl Mux {
                 let cleared = self
                     .client_sizing
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .terminal_sizing
                     .get(&runtime)
                     .and_then(|entry| entry.engine.participant(&id))
@@ -864,8 +860,7 @@ impl Mux {
         }
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached_clients = self.clients.attached_client_ids_for_surface(surface);
         let mut known_clients = attached_clients.clone();
         if let Some(reporters) = sizing.surfaces.get(&surface) {
@@ -911,8 +906,7 @@ impl Mux {
         }
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached_clients = self.clients.attached_client_ids_for_surface(surface);
         let reporters = sizing.surfaces.get(&surface);
         let target_is_reporting = reporters.is_some_and(|viewers| viewers.contains_key(&target));
@@ -948,8 +942,7 @@ impl Mux {
         }
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
-        let mut sizing =
-            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let attached_clients = self.clients.attached_client_ids_for_surface(surface);
         let Some(_) = sizing.policies.remove(&surface) else {
             return Some(false);
@@ -971,12 +964,12 @@ impl Mux {
             return self
                 .client_sizing
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .owns_terminal_geometry(runtime, surface, client);
         }
         self.client_sizing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .client_participates(surface, client)
     }
 
@@ -995,7 +988,7 @@ impl Mux {
                 }
             }
         }
-        let sizing = self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         let local_sizes = sizing
             .surfaces
             .iter()

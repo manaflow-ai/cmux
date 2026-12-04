@@ -163,16 +163,14 @@ impl Mux {
         // Hook replay already owns this guard to serialize sequence checks and
         // projection commits. Other report sources acquire it before the
         // registry/state locks, so all paths use one lock order.
-        let mut sequence_guard = (!sequence_lock_held).then(|| {
-            self.agent_hook_fences.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-        });
+        let mut sequence_guard = (!sequence_lock_held)
+            .then(|| self.agent_hook_fences.lock().unwrap_or_else(PoisonError::into_inner));
         // The feed post of the hook's notification is decided first: the
         // feed lock comes before the registry (`feed_local.rs`).
         let feed_post = notification
             .as_ref()
             .map(|staged| self.decide_feed_post(&staged.actor, &staged.notification));
-        let mut registry =
-            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(replay) =
             registry.replay_resource_patch(mutation, "agent.report", fingerprint)?
         {
@@ -275,8 +273,7 @@ impl Mux {
             !value.starts_with("cmux-hook-sequence:") && !value.starts_with("cmux-hook-ended:")
         });
         let now = now_ms();
-        let mut records =
-            self.agent_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut records = self.agent_records.lock().unwrap_or_else(PoisonError::into_inner);
         // Hook and plugin observations are stronger agent truth than a direct
         // socket report. Check the durable projection as well as the
         // in-memory cache so arbitration survives a restart.
@@ -615,13 +612,9 @@ impl Mux {
                 Some((terminal_id.clone(), record.agent_session_id.clone()?))
             })
             .collect::<HashMap<_, _>>();
-        let prompts = self
-            .agent_prompts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .prompts
-            .clone();
-        let state_snapshot = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let prompts =
+            self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner).prompts.clone();
+        let state_snapshot = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let requested_terminal = surface.and_then(|surface| {
             state_snapshot
                 .surfaces

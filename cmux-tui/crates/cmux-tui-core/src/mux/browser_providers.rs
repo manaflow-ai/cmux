@@ -4,15 +4,13 @@ use super::*;
 
 impl Mux {
     pub(super) fn browser_runtime(&self) -> anyhow::Result<Arc<BrowserRuntime>> {
-        let mut runtime =
-            self.browser_runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut runtime = self.browser_runtime.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = runtime.as_ref().filter(|existing| {
             !existing.is_closed() && existing.source() != crate::BrowserSource::Provider
         }) {
             return Ok(existing.clone());
         }
-        let opts =
-            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let opts = self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let created = BrowserRuntime::connect(&opts)?;
         *runtime = Some(created.clone());
         Ok(created)
@@ -75,7 +73,7 @@ impl Mux {
 
     pub(super) fn reconcile_provider_browser_surfaces(self: &Arc<Self>) {
         let surfaces = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state
                 .surfaces
                 .values()
@@ -99,8 +97,7 @@ impl Mux {
         &self,
         lease: &BrowserProviderTargetLease,
     ) -> anyhow::Result<Arc<BrowserRuntime>> {
-        let mut runtime =
-            self.browser_runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut runtime = self.browser_runtime.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = runtime.as_ref().filter(|existing| {
             !existing.is_closed()
                 && existing.matches_provider(&lease.endpoint, &lease.authentication, lease.hosting)

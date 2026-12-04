@@ -25,7 +25,7 @@ impl Mux {
         });
         let (terminal, terminal_revision, replayed, changed, placement, topology_changed) = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             // Registry -> state is the global writer order. Holding both from
             // canonical commit through projection prevents move B / move C
             // from projecting C and then stale B, and serializes moves with a

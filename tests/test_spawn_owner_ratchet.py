@@ -189,6 +189,71 @@ class SpawnOwnerRatchet(unittest.TestCase):
         listed = sorted(l.split(":")[0].rsplit("/", 1)[1] for l in out.splitlines() if ".rs:" in l)
         self.assertEqual(listed, ["commented.rs", "either.rs", "plain.rs", "release_only.rs"], out)
 
+    def test_test_file_path_decls_cannot_exempt_production_modules(self):
+        spec = importlib.util.spec_from_file_location(
+            "rust_test_modules", str(SOURCE / "scripts/cmux-next/rust_test_modules.py")
+        )
+        rtm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rtm)
+        crate = "cmux-tui/crates/acpmux"
+        spawn = "fn t() { std::thread::spawn(|| {}); }\n"
+        self.write(f"{crate}/src/lib.rs", "mod escaped;\nmod hub;\n")
+        self.write(f"{crate}/src/escaped.rs", spawn)
+        self.write(f"{crate}/src/unlisted_parent.rs", spawn)
+        self.write(f"{crate}/src/hub/mod.rs", "\n".join([
+            "mod shared_prod;",
+            '#[path = "shared_path_prod.rs"]',
+            "mod shared_path;",
+            "#[cfg(test)]",
+            "mod hub_tests;",
+            "",
+        ]))
+        self.write(f"{crate}/src/hub/shared_prod.rs", spawn)
+        self.write(f"{crate}/src/hub/shared_path_prod.rs", spawn)
+        self.write(f"{crate}/src/hub/test_only_helper.rs", spawn)
+        self.write(f"{crate}/src/hub/hub_tests.rs", "\n".join([
+            '#[path = "test_only_helper.rs"]',
+            "mod helper;",
+            '#[path = "shared_prod.rs"]',
+            "mod shared;",
+            '#[path = "shared_path_prod.rs"]',
+            "mod shared_path;",
+            '#[path = "../unlisted_parent.rs"]',
+            "mod escaped_parent;",
+            '#[path = "../../tests/support/held.rs"]',
+            "mod held;",
+            "",
+        ]))
+        self.write(f"{crate}/tests/it_test.rs", '#[path = "../src/escaped.rs"]\nmod escaped;\n')
+        self.write(f"{crate}/tests/support/held.rs", spawn)
+        scanned = rtm.scan(str(self.root / "cmux-tui/crates"))
+        p = lambda rel: str(self.root / crate / rel)
+        self.assertTrue(scanned.contains(p("src/hub/test_only_helper.rs")))
+        self.assertTrue(scanned.contains(p("tests/support/held.rs")))
+        for prod in (
+            "src/hub/shared_prod.rs",
+            "src/hub/shared_path_prod.rs",
+            "src/unlisted_parent.rs",
+            "src/escaped.rs",
+        ):
+            self.assertFalse(scanned.contains(p(prod)), f"{prod} must remain product code")
+            self.assertNotIn(os.path.normpath(p(prod)), scanned.files)
+        # Order independence when callers use add_file() directly (test file before product parent).
+        incremental = rtm.TestModules()
+        for rel in ("src/hub/hub_tests.rs", "src/hub/mod.rs"):
+            incremental.add_file(p(rel), (self.root / crate / rel).read_bytes())
+        self.assertTrue(incremental.contains(p("src/hub/test_only_helper.rs")))
+        self.assertFalse(incremental.contains(p("src/hub/shared_prod.rs")))
+        self.assertFalse(incremental.contains(p("src/hub/shared_path_prod.rs")))
+        # Also verify the real sibling `#[path]` test files stay covered on this repo.
+        repo_scanned = rtm.scan(str(SOURCE / "cmux-tui/crates"))
+        for expected in (
+            "cmux-tui/crates/cmux-remote/src/wire_lockstep.rs",
+            "cmux-tui/crates/cmux-remote/src/wire_lockstep_mux.rs",
+            "cmux-tui/crates/cmux-tui-core/src/server/share_latency_report.rs",
+        ):
+            self.assertTrue(repo_scanned.contains(str(SOURCE / expected)), expected)
+
     def test_an_inline_module_under_a_cfg_all_test_is_test_code(self):
         # acpmux's shard gates (cmux#66007) write `#[cfg(all(test, acpmux_tests_hub))] mod tests { ... }`;
         # only `#[cfg(test)]` was read as an inline test module, so its spawns counted as product code.

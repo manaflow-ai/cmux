@@ -46,7 +46,7 @@ impl Mux {
         Ok(self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .events_after(revision - 1)?
             .into_iter()
             .find(|event| event.revision == revision))

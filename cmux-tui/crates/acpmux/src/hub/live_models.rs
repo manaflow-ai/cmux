@@ -70,15 +70,14 @@ impl Hub {
     /// client that uses a few harnesses (the Chief) never starts the others'
     /// agents at daemon start. Set before `begin_startup`.
     pub fn set_probe_only(&self, names: Option<std::collections::BTreeSet<String>>) {
-        *self.probe_only.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = names;
+        *self.probe_only.lock().unwrap_or_else(PoisonError::into_inner) = names;
     }
 
     /// A client now uses `names` too (the Chief's engine set): they join the
     /// probe list and are probed now, in the background, so their model
     /// lists arrive without a daemon restart.
     pub async fn allow_probes(self: &Arc<Self>, names: std::collections::BTreeSet<String>) {
-        if let Some(list) =
-            self.probe_only.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()
+        if let Some(list) = self.probe_only.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
         {
             list.extend(names.iter().cloned());
         }
@@ -93,7 +92,7 @@ impl Hub {
             && self
                 .probe_only
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
                 .is_none_or(|names| names.contains(name))
     }

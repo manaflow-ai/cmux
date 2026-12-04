@@ -117,24 +117,57 @@ fn write_png(
     if w == 0 || h == 0 || base.is_null() {
         return Err("empty or null surface".to_string());
     }
+    let width_u32 = u32::try_from(w).map_err(|_| "image dimensions overflow".to_string())?;
+    let height_u32 = u32::try_from(h).map_err(|_| "image dimensions overflow".to_string())?;
     let row_bytes = w.checked_mul(4).ok_or_else(|| "row size overflow".to_string())?;
     if stride < row_bytes {
         return Err("surface stride smaller than row".to_string());
     }
-    let total = row_bytes.checked_mul(h).ok_or_else(|| "image size overflow".to_string())?;
-    let mut rgba = Vec::with_capacity(total);
+    let total = row_bytes
+        .checked_mul(h)
+        .filter(|&n| n <= isize::MAX as usize)
+        .ok_or_else(|| "image size overflow".to_string())?;
+    let _span = (h - 1)
+        .checked_mul(stride)
+        .and_then(|o| o.checked_add(row_bytes))
+        .filter(|&n| n <= isize::MAX as usize)
+        .ok_or_else(|| "surface stride overflow".to_string())?;
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(total).map_err(|_| "image buffer out of memory".to_string())?;
     for y in 0..h {
-        // SAFETY: the surface is locked and holds h rows of `stride` bytes.
+        // SAFETY: the surface is locked, holds `h` rows of `stride` bytes, and
+        // `(h - 1) * stride + row_bytes <= isize::MAX` was validated above.
         let row = unsafe { std::slice::from_raw_parts(base.add(y * stride), row_bytes) };
         for px in row.chunks_exact(4) {
             rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
         }
     }
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width_u32, height_u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().and_then(|mut wr| wr.write_image_data(&rgba)).map_err(|e| e.to_string())
+}
+
+struct FrameLeaseGuard(i64);
+
+impl Drop for FrameLeaseGuard {
+    fn drop(&mut self) {
+        // SAFETY: the lease came from `on_frame` and is released once on exit or unwind.
+        unsafe { rb_shim_frame_release(self.0) };
+    }
+}
+
+struct SurfaceLockGuard(*mut c_void);
+
+impl Drop for SurfaceLockGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was locked with `LOCK_READ_ONLY` and stays valid until the enclosing
+        // `FrameLeaseGuard` releases the frame lease.
+        unsafe {
+            IOSurfaceUnlock(self.0, LOCK_READ_ONLY, std::ptr::null_mut());
+        }
+    }
 }
 
 unsafe extern "C" fn on_ready(_: *mut c_void) {
@@ -202,6 +235,7 @@ unsafe extern "C" fn on_frame(_: *mut c_void, _browser: c_int, f: *const RbFrame
         }
         // SAFETY: the shim passes a valid frame for the call's duration.
         let f = unsafe { &*f };
+        let _lease_guard = FrameLeaseGuard(f.lease);
         let now = Instant::now();
         with(|s| {
             let index = s.frames;
@@ -229,11 +263,21 @@ unsafe extern "C" fn on_frame(_: *mut c_void, _browser: c_int, f: *const RbFrame
                 );
             }
             if index < PNG_FRAMES && !f.io_surface.is_null() {
-                // SAFETY: the surface stays valid until the lease is released below.
-                unsafe {
-                    IOSurfaceLock(f.io_surface, LOCK_READ_ONLY, std::ptr::null_mut());
-                    let base = IOSurfaceGetBaseAddress(f.io_surface) as *const u8;
-                    let stride = IOSurfaceGetBytesPerRow(f.io_surface);
+                // SAFETY: the surface stays valid until `_lease_guard` releases the lease.
+                let lock_rc =
+                    unsafe { IOSurfaceLock(f.io_surface, LOCK_READ_ONLY, std::ptr::null_mut()) };
+                if lock_rc != 0 {
+                    s.error = Some(format!("png: IOSurfaceLock failed ({lock_rc})"));
+                } else {
+                    let _surface_guard = SurfaceLockGuard(f.io_surface);
+                    // SAFETY: the surface is locked for read-only access until `_surface_guard`
+                    // drops.
+                    let (base, stride) = unsafe {
+                        (
+                            IOSurfaceGetBaseAddress(f.io_surface) as *const u8,
+                            IOSurfaceGetBytesPerRow(f.io_surface),
+                        )
+                    };
                     let path = s.out.join(format!("frame-{index:03}.png"));
                     if let Err(e) = write_png(
                         &path,
@@ -244,12 +288,9 @@ unsafe extern "C" fn on_frame(_: *mut c_void, _browser: c_int, f: *const RbFrame
                     ) {
                         s.error = Some(format!("png: {e}"));
                     }
-                    IOSurfaceUnlock(f.io_surface, LOCK_READ_ONLY, std::ptr::null_mut());
                 }
             }
         });
-        // SAFETY: the lease came from this callback.
-        unsafe { rb_shim_frame_release(f.lease) }
     }));
 }
 

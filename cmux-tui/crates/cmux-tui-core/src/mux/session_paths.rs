@@ -10,7 +10,7 @@ impl Mux {
         let database = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .session_journal_database_path()?;
         database.parent().map(Path::to_path_buf)
     }
@@ -20,7 +20,7 @@ impl Mux {
     ) -> anyhow::Result<Vec<FrontendProjection>> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .native_frontend_projections()
     }
 }

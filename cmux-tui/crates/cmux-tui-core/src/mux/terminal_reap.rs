@@ -384,7 +384,7 @@ impl Mux {
     pub fn set_terminal_keep(&self, terminal_id: &str, keep: bool) -> anyhow::Result<()> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .set_terminal_keep(terminal_id, keep)?;
         if !keep {
             self.wake_terminal_reaper();
@@ -396,7 +396,7 @@ impl Mux {
     pub fn terminal_keep(&self, terminal_id: &str) -> anyhow::Result<bool> {
         self.workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_keep(terminal_id)
     }
 
@@ -409,12 +409,8 @@ impl Mux {
     }
 
     pub(super) fn wake_terminal_reaper(&self) {
-        if let Some(events) = self
-            .terminal_reaper
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .events
-            .as_ref()
+        if let Some(events) =
+            self.terminal_reaper.lock().unwrap_or_else(PoisonError::into_inner).events.as_ref()
         {
             events.wake();
         }
@@ -432,7 +428,7 @@ impl Mux {
         }
         let kept = {
             let mut registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             if let Err(error) = registry.prune_terminal_keep() {
                 self.report_internal_diagnostic(format!("terminal keep prune failed: {error}"));
             }
@@ -457,7 +453,7 @@ impl Mux {
     /// Host ids of the hosted terminals with no tab placement and of those
     /// with one, read under the state lock alone (no registry access).
     pub(crate) fn unplaced_and_placed_terminals(&self) -> (HashSet<String>, HashSet<String>) {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let placed_runtimes: HashSet<SurfaceId> =
             state.surfaces.values().filter_map(|view| view.terminal_runtime_id()).collect();
         let mut unplaced = HashSet::new();
@@ -564,7 +560,7 @@ impl Mux {
     /// retained.
     pub(crate) fn reap_unplaced_terminal(&self, terminal_id: &str) -> anyhow::Result<ReapOutcome> {
         let (runtime_view, public_id) = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let found = state.terminal_catalog.iter().find(|(_, runtime)| {
                 self.resource_terminal_host_identity(runtime)
                     .is_some_and(|identity| identity.terminal_id == terminal_id)
@@ -752,7 +748,7 @@ impl Mux {
         let terminals = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_snapshot()?
             .terminals;
         // The workspace store records every kept tab before any terminal
@@ -841,7 +837,7 @@ impl Mux {
         if let Some(root) = self
             .surface_options
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_host_root
             .clone()
         {
@@ -872,8 +868,7 @@ impl Mux {
         // Tab ids and process ids under the locks; directories after.
         let mut placed = Vec::new();
         {
-            let registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let state = self.lock_state_pinned(&registry).unwrap();
             for terminal in terminals {
                 if terminal.lifecycle == TerminalLifecycle::Tombstoned {
@@ -959,15 +954,14 @@ impl Mux {
         let terminals = self
             .workspace_registry
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .terminal_snapshot()?
             .terminals;
         let mut chosen = Vec::new();
         let mut parked_surfaces = Vec::new();
         let mut parked_ids = Vec::new();
         {
-            let registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             for terminal in terminals {
                 if !matches!(
                     terminal.lifecycle,
@@ -1017,8 +1011,7 @@ impl Mux {
     /// Removes the keep-layout records of the tabs of `terminal_ids`.
     fn forget_kept_tabs_of(&self, terminal_ids: &[String]) -> anyhow::Result<()> {
         let tab_ids = {
-            let registry =
-                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let state = self.lock_state_pinned(&registry).unwrap();
             let mut tab_ids = Vec::new();
             for terminal_id in terminal_ids {
@@ -1048,7 +1041,7 @@ impl Mux {
             let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let public_id = registry.terminal_resource_id(&terminal.terminal_id)?;
             drop(registry);
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             public_id.and_then(|public_id| state.terminal_catalog.get(&public_id).cloned())
         };
         match runtime {
@@ -1210,7 +1203,7 @@ impl TerminalReaper {
 
     fn signal_stop(&self) {
         self.stop.store(true, Ordering::Release);
-        self.events.lock().unwrap_or_else(std::sync::PoisonError::into_inner).close();
+        self.events.lock().unwrap_or_else(PoisonError::into_inner).close();
     }
 }
 
@@ -1228,8 +1221,7 @@ pub fn start_terminal_reaper(mux: &Arc<Mux>) -> std::io::Result<TerminalReaper> 
     let weak = Arc::downgrade(mux);
     let thread_stop = stop.clone();
     let shared_events = events.clone();
-    let mut thread_events =
-        events.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let mut thread_events = events.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let thread = std::thread::Builder::new().name("mux-terminal-reap".into()).spawn(move || {
         let mut schedule = ReapSchedule::default();
         let mut reclaim = pty_reclaim::ReclaimClock::default();
@@ -1263,7 +1255,7 @@ pub fn start_terminal_reaper(mux: &Arc<Mux>) -> std::io::Result<TerminalReaper> 
                     // loop checks `stop` again before it next waits.
                     let Some(mux) = weak.upgrade() else { break };
                     thread_events = mux.subscribe_terminal_reaper();
-                    *shared_events.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    *shared_events.lock().unwrap_or_else(PoisonError::into_inner) =
                         thread_events.clone();
                 }
             }
@@ -1294,7 +1286,7 @@ impl Mux {
     /// and keep a handle so keep and grace changes can wake it.
     fn subscribe_terminal_reaper(&self) -> MuxEventReceiver {
         let events = self.subscribers.subscribe_terminal_topology();
-        self.terminal_reaper.lock().unwrap_or_else(std::sync::PoisonError::into_inner).events =
+        self.terminal_reaper.lock().unwrap_or_else(PoisonError::into_inner).events =
             Some(events.clone());
         events
     }

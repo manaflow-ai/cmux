@@ -62,7 +62,7 @@ impl Mux {
             }
         };
         let created = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(workspace_index) = state.workspace_index(workspace) else {
                 drop(state);
                 self.fail_hosted_terminal_attachment(

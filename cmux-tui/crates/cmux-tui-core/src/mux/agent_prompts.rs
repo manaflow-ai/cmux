@@ -167,7 +167,7 @@ impl Mux {
         Some(
             self.agent_prompts
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .prompts
                 .insert(terminal.clone(), Arc::from(prompt)),
         )
@@ -179,11 +179,8 @@ impl Mux {
         terminal: &TerminalPublicId,
         previous: Option<Arc<str>>,
     ) {
-        let prompts = &mut self
-            .agent_prompts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .prompts;
+        let prompts =
+            &mut self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner).prompts;
         match previous {
             Some(previous) => prompts.insert(terminal.clone(), previous),
             None => prompts.remove(terminal),
@@ -209,11 +206,7 @@ impl Mux {
     }
 
     pub(super) fn forget_agent_prompt(&self, terminal: &TerminalPublicId) {
-        self.agent_prompts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .prompts
-            .remove(terminal);
+        self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner).prompts.remove(terminal);
     }
 
     /// Keeps `reply` (cut to `LIVE_MESSAGE_CHARS`) for `terminal`'s next agent notification and
