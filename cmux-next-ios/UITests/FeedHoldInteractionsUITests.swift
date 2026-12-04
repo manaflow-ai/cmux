@@ -95,6 +95,71 @@ final class FeedHoldInteractionsUITests: XCTestCase {
         }
     }
 
+    /// A hold on a question's prompt selects it; a hold on a link in a table shows the link's menu, in
+    /// the person's language (Japanese here, the chat's strings); and Open Link on a file link opens its
+    /// event, as a tap on it does (`-cmux-mobile-feed-links` puts both link rows first). Every step's
+    /// frame is kept, a failed one's too.
+    @MainActor
+    func testHoldOnQuestionTableLinkAndFileLink() {
+        continueAfterFailure = true
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore", "-cmux-mobile-feed-links",
+                                    "-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", mode,
+                                    "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+            app.launch()
+            let choose = app.scrollViews["setup.teams.choose"]
+            if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+            let list = app.tables["feed.list"]
+            XCTAssertTrue(list.waitForExistence(timeout: 30), "the Feed's table\n\(app.debugDescription)")
+            let selection = app.textViews["chat.inPlaceSelection"]
+            let openLink = app.buttons["リンクを開く"], copyLink = app.buttons["リンクをコピー"]
+
+            // The question card's prompt: a hold selects it, as on the row's text.
+            let question = list.cells["feed.row.f-question"]
+            reveal(question, in: list)
+            let prompt = question.staticTexts["Which channel should this build go to first?"]
+            XCTAssertTrue(prompt.waitForExistence(timeout: 5), "the question's prompt\n\(app.debugDescription)")
+            prompt.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 1.0)
+            XCTAssertTrue(selected(selection, in: app), "a hold on a question's prompt selects it\n\(app.debugDescription)")
+            attach(app, "\(mode)-hold-question-prompt")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            _ = waitGone(selection)
+
+            // A link in a table: its menu, in Japanese, and no selection.
+            let table = list.cells["feed.row.f-links-table"]
+            reveal(table, in: list)
+            let tableLink = table.staticTexts["Lighthouse report"]
+            XCTAssertTrue(tableLink.waitForExistence(timeout: 5), "the table's link\n\(app.debugDescription)")
+            tableLink.press(forDuration: 1.0)
+            XCTAssertTrue(copyLink.waitForExistence(timeout: 3), "a hold on a link in a table shows its menu, in Japanese\n\(app.debugDescription)")
+            XCTAssertTrue(openLink.exists, "Open Link (リンクを開く) beside Copy Link")
+            XCTAssertFalse(selection.exists, "a hold on a link does not select its text")
+            attach(app, "\(mode)-hold-table-link")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            _ = waitGone(copyLink)
+            _ = waitGone(selection)
+
+            // A file link: Open Link opens its event (the Feed goes under the event's screen).
+            let file = list.cells["feed.row.f-links-file"]
+            reveal(file, in: list)
+            let fileLink = file.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'cmux-next-ios/'")).firstMatch
+            XCTAssertTrue(fileLink.waitForExistence(timeout: 5), "the file link\n\(app.debugDescription)")
+            fileLink.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.25)).press(forDuration: 1.0)
+            XCTAssertTrue(openLink.waitForExistence(timeout: 3), "a hold on a file link shows its menu, in Japanese\n\(app.debugDescription)")
+            attach(app, "\(mode)-hold-file-link")
+            // Before the fix the rows were English: tap whichever the menu has, to show what it does.
+            let open = openLink.exists ? openLink : app.buttons["Open Link"]
+            if open.exists { open.tap() }
+            XCTAssertTrue(waitGone(list, hittable: true), "Open Link on a file link opens its event\n\(app.debugDescription)")
+            attach(app, "\(mode)-file-link-opened")
+            app.terminate()
+        }
+    }
+
     /// A live selection: its stand-in text view, or the edit menu it raises on lift (Look Up is
     /// the selection's own row; a cell's accessibility cache can lag the stand-in).
     @MainActor private func selected(_ selection: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
@@ -124,8 +189,9 @@ final class FeedHoldInteractionsUITests: XCTestCase {
         }
     }
 
-    @MainActor private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
+    /// `element` is gone (or, `hittable`, no longer hittable: covered by a pushed screen).
+    @MainActor private func waitGone(_ element: XCUIElement, hittable: Bool = false, timeout: TimeInterval = 5) -> Bool {
+        let gone = expectation(for: NSPredicate(format: hittable ? "hittable == false" : "exists == false"), evaluatedWith: element)
         return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
     }
 

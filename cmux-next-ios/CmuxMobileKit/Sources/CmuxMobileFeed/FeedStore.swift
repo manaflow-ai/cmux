@@ -177,7 +177,9 @@ public final class FeedStore {
             let now = Date()
             // `-cmux-mobile-feed-marks`: one short row per kind of sender first, for screenshots of the avatars.
             let marks = CommandLine.arguments.contains("-cmux-mobile-feed-marks") ? FeedStore.markSamples(now: now) : []
-            return marks + FeedStore.mockItems(now: now)
+            // `-cmux-mobile-feed-links`: rows whose links a hold opens (a file link, a link in a table), first.
+            let links = CommandLine.arguments.contains("-cmux-mobile-feed-links") ? FeedStore.linkSamples(now: now) : []
+            return marks + links + FeedStore.mockItems(now: now)
         }
         #endif
         return []

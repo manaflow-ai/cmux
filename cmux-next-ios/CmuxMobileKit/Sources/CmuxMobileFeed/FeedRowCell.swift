@@ -776,7 +776,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     /// Every shown label whose text a hold selects: the quoted message, the body (inline or markdown, its code cards
     /// and tables), the reply and answer bubbles, the answer, the command, the error and a failed
     /// reply's reason. Not the header (a tap opens the tab) or the footer's buttons.
-    private var selectableLabels: [UILabel] {
+    var selectableLabels: [UILabel] {
         var labels: [UILabel] = []
         if made.contains("quote"), !quote.isHidden { labels.append(quote.textLabel) }
         labels.append(inlineText)
@@ -808,7 +808,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     }
 
     /// Opens a link as a tap on it does: a cmux link in the app, a web link in Safari.
-    private func openLink(_ url: URL) {
+    func openLink(_ url: URL) {
         if CmuxLinkOpener.shared.open(url) { return }
         UIApplication.shared.open(url)
     }

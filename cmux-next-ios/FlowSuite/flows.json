@@ -547,6 +547,20 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
+    },
+    {
+      "id": "feed-hold-content",
+      "title": "A hold on a Feed row's content: a link's menu is the chat's, in the person's language, and Open Link opens it as a tap does (a file link opens its event); a link in a table has the menu too; a question's prompt selects in place",
+      "source": ["regression:28"],
+      "kit": ["CmuxMobileLiveTests/FeedRowHoldTests", "CmuxMobileAgentChatTests/SmoothChatTests"],
+      "ui": ["FeedHoldInteractionsUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/NativeMarkdown.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatLinkMenu.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/InPlaceTextSelection.swift",
+        "cmux-next-ios/UITests/FeedHoldInteractionsUITests.swift"
+      ]
     }
   ]
 }

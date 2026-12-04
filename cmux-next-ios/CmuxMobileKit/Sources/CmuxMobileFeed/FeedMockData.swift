@@ -162,6 +162,23 @@ extension FeedStore {
         ]
     }
 
+    /// Rows whose links a hold opens (`-cmux-mobile-feed-links`): a file link, which opens its event,
+    /// and a link in a table.
+    static func linkSamples(now: Date) -> [FeedItem] {
+        [
+            claude("f-links-file", .response, """
+            [cmux-next-ios/CmuxMobileKit/Package.swift](file:///Users/me/cmux/cmux-next-ios/CmuxMobileKit/Package.swift)
+            """, quote: .init("Which file adds the new target?"), ago: 5, now: now),
+            codex("f-links-table", .response, """
+            Lighthouse after the fix:
+
+            | Page | Report |
+            | --- | --- |
+            | Pricing | [Lighthouse report](https://cmux.com/pricing) |
+            """, quote: .init("Run Lighthouse on the pricing page"), ago: 8, now: now),
+        ]
+    }
+
     static func liveSamples(now: Date) -> [FeedItem] {
         [
             claude("live-review", .finished, """
