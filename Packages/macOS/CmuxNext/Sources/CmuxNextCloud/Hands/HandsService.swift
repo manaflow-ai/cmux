@@ -265,16 +265,16 @@ public final class HandsService {
 
     // MARK: - Engine calls
 
-    private struct Empty: Decodable {}
-    private struct Text: Decodable { var text: String }
-    private struct Challenge: Decodable { var nonce: String, text: String }
-    private struct LevelAnswer: Decodable {
+    private nonisolated struct Empty: Decodable, Sendable {}
+    private nonisolated struct Text: Decodable, Sendable { var text: String }
+    private nonisolated struct Challenge: Decodable, Sendable { var nonce: String, text: String }
+    private nonisolated struct LevelAnswer: Decodable, Sendable {
         var needsProof: Bool?
         enum CodingKeys: String, CodingKey { case needsProof = "needs_proof" }
     }
 
     /// One engine call; its refusal reads as the ``CloudAPIError`` (or ``Failure``) it stands for.
-    private func call<Reply: Decodable>(_ op: String, _ params: [String: Any] = [:], as: Reply.Type) async throws -> Reply {
+    private func call<Reply: Decodable & Sendable>(_ op: String, _ params: [String: Any] = [:], as: Reply.Type) async throws -> Reply {
         do {
             return try await engine.call(op, params, as: Reply.self)
         } catch let refusal as HandsEngine.Refusal {

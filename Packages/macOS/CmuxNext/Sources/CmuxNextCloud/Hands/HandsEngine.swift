@@ -56,7 +56,7 @@ final class HandsEngine {
     }
 
     /// One `call`: its `value` as JSON bytes, decoded as `Reply`.
-    func call<Reply: Decodable>(_ op: String, _ params: [String: Any] = [:], as: Reply.Type = Reply.self) async throws -> Reply {
+    func call<Reply: Decodable & Sendable>(_ op: String, _ params: [String: Any] = [:], as: Reply.Type = Reply.self) async throws -> Reply {
         nextID += 1
         let id = nextID
         var command = params
@@ -84,7 +84,7 @@ final class HandsEngine {
         case reply(id: UInt64, Result<Data, Refusal>)
     }
 
-    @concurrent nonisolated private static func decodeReply<Reply: Decodable>(_ type: Reply.Type, from data: Data) async throws -> sending Reply {
+    @concurrent nonisolated private static func decodeReply<Reply: Decodable & Sendable>(_ type: Reply.Type, from data: Data) async throws -> Reply {
         try JSONDecoder().decode(type, from: data)
     }
 
