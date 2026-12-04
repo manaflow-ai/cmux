@@ -151,6 +151,35 @@ struct RemoteTmuxCredentialPromptAttachTests {
         #expect(connection.initialTopologyState == .failed)
     }
 
+    @Test func refusalFromAReplacedStderrReaderDoesNotBlockSignIn() async {
+        let connection = RemoteTmuxControlConnection(
+            host: RemoteTmuxHost(destination: "user@host"),
+            sessionName: "work"
+        )
+        let oldStderr = Pipe()
+        let currentStderr = Pipe()
+        defer {
+            connection.stop()
+            try? oldStderr.fileHandleForWriting.close()
+            try? currentStderr.fileHandleForWriting.close()
+        }
+        oldStderr.fileHandleForWriting.write(Data(
+            "mux_client_request_session: session request failed: Session open refused by peer\n".utf8))
+        let oldReader = Self.stderrReader(oldStderr)
+        connection.consumeStderr(from: oldReader)
+        let oldConsumer = connection.stderrTask
+        oldReader.processDidExit()
+        // Replace the stream before the first consumer can get onto the main actor.
+        connection.consumeStderr(from: Self.stderrReader(currentStderr))
+        await oldConsumer?.value
+
+        connection.ingest(Data("Password: ".utf8))
+        await connection.credentialPromptCheck?.value
+
+        #expect(connection.isAwaitingCredentials)
+        #expect(connection.initialTopologyState == .failed)
+    }
+
     /// A refused first attach that then sits on a prompt must end, the way a refused first attach
     /// that exits already ends. Neither parked nor ended, it waited with a live process and nothing
     /// to move it on.

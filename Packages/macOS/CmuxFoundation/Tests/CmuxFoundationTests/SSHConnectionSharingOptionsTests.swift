@@ -207,6 +207,29 @@ struct SSHConnectionSharingOptionsTests {
         })
     }
 
+    @Test("A tagged build keeps saved release routes on distinct private sockets")
+    func migratedResolvedReleaseRoutesStayDistinct() throws {
+        let taggedDirectory = socketDirectory + "/aaaaaaaa"
+        let tagged = SSHConnectionSharingOptions(
+            userID: 501,
+            controlSocketDirectoryPath: taggedDirectory,
+            authenticationLockDirectoryPath: lockDirectory.path
+        )
+
+        let paths = try ["route-a", "route-b"].map { route in
+            let stored = options.mergingDefaults(
+                into: [],
+                routeSensitiveOptions: ["ProxyJump=bastion"],
+                routeIdentifier: route
+            )
+            let releasePath = try #require(options.cmuxOwnedControlPath(in: stored))
+            let taggedPath = try #require(tagged.cmuxOwnedControlPath(in: tagged.mergingDefaults(into: stored)))
+            #expect(taggedPath == taggedDirectory + "/" + URL(fileURLWithPath: releasePath).lastPathComponent)
+            return taggedPath
+        }
+        #expect(Set(paths).count == 2)
+    }
+
     @Test("Opaque route markers survive the app boundary without reaching OpenSSH")
     func routeMarkerIsConsumedDuringOptionMerging() throws {
         let routeIdentifier = String(repeating: "a", count: 64)

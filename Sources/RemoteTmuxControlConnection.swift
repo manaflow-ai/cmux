@@ -207,7 +207,7 @@ final class RemoteTmuxControlConnection {
     /// Consumes the current spawn's stderr into `stderrBuffer`. Awaited before a
     /// failed reconnect attempt is classified, so the decision sees the complete
     /// error rather than racing the async stderr delivery.
-    private var stderrTask: Task<Void, Never>?
+    private(set) var stderrTask: Task<Void, Never>?
     private var parser = RemoteTmuxControlStreamParser()
     private var ingestTask: Task<Void, Never>?
     /// Bumped on every spawn. Readable across the type's extensions so a completion that
