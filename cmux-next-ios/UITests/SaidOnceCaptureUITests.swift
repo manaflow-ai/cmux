@@ -25,7 +25,8 @@ final class SaidOnceCaptureUITests: UIStateCaptureCase {
                 C.wait(C.any(app, "workspaces.empty.asleep"), "the asleep empty state")
             },
             Scene(group: g, id: "asleep-rows", args: Self.demo("asleep-rows"), settle: 3.5) { app in
-                C.wait(C.any(app, "workspaces.fold.mbp"), "the MacBook Pro line")
+                // The first Mac's line: the MacBook Pro's is below the fold on a short screen (16e).
+                C.wait(C.any(app, "workspaces.fold.mac-studio"), "the Mac Studio line")
             },
             Scene(group: g, id: "teammate", args: Self.demo("teammate"), settle: 3.5) { app in
                 C.wait(app.buttons["workspace.row.ws-cmux"], "ws-cmux row")
