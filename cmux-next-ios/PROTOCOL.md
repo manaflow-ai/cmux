@@ -483,6 +483,27 @@ without waking, so this costs nothing per ping.
   fresh listing (the next `hello` or Mac route) to learn it again.
 - The hub's `online` and its rules for closing sockets do not change.
 
+### Signed-out Mac (`signed_out`; added 2026-12-03, backward compatible)
+
+When the Mac app's account session ends on its own (revoked or expired, not
+the person's Sign Out), the Mac host says so before it stops, so phones show
+"Signed out — sign in on the Mac" instead of "Last seen".
+
+- Mac → hub, on its signaling socket: `{"type":"signed_out"}`. The socket was
+  authenticated at connect, so the frame still goes out after the session is
+  revoked. The hub refuses it from a phone (`error`, "only a Mac says it is
+  signed out").
+- The hub stores the time with the Mac and broadcasts `presence`. Every Mac
+  listing (`hello`, `presence`, `GET /v1/me/macs`, `GET /v1/teams/:teamId/macs`)
+  carries `signedOutAt` (ISO 8601) for an offline Mac that signed off. It
+  survives a phone's reconnect and the hub's restart.
+- The Mac connecting again clears it (signed in again: the host starts).
+- hostd: the app sends the control line `{"type":"signed_out"}`; hostd sends
+  the frame, waits up to 2 s for it to leave, answers
+  `{"type":"signed_out_sent","sent":<bool>}` and exits 80. The app does not
+  restart it (a restart would come online with the old account and clear the
+  mark). Clients that do not know `signedOutAt` ignore it and show "Last seen".
+
 ### Link stats (`link_stat`; added 2026-11-21, backward compatible)
 
 The phone reports which path its link to a Mac takes and how it performs,

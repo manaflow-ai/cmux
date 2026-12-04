@@ -158,6 +158,9 @@ pub enum Stopped {
     /// The service refused this Mac's device id: another account registered it (`403 not_owner`).
     /// Retrying with the same id never helps; the app makes a new id ([`EXIT_NOT_OWNED`]).
     DeviceNotOwned,
+    /// The app's account was signed out (`signed_out`): hostd told the service and stops; connecting
+    /// again with a token minted before the sign-out would clear that ([`EXIT_SIGNED_OUT`]).
+    SignedOut,
 }
 
 impl Stopped {
@@ -166,6 +169,7 @@ impl Stopped {
         match self {
             Self::Removed => EXIT_REMOVED,
             Self::DeviceNotOwned => EXIT_NOT_OWNED,
+            Self::SignedOut => EXIT_SIGNED_OUT,
         }
     }
 }
@@ -254,12 +258,20 @@ async fn run_with_changes(
         crate::media_session::spawn_test_signals();
     }
     let mut backoff = Duration::from_secs(1);
+    // Unsupervised (no app): a receiver whose sender is gone, which never says signed out.
+    let mut signed_out = config.signed_out.clone().unwrap_or_else(|| tokio::sync::watch::channel(false).1);
     loop {
+        if *signed_out.borrow() {
+            return Ok(sign_off(&signaling_watch).await);
+        }
         control::emit(&Event::Connecting);
         let started = std::time::Instant::now();
         let attempt = tokio::select! {
             // Process a server removal first if both events are ready.
             biased;
+            // The app's account is gone: say so on the socket this attempt holds (still open: its
+            // future is only dropped after this branch's own future finishes), then stop.
+            stopped = signed_out_then_sign_off(&mut signed_out, &signaling_watch) => return Ok(stopped),
             result = connect_once(&config, &tokens, &services, &ice, &mailbox, &signaling_now) => result,
             Ok(()) = changes.changed() => {
                 ice.invalidate();
@@ -304,12 +316,47 @@ async fn run_with_changes(
         control::emit(&Event::Waiting { reason, retry_in_seconds: backoff.as_secs() });
         tokio::select! {
             () = tokio::time::sleep(backoff) => {},
+            // The loop's first check stops on it.
+            Ok(()) = signed_out.changed() => {},
             Ok(()) = changes.changed() => {
                 ice.invalidate();
                 backoff = Duration::from_secs(1);
             }
         }
     }
+}
+
+/// How long a sign-off waits for its `signed_out` frame to leave: the app stops hostd right after.
+const SIGN_OFF_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits for the app's `signed_out`, then signs off ([`sign_off`]).
+async fn signed_out_then_sign_off(
+    signed_out: &mut tokio::sync::watch::Receiver<bool>,
+    signaling: &tokio::sync::watch::Receiver<Option<SignalingClient>>,
+) -> Stopped {
+    loop {
+        if *signed_out.borrow_and_update() {
+            break;
+        }
+        if signed_out.changed().await.is_err() {
+            // The control reader never goes away while hostd runs; never resolve without the line.
+            std::future::pending::<()>().await;
+        }
+    }
+    sign_off(signaling).await
+}
+
+/// Tells the service this Mac's account is signed out on the socket that is up, if any, and answers the
+/// app (`signed_out_sent`).
+async fn sign_off(signaling: &tokio::sync::watch::Receiver<Option<SignalingClient>>) -> Stopped {
+    let socket = signaling.borrow().clone();
+    let sent = match socket {
+        Some(socket) => socket.sign_off(SIGN_OFF_WAIT).await,
+        None => false,
+    };
+    tracing::warn!(sent, "the app's account was signed out; stopping");
+    control::emit(&Event::SignedOutSent { sent });
+    Stopped::SignedOut
 }
 
 async fn connect_once(
@@ -406,6 +453,9 @@ pub const EXIT_REMOVED: i32 = 78;
 /// hostd's exit status after the service refused this Mac's device id (`not_owner`): the app
 /// forgets that id for the account and starts hostd with a new one.
 pub const EXIT_NOT_OWNED: i32 = 79;
+/// hostd's exit status after the app said its account was signed out (`signed_out`): the app does not
+/// start it again until an account is signed in.
+pub const EXIT_SIGNED_OUT: i32 = 80;
 
 /// Whether the signaling socket closed because the owner removed this device
 /// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md). Only that
@@ -791,6 +841,7 @@ mod tests {
         assert!(!not_owner(&anyhow::anyhow!("signaling connect")));
         assert_eq!(Stopped::DeviceNotOwned.exit_status(), 79);
         assert_eq!(Stopped::Removed.exit_status(), 78);
+        assert_eq!(Stopped::SignedOut.exit_status(), 80);
     }
 
     #[test]

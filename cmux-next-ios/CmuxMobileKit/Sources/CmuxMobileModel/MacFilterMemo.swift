@@ -92,7 +92,7 @@ public final class MacFilterMemo {
         let names = names(input.accountMacs)
         let stamp = RelativeStamp(now: input.now)
         cachedEntries = MacScope.menuOrder(input.macs).map { mac in
-            let presence = stamp.presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
+            let presence = stamp.presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt, signedOutAt: mac.signedOutAt)
             let status = MacStatusLine.make(mac: mac, connection: input.connection[mac.id], live: input.live, presence: presence).text
             let detail = input.linkStatus[mac.id] ?? status
             return Entry(id: mac.id, title: names.displayName(mac), detail: detail)

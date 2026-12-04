@@ -336,6 +336,78 @@ import Testing
         await supervisor.stop()
     }
 
+    /// I29: the app's session ended on its own. `signOff` asks hostd to tell the service (`signed_out`), waits for its
+    /// answer, and hostd exits 80: the supervisor shows off and never restarts it (a restart would come online with the
+    /// old token and clear the phone's "signed out").
+    @Test(.timeLimit(.minutes(1))) func aSignedOutHostdTellsTheServiceAndIsNotRestarted() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("cmux-mobile-host")
+        let starts = directory.appendingPathComponent("starts")
+        try """
+        #!/bin/sh
+        echo start >> "\(starts.path)"
+        echo '{"type":"connecting"}'
+        read token
+        echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
+        while read line; do
+          case "$line" in *'"type":"signed_out"'*) echo '{"type":"signed_out_sent","sent":true}'; exit 80 ;; esac
+        done
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let supervisor = MobileHostSupervisor()
+        let states = supervisor.states
+        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, acpmux: { nil }, log: nil))
+        for await state in states where state.phase == .online { break }
+        #expect(await supervisor.signOff())
+        // A restart would come after the first backoff (1 s ± 20%); wait past it.
+        try await Task.sleep(for: .seconds(2))
+        #expect(await supervisor.current.phase == .off)
+        let runs = try String(contentsOf: starts, encoding: .utf8).split(separator: "\n").count
+        #expect(runs == 1)
+        await supervisor.stop()
+    }
+
+    /// With no hostd running, `signOff` says nothing went out at once (it never waits on a process that is not there).
+    @Test(.timeLimit(.minutes(1))) func signingOffWithNoHostdSendsNothing() async {
+        #expect(await MobileHostSupervisor().signOff() == false)
+    }
+
+    /// I29: a hostd killed after it served (a crash, a kill -9) is back online within seconds, at the first restart delay.
+    @Test(.timeLimit(.minutes(1))) func aKilledHostdIsBackWithinSeconds() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-kill-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("cmux-mobile-host")
+        let starts = directory.appendingPathComponent("starts")
+        // The first run serves past the settle time (healthyOnline, 5 s), then is killed; the second stays up.
+        try """
+        #!/bin/sh
+        echo start >> "\(starts.path)"
+        echo '{"type":"connecting"}'
+        read token
+        echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
+        if [ "$(wc -l < "\(starts.path)")" -eq 1 ]; then sleep 6; kill -9 $$; fi
+        while read line; do :; done
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let supervisor = MobileHostSupervisor()
+        let states = supervisor.states
+        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, acpmux: { nil }, log: nil))
+        for await state in states where state.phase == .online { break }
+        var killedAt: ContinuousClock.Instant?
+        for await state in states {
+            if killedAt == nil, state.phase != .online { killedAt = .now }
+            if killedAt != nil, state.phase == .online { break }
+        }
+        let back = try #require(killedAt).duration(to: .now)
+        #expect(back < .seconds(4), "a killed hostd came back after \(back)")
+        let runs = try String(contentsOf: starts, encoding: .utf8).split(separator: "\n").count
+        #expect(runs == 2)
+        await supervisor.stop()
+    }
+
     /// termqa (cmux-next-ios round 4): hostd killed every 13-45 s came back after 7, 16,
     /// 32 and 61 s, because only a minute-long run reset the restart backoff. A run
     /// that reached the service and stayed up a few seconds is not a crash loop:

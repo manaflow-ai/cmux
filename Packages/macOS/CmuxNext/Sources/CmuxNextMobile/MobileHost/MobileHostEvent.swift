@@ -49,6 +49,9 @@ public enum MobileHostEvent: Sendable, Equatable {
     /// The service answered `not_owner` for this Mac's device id (another account registered it);
     /// hostd exits (status 79) so the app can start it again with a new id for this account.
     case deviceIDTaken
+    /// hostd's answer to `signed_out` (``MobileHostSupervisor/signOff(within:)``): whether its `signed_out`
+    /// frame reached the signaling socket. hostd exits (status 80) after it.
+    case signedOutSent(sent: Bool)
 
     /// Parses one stdout line; nil for anything that is not a known event.
     public init?(line: some StringProtocol) {
@@ -118,6 +121,8 @@ public enum MobileHostEvent: Sendable, Equatable {
             self = .removed
         case "device_not_owned":
             self = .deviceIDTaken
+        case "signed_out_sent":
+            self = .signedOutSent(sent: wire.sent ?? false)
         default:
             return nil
         }
@@ -149,5 +154,6 @@ public enum MobileHostEvent: Sendable, Equatable {
         var request: UInt64?
         var tab: String?
         var url: String?
+        var sent: Bool?
     }
 }

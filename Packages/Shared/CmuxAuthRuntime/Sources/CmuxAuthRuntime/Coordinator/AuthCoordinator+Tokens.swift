@@ -43,7 +43,8 @@ extension AuthCoordinator {
             if let devToken = await devAuthAccessTokenFallback() {
                 return devToken
             }
-            clearAuthState(reason: "access token unavailable and no refresh token survives", preservePendingCode: true)
+            clearAuthState(reason: "access token unavailable and no refresh token survives", ending: .sessionEnded,
+                           preservePendingCode: true)
             throw AuthError.unauthorized
         }
     }
@@ -74,7 +75,7 @@ extension AuthCoordinator {
         throw await emptyTokenReadError(since: readBaseline)
     }
 
-    private func devAuthAccessTokenFallback() async -> String? {
+    func devAuthAccessTokenFallback() async -> String? {
         #if DEBUG
         guard launch.includesDevAuth, let credentials = debugCredentials else {
             return nil
@@ -353,7 +354,8 @@ extension AuthCoordinator {
             if sessionTokenTransitionIsActive {
                 throw AuthError.networkError
             }
-            clearAuthState(reason: "forced token refresh failed and no refresh token survives", preservePendingCode: true)
+            clearAuthState(reason: "forced token refresh failed and no refresh token survives", ending: .sessionEnded,
+                           preservePendingCode: true)
             throw AuthError.unauthorized
         }
     }

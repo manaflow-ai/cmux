@@ -33,6 +33,8 @@ struct Queues {
 pub(crate) struct SendQueue {
     queues: Mutex<Queues>,
     ready: Notify,
+    /// The writer finished: every queued signal went out (or the socket failed).
+    done: Notify,
 }
 
 impl SendQueue {
@@ -72,9 +74,23 @@ impl SendQueue {
     }
 
     fn finish(&self) {
-        let mut queues = self.lock();
-        queues.closed = true;
-        queues.signals.clear();
+        {
+            let mut queues = self.lock();
+            queues.closed = true;
+            queues.signals.clear();
+        }
+        self.done.notify_waiters();
+    }
+
+    /// Waits until the writer is gone: after a [`Self::close`], everything queued before it went out.
+    pub(crate) async fn finished(&self) {
+        loop {
+            let done = self.done.notified();
+            if self.lock().closed {
+                return;
+            }
+            done.await;
+        }
     }
 
     /// Send what is queued on `sink`, in order, until a close or a send
@@ -134,5 +150,34 @@ mod tests {
             ]
         );
         assert!(queue.push_signal(Signal::Ping).is_err());
+    }
+
+    /// `finished` resolves only once the writer sent what was queued before the close (a sign-off
+    /// waits on it before hostd stops).
+    #[tokio::test]
+    async fn finished_waits_until_the_queued_signals_went_out() {
+        let queue = Arc::new(SendQueue::default());
+        let (sent_tx, mut sent) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        queue.push_signal(Signal::Text("signed_out".into())).unwrap();
+        queue.close();
+        let waiter = tokio::spawn({
+            let queue = Arc::clone(&queue);
+            async move { queue.finished().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished(), "nothing went out yet");
+        let sink = Box::pin(futures_util::sink::unfold(sent_tx, |sent, message: Message| async move {
+            sent.send(message).map_err(|_| ())?;
+            Ok::<_, ()>(sent)
+        }));
+        let writer = tokio::spawn({
+            let queue = Arc::clone(&queue);
+            async move { queue.write_out(sink).await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), waiter).await.unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), Message::Text("signed_out".into()));
+        writer.await.unwrap();
+        // A wait that starts after the writer is gone returns at once.
+        tokio::time::timeout(Duration::from_secs(1), queue.finished()).await.unwrap();
     }
 }

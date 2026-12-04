@@ -78,10 +78,10 @@ public actor MobileHostSupervisor {
     private var processUser: String?
     private let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
-    private var process: MobileHostProcess?
+    private(set) var process: MobileHostProcess?
     private struct ExposureWaiter {
         var sessionID: String
         var allowed: Bool
@@ -90,6 +90,7 @@ public actor MobileHostSupervisor {
     private var nextExposureRequest: UInt64 = 0
     private var exposureWaiters: [UInt64: ExposureWaiter] = [:]
     private var exposureTimeouts: [UInt64: DemandTimer] = [:]
+    var signOffWaiters: [CheckedContinuation<Bool, Never>] = [], signOffTimer: DemandTimer? // signOff(within:)
     /// Bumped by every start and stop; an older call that resumes late drops out.
     private var generation: UInt64 = 0
 
@@ -100,22 +101,6 @@ public actor MobileHostSupervisor {
     static let exitDeviceIDTaken: Int32 = 79
     static let deviceIDTakenReason = "device-id-taken"
 
-    /// A run up this long (seconds) resets the backoff.
-    static let healthyRun: TimeInterval = 60
-    /// A run online this long (seconds) resets the backoff: it reached the
-    /// service and served, so its end is not a crash loop.
-    static let healthyOnline: TimeInterval = 5
-
-    /// Whether a run that started at `started`, came online at `online` (nil:
-    /// never) and ended at `ended` starts the next restart from the first delay.
-    /// Only a minute-long run counted before, so a hostd killed every 13-45 s
-    /// (a crash, a kill, an update) came back after 7, 16, 32 and 61 s, and
-    /// phones waited that long for the Mac (termqa round 4).
-    static func resetsBackoff(started: Date, online: Date?, ended: Date) -> Bool {
-        if ended.timeIntervalSince(started) >= healthyRun { return true }
-        guard let online else { return false }
-        return ended.timeIntervalSince(online) >= healthyOnline
-    }
     /// When the current run came online (nil until then).
     private var onlineSince: Date?
 
@@ -351,6 +336,7 @@ public actor MobileHostSupervisor {
                 }
                 return
             }
+            if reason == Self.signedOutReason { return signedOffAndStopped() } // stays off until an account signs in
             if Self.resetsBackoff(started: started, online: onlineSince, ended: now()) { backoff.reset() }
             logger.notice("cmux-mobile-host ended (\(reason, privacy: .public)); restarting after backoff")
             publish { $0.reset(to: .waiting(reason)) }
@@ -392,6 +378,7 @@ public actor MobileHostSupervisor {
         }
         if status == Self.exitRemoved { return Self.removedReason }
         if status == Self.exitDeviceIDTaken { return Self.deviceIDTakenReason }
+        if status == Self.exitSignedOut { return Self.signedOutReason }
         return "cmux-mobile-host exited with status \(status ?? -1)"
     }
 
@@ -465,6 +452,8 @@ public actor MobileHostSupervisor {
                     // task-owner: one stop per hostd request; the source's own end reports back
                     Task { await sources.stop(tab: tab) }
                 }
+            case let .signedOutSent(sent):
+                resolveSignOff(sent: sent)
             default:
                 let at = now()
                 if case .online = event, onlineSince == nil { onlineSince = at }
@@ -539,7 +528,7 @@ public actor MobileHostSupervisor {
         child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
     }
 
-    private func publish(_ change: (inout MobileHostState) -> Void) {
+    func publish(_ change: (inout MobileHostState) -> Void) {
         var next = state
         change(&next)
         guard next != state else { return }

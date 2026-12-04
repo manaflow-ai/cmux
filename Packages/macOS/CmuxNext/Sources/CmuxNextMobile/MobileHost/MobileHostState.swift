@@ -66,7 +66,8 @@ public struct MobileHostState: Sendable, Equatable {
         case .deviceIDTaken:
             phase = .deviceIDTaken
             phones = []
-        case .needToken, .needAcpmux, .needCloudLinks, .pairRequest, .unpaired, .needBrowser, .browserStop, .needSurface, .surfaceStop:
+        case .needToken, .needAcpmux, .needCloudLinks, .pairRequest, .unpaired, .needBrowser, .browserStop, .needSurface, .surfaceStop,
+             .signedOutSent:
             break
         case let .sessionExposureState(available, configured, sessions, blockedSessions):
             sessionExposureAvailable = available

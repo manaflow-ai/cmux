@@ -37,9 +37,12 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
+        /// When the Mac's cmux said it is signed out (PROTOCOL.md "Signed-out Mac"), ISO; absent once it connects again.
+        public var signedOutAt: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, signedOutAt: String? = nil) {
+            self.signedOutAt = signedOutAt
             self.deviceId = deviceId
             self.name = name
             self.online = online
@@ -51,6 +54,7 @@ public struct LiveAPI: Sendable {
         }
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
+        public var signedOutDate: Date? { signedOutAt.flatMap(LiveAPI.parseDate) }
     }
 
     public struct Prefs: Codable, Hashable, Sendable {

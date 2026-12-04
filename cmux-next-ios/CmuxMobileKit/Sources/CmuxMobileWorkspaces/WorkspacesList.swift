@@ -290,7 +290,7 @@ public struct WorkspacesList: View {
     /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
     func subtitle(_ inbox: WorkspaceInbox?) -> String {
         if let mac = scopedMac {
-            return "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
+            return "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt, signedOutAt: mac.signedOutAt)
         }
         let state = launchState
         // One loading indicator at a time: over the placeholder rows the page already says it loads.
@@ -314,7 +314,7 @@ public struct WorkspacesList: View {
     }
 
     private func unavailableMessage(_ ws: Workspace) -> String {
-        let seen = mac(ws.macID).map { RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: $0.lastSeenAt) } ?? "Offline"
+        let seen = mac(ws.macID).map { RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: $0.lastSeenAt, signedOutAt: $0.signedOutAt) } ?? "Offline"
         return "\(seen). \u{201C}\(ws.title)\u{201D} opens when the Mac is awake with cmux running."
     }
 
@@ -938,7 +938,7 @@ public struct WorkspacesList: View {
     private func foldLine(_ fold: WorkspaceInbox.Fold, now: Date) -> some View {
         let isOpen = fold.isForcedOpen || unfolded.contains(fold.mac.id)
         let detail = switch fold.reason {
-        case .offline: RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: fold.mac.lastSeenAt)
+        case .offline: RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: fold.mac.lastSeenAt, signedOutAt: fold.mac.signedOutAt)
         case .notConnected: "Not connected"
         case .failed: "Can't connect"
         }
@@ -1075,7 +1075,7 @@ public struct WorkspacesList: View {
             EmptyState(
                 symbol: "moon.zzz",
                 title: "\(displayName(mac)) is offline",
-                message: "\(RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt)). Open cmux on it to see its workspaces."
+                message: "\(RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt, signedOutAt: mac.signedOutAt)). Open cmux on it to see its workspaces."
             )
             .accessibilityIdentifier("workspaces.empty.offline")
         case .failed:

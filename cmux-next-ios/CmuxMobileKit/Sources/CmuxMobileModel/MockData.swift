@@ -5,11 +5,15 @@ import Foundation
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
     public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard) -> AppStore {
+        // CMUX_MOBILE_MOCK_SIGNED_OUT_MAC=1: the MacBook Pro's cmux was signed out (its session ended on its own),
+        // so its rows say "Signed out — sign in on the Mac" instead of "Last seen" (PROTOCOL.md "Signed-out Mac").
+        let signedOutMac = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_SIGNED_OUT_MAC"] == "1"
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
             Team(id: "team-manaflow", name: "Manaflow", macs: [
                 MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
-                MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
+                MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600),
+                          signedOutAt: signedOutMac ? now.addingTimeInterval(-2 * 3600) : nil),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [
                 MacDevice(id: "mbp-home", name: "Home MacBook", isOnline: false),

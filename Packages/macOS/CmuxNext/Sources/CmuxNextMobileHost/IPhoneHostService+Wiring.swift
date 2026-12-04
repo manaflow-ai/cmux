@@ -137,7 +137,8 @@ extension IPhoneHostService {
             devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),
             autoApprovePhones: { settings()?.snapshot.mobile.autoApprovePhones ?? false },
             macDevTag: IPhoneDevAutoApprove.macDevTag(),
-            chief: chief
+            chief: chief,
+            sessionEnded: { auth.sessionEndedOnItsOwn }
         )
     }
 
