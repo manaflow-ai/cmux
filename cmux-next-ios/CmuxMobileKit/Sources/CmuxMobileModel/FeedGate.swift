@@ -50,5 +50,3 @@ public enum FeedGate {
         }
     }
 }
-
-// trunk-smoke (2026-12-04): a comment-only commit that proves the ios-next/trunk workflow end to end; reverted right after.
