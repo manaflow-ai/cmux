@@ -150,6 +150,8 @@ struct SpacesPerWindowTests {
         private(set) var controllers: [WindowController] = []
         let settings: SettingsController
         let url: URL
+        /// The window sidebars draw from `DesignSettings.shared`, which these settings write: put back at close.
+        private let savedShowSpaces = DesignSettings.shared.sidebarSections.showSpaces
         var a: WindowController { controllers[0] }
         var b: WindowController { controllers[1] }
 
@@ -160,7 +162,7 @@ struct SpacesPerWindowTests {
             url = directory.appending(path: "cmux.json")
             try Data("{}".utf8).write(to: url)
             AppActions.bind(services)
-            settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(),
+            settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: .shared,
                                           fileURL: url, managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
             services.settings = settings
             await settings.reload()
@@ -204,6 +206,7 @@ struct SpacesPerWindowTests {
         }
 
         func close() {
+            DesignSettings.shared.sidebarSections.showSpaces = savedShowSpaces
             for controller in controllers { controller.teardown(); controller.window?.close() }
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
