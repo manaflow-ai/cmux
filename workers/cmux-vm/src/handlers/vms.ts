@@ -20,6 +20,7 @@ import { cleanupForkSnapshot } from "./fork-snapshot-cleanup.ts";
 import { recoverWithdrawnImage } from "./image-recovery.ts";
 import { replayVm } from "./replay-vm.ts";
 import { retireVm } from "./retire.ts";
+import { setVmIdleTimeout } from "./idle-timeout.ts";
 import { VmInstanceIdentity } from "../api/instance-identity.ts";
 import { INSTANCE_IDENTITY_SCHEME } from "../../../../libs/vm-instance-identity/src/identity.ts";
 import { name, type Named } from "@gdp-ts/core";
@@ -1128,6 +1129,8 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
       return new VmInstanceIdentity({ id: vm.value, scheme: INSTANCE_IDENTITY_SCHEME, fingerprint, ...(presence === undefined ? {} : { presence }) });
     })))
     .handle("retireVm", ({ path }) => audited("vm.retire", auditableVmId(path.vmId), retireVm(path.vmId)))
+    .handle("setVmIdleTimeout", ({ path, payload }) =>
+      audited("vm.idle_timeout", auditableVmId(path.vmId), setVmIdleTimeout(path.vmId, payload.idleTimeoutSeconds)))
     .handle("getVm", ({ path }) =>
       withOwnedVm(path.vmId, "vm:read", "read", (_caller, vm, proofs) =>
         Effect.gen(function* () {

@@ -188,7 +188,7 @@ struct NotificationRevealBeforeItsPinTests {
             let listed = restored ? NotificationRevealBeforeItsPinTests.keys : ["w0"]
             controller = try #require(services.windows.openWindow(workspaces: listed.compactMap(id), frame: CGRect(x: 120, y: 120, width: 900, height: 600)))
             controller.state.enterProfile(NotificationRevealBeforeItsPinTests.work)
-            #expect(!windows.spacesOn)
+            #expect(!windows.spacesShown)
             if !restored {
                 store.apply(snapshot: NotificationRevealBeforeItsPinTests.snapshot())
                 windows.reconcileMembership()

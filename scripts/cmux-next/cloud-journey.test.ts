@@ -2123,11 +2123,23 @@ describe("clean-room provider key probe", () => {
       // counted; a key found by its context (a refresh token's field) counts there too.
       "opt/tool/bin/blob": `\0\0ELF${PROJ}\0\0`,
       "home/cmux/.codex/.tmp/plugins/p/skills/api.md": `call it with ${PROJ}\n`,
+      // A plugin's own state folder (CLAUDE_PLUGIN_DATA) is not installed software: a key saved there counts.
+      "home/cmux/.claude/plugins/data/q/cache.json": `{"key": "${PROJ}"}\n`,
       // An installed Python library's own source names the refresh token field (an OAuth client's grants): shipped. A
       // key's name given a value in that same tree, and the field in a tool's config outside one, still count.
       "opt/venv/lib/python3.12/site-packages/authlib/grants.py": `doc = '{"refresh_token": "${tok("", 24)}"}'\n`,
       "opt/venv/lib/python3.12/site-packages/tool/.env": `MISTRAL_API_KEY=${MISTRAL}\n`,
       "opt/tool/token.json": `{"refresh_token": "${tok("", 24)}"}\n`,
+      // A harness plugin's skill docs show the field with a sample value (gateway-e2e 46604514752): shipped. The field
+      // in that plugin's own JSON, and a key's name given a value in its docs, still count.
+      "home/cmux/.codex/.tmp/plugins/p/skills/oauth/SKILL.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/state.json": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/q/README.md": `MISTRAL_API_KEY=${MISTRAL}\n`,
+      // Only skill Markdown is exempt: a plugin's own state folder (CLAUDE_PLUGIN_DATA) can hold a real OAuth reply in
+      // any file, even under a `skills/` name, and a doc outside `skills/` is not a skill's sample.
+      "home/cmux/.claude/plugins/data/q/session.txt": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/data/q/skills/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
       // AWS's documented stand-in is not a key anywhere; a real-shaped id is.
       "home/cmux/aws.txt": "id AKIAIOSFODNN7EXAMPLE\nid AKIA2E0A8F3B244C9986\n",
       "home/cmux/.claude/.credentials.json": JSON.stringify({ claudeAiOauth: { accessToken: OAUTH } }),
@@ -2155,6 +2167,12 @@ describe("clean-room provider key probe", () => {
         "file /home/cmux/.bashrc:2: GEMINI_API_KEY",
         "file /home/cmux/.claude/.credentials.json: a Claude login file",
         "file /home/cmux/.claude/.credentials.json:1: an Anthropic OAuth token",
+        "file /home/cmux/.claude/plugins/[a name]/README.md:1: MISTRAL_API_KEY",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].json:1: an OpenAI project key",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].txt:1: an OAuth refresh token",
+        "file /home/cmux/.claude/plugins/data/[a name]/skills/[a name].md:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].json:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].md:1: an OAuth refresh token",
         "file /home/cmux/.codex/auth.json: a Codex login file",
         "file /home/cmux/.codex/auth.json:1: an OAuth refresh token",
         "file /home/cmux/[a name].txt:2: an AWS access key id",
@@ -2170,11 +2188,12 @@ describe("clean-room provider key probe", () => {
       ]);
       expect((probe.shipped ?? []).map((f) => `${f.place} ${f.where}: ${f.what}`).sort()).toEqual([
         "file /home/cmux/.codex/.tmp/plugins/[a name]/skills/[a name].md:1: an OpenAI project key",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/skills/[a name]/[a name].md:1: an OAuth refresh token",
         "file /opt/[a name]/bin/[a name]: an OpenAI project key",
         "file /opt/[a name]/lib/[a name]/site-packages/[a name]/[a name].py:1: an OAuth refresh token",
       ]);
-      expect(keyProbeDetail(probe)).toStartWith("25 findings: ");
-      expect(keyProbeDetail(probe)).toContain("3 key shapes in installed software, not counted");
+      expect(keyProbeDetail(probe)).toStartWith("31 findings: ");
+      expect(keyProbeDetail(probe)).toContain("4 key shapes in installed software, not counted");
       expect(keyProbeStatus(probe, true)).toBe("fail");
       expect(keyProbeStatus(probe, false)).toBe("skip");
     } finally {

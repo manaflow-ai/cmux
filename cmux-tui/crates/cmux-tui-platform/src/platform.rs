@@ -992,6 +992,12 @@ pub fn foreground_cwd(pid: u32) -> Option<String> {
     process_cwd(foreground_process_group(pid)?)
 }
 
+/// The working directory of process `pid`, read from the system now; `None`
+/// when it is gone or the platform denies the lookup.
+pub fn process_cwd_of(pid: u32) -> Option<String> {
+    process_cwd(pid)
+}
+
 /// Executable path or name of a terminal's live foreground process-group
 /// leader (see [`foreground_cwd`] for the leader resolution contract). Exposed
 /// as generic terminal metadata so userland plugins can identify their own
@@ -1515,6 +1521,8 @@ mod codex_daemon;
 pub use codex_daemon::descends_from_codex_app_server_daemon;
 mod job_launch;
 pub use job_launch::{JobLaunch, foreground_job_launch, process_launch};
+mod open_files;
+pub use open_files::open_file_paths;
 
 #[cfg(test)]
 mod tests;

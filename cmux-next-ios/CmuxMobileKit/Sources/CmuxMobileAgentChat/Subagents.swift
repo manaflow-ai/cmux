@@ -4,7 +4,7 @@ import Foundation
 /// cmux-tui/crates/acpmux/src/subagents.rs): native ACP subagent sessions and
 /// Codex collaboration calls alike. `items` is its own transcript.
 public struct AgentSubagent: Identifiable, Hashable, Sendable {
-    public enum State: String, Hashable, Sendable {
+    public enum State: String, Hashable, Sendable, Codable {
         case running, completed, failed, cancelled, disconnected
 
         public var label: String {
@@ -204,14 +204,10 @@ extension Array where Element == TurnItem {
     mutating func apply(_ update: ACPSessionUpdate) {
         switch update {
         case .agentMessageChunk(let text, let messageId):
-            if case .message(let id, let existing)? = last, messageId == nil || messageId == id || messageId.map({ id.hasPrefix("\($0)-#") }) == true {
+            if case .message(let id, let existing)? = last, messageId == nil || messageId == id {
                 self[count - 1] = .message(id: id, markdown: existing + text)
             } else {
-                // The same message going on after a row of its own between (an image it sent)
-                // takes a new id: two rows never share one.
-                var id = messageId ?? UUID().uuidString
-                if contains(where: { $0.id == "m-\(id)" }) { id += "-#\(count)" }
-                append(.message(id: id, markdown: text))
+                append(.message(id: messageId ?? UUID().uuidString, markdown: text))
             }
         case .agentThoughtChunk(let text):
             if case .thought(let id, let existing)? = last {

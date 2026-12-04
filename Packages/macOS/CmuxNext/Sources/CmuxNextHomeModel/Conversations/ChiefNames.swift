@@ -9,7 +9,7 @@ public import Foundation
 extension String {
     /// A harness id as a name: the official engine or acpmux built-in it starts with, then the
     /// rest in brackets (`claude-sr2-pipe` → "Claude (SR2 Pipe)", `claude-cr` → "Claude
-    /// (CodeRouter)", `gemini` → "Gemini CLI"). A blank id comes back as it is.
+    /// (CodeRouter)", `gemini` → "Antigravity"). A blank id comes back as it is.
     public nonisolated var chiefHarnessName: String {
         ChiefNameMemo.harnesses.value(HomeRuleLanguageKey(self)) {
             (try? HomeRules.call("chief_settings.harnessName", ChiefNameRequest(id: self, strings: .official))) ?? self

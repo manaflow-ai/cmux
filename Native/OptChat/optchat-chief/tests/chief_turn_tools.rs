@@ -7,11 +7,12 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_conversation::{Op, Part, PartRef};
 use common::*;
+use optchat_chief::brain::{Input, Settings};
 use optchat_chief::subagents::{Spawner, SubagentSettings};
 use optchat_chief::tools::{Call, Orchestrator, SendCall, SleepCall};
 use serde_json::json;
@@ -725,6 +726,58 @@ fn turn_tools_send_refuses_the_first_long_reply_of_a_turn_then_posts_the_next() 
     h.settle_posts();
 }
 
+/// Issue 73987: "Starting a Claude chat ... now." posted, then the send with the
+/// workspace link came back refused for length, and the Chief stopped: the
+/// person never got the link. A refused send that no later send of the turn
+/// replaced posts as is when the turn ends.
+#[test]
+fn turn_tools_a_refused_long_send_posts_when_the_turn_stops_without_resending() {
+    let mut h = Harness::new(endless_first_turn());
+    running(&mut h, "send claude on the projection memory issue");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("Starting a Claude chat on it now."))).expect("first line");
+    let link = format!(
+        "Claude is on it in [Projection memory](cmux://workspace/ws_f43aab3e7d20adf60e7162aa0beeb21d). {} end.",
+        "word ".repeat(60)
+    );
+    let sp = spawner(&h);
+    let first = link.clone();
+    let refused = run(&mut h, move || sp.send(send(&first))).expect_err("refused for length");
+    assert!(refused.contains("nothing was posted"), "{refused}");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    h.agents.hold(false);
+    h.settle_posts();
+    let posted = wait_send(&mut h, "ws_f43aab3e7d20adf60e7162aa0beeb21d");
+    assert!(
+        posted
+            .iter()
+            .any(|s| texts(&s.1).contains("cmux://workspace/ws_f43aab3e7d20adf60e7162aa0beeb21d")),
+        "the link posted: {posted:?}"
+    );
+}
+
+/// A refused send the Chief cut and sent again posts once: the turn's end adds nothing.
+#[test]
+fn turn_tools_a_refused_send_that_was_resent_does_not_post_twice() {
+    let mut h = Harness::new(endless_first_turn());
+    running(&mut h, "status?");
+    let sp = spawner(&h);
+    let long = format!("{} end.", "word ".repeat(80));
+    run(&mut h, move || sp.send(send(&long))).expect_err("refused");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("Short answer."))).expect("posts");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(
+        sends(&h).iter().all(|s| !texts(&s.1).contains("word word")),
+        "the refused text never posts: {:?}",
+        sends(&h)
+    );
+}
+
 /// Leo, 2026-11-02: the 45-word refusal cost a resend each time Chief already
 /// knew its answer was long (a status list he asked for). `long: true` says so
 /// up front: the first send posts as is, and `send` without it is still gated.
@@ -869,7 +922,25 @@ fn turn_tools_send_reports_an_owner_refusal_instead_of_sent() {
 /// `send`, so no refusal goes untold.
 #[test]
 fn turn_tools_send_says_queued_and_tells_a_later_refusal() {
-    let mut h = Harness::new(default_script());
+    // A gap the second send lands inside on any host: the harness's 30 ms passed before it on
+    // the fleet (a debug build, the run loop's 10 ms waits), so it went out at once and its
+    // refusal came back on that send instead of the next one.
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    let settings = Settings {
+        agent_gap: Duration::from_secs(2),
+        ..settings(dir.path())
+    };
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        owner,
+        settings,
+        Arc::new(|_: &str| {}),
+    );
     running(&mut h, "two asks");
     let sp = spawner(&h);
     let first = run(&mut h, move || sp.send(send("First answer."))).expect("send answers");
@@ -902,4 +973,147 @@ fn turn_tools_send_says_queued_and_tells_a_later_refusal() {
     h.agents.hold(false);
     h.agents.release();
     h.settle_posts();
+}
+
+/// A wake run that ends with the Chief's own `sleep` succeeded: the cancel
+/// that ends it is the Chief's. On 2026-12-02 turn 57418 (a follow-up run)
+/// ended with sleep(300) and its row said failed, "the turn stopped early
+/// (cancelled)".
+#[test]
+fn turn_tools_a_wake_run_ended_by_sleep_is_recorded_as_succeeded() {
+    let mut h = Harness::new(endless_first_turn());
+    let files = Arc::new(
+        optchat_chief::memory_files::MemoryFiles::open_in(&h.dir.path().join("optchat")).unwrap(),
+    );
+    h.brain.set_memory_files(files.clone());
+    h.agents.hold(true);
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("check the restart test".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    h.brain.fire_wakes_at(at);
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("The restart test passed."))).expect("send answers");
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 600,
+            note: Some("look again".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    assert!(answer.contains("the turn ends now"), "{answer}");
+    h.agents.hold(false);
+    h.settle_posts();
+    let runs = files.wake_runs(5).unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].outcome, "send", "{runs:?}");
+    assert_eq!(runs[0].state, "succeeded", "{runs:?}");
+    assert!(runs[0].reason.is_empty(), "{runs:?}");
+}
+
+/// The Chief's `sleep(300)` wake, set at 20:44:21 on 2026-12-02, came at
+/// 20:52:26, 3 min late: the lid closed at 20:45:20 and opened at 20:52:26.
+/// Its note said "the host was not running", though the host ran the whole
+/// time. A wake late because the Mac slept says the Mac was asleep.
+#[test]
+fn turn_tools_a_wake_the_mac_slept_through_says_the_mac_was_asleep() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let mut h = Harness::new(default_script());
+    let slept = Arc::new(AtomicU64::new(0));
+    let clock = slept.clone();
+    h.brain
+        .set_sleep_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("verify the restart test".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    // Asleep for 7 min, waking 3 min after the wake was due.
+    slept.store(7 * 60_000, Ordering::SeqCst);
+    h.brain.fire_wakes_at(at + 3 * 60_000);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("[wake] verify the restart test"), "{last}");
+    assert!(last.contains("3 min late: this Mac was asleep from "), "{last}");
+    assert!(!last.contains("not running"), "{last}");
+}
+
+/// A wake late while the Mac was awake and the host ran (its loop held up)
+/// never says the host was not running.
+#[test]
+fn turn_tools_a_wake_late_with_the_host_running_does_not_say_it_was_not_running() {
+    let mut h = Harness::new(default_script());
+    h.brain.set_sleep_clock(Arc::new(|| 0));
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("look at the build".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    h.brain.fire_wakes_at(at + 3 * 60_000);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("3 min late: "), "{last}");
+    assert!(!last.contains("not running"), "{last}");
+    assert!(!last.contains("asleep"), "{last}");
+}
+
+/// The host's own loop (`Brain::run`) fires a due wake from its timer with no
+/// other input: the timer that counts sleep (sleep_clock.rs) sends the tick.
+#[test]
+fn turn_tools_the_brain_loop_fires_a_due_wake_from_its_own_timer() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 1,
+            note: Some("the timer fired".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let Harness {
+        brain,
+        rx,
+        agents,
+        dir,
+        chat,
+        owner,
+        tx,
+    } = h;
+    // The loop takes its inputs on its own thread; a shutdown ends it.
+    let looping = std::thread::spawn(move || brain.run(rx));
+    agents.wait_prompts(1);
+    let prompt = serde_json::to_string(agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(prompt.contains("[wake] the timer fired"), "{prompt}");
+    tx.send(Input::Shutdown { signal: 15 }).unwrap();
+    let fatal = looping.join().unwrap();
+    assert!(fatal.contains("signal 15"), "{fatal}");
+    drop((dir, chat, owner));
 }

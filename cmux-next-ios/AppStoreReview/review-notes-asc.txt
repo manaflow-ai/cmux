@@ -17,7 +17,7 @@ Sign in (there is no password):
 First launch:
 - If "Choose a space" appears, tap "Personal".
 - "Connect your Mac" is for people with cmux on a Mac. Tap "Not now".
-- On "Know when an agent needs you", tap "Turn on notifications" or "Not now". Either works.
+- On "See what needs you, as it happens", tap "Turn on notifications" or "Not now". Either works.
 
 ## REVIEW DEMO STEPS: START. The review path: the demo account's simulated Mac (terminals and
 ## browser tabs on the iPhone), with no Mac and no Cloud credits.
@@ -32,7 +32,7 @@ Chief (optional): Home lists Chief, labeled Main · Cloud, a cmux Cloud agent. T
 
 Other screens:
 - Home: swipe a conversation left for "Read" and "Pin"; touch and hold it for "Mark as Read". "New Message" (top right): pick a Chief or teammate under "To:" and send.
-- For other accounts, the Workspaces and Feed tabs show the workspaces and alerts of a Mac signed in to the same account. With no Mac they offer "Connect your Mac".
+- For other accounts, the Workspaces tab shows the workspaces and alerts of a Mac signed in to the same account. With no Mac it offers "Connect your Mac".
 - Account deletion: Settings, the account row at the top opens "Account", then "Delete Account". After "Delete your cmux account?" the account and its data are deleted and the app signs out. Please try it last.
 
 Permissions, each optional and asked only when first used:
@@ -46,7 +46,10 @@ Permissions, each optional and asked only when first used:
 
 Background audio (UIBackgroundModes audio): an audio message or call with Chief keeps recording while the iPhone is locked. To see it, start an audio message to Chief, lock the iPhone a few seconds, unlock and send: it includes what was said while locked.
 
-In-app purchases:
-- Settings > "Plan" opens "Plans": cmux Go, cmux Pro and cmux Max, monthly; "Subscribe" buys in the Sandbox. "Restore Purchases" (and "Manage Subscription" when subscribed), "Terms of Use", "Privacy Policy" and the 3.1.2 terms (renews until cancelled) are there. No other purchase links.
+## Billing is off in this version (BillingGate.billingEnabled = false): no plan, price, purchase,
+## restore or manage control, and no StoreKit call. app_review_gate.py iap.review-notes keeps these
+## notes from promising one.
+Purchases:
+- This version sells nothing: it offers no purchase, no subscription and no external purchase link.
 
 Contact during review: {{REVIEW_CONTACT_EMAIL}}, {{REVIEW_CONTACT_PHONE}}
