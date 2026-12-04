@@ -400,6 +400,8 @@
     "cmux-next-fast-gates.yml:compile-ios-rust": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-next-fast-gates.yml:compile-swift": {"class": "fleet-dispatch", "warm": ["linux-pool-warm"]},
     "cmux-next-fast-gates.yml:compile-swift-tests": {"class": "fleet-dispatch", "warm": [], "exempt": "reads the build fleet's test-target compile verdict for the head (fleet_compile_result.py); the compile runs on the fleet, not in this job"},
+    "cmux-next-intel-build.yml:build": {"class": "mac-build", "warm": [], "exempt": "cold: on-demand only (workflow_dispatch, never on a push, PR or schedule); builds the x86_64 FFI, helpers and universal app that no regular job builds, so no warm state exists for it"},
+    "cmux-next-intel-build.yml:launch-on-intel": {"class": "mac-run-product", "warm": [], "exempt": "downloads this run's universal app and launches it on a hosted Intel Mac; compiles nothing"},
     "cmux-next-ios-pagedlist-stress.yml:stress": {"class": "ios", "warm": ["ssd-cas"]},
     "cmux-next-pane-transport-bench.yml:bench-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-size-budget.yml:web-host": {"class": "webview", "warm": [], "exempt": "cold: builds the web host (build-web-host.sh) from a clean tree for its first-load budget; no warm source wired yet"},

@@ -16,7 +16,7 @@
 #      ad-hoc signature so it launches;
 #   4. a report of every Mach-O in the bundle with its architectures, naming each one without x86_64;
 #   5. a launch of the x86_64 slice under Rosetta when the runner has it, reading back the version.
-# The app is uploaded as this run's artifact (14 days). Nothing is signed with Developer ID, notarized,
+# The app is uploaded as this run's artifact (3 days), and a second job launches it on a hosted Intel Mac. Nothing is signed with Developer ID, notarized,
 # published or pinned: a release that ships Intel signs this build's output the release way.
 name: cmux NEXT Intel build
 
@@ -41,7 +41,8 @@ concurrency:
 jobs:
   build:
     name: universal app (arm64 + x86_64), on demand
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    # A hosted macOS 26 VM: an on-demand run takes no owned fleet Mac from the regular jobs.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 180
     env:
       ARCHS_BOTH: arm64 x86_64
@@ -228,5 +229,55 @@ jobs:
         with:
           name: cmux-next-universal-${{ github.sha }}
           path: ${{ runner.temp }}/cmux-next-universal.zip
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
+
+  # The same app on a real Intel Mac (GitHub's hosted macos-15-intel image): the x86_64 slice, no Rosetta.
+  launch-on-intel:
+    name: launch on an Intel Mac
+    needs: build
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15-intel' || fromJSON(vars.RUNNER_POOLS).macos_intel }}
+    timeout-minutes: 20
+    steps:
+      - name: Download the app
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-next-universal-${{ github.sha }}
+          path: ${{ runner.temp }}/app
+
+      - name: Launch it and read back the version
+        shell: bash
+        env:
+          LAUNCH_SECONDS: ${{ inputs.launch_seconds || '30' }}
+        run: |
+          set -euo pipefail
+          [[ "$LAUNCH_SECONDS" =~ ^[0-9]+$ ]] || { echo "launch_seconds must be a number" >&2; exit 2; }
+          echo "host: $(uname -m), macOS $(sw_vers -productVersion)"
+          [[ "$(uname -m)" == x86_64 ]] || { echo "::error::this runner is not an Intel Mac ($(uname -m))"; exit 1; }
+          cd "$RUNNER_TEMP/app"
+          ditto -x -k cmux-next-universal.zip .
+          app="$PWD/cmux.app"
+          plist="$app/Contents/Info.plist"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          minos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo unknown)"
+          echo "version $version ($build), minimum macOS $minos"
+          xattr -cr "$app" || true
+          home="$RUNNER_TEMP/intel-home"
+          mkdir -p "$home"
+          log="$RUNNER_TEMP/intel-launch.log"
+          HOME="$home" "$app/Contents/MacOS/cmux" >"$log" 2>&1 &
+          pid=$!
+          sleep "$LAUNCH_SECONDS"
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "Intel Mac launch: $version ($build) alive after ${LAUNCH_SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            tail -n 40 "$log" || true
+          else
+            wait "$pid" && rc=0 || rc=$?
+            echo "::error title=Intel launch::cmux $version exited with $rc within ${LAUNCH_SECONDS}s on an Intel Mac"
+            tail -n 120 "$log" || true
+            ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -n 3 | while read -r f; do head -n 60 ~/Library/Logs/DiagnosticReports/"$f"; done
+            exit 1
+          fi
