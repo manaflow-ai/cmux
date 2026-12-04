@@ -5,7 +5,8 @@ public import Foundation
 /// The secrets Settings' Cloud Environments card writes after a Save, on an environment of the composer's store
 /// (`/v1/cloud-environments`): each secret's value and hosts go through the daemon's `cloud-environment update`
 /// (`set_secrets`), the request the composer's Environment editor sends, never through `cloud.environment.set`.
-public enum CloudEnvironmentSecretWriter {
+public struct CloudEnvironmentSecretWriter {
+    public init() {}
     /// Why the write could not start: no daemon connection or no platform address yet.
     public struct Unavailable: LocalizedError {
         public var errorDescription: String? { "Cloud isn't connected yet." }
