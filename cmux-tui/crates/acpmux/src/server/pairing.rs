@@ -114,6 +114,9 @@ pub async fn serve_connection_device(
     let epoch = hub.pairing.access_epoch(&device.id);
     let (origin, auth) = origin_of(&device, hub.pairing.app_rules(&device));
     let ended = hub.pairing.ended(&device.id, epoch);
+    // Only a phone's rules are read once, at its start (`origin_of`); a client machine's setting
+    // and credential are read again per request, so its connection here stays open.
+    let phone = device.role == crate::pairing::Role::Phone;
     // The connection reads from `rx`; once the rules end, `tx` drops and the connection ends.
     let (tx, rx) = tokio::sync::mpsc::channel(inbound.max_capacity().max(1));
     let relay = tokio::spawn(async move {
@@ -121,7 +124,7 @@ pub async fn serve_connection_device(
         loop {
             tokio::select! {
                 biased;
-                () = &mut ended => {
+                () = &mut ended, if phone => {
                     tracing::info!("closing a paired machine's connection: its credential or rules changed");
                     return;
                 }
