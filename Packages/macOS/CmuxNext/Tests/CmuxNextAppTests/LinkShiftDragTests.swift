@@ -6,7 +6,7 @@ import Testing
 
 /// Shift-drag a link into a split (Lawrence 2026-12-03: "if i drag a chrome link, i want to be able to hold shift to
 /// then open it as a split ... idk if this will interfere with any websites tho?"), through the layout's real AppKit
-/// boundary: the window's hit test (how AppKit picks a drag's destination) and the drag destination calls, with page
+/// boundary: the hit test of the catcher over the panes (AppKit asks registered views) and the drag destination calls, with page
 /// stand-ins that take URL and text drags as a Chromium page and a terminal do. The real drag sessions run in
 /// `scripts/cmux-next/link-shift-drag-live.py`.
 @MainActor
@@ -149,8 +149,8 @@ struct LinkShiftDragTests {
         defer { f.close() }
         f.dragLink()
         f.flags = .shift
-        #expect(try f.hit(f.rightEdge("p2")) === f.root)
-        #expect(try f.hit(f.point("p1", x: 0.01)) === f.root)
+        #expect(try f.hit(f.rightEdge("p2")) === f.root.linkShift.catcher)
+        #expect(try f.hit(f.point("p1", x: 0.01)) === f.root.linkShift.catcher)
         #expect(try f.hit(f.point("p2", x: 0.5)) === f.provider.pages["p2"])
         #expect(f.root.linkShiftCaptures == 2)
     }
@@ -163,7 +163,7 @@ struct LinkShiftDragTests {
         f.flags = .shift
         let p2 = try #require(f.root.frame(of: "p2"))
         let at = f.root.convert(CGPoint(x: p2.maxX - 40, y: p2.midY), to: nil)
-        #expect(f.hit(at) === f.root)
+        #expect(f.hit(at) === f.root.linkShift.catcher)
         let drag = Drag(f.board, at: at)
         #expect(f.root.draggingEntered(drag) == .copy)
         #expect(f.root.dropHighlightShowing)
@@ -186,6 +186,18 @@ struct LinkShiftDragTests {
         #expect(f.root.draggingUpdated(drag) == .copy)
         #expect(f.root.performDragOperation(drag))
         #expect(f.asked.last?.0.absoluteString == "https://example.com/later")
+    }
+
+    /// AppKit asks only the views registered for a drag's types for their hit test (a terminal that takes links is
+    /// one): the catcher is registered and sits over every screen, its frame the layout's.
+    @Test func theCatcherIsRegisteredAndOverTheScreens() throws {
+        let f = Fixture()
+        defer { f.close() }
+        let catcher = f.root.linkShift.catcher
+        #expect(Set(catcher.registeredDraggedTypes).isSuperset(of: [.URL, .string]))
+        #expect(catcher.frame == f.root.bounds)
+        let index = try #require(f.root.subviews.firstIndex { $0 === catcher })
+        #expect(f.root.subviews.indices.filter { f.root.subviews[$0] is ScreenContentView }.allSatisfy { $0 < index })
     }
 
     /// The hint is drawn at its own size: its glass never spreads over the layout.
@@ -215,7 +227,7 @@ struct LinkShiftDragTests {
         #expect(!f.asked.contains { $0.2 })
         // Pressed again: the targets come back.
         f.flags = .shift
-        #expect(f.hit(at) === f.root)
+        #expect(f.hit(at) === f.root.linkShift.catcher)
         #expect(f.root.draggingUpdated(drag) == .copy)
     }
 
@@ -247,10 +259,10 @@ struct LinkShiftDragTests {
         f.drag { $0.setString("mailto:me@example.com", forType: .string) }
         #expect(f.hit(edge) === page)
         f.drag { $0.setString("  https://example.com/selected-url \n", forType: .string) }
-        #expect(f.hit(edge) === f.root)
+        #expect(f.hit(edge) === f.root.linkShift.catcher)
         #expect(f.root.linkShiftCaptures == 1)
         // The layout takes the selection's drop (it registers plain text) and opens the address at that edge.
-        #expect(f.root.registeredDraggedTypes.contains(.string))
+        #expect(f.root.linkShift.catcher.registeredDraggedTypes.contains(.string))
         let drag = Drag(f.board, at: edge)
         #expect(f.root.draggingEntered(drag) == .copy)
         #expect(f.root.performDragOperation(drag))
@@ -272,7 +284,7 @@ struct LinkShiftDragTests {
         f.buttons = 0
         #expect(f.hit(edge) === f.provider.pages["p2"])
         f.buttons = 1
-        #expect(f.hit(edge) === f.root)
+        #expect(f.hit(edge) === f.root.linkShift.catcher)
         // The pasteboard is read once per drag, not per move.
         let reads = f.root.linkWatch.reads
         for _ in 0..<50 { _ = f.hit(edge) }

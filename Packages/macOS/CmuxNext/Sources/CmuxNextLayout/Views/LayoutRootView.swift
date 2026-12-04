@@ -231,6 +231,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         highlight.needsFrame = { [weak self] in self?.driver.start() }
         overlayPlane.addSubview(highlight)
         overlayPlane.addSubview(linkHint)
+        linkShift.catcher.root = self; addSubview(linkShift.catcher)
         addSubview(overlayPlane)
         registerForDraggedTypes([LayoutTabDrag.pasteboardType, .URL, .string])
         sync(snapshot())
@@ -413,11 +414,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
                 // its panes' hosts, so a pane the old screen shows moves inside the window, never out. Neither the size
                 // nor the join lays it out (`ScreenContentView.setFrameSize`, `viewDidChangeBackingProperties`).
                 view.frame = bounds
-                if overlayPlane.isHome {
-                    addSubview(view, positioned: .below, relativeTo: overlayPlane)
-                } else {
-                    addSubview(view)
-                }
+                addSubview(view, positioned: .below, relativeTo: linkShift.catcher) // under the plane too, when it is home
                 screenViews[screen.id] = view
             }
             // Only a screen shown before and after this sync animates. A hidden one lands at once: frames step only

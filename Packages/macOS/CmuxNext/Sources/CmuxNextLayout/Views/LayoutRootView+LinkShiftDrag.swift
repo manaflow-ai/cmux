@@ -11,30 +11,25 @@ import QuartzCore
 /// - with Shift held, the layout takes the drag where it shows a target that is not a pane's middle: a pane's edge
 ///   (a split there), a column gap or the window's edge (a new column), an edge band (a dock). The tab bar was the
 ///   layout's already (a new tab). The middle of a pane stays its content's: a page's own drop zones keep their drops.
-/// - without Shift nothing changes: the hit test answers what it did, so a page and a terminal get the same drag
-///   events as before. Releasing Shift over content the layout took gives the drag back (``linkDragGivesBack``).
+/// - without Shift nothing changes: the catcher over the panes (``LinkDragCatcherView``) answers no hit test, so a
+///   page and a terminal get the same drag events as before. Releasing Shift over content the layout took gives the
+///   drag back (``linkDragGivesBack``).
 ///
-/// AppKit finds a drag's destination by hit testing the window under the pointer, as for a click (classic's file drop
-/// overlay rides the same hit test, `FileDropOverlayView.hitTest`), so the capture is a hit test answer, made only
-/// while a link drag is live: a click, a text selection or a tab drag never sees it.
+/// AppKit asks the views registered for a drag's types for their hit test; the catcher is one, on top of the panes,
+/// and answers only while a link drag is live (a click, a text selection or a tab drag never sees it).
 extension LayoutRootView {
-    override public func hitTest(_ point: NSPoint) -> NSView? {
-        let found = super.hitTest(point)
-        guard linkDropHandler != nil, found != nil, let url = linkWatch.liveLink() else { return found }
-        return linkDragHit(url, at: convert(point, from: superview), found: found)
-    }
-
-    /// The hit test of a live link drag at `local` (this view's coordinates): the layout itself where Shift opens a
-    /// target, else what the views below answered (`found`).
-    func linkDragHit(_ url: URL, at local: CGPoint, found: NSView?) -> NSView? {
+    /// The catcher's hit test (``LinkDragCatcherView``) at `local` (this view's coordinates): whether a live link drag
+    /// is here with Shift held where the layout opens a target. It shows, moves or hides the hint as it goes.
+    func linkShiftTakes(at local: CGPoint) -> Bool {
+        guard linkDropHandler != nil, let url = linkWatch.liveLink() else { return false }
         let shift = linkWatch.shiftHeld
         let target = shift ? linkShiftTarget(url, at: local) : nil
         linkShift.last = "shift=\(shift) target=\(target.map { String(describing: $0) } ?? "none") pane=\(linkHintPane(at: local)?.rawValue ?? "none")"
         linkShift.hits += 1
         noteLinkDrag(url, at: local, shift: shift)
-        guard target != nil else { return found }
+        guard target != nil else { return false }
         linkShift.captures += 1
-        return self
+        return true
     }
 
     /// The target a Shift drop of `url` at `local` opens, when it is the layout's: not a pane's middle, and one the
@@ -52,8 +47,8 @@ extension LayoutRootView {
     func linkDragGivesBack(_ info: any NSDraggingInfo) -> Bool {
         guard !linkWatch.shiftHeld, let superview else { return false }
         let types = Set(info.draggingPasteboard.types ?? [])
-        var view = super.hitTest(superview.convert(info.draggingLocation, from: nil))
-        while let current = view, current !== self {
+        var view = hitTest(superview.convert(info.draggingLocation, from: nil))
+        while let current = view, current !== self, current !== linkShift.catcher {
             if !Set(current.registeredDraggedTypes).isDisjoint(with: types) { return true }
             view = current.superview
         }
@@ -143,6 +138,8 @@ extension LayoutRootView {
 /// dragged link by target, and the hit tests Shift took.
 struct LinkShiftDragState {
     let timer: DemandTimer
+    /// Over the panes, the view that takes a Shift link drag (``LinkDragCatcherView``).
+    let catcher = LinkDragCatcherView()
     var seen: CFTimeInterval = 0
     var url: URL?
     var takes: [DropTarget: Bool] = [:]
