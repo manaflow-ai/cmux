@@ -126,7 +126,8 @@ final class OmniboxSuggestionPanel {
         if ring { clip.size.height = max(clip.height, origin.maxY - clip.minY) }
         // Only the rows take the pointer: the ring and its cut-out leave clicks to the bar and the tabs.
         let mouseRect = content.cardFrame
-        if let overlay, !overlay.isDismissed, content.window?.parent === window {
+        // Open over this window (in-window or in the overlay panel): moved in place, never faded in again per key.
+        if let overlay, overlay.isShown(over: window) {
             overlay.update(paneClip: clip)
             overlay.update(anchor: origin, modalRegion: nil, mouseRect: mouseRect)
             return
