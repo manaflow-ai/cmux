@@ -103,6 +103,13 @@ on:
         required: false
         default: ""
         type: string
+      # cmux-tui-artifacts.yml build-linux-retry: a lost Linux leg built again in the same run takes the retry
+      # label on attempt 1 too, so it leaves the pool that just lost it.
+      linux_retry_now:
+        description: "Take linux_retry_runner on every attempt, not only from attempt 2"
+        required: false
+        default: false
+        type: boolean
       linux_arm64_runner:
         description: "Optional Linux ARM64 runner label override"
         required: false
@@ -321,7 +328,7 @@ jobs:
         (inputs.targets_matrix != '' && needs.plan-build.result == 'skipped' ||
          inputs.targets_matrix == '' && needs.plan-build.result == 'success' && needs.plan-build.outputs.unix_targets == 'true')
       }}
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || github.run_attempt > 1 && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
+    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
@@ -1576,6 +1583,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          # A newer run already saved this leg's delta: its upload would be minutes on the publish path
+          # for an archive no prefix restore reads (scripts/ci/r2-cache.sh).
+          CI_CACHE_R2_SKIP_SUPERSEDED: "1"
         with:
           backend: r2
           path: ${{ runner.temp }}/cargo-delta-out
@@ -1718,7 +1728,11 @@ jobs:
 
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
-        run: echo "version=$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # An assignment, not echo's argument: a failed version helper fails the step instead of writing an empty version.
+        run: |
+          version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install zig
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5

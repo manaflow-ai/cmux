@@ -516,54 +516,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             Ok(())
         }
         Command::Retry(args) => crate::cli::retry::run(args, json_out).await,
-        Command::Register { auto: true, name: Some(name), .. } => {
-            // cmux's hook's step: bounded, and never a failure the session sees.
-            let v = crate::cli::reply_address::auto(name).await;
-            if json_out {
-                print_json(&v);
-            }
-            Ok(())
-        }
-        Command::Register { renew: true, .. } => {
-            // A hook's step: bounded, silent, and never a failure the session sees.
-            let v = crate::cli::reply_address::renew().await;
-            if json_out {
-                print_json(&v);
-            }
-            Ok(())
-        }
-        Command::Register { name, code, renew: false, .. } => {
-            let name = name.unwrap_or_default();
-            let client = connect(true).await?;
-            let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-            // Claude Code exports both to its Bash commands and hooks (its documented inbox).
-            let socket = env("CLAUDE_CODE_MESSAGING_SOCKET");
-            let token = socket.as_ref().and(env("CLAUDE_CODE_MESSAGING_TOKEN"));
-            let params = json!({"name": name, "socket": socket, "token": token, "code": code});
-            let v = client.request(method::MUX_REGISTER, params).await?;
-            if json_out {
-                print_json(&v)
-            } else if v.get("pending").and_then(Value::as_bool) == Some(true) {
-                println!(
-                    "sent a one-time code into this session's inbox: it arrives as a message from acpmux; run the `{} register {name} --code ...` it gives to finish",
-                    crate::cli::entry::program()
-                );
-            } else {
-                let field =
-                    |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-                let how = match field("token").as_str() {
-                    "registered" => "delivered with its own messaging token",
-                    _ => "reached over ACP",
-                };
-                println!(
-                    "registered {} ({} session {}): {how}",
-                    field("name"),
-                    field("family"),
-                    field("agentSessionId")
-                );
-            }
-            Ok(())
-        }
+        Command::Register(args) => crate::cli::register::dispatch(args, json_out).await,
         Command::Succeed { session, names } => {
             let client = connect(true).await?;
             let id = crate::cli::resolve::control_id(&client, &session).await?;
@@ -836,12 +789,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason } => {
+        Command::Place { session, on, reason, wait } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
             let mut p = json!({"sessionId": id, "on": on});
             if let Some(r) = reason {
                 p["reason"] = json!(r);
+            }
+            if wait {
+                p["wait"] = json!(true);
             }
             let v = client.request(method::MUX_CHAT_MOVE, p).await?;
             if json_out {
@@ -852,6 +808,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     Some("moved") => println!("moved {id} to {to}"),
                     Some("moving") => println!("moving {id} to {to}"),
                     Some("already") => println!("{id} already runs {to}"),
+                    Some("asked") => {
+                        println!("{}", v["message"].as_str().unwrap_or("asked; approve in cmux"))
+                    }
+                    Some("declined") => println!(
+                        "not moved: the person chose Not now (ask {})",
+                        v["askId"].as_str().unwrap_or("?")
+                    ),
+                    Some("failed") => {
+                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
+                    }
                     _ => println!(
                         "not moved: {}\nthe person runs: {}",
                         v["why"].as_str().unwrap_or_default(),
@@ -1391,7 +1357,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             status,
             peer_name,
             advertise,
+            apply,
         }) => {
+            if apply {
+                return crate::cli::cloud_join::apply_live(json_out).await;
+            }
             crate::cli::join_input::validate_arguments(
                 ticket.as_deref(),
                 hub.is_some(),

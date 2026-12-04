@@ -114,6 +114,7 @@ pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
 }
 pub mod fork_merge;
 pub mod race;
+pub(crate) mod register;
 pub(crate) mod reply_address;
 pub mod resolve;
 pub mod resume_here;
@@ -158,3 +159,4 @@ pub mod warm_home;
 pub mod watch;
 pub mod who_else;
 pub mod worktree;
+pub mod worktree_add;

@@ -443,3 +443,15 @@ key = "cmux.webSwap.focus"
 
 [[storage_key]]
 key = "cmux.webSwap.handoff"
+
+[[storage_key]]
+key = "cmux.acpmux.chatChips"
+
+[[storage_key]]
+key = "cmux.acpmux.chatModes"
+
+[[storage_key]]
+key = "cmux.agentChat.headerLook"
+
+[[storage_key]]
+key = "cmux.settings.lastWallpaperOpacity"

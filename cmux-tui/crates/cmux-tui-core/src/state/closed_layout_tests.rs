@@ -610,7 +610,7 @@ fn a_reopened_workspace_preserves_docked_viewport_columns_and_half_half_widths()
         let (index, _) = state.screen_of(left).unwrap();
         state.workspaces[index].id
     });
-    assert!(mux.close_workspace(workspace).unwrap());
+    assert!(mux.close_workspace(workspace));
 
     mutate(&mux, "closed.reopen", json!({}), "reopen-viewport-dock");
 

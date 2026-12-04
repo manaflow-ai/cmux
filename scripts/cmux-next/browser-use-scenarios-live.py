@@ -314,7 +314,7 @@ def to_gif(folder, out):
     if gif.endswith(".mp4"):
         args = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-pix_fmt", "yuv420p", "-vf", "scale=1400:-2"]
     else:
-        args = ["-vf", "fps=15,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"]
+        args = None  # two passes below: the palette into a file, then the frames (no split, flat memory)
     # frames.json has each frame's host time: a concat list keeps the real pace.
     source = ["-framerate", "60", "-pattern_type", "glob", "-i", os.path.join(folder, "frame-*.jpg")]
     try:
@@ -330,7 +330,18 @@ def to_gif(folder, out):
         source = ["-f", "concat", "-safe", "0", "-i", os.path.join(folder, "concat.txt"), "-fps_mode", "vfr"]
     except (OSError, ValueError, KeyError):
         pass
-    subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source + args + [gif], capture_output=True)
+    if args is not None:
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source + args + [gif], capture_output=True)
+    else:
+        palette = os.path.join(folder, "palette.png")
+        frames = "fps=15,scale=900:-1:flags=lanczos"
+        made = subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source
+                              + ["-vf", f"{frames},palettegen", "-frames:v", "1", "-update", "1", palette],
+                              capture_output=True)
+        if made.returncode == 0:
+            subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source
+                           + ["-i", palette, "-filter_complex", f"[0:v]{frames}[f];[f][1:v]paletteuse", gif],
+                           capture_output=True)
     if os.path.exists(gif):
         subprocess.run(["/bin/rm", "-rf", folder])  # the GIF replaces the frames
         return out

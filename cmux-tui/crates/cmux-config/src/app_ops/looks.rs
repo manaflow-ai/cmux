@@ -53,7 +53,8 @@ fn density(value: &Value) -> Option<Value> {
     let members = value.as_object()?;
     let id = members.get("id")?.as_str()?;
     let name = members.get("name")?.as_str()?.trim();
-    if !density_id(id) || name.is_empty() {
+    // A built-in's own id (`ultraCompact`) is a valid id even where the custom-id rule is stricter.
+    if !(density_id(id) || built_in_density(id)) || name.is_empty() {
         return None;
     }
     let number = |key: &str| {

@@ -12,24 +12,30 @@ now, one chat per task: never a subagent whose job is to start agents,
 never a terminal (unless the person says terminal), never a message to a
 chat that is already open on something else.
 
-## 1. An issue first, one workspace per issue
+## 1. One workspace per task, started fast
 
-- Work in a GitHub repository with no issue yet: file one first (`gh issue
-  create`), a short sanitized summary of the task in your own words, never
-  the person's raw prompt or a secret.
-- Title: exactly `<issue#>: <3-5 word liner>`, the issue number (never the
-  pull request's, never a `#`) and what the work does, for example
-  `4812: Flaky login test`. Work that has only a pull request:
-  `PR #<number>: <3-5 words>`; with neither, 3-5 words of what it does.
-  Never `fix`, `fix issue N`, `task 3` or another placeholder.
-- Look first: `cmux --json workspace list`. A workspace whose name starts
-  with that number, or names that same work, already has its agent: send
+Speed matters: the person waits from the moment they press send. Post one
+line first ("Sending Claude on the login bug."), then start the chat in the
+same response. No repository search, issue lookup, skill reading or memory
+note before the start; a folder the person named is the `--cwd`, else the
+repository the conversation is about.
+
+- No GitHub issue by default: file one (`gh issue create`, a short
+  sanitized summary in your own words, never the person's raw prompt or a
+  secret) only when the person asks for one or a rule of theirs says so.
+- Title: 3-5 words of what the work does, for example `Flaky login test`.
+  When the person names an issue: `<issue#>: <3-5 words>`, the issue
+  number with no `#` (never the pull request's), for example `4812: Flaky
+  login test`. Work on a pull request: `PR #<number>: <3-5 words>`. Never
+  `fix`, `fix issue N`, `task 3` or another placeholder.
+- Look first: `cmux --json workspace list`. A workspace that names that
+  same work (or starts with that issue number) already has its agent: send
   the new words there (`cmux agents chat send <chat> -- "<text>"`), move it
   to the top (`cmux workspace <ws_…> move --index 0`) and say so. Never
   start a second agent on the same issue.
-- An issue someone else is assigned to or already works on (`gh issue view
-  N --json assignees`, a linked pull request) is theirs: tell the person
-  instead of sending an agent on it.
+- An issue the person named that someone else is assigned to or already
+  works on (`gh issue view N --json assignees`, a linked pull request) is
+  theirs: tell the person instead of sending an agent on it.
 
 ## 2. Start the chat
 
@@ -75,15 +81,17 @@ If you launch a dev build, quit it once you are done verifying it, or when
 you cannot verify. Never move the person's focus.
 ```
 
-## 4. Check before you say sent
+## 4. The link, every time
 
 `cmux --json agents chat state <chat>` must show it running (or its first
-turn started). Then post one line per agent: the title and a link to its
-workspace, `[4812: Flaky login test](cmux://workspace/ws_…)`. A start that
-failed: read the receipt or the chat (`cmux agents chat read <chat>`), fix
-the cause and start it again in the same workspace, unasked; never leave a
-failed or empty workspace behind, and never report a chat you did not see
-running.
+turn started). Then send one follow-up message, on its own, that links the
+workspace so the person can click into it: `Claude is on it: [Flaky login
+test](cmux://workspace/ws_…)`. One line per agent; nothing about how it
+will work, what it will report or why there is no issue. Never end the
+turn before that line posted. A start that failed: read the receipt or the
+chat (`cmux agents chat read <chat>`), fix the cause and start it again in
+the same workspace, unasked; never leave a failed or empty workspace
+behind, and never report a chat you did not see running.
 
 ## 5. Follow it to the end
 

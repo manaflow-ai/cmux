@@ -57,6 +57,7 @@ pub mod exec_router;
 pub mod fork_merge;
 pub mod local_share;
 pub(crate) mod move_targets;
+pub mod placement_hold;
 pub mod reach;
 mod role_holders;
 pub use role_holders::fold_role_holders;
@@ -68,6 +69,7 @@ pub mod run_vm_tree;
 pub mod sub_fork;
 pub mod sub_fork_run;
 pub mod sub_fork_wire;
+pub mod tier_gate;
 pub mod work_place;
 pub mod work_vm_login;
 pub mod work_wire;
@@ -467,6 +469,17 @@ pub(crate) fn lane_hosts_with(
     now_ms: u64,
     drains: &[hold::Hold],
 ) -> Option<Vec<(Vec<String>, Value)>> {
+    // A configured placement hold holds a host as a registry hold does (`placement_hold.rs`), read once here.
+    lane_hosts_held(registry, now_ms, drains, placement_hold::load().as_ref())
+}
+
+/// [`lane_hosts_with`] with the placement hold document `pause` (`placement_hold::load`).
+pub(crate) fn lane_hosts_held(
+    registry: Option<&Value>,
+    now_ms: u64,
+    drains: &[hold::Hold],
+    pause: Option<&Value>,
+) -> Option<Vec<(Vec<String>, Value)>> {
     let registry = registry?;
     let machines = registry.get("machines")?.as_object()?;
     Some(
@@ -476,7 +489,8 @@ pub(crate) fn lane_hosts_with(
                 let names = machine_names(name, m);
                 let mut lanes = m.get("lanes").cloned().unwrap_or(Value::Null);
                 let why = held_at(registry, m, &names, now_ms)
-                    .or_else(|| hold::of(drains, &names).map(hold::why));
+                    .or_else(|| hold::of(drains, &names).map(hold::why))
+                    .or_else(|| pause.and_then(|p| placement_hold::host_held(p, name, now_ms)));
                 if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
                     l.insert(HELD.into(), json!(why));
                 }
@@ -659,9 +673,17 @@ pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
     verdict
 }
 
-/// Why the registry holds `name` (by name or alias) now: its `hold` or an active reservation
-/// (`held_at`). `None`: not held, not listed, or no registry.
+/// Why `name` (by name or alias) takes no placed work now: the registry's `hold` or an active
+/// reservation (`held_at`), a drain, or the configured placement hold (`placement_hold.rs`). `None`: not held,
+/// not listed, or no registry and no pause.
 pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
+    registry_held(registry, name).or_else(|| placement_hold::held_now(&canonical(name)))
+}
+
+/// [`held`] without the placement hold: the registry's hold or reservation, or a drain. The wake
+/// placer asks it of the host it runs on: a held host's running chats drain where they are, as the
+/// hold says, and are not moved off it.
+pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
     let want = canonical(name);
     let drains = hold::read(&hold::path());
     if let Some(h) = hold::of(&drains, std::slice::from_ref(&want)) {
@@ -1120,6 +1142,7 @@ pub fn place_demoting(
     // This machine's own verdict when its load, room or swap turns it away: the composer's "This
     // Mac is busy" chip (design/remote-spin-up.md 2.3) says it, and offers the pick instead.
     let local_over = weighed.iter().find(|w| w.local && w.load).and_then(|w| w.refused.clone());
+    let costs = cost::host_costs(registry, weighed.iter().map(|w| (&*w.name, w.local)), work);
     json!({
         "pick": pick.map(|w| w.name.clone()),
         "local": pick.is_some_and(|w| w.local),
@@ -1130,7 +1153,7 @@ pub fn place_demoting(
         "localOver": local_over,
         "work": work.as_str(),
         "tier": pick.and_then(|w| w.tier.as_ref()).map(|(at, of)| json!({"index": at.saturating_add(1), "of": of})),
-        "hosts": weighed.iter().map(|w| json!({
+        "hosts": weighed.iter().zip(costs).map(|(w, cost)| json!({
             "name": w.name,
             "local": w.local,
             "ok": w.refused.is_none(),
@@ -1147,8 +1170,8 @@ pub fn place_demoting(
             "refused": w.refused,
             // Refused only for room, load or swap: it may still take work (`overloaded`).
             "load": w.load,
-            // Its placement cost in dollars (RFD 0182 B7, `placement_cost.rs`); not yet ordered by.
-            "cost": cost::host_cost(registry, &w.name, w.local, work),
+            // Its placement cost in dollars (`placement_cost.rs`); not ordered by.
+            "cost": cost,
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
             // This machine's AutoCloud local share; null when off or another host.
