@@ -648,16 +648,20 @@ jobs:
                   break
                 fi
               done
-              # The router derives macOS's local-package closure from the Xcode
-              # project and every Package.swift. Without them it keeps all iOS
-              # package edits macOS-relevant and compiles the app for nothing.
-              # One archive instead of a mkdir and git show per file: about 80
-              # manifests made this copy most of the trusted router's runtime.
+              # Local Swift packages can depend on manifests outside Packages/,
+              # including vendored packages. Stage every tracked manifest from
+              # the trusted base so the closure can follow those edges. The
+              # package selector also reads the test lane's package list.
+              # One archive keeps the copy from running git show per file.
               if [ "$trusted_ok" = true ]; then
                 trusted_inputs=()
-                while IFS= read -r trusted_path; do
-                  trusted_inputs+=("$trusted_path")
-                done < <(git ls-tree -r --name-only "$trusted_base" -- cmux.xcodeproj/project.pbxproj Packages | grep -E '(^cmux\.xcodeproj/project\.pbxproj$|^Packages/[^/]+/[^/]+/Package\.swift$)')
+                while IFS= read -r -d '' trusted_path; do
+                  case "$trusted_path" in
+                    cmux.xcodeproj/project.pbxproj|scripts/ci/package-test-lane.sh|Package.swift|*/Package.swift)
+                      trusted_inputs+=("$trusted_path")
+                      ;;
+                  esac
+                done < <(git ls-tree -rz --name-only "$trusted_base")
                 if [ "${#trusted_inputs[@]}" -gt 0 ]; then
                   git --literal-pathspecs archive "$trusted_base" -- ${trusted_inputs[@]+"${trusted_inputs[@]}"} \
                     | tar -x -C "$trusted_root" || true
