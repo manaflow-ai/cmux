@@ -53,6 +53,7 @@ struct TerminalFindHistoryTests {
         let target = FakeTarget(history: history)
         let find = TerminalFindController(target: target)
         find.open()
+        find.setOption(\.wholeWord, true) // only a toggled query goes to the daemon
         find.updateQuery("needle")
         await Self.until { !find.isSearching && find.total == 2 }
         #expect(find.count == .position(1, of: 2))
@@ -79,8 +80,9 @@ struct TerminalFindHistoryTests {
         withExtendedLifetime(target) {}
     }
 
-    /// The live case: 150 lines of output, "needle" on the sixth, far above the screen. The history
-    /// reports it by rows from the bottom; the surface must scroll to it and select its text.
+    /// The live case: 150 lines of output, "needle" on the sixth, far above the screen, found with the
+    /// case toggle on. The history reports it by rows from the bottom; the surface must scroll to it and
+    /// select its text.
     @Test func aMatchOnlyInScrollbackIsScrolledToAndSelected() async throws {
         let harness = try TerminalFindOpenFocusTests.harness()
         defer { harness.close() }
@@ -95,6 +97,7 @@ struct TerminalFindHistoryTests {
                                     rowsFromBottom: viewport.total - 5, text: "needle")
         session.historyFind = ScriptedHistory(pages: [TerminalFindPage(matches: [hit], nextBefore: nil, epoch: 1, columns: 80)])
         session.find.open()
+        session.find.setOption(\.caseSensitive, true)
         session.find.updateQuery("needle")
         await Self.until { session.find.total == 1 }
         #expect(session.find.count == .position(1, of: 1))
@@ -103,5 +106,37 @@ struct TerminalFindHistoryTests {
         await Self.until { (session.togglePlaceViewport()?.top ?? screenTop) < screenTop }
         let top = try #require(session.togglePlaceViewport()).top
         #expect(top < screenTop && top <= 5, "the view did not scroll up to the match (top \(top), was \(screenTop))")
+    }
+
+    /// Lawrence 2026-12-03: "match ghostty colors for cmd f, in all cases". A plain query is Ghostty's own
+    /// search even with the daemon's search at hand, so Ghostty draws every match and the selected one in
+    /// the theme's search colors, as Ghostty does over whatever a program painted. Before, the daemon took
+    /// it and showed the match as a text selection (selection colors) with the other matches unmarked.
+    @Test func aPlainQueryIsGhosttysOwnSearchNotASelection() async throws {
+        let harness = try TerminalFindOpenFocusTests.harness()
+        defer { harness.close() }
+        let terminal = harness.terminals[0], session = terminal.session
+        terminal.io.send(.output(Data("one needle\r\ntwo needle\r\nthree\r\n".utf8)))
+        let history = ScriptedHistory(pages: [TerminalFindPage(matches: [Self.match(1, fromBottom: 2)], nextBefore: nil, epoch: 1,
+                                                                columns: 80)])
+        session.historyFind = history
+        session.find.open()
+        session.find.updateQuery("needle")
+        await Self.until { session.find.selected != nil }
+        try #require(session.find.selected != nil, "Ghostty's search selected no match")
+        #expect(session.find.count == .position(1, of: 2), "Ghostty's search did not count and select the matches")
+        #expect(history.requests.isEmpty, "a plain query went to the daemon")
+        #expect((TerminalSelection.read(session.surfaceView.surface)?.text ?? "").isEmpty,
+                "the match was drawn as a text selection, in the selection colors")
+        // A toggle hands the query to the daemon; turning it off again gives it back to Ghostty.
+        session.find.setOption(\.caseSensitive, true)
+        await Self.until { !history.requests.isEmpty }
+        try #require(!history.requests.isEmpty, "a toggled query did not go to the daemon")
+        session.find.setOption(\.caseSensitive, false)
+        await Self.until { session.find.selected != nil && !session.find.searchesHistory }
+        try #require(session.find.selected != nil, "Ghostty's search took no query back")
+        #expect(session.find.count == .position(1, of: 2))
+        #expect((TerminalSelection.read(session.surfaceView.surface)?.text ?? "").isEmpty,
+                "the daemon's selection stayed after its search ended")
     }
 }
