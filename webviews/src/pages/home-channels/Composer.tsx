@@ -12,7 +12,7 @@
 // Insert Mention; the edits run in the app (composerEdit.ts). Cmd-Z and Shift-Cmd-Z undo and redo
 // the text and the staged files on one line (attachmentUndo.ts).
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
-import { pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
+import { pastedImageFiles, pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
 import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
 import type { MarkdownFormat } from "../../agent-session/acpmux/markdownFormat";
 import type { EmojiTable } from "../../icon-picker/emojiData";
@@ -412,7 +412,14 @@ export function Composer({
       }}
       onPasteCapture={(event) => {
         // Pasted files (a screenshot, files copied in a file manager) attach; text still pastes as text.
-        if (!attachments || event.clipboardData.files.length === 0) return;
+        if (!attachments) return;
+        if (event.clipboardData.files.length === 0) {
+          // Images copied as HTML or `![…](data:…)` text (a composer's copy of a draft with images, a
+          // page's Copy Image) attach too; the field pastes the text without them (issue 74005).
+          const images = pastedImageFiles(event.clipboardData).files;
+          if (images.length) addFiles(images);
+          return;
+        }
         // A file copied in a file manager also carries its name (or path) as text: drop that text.
         if (pasteIsOnlyFileNames(event.clipboardData)) event.preventDefault();
         addFiles(event.clipboardData.files);

@@ -1,0 +1,124 @@
+#if os(iOS)
+import CmuxTabsKit
+import CmuxMobileAgentChat
+import CmuxMobileBrowserStream
+import CmuxMobileDesign
+import CmuxMobileLinkFFI
+import CmuxMobileModel
+import CmuxMobileScreenSharing
+import Observation
+import QuartzCore
+import OSLog
+import SwiftUI
+import UIKit
+
+/// A tab's live page, by kind.
+struct WorkspaceTabPage: View {
+    let source: WorkspaceTabsSource
+    let tabID: String
+    let context: TabsKitContentContext
+
+    var body: some View {
+        // The tab's own entry, not the workspace: a Mac publish re-runs the
+        // page only when this tab changed.
+        if tabID == WorkspaceTabsSource.screenSharingTabID {
+            ScreenSharingTabPage(source: source, context: context)
+        } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
+            page(tab, workspace)
+                // A tab opened here that its Mac refused: why, and Try Again (+NewTabNow).
+                .overlay { if tab.isProvisional { NewTabNowFailure(source: source, tabID: tab.id) } }
+                .onAppear {
+                    source.remember(context.safeAreaInsets, pageSize: context.pageSize)
+                    source.pageAppeared(tabID)
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func page(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
+        let insets = context.safeAreaInsets
+        switch tab.kind {
+        case .agent:
+            let surface = source.surface(tab.id)
+            AgentChatTranscript(
+                store: source.chatStore(tab, workspace), surface: surface,
+                topInset: insets.top + 8,
+                onUserScroll: { context.reportScroll(fingerDelta: $0) }
+            )
+            .background(CmuxMobileChatBackdrop())
+            // A page built during a zoom or swipe is laid out before its
+            // composer is measured; once it settles, a following chat lands
+            // on its newest turn above the composer.
+            .onChange(of: context.isInteractive) { _, interactive in
+                if interactive, surface.following { surface.scrollToBottom(animated: false) }
+            }
+        case .terminal:
+            // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
+            // the page menu's Show Chat / Show Terminal row swaps them.
+            TerminalChatPage(source: source, tab: tab, workspace: workspace, topInset: insets.top,
+                             reportScroll: { context.reportScroll(fingerDelta: $0) }) {
+                terminalPage(tab, workspace)
+            }
+        case .browser:
+            if let model = source.nativeBrowser(tab) {
+                NativeBrowserPage(model: model, macName: source.macName, insets: insets,
+                                  isZoomGestureActive: context.isZoomGestureActive,
+                                  reportScroll: { context.reportScroll(fingerDelta: $0) },
+                                  canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
+            } else if let model = source.browser(tab) as? StreamedBrowserModel {
+                StreamedBrowserPage(model: model, insets: insets, reportScroll: { context.reportScroll(fingerDelta: $0) })
+            } else {
+                BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
+                            reportScroll: { context.reportScroll(fingerDelta: $0) })
+            }
+        case .simulator:
+            if let model = source.simulator(tab) {
+                StreamedSimulatorPage(model: model, insets: insets)
+            } else {
+                Text("Connect to \(source.macName) to see this simulator.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+                    .environment(\.colorScheme, .dark)
+            }
+        }
+    }
+
+    /// A terminal tab's terminal face.
+    private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
+        source.terminal.page(for: tab, in: workspace, context: terminalContext)
+            .overlay {
+                // The Mac's dead-tab overlay: the shell ended; its button restarts it.
+                if tab.hasEndedShell {
+                    VStack(spacing: 12) {
+                        Text("The shell ended.").font(.headline)
+                        Button(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise") {
+                            Task { await source.restartShell(tab.id) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!source.canEditTabs)
+                    }
+                    .padding(20)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
+                }
+            }
+    }
+
+    /// A card's space under its newest turn: the page's own at rest, above the composer
+    /// (`AgentChatSurface.restingTranscriptBottomInset`), so the card opens into its page
+    /// without a jump (Leo 2026-11-17: the card had 4 pt more, and 66 pt less for a tab
+    /// whose composer was not measured yet).
+    static func bottomInset(surface: AgentChatSurface) -> CGFloat {
+        surface.restingTranscriptBottomInset
+    }
+
+    private var terminalContext: TerminalTabContext {
+        let context = context
+        let tabID = tabID
+        return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
+                                  isZoomGestureActive: context.isZoomGestureActive,
+                                  reportScroll: { context.reportScroll(fingerDelta: $0) },
+                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } })
+    }
+}
+#endif

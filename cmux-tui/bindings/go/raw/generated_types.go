@@ -9063,6 +9063,135 @@ func (value *ProcessInfoResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type ProgramResumeRecord struct {
+	AcceptedAtMs uint64                   `json:"accepted_at_ms"`
+	Argv         []string                 `json:"argv"`
+	Cwd          RequiredNullable[string] `json:"-"`
+	CwdFromKey   bool                     `json:"cwd_from_key"`
+	ExitedAtMs   RequiredNullable[uint64] `json:"-"`
+	OwnerPID     uint32                   `json:"owner_pid"`
+	State        string                   `json:"state"`
+	TerminalID   string                   `json:"terminal_id"`
+}
+
+func (value ProgramResumeRecord) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecord
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Cwd.IsSet() {
+		return nil, fmt.Errorf("encode ProgramResumeRecord: required nullable field cwd is missing")
+	}
+	if value.Cwd.IsNull() {
+		object["cwd"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Cwd.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecord.Cwd: %w", err)
+		}
+		object["cwd"] = encodedField
+	}
+	if !value.ExitedAtMs.IsSet() {
+		return nil, fmt.Errorf("encode ProgramResumeRecord: required nullable field exited_at_ms is missing")
+	}
+	if value.ExitedAtMs.IsNull() {
+		object["exited_at_ms"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExitedAtMs.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecord.ExitedAtMs: %w", err)
+		}
+		object["exited_at_ms"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecord) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecord: expected object")
+	}
+	var fields struct {
+		AcceptedAtMs *uint64                  `json:"accepted_at_ms"`
+		Argv         *[]string                `json:"argv"`
+		Cwd          RequiredNullable[string] `json:"cwd"`
+		CwdFromKey   *bool                    `json:"cwd_from_key"`
+		ExitedAtMs   RequiredNullable[uint64] `json:"exited_at_ms"`
+		OwnerPID     *uint32                  `json:"owner_pid"`
+		State        *string                  `json:"state"`
+		TerminalID   *string                  `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecord: %w", err)
+	}
+	type wire ProgramResumeRecord
+	var decoded wire
+	if fields.AcceptedAtMs == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field accepted_at_ms is missing or null")
+	}
+	decoded.AcceptedAtMs = *fields.AcceptedAtMs
+	if fields.Argv == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field argv is missing or null")
+	}
+	decoded.Argv = *fields.Argv
+	if !fields.Cwd.IsSet() {
+		return fmt.Errorf("decode ProgramResumeRecord: required field cwd is missing")
+	}
+	decoded.Cwd = fields.Cwd
+	if fields.CwdFromKey == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field cwd_from_key is missing or null")
+	}
+	decoded.CwdFromKey = *fields.CwdFromKey
+	if !fields.ExitedAtMs.IsSet() {
+		return fmt.Errorf("decode ProgramResumeRecord: required field exited_at_ms is missing")
+	}
+	decoded.ExitedAtMs = fields.ExitedAtMs
+	if fields.OwnerPID == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field owner_pid is missing or null")
+	}
+	decoded.OwnerPID = *fields.OwnerPID
+	if fields.State == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field state is missing or null")
+	}
+	decoded.State = *fields.State
+	if fields.TerminalID == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field terminal_id is missing or null")
+	}
+	decoded.TerminalID = *fields.TerminalID
+	*value = ProgramResumeRecord(decoded)
+	return nil
+}
+
+type ProgramResumeRecordsResult struct {
+	Records []ProgramResumeRecord `json:"records"`
+}
+
+func (value *ProgramResumeRecordsResult) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: expected object")
+	}
+	var fields struct {
+		Records *[]ProgramResumeRecord `json:"records"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: %w", err)
+	}
+	type wire ProgramResumeRecordsResult
+	var decoded wire
+	if fields.Records == nil {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: required field records is missing or null")
+	}
+	decoded.Records = *fields.Records
+	*value = ProgramResumeRecordsResult(decoded)
+	return nil
+}
+
 type ProgramStatusState string
 
 const (

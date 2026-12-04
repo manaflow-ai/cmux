@@ -53,11 +53,6 @@ pub struct ServiceConfig {
     pub browser: crate::browser::BrowserConfig,
     /// The `surface` service: who starts simulator surface sources, and the running hosts.
     pub surface: crate::surface::SurfaceConfig,
-    /// Viewport sync on `daemon` channels that ask for it (`"viewport_sync": 1`) over a WireGuard
-    /// overlay: the path selector's numbers, `None` for off. Default: on with the default
-    /// selector when `CMUX_MOBILE_VIEWPORT_SYNC=1` ([`crate::viewport_sync::enabled`]);
-    /// [`crate::viewport_sync::SelectorConfig::datagram_first`] forces the datagram path.
-    pub viewport_sync: Option<crate::viewport_sync::SelectorConfig>,
 }
 
 impl ServiceConfig {
@@ -103,9 +98,6 @@ pub struct HostConfig {
     pub team_id: String,
     pub device_id: String,
     pub device_name: String,
-    /// The model kind reported by the local daemon (`macbook`, `mac-mini`, etc.).
-    /// Sent as the registration's optional `modelKind` for remote device glyphs.
-    pub device_kind: Option<String>,
     /// The computer this build runs on (`gethostuuid`), never sent raw: see
     /// [`machine_id`]. None when the OS gives none (Linux, a sandbox, tests).
     pub host_uuid: Option<HostUuid>,
@@ -431,9 +423,6 @@ impl HostConfig {
             .with_spent_replies(std::sync::Arc::new(crate::mailbox::SpentReplies::load(
                 default_state_dir().join("mailbox-spent.json"),
             )))
-            .with_mailbox_cursor(std::sync::Arc::new(crate::mailbox::MailboxCursor::load(
-                default_state_dir().join("mailbox-cursor.json"),
-            )))
             .with_activity(std::sync::Arc::new(crate::activity::Activity::file(
                 default_state_dir().join("machine-activity.jsonl"),
             )))
@@ -460,29 +449,9 @@ impl HostConfig {
         // `CMUX_MOBILE_SURFACE_SIMULATORS=0`; an older app sets neither then), and Cloud desktops.
         let surface = match &supplied {
             Some(supplied) if env("CMUX_MOBILE_SURFACE_HOSTS").as_deref() == Some("1") => {
-                let mut config =
-                    crate::surface::SurfaceConfig::new(Some(supplied.surface.launcher()), max_tabs);
+                let config = crate::surface::SurfaceConfig::new(Some(supplied.surface.launcher()), max_tabs);
                 if env("CMUX_MOBILE_SURFACE_SIMULATORS").as_deref() == Some("0") {
-                    config = config.without_simulators();
-                }
-                // The app's source also captures this Mac's displays (`d~<display>`).
-                if env("CMUX_MOBILE_MAC_DISPLAY").as_deref() == Some("1") {
-                    config = config.with_mac_display();
-                }
-                config
-            }
-            // Standalone (no app): a source process of its own (`CMUX_MOBILE_SURFACE_SOURCE`, e.g.
-            // `cmux-rd`), for this Mac's displays when `CMUX_MOBILE_MAC_DISPLAY=1` (the
-            // screen-stream-eval `iphone-link` target runs hostd so, with no cmux app).
-            None if env("CMUX_MOBILE_SURFACE_SOURCE").is_some() => {
-                let exe = PathBuf::from(env("CMUX_MOBILE_SURFACE_SOURCE").unwrap_or_default());
-                let config = crate::surface::SurfaceConfig::process(
-                    exe,
-                    default_state_dir().join("surface"),
-                    max_tabs,
-                );
-                if env("CMUX_MOBILE_MAC_DISPLAY").as_deref() == Some("1") {
-                    config.with_mac_display()
+                    config.without_simulators()
                 } else {
                     config
                 }
@@ -498,7 +467,6 @@ impl HostConfig {
             team_id,
             device_id,
             device_name: env("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(hostname),
-            device_kind: env("CMUX_MOBILE_DEVICE_KIND"),
             host_uuid: host_uuid(),
             machine_id_override: env("CMUX_MOBILE_MACHINE_ID").and_then(|value| {
                 let id = normalize_machine_id(&value);
@@ -534,8 +502,6 @@ impl HostConfig {
                     .unwrap_or_else(|| default_state_dir().join("uploads")),
                 browser,
                 surface,
-                viewport_sync: crate::viewport_sync::enabled()
-                    .then(crate::viewport_sync::SelectorConfig::from_env),
             },
         })
     }

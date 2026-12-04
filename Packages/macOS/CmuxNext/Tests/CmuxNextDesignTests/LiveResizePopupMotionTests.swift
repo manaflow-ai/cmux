@@ -13,7 +13,7 @@ import Testing
 ///
 /// A window enters a live resize through AppKit's notification, which a test posts to a private
 /// center for its own window. Every test is synchronous.
-@MainActor @Suite(.serialized, .closesItsWindows) struct LiveResizePopupMotionTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct LiveResizePopupMotionTests {
     private static let pivot = CGPoint(x: 150, y: 200)
 
     /// `body` runs with a tracker on a private center in place of the app's.

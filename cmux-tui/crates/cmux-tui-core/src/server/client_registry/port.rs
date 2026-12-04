@@ -192,7 +192,7 @@ impl ClientsPort for ClientRegistry {
 
     #[cfg(test)]
     fn set_input_lane_for_test(&self, on: bool) {
-        ClientRegistry::set_input_lane_for_test(self, on)
+        ClientRegistry::set_input_lane_for_test(self, on);
     }
 
     #[cfg(test)]
@@ -202,7 +202,7 @@ impl ClientsPort for ClientRegistry {
 
     #[cfg(test)]
     fn note_test_frontend(&self) {
-        ClientRegistry::note_test_frontend(self)
+        ClientRegistry::note_test_frontend(self);
     }
 
     #[cfg(test)]
@@ -212,7 +212,7 @@ impl ClientsPort for ClientRegistry {
 
     #[cfg(test)]
     fn detach_test_client(&self, client: u64) {
-        ClientRegistry::detach_test_client(self, client)
+        ClientRegistry::detach_test_client(self, client);
     }
 }
 

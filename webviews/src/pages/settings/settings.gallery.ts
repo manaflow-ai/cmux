@@ -52,7 +52,7 @@ const account: AccountsRow = {
 };
 const cmuxSignedIn: AccountsCmux = {
   title: "cmux Account",
-  detail: "s…@e…",
+  detail: "sam@example.com",
   status: "Signed in",
   statusKind: "success",
   busy: false,

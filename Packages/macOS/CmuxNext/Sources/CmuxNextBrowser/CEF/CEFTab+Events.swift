@@ -31,6 +31,7 @@ extension CEFTab {
             } else if !loading, state.isLoading, let navigation {
                 machine.apply(.finished(navigation))
             }
+            withdrawsAdoptedAddress(loading: loading, visible: visible)
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
@@ -56,6 +57,7 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
+            adoptedAddress = nil
             adoptedCommitCheck?.cancel()
             adoptedCommitCheck = nil
             if firstCommittedURL == nil { firstCommittedURL = committedURL } // the tab's first page: was it opened for a sign-in (BrowserExternalApps.openOwn)
@@ -153,6 +155,7 @@ extension CEFTab {
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
         case .authPrompt(_, let token, let host, let realm, let isSecure): CEFHTTPAuthPrompts(tab: self).ask(token: token, host: host, realm: realm, isSecure: isSecure)
         case .beforeUnloadDismissed: beforeUnloadDismissed()
+        case .jsDialogDismissed: jsDialogsDismissed()
         case .devToolsMessage(_, let json):
             agentRelay.deliver(json)
         case .statusMessage(_, let text):

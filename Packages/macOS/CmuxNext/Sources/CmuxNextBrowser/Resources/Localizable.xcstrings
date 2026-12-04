@@ -3020,6 +3020,402 @@
         }
       }
     },
+    "browser.engine.unavailable.startFailed": {
+      "comment": "A browser tab's notice when the browser could not start in this process: the page is not loaded in the other engine (it has none of this browser's sign-ins); a restart of cmux is needed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This tab isn’t loaded because the browser couldn’t start. Quit and reopen cmux to load it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم تُحمَّل علامة التبويب هذه لأن المتصفح تعذّر تشغيله. أغلق cmux وأعد فتحه لتحميلها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ova kartica nije učitana jer se preglednik nije mogao pokrenuti. Zatvorite i ponovo otvorite cmux da je učitate."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fanen er ikke indlæst, fordi browseren ikke kunne starte. Afslut og åbn cmux igen for at indlæse den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Tab wird nicht geladen, weil der Browser nicht starten konnte. Beende cmux und öffne es erneut, um ihn zu laden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta pestaña no se carga porque el navegador no pudo iniciarse. Sal de cmux y vuelve a abrirlo para cargarla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cet onglet n’est pas chargé, car le navigateur n’a pas pu démarrer. Quittez puis rouvrez cmux pour le charger."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questa scheda non viene caricata perché il browser non è riuscito ad avviarsi. Esci e riapri cmux per caricarla."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ブラウザを起動できなかったため、このタブは読み込んでいません。読み込むには cmux を終了して開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្ទាំងនេះមិនត្រូវបានផ្ទុកទេ ព្រោះកម្មវិធីរុករកមិនអាចចាប់ផ្តើមបាន។ ចាកចេញ ហើយបើក cmux ម្តងទៀត ដើម្បីផ្ទុកវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "브라우저를 시작할 수 없어 이 탭을 불러오지 않았습니다. 불러오려면 cmux를 종료한 후 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fanen er ikke lastet inn fordi nettleseren ikke kunne starte. Avslutt og åpne cmux igjen for å laste den inn."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ta karta nie została załadowana, bo nie udało się uruchomić przeglądarki. Zamknij i ponownie otwórz cmux, aby ją załadować."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta aba não foi carregada porque o navegador não conseguiu iniciar. Encerre e abra o cmux de novo para carregá-la."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Эта вкладка не загружена, потому что не удалось запустить браузер. Закройте и снова откройте cmux, чтобы загрузить её."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แท็บนี้ไม่ได้โหลด เพราะเบราว์เซอร์เริ่มทำงานไม่ได้ ออกจาก cmux แล้วเปิดใหม่เพื่อโหลดแท็บนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tarayıcı başlatılamadığı için bu sekme yüklenmedi. Yüklemek için cmux'tan çıkıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цю вкладку не завантажено, бо не вдалося запустити браузер. Закрийте й знову відкрийте cmux, щоб завантажити її."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thẻ này chưa được tải vì không thể khởi động trình duyệt. Hãy thoát và mở lại cmux để tải thẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "由于浏览器无法启动，此标签页未加载。退出并重新打开 cmux 即可加载。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "由於瀏覽器無法啟動，此分頁未載入。結束並重新開啟 cmux 即可載入。"
+          }
+        }
+      }
+    },
+    "browser.engine.unavailable.profileInUse": {
+      "comment": "A browser tab's notice when another copy of the same cmux app runs and holds the browser profile, so this copy's browser cannot start: the page waits until the person quits that copy and reopens this one.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of cmux is using this tab’s browser profile. Quit that copy, then quit and reopen this one."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نسخة أخرى من cmux تستخدم ملف تعريف المتصفح لعلامة التبويب هذه. أغلق تلك النسخة، ثم أغلق هذه النسخة وأعد فتحها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Druga kopija cmuxa koristi profil preglednika ove kartice. Zatvorite tu kopiju, zatim zatvorite i ponovo otvorite ovu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden kopi af cmux bruger denne fanes browserprofil. Afslut den kopi, og afslut og åbn derefter denne igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine andere Kopie von cmux verwendet das Browserprofil dieses Tabs. Beende diese Kopie, dann beende diese hier und öffne sie erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otra copia de cmux está usando el perfil del navegador de esta pestaña. Sal de esa copia y luego sal de esta y vuelve a abrirla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une autre copie de cmux utilise le profil de navigateur de cet onglet. Quittez cette copie, puis quittez et rouvrez celle-ci."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un’altra copia di cmux sta usando il profilo del browser di questa scheda. Esci da quella copia, poi esci e riapri questa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別の cmux がこのタブのブラウザプロファイルを使用しています。その cmux を終了してから、この cmux を終了して開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ច្បាប់ចម្លងផ្សេងទៀតរបស់ cmux កំពុងប្រើកម្រងព័ត៌មានកម្មវិធីរុករករបស់ផ្ទាំងនេះ។ ចាកចេញពីច្បាប់ចម្លងនោះ បន្ទាប់មកចាកចេញ ហើយបើកច្បាប់ចម្លងនេះម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 cmux 사본이 이 탭의 브라우저 프로필을 사용하고 있습니다. 그 사본을 종료한 다음, 이 사본을 종료하고 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen kopi av cmux bruker nettleserprofilen til denne fanen. Avslutt den kopien, og avslutt og åpne deretter denne igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inna kopia cmux używa profilu przeglądarki tej karty. Zamknij tamtą kopię, a potem zamknij i ponownie otwórz tę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra cópia do cmux está usando o perfil do navegador desta aba. Encerre essa cópia e depois encerre e abra esta de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Другая копия cmux использует профиль браузера этой вкладки. Закройте ту копию, затем закройте и снова откройте эту."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux อีกชุดหนึ่งกำลังใช้โปรไฟล์เบราว์เซอร์ของแท็บนี้อยู่ ออกจาก cmux ชุดนั้น แล้วออกจากชุดนี้และเปิดใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux'un başka bir kopyası bu sekmenin tarayıcı profilini kullanıyor. O kopyadan çıkın, ardından bu kopyadan çıkıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Інша копія cmux використовує профіль браузера цієї вкладки. Закрийте ту копію, потім закрийте й знову відкрийте цю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một bản cmux khác đang dùng hồ sơ trình duyệt của thẻ này. Hãy thoát bản đó, rồi thoát và mở lại bản này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个 cmux 副本正在使用此标签页的浏览器配置文件。请退出那个副本，然后退出并重新打开这个副本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個 cmux 副本正在使用此分頁的瀏覽器設定檔。請結束那個副本，然後結束並重新開啟這個副本。"
+          }
+        }
+      }
+    },
+    "browser.engine.profileInUse": {
+      "comment": "Why a browser tab can't open, and the notice on a tab that opened in the other engine instead, while another copy of the same cmux app holds the browser profile.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of cmux is using the browser profile. Quit that copy, then quit and reopen this one."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نسخة أخرى من cmux تستخدم ملف تعريف المتصفح. أغلق تلك النسخة، ثم أغلق هذه النسخة وأعد فتحها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Druga kopija cmuxa koristi profil preglednika. Zatvorite tu kopiju, zatim zatvorite i ponovo otvorite ovu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden kopi af cmux bruger browserprofilen. Afslut den kopi, og afslut og åbn derefter denne igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine andere Kopie von cmux verwendet das Browserprofil. Beende diese Kopie, dann beende diese hier und öffne sie erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otra copia de cmux está usando el perfil del navegador. Sal de esa copia y luego sal de esta y vuelve a abrirla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une autre copie de cmux utilise le profil du navigateur. Quittez cette copie, puis quittez et rouvrez celle-ci."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un’altra copia di cmux sta usando il profilo del browser. Esci da quella copia, poi esci e riapri questa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別の cmux がブラウザプロファイルを使用しています。その cmux を終了してから、この cmux を終了して開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ច្បាប់ចម្លងផ្សេងទៀតរបស់ cmux កំពុងប្រើកម្រងព័ត៌មានកម្មវិធីរុករក។ ចាកចេញពីច្បាប់ចម្លងនោះ បន្ទាប់មកចាកចេញ ហើយបើកច្បាប់ចម្លងនេះម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 cmux 사본이 브라우저 프로필을 사용하고 있습니다. 그 사본을 종료한 다음, 이 사본을 종료하고 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen kopi av cmux bruker nettleserprofilen. Avslutt den kopien, og avslutt og åpne deretter denne igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inna kopia cmux używa profilu przeglądarki. Zamknij tamtą kopię, a potem zamknij i ponownie otwórz tę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra cópia do cmux está usando o perfil do navegador. Encerre essa cópia e depois encerre e abra esta de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Другая копия cmux использует профиль браузера. Закройте ту копию, затем закройте и снова откройте эту."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux อีกชุดหนึ่งกำลังใช้โปรไฟล์เบราว์เซอร์อยู่ ออกจาก cmux ชุดนั้น แล้วออกจากชุดนี้และเปิดใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux'un başka bir kopyası tarayıcı profilini kullanıyor. O kopyadan çıkın, ardından bu kopyadan çıkıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Інша копія cmux використовує профіль браузера. Закрийте ту копію, потім закрийте й знову відкрийте цю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một bản cmux khác đang dùng hồ sơ trình duyệt. Hãy thoát bản đó, rồi thoát và mở lại bản này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个 cmux 副本正在使用浏览器配置文件。请退出那个副本，然后退出并重新打开这个副本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個 cmux 副本正在使用瀏覽器設定檔。請結束那個副本，然後結束並重新開啟這個副本。"
+          }
+        }
+      }
+    },
     "browser.error.loadFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -3278,137 +3674,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "再試一次"
-          }
-        }
-      }
-    },
-    "browser.find.count": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld matches"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "التطابقات: %lld"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Podudaranja: %lld"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Resultater: %lld"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Treffer: %lld"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Coincidencias: %lld"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Correspondances : %lld"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Corrispondenze: %lld"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ត្រូវគ្នា៖ %lld"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "일치 항목: %lld"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Treff: %lld"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dopasowania: %lld"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Correspondências: %lld"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Совпадений: %lld"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ผลลัพธ์ที่ตรงกัน: %lld"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Eşleşme: %lld"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Збігів: %lld"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Khớp: %lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "匹配项：%lld"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%lld 個相符項目"
           }
         }
       }
@@ -3675,137 +3940,6 @@
         }
       }
     },
-    "browser.find.noMatches": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No matches"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一致なし"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لا توجد تطابقات"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Nema podudaranja"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Ingen resultater"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Treffer"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sin coincidencias"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aucune correspondance"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Nessuna corrispondenza"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "គ្មានការត្រូវគ្នា"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "일치하는 항목 없음"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Ingen treff"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Brak dopasowań"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Nenhuma correspondência"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Нет совпадений"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ไม่มีรายการที่ตรงกัน"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Eşleşme yok"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Немає збігів"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Không có kết quả khớp"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无匹配项"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無符合項目"
-          }
-        }
-      }
-    },
     "browser.find.placeholder": {
       "extractionState": "manual",
       "localizations": {
@@ -3933,137 +4067,6 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "在頁面中尋找"
-          }
-        }
-      }
-    },
-    "browser.find.position": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld of %2$lld"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld / %2$lld"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld من %2$lld"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld od %2$lld"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld af %2$lld"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld von %2$lld"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld de %2$lld"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld sur %2$lld"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld di %2$lld"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld នៃ %2$lld"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld/%2$lld"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld av %2$lld"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld z %2$lld"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld de %2$lld"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld из %2$lld"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld จาก %2$lld"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld / %2$lld"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld з %2$lld"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "%1$lld/%2$lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "第 %1$lld 个，共 %2$lld 个"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "第 %1$lld 個，共 %2$lld 個"
           }
         }
       }
@@ -25552,137 +25555,6 @@
         }
       }
     },
-    "browser.find.matchCase": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Match Case"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "大文字と小文字を区別"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "مطابقة حالة الأحرف"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Razlikuj velika i mala slova"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Forskel på store og små bogstaver"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Groß-/Kleinschreibung beachten"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Coincidir mayúsculas y minúsculas"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Respecter la casse"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Maiuscole/minuscole"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ផ្គូផ្គងអក្សរធំតូច"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "대소문자 구분"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Skill mellom store og små bokstaver"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Uwzględniaj wielkość liter"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Diferenciar maiúsculas e minúsculas"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Учитывать регистр"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ตรงตามตัวพิมพ์เล็ก-ใหญ่"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Büyük/küçük harf duyarlı"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Враховувати регістр"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Phân biệt chữ hoa chữ thường"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "区分大小写"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "區分大小寫"
-          }
-        }
-      }
-    },
     "browser.designMode.noAgentChat": {
       "extractionState": "manual",
       "localizations": {
@@ -26472,130 +26344,261 @@
     "browser.protectedMedia.reopenedInWebKit": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opened in WebKit: this site’s protected media does not play in Chromium."
-          }
-        },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "فُتح في WebKit: لا تعمل الوسائط المحمية لهذا الموقع في Chromium."
+            "value": "فُتح في WebKit، حيث تعمل وسائط هذا الموقع."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Otvoreno u WebKitu: zaštićeni mediji ove stranice ne reproduciraju se u Chromiumu."
+            "value": "Otvoreno u WebKitu, gdje se mediji ove stranice reproduciraju."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Åbnet i WebKit: dette websteds beskyttede medier afspilles ikke i Chromium."
+            "value": "Åbnet i WebKit, hvor dette websteds medier afspilles."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "In WebKit geöffnet: Die geschützten Medien dieser Website werden in Chromium nicht abgespielt."
+            "value": "In WebKit geöffnet, wo die Medien dieser Website laufen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened in WebKit, where this site’s media plays."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Abierto en WebKit: el contenido protegido de este sitio no se reproduce en Chromium."
+            "value": "Abierto en WebKit, donde se reproduce el contenido de este sitio."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ouvert dans WebKit : les médias protégés de ce site ne sont pas lus dans Chromium."
+            "value": "Ouvert dans WebKit, où les médias de ce site sont lus."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aperto in WebKit: i contenuti protetti di questo sito non vengono riprodotti in Chromium."
+            "value": "Aperto in WebKit, dove i contenuti multimediali di questo sito vengono riprodotti."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "WebKit で開きました。このサイトの保護されたメディアは Chromium では再生できません。"
+            "value": "このサイトのメディアを再生できる WebKit で開きました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បានបើកក្នុង WebKit៖ មេឌៀដែលបានការពាររបស់គេហទំព័រនេះមិនចាក់ក្នុង Chromium ទេ។"
+            "value": "បានបើកក្នុង WebKit ដែលមេឌៀរបស់គេហទំព័រនេះចាក់បាន។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "WebKit으로 열었습니다. 이 사이트의 보호된 미디어는 Chromium에서 재생되지 않습니다."
+            "value": "이 사이트의 미디어가 재생되는 WebKit에서 열었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Åpnet i WebKit: de beskyttede mediene på dette nettstedet spilles ikke av i Chromium."
+            "value": "Åpnet i WebKit, der mediene på dette nettstedet spilles av."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Otwarto w WebKit: chronione multimedia tej witryny nie odtwarzają się w Chromium."
+            "value": "Otwarto w WebKit, gdzie multimedia tej witryny się odtwarzają."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aberto no WebKit: a mídia protegida deste site não toca no Chromium."
+            "value": "Aberto no WebKit, onde a mídia deste site é reproduzida."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Открыто в WebKit: защищённые медиа этого сайта не воспроизводятся в Chromium."
+            "value": "Открыто в WebKit, где воспроизводятся медиа этого сайта."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เปิดใน WebKit แล้ว: สื่อที่มีการป้องกันของเว็บไซต์นี้เล่นใน Chromium ไม่ได้"
+            "value": "เปิดใน WebKit ซึ่งเล่นสื่อของเว็บไซต์นี้ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "WebKit’te açıldı: Bu sitenin korumalı medyası Chromium’da oynatılmıyor."
+            "value": "Bu sitenin medyasının oynatıldığı WebKit’te açıldı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Відкрито у WebKit: захищені медіа цього сайту не відтворюються в Chromium."
+            "value": "Відкрито у WebKit, де відтворюються медіа цього сайту."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Đã mở trong WebKit: phương tiện được bảo vệ của trang này không phát được trong Chromium."
+            "value": "Đã mở trong WebKit, nơi phát được nội dung của trang này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "已在 WebKit 中打开：此网站的受保护媒体无法在 Chromium 中播放。"
+            "value": "已在 WebKit 中打开，此网站的媒体可在其中播放。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "已在 WebKit 中開啟：此網站的受保護媒體無法在 Chromium 中播放。"
+            "value": "已在 WebKit 中開啟，此網站的媒體可在其中播放。"
+          }
+        }
+      }
+    },
+    "browser.protectedMedia.learnedInWebKit": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يُفتح هذا الموقع الآن في WebKit، حيث تعمل وسائطه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ova stranica se sada otvara u WebKitu, gdje se njeni mediji reproduciraju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dette websted åbnes nu i WebKit, hvor dets medier afspilles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diese Website öffnet sich jetzt in WebKit, wo ihre Medien laufen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This site now opens in WebKit, where its media plays."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este sitio ahora se abre en WebKit, donde se reproduce su contenido."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce site s’ouvre désormais dans WebKit, où ses médias sont lus."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo sito ora si apre in WebKit, dove i suoi contenuti vengono riprodotti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このサイトは今後、メディアを再生できる WebKit で開きます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គេហទំព័រនេះឥឡូវបើកក្នុង WebKit ដែលមេឌៀរបស់វាចាក់បាន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이제 이 사이트는 미디어가 재생되는 WebKit에서 열립니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dette nettstedet åpnes nå i WebKit, der mediene spilles av."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ta witryna otwiera się teraz w WebKit, gdzie jej multimedia się odtwarzają."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este site agora abre no WebKit, onde sua mídia é reproduzida."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Теперь этот сайт открывается в WebKit, где воспроизводятся его медиа."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เว็บไซต์นี้จะเปิดใน WebKit ซึ่งเล่นสื่อของเว็บไซต์ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu site artık medyasının oynatıldığı WebKit’te açılıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Тепер цей сайт відкривається у WebKit, де відтворюються його медіа."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trang này giờ mở trong WebKit, nơi phát được nội dung của nó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此网站现在会在 WebKit 中打开，其媒体可在其中播放。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此網站現在會在 WebKit 中開啟，其媒體可在其中播放。"
           }
         }
       }
@@ -31319,6 +31322,2626 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "現在不要"
+          }
+        }
+      }
+    },
+    "browser.screenShare.pick": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to share your screen. Choose what to share."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يريد %1$@ مشاركة شاشتك. اختر ما تريد مشاركته."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ želi dijeliti vaš ekran. Odaberite šta želite dijeliti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele din skærm. Vælg, hvad der skal deles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ möchte deinen Bildschirm teilen. Wähle aus, was geteilt werden soll."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quiere compartir tu pantalla. Elige qué compartir."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ souhaite partager votre écran. Choisissez ce que vous voulez partager."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vuole condividere lo schermo. Scegli cosa condividere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が画面の共有を求めています。共有するものを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ចង់ចែករំលែកអេក្រង់របស់អ្នក។ ជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 공유하려고 합니다. 공유할 항목을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele skjermen din. Velg hva som skal deles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ chce udostępnić Twój ekran. Wybierz, co udostępnić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quer compartilhar sua tela. Escolha o que compartilhar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хочет показать ваш экран. Выберите, что показать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ต้องการแชร์หน้าจอของคุณ เลือกสิ่งที่จะแชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekranınızı paylaşmak istiyor. Neyin paylaşılacağını seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хоче поширити ваш екран. Виберіть, що поширити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ muốn chia sẻ màn hình của bạn. Chọn nội dung để chia sẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要共享你的屏幕。请选择要共享的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要分享你的螢幕。請選擇要分享的內容。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can record the screen now."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لـ %1$@ تسجيل الشاشة الآن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ sada može snimati ekran."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan nu optage skærmen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann den Bildschirm jetzt aufnehmen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ya puede grabar la pantalla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ peut maintenant enregistrer l’écran."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ora può registrare lo schermo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が画面を収録できるようになりました。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ អាចថតអេក្រង់បានឥឡូវនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이제 %1$@에서 화면을 녹화할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan nå ta opp skjermen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ może teraz nagrywać ekran."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ já pode gravar a tela."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ теперь может записывать экран."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ บันทึกหน้าจอได้แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ artık ekranı kaydedebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ тепер може записувати екран."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ giờ đã có thể ghi màn hình."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 现在可以录制屏幕了。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 現在可以錄製螢幕了。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مشاركة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dijeli"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Del"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teilen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partager"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Condividi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចែករំលែក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Del"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udostępnij"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaş"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поширити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chia sẻ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享"
+          }
+        }
+      }
+    },
+    "browser.screenShare.entireScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entire Screen"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة بأكملها"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cijeli ekran"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele skærmen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesamter Bildschirm"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla completa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran entier"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intero schermo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面全体"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ទាំងមូល"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 화면"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele skjermen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cały ekran"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela inteira"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Весь экран"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ทั้งหน้าจอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm Ekran"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увесь екран"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toàn bộ màn hình"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整个屏幕"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整個螢幕"
+          }
+        }
+      }
+    },
+    "browser.screenShare.screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen %1$lld"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة %1$lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skærm %1$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildschirm %1$lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla %1$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran %1$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo %1$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面 %1$lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ %1$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화면 %1$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjerm %1$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela %1$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экран %1$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าจอ %1$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Екран %1$lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Màn hình %1$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕 %1$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "螢幕 %1$lld"
+          }
+        }
+      }
+    },
+    "browser.screenShare.mainScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen %1$lld (Main)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة %1$lld (الرئيسية)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld (glavni)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skærm %1$lld (hoved)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildschirm %1$lld (Hauptbildschirm)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla %1$lld (principal)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran %1$lld (principal)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo %1$lld (principale)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面 %1$lld（メイン）"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ %1$lld (មេ)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화면 %1$lld(주 화면)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjerm %1$lld (hoved)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld (główny)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela %1$lld (principal)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экран %1$lld (основной)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าจอ %1$lld (หลัก)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld (Ana)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Екран %1$lld (основний)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Màn hình %1$lld (Chính)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕 %1$lld（主屏幕）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "螢幕 %1$lld（主螢幕）"
+          }
+        }
+      }
+    },
+    "browser.screenShare.size": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperAsk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to share your screen. %2$@ shares it through %3$@, and macOS will ask you to allow it once."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يريد %1$@ مشاركة شاشتك. يشاركها %2$@ عبر %3$@، وسيطلب منك macOS السماح له مرة واحدة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ želi dijeliti vaš ekran. %2$@ ga dijeli putem %3$@, a macOS će vas jednom tražiti da to dozvolite."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele din skærm. %2$@ deler den via %3$@, som macOS beder dig tillade én gang."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ möchte deinen Bildschirm teilen. %2$@ teilt ihn über %3$@, das du in macOS einmal erlauben musst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quiere compartir tu pantalla. %2$@ la comparte a través de %3$@, que macOS te pedirá permitir una vez."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ souhaite partager votre écran. %2$@ le partage via %3$@, que macOS vous demandera d’autoriser une fois."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vuole condividere lo schermo. %2$@ lo condivide tramite %3$@, che macOS ti chiederà di consentire una volta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が画面の共有を求めています。%2$@ は %3$@ を通じて共有します。macOS から一度だけ許可を求められます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ចង់ចែករំលែកអេក្រង់របស់អ្នក។ %2$@ ចែករំលែកវាតាមរយៈ %3$@ ដែល macOS នឹងសុំឱ្យអ្នកអនុញ្ញាតម្ដង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 공유하려고 합니다. %2$@은(는) %3$@을(를) 통해 공유하며, macOS에서 한 번 허용하도록 요청합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele skjermen din. %2$@ deler den gjennom %3$@, som macOS ber deg tillate én gang."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ chce udostępnić Twój ekran. %2$@ udostępnia go przez %3$@, na co macOS raz poprosi o zgodę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quer compartilhar sua tela. O %2$@ a compartilha por meio do %3$@, que o macOS pede para você permitir uma vez."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хочет показать ваш экран. %2$@ показывает его через %3$@, и macOS один раз попросит это разрешить."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ต้องการแชร์หน้าจอของคุณ %2$@ แชร์ผ่าน %3$@ ซึ่ง macOS จะขอให้คุณอนุญาตเพียงครั้งเดียว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekranınızı paylaşmak istiyor. %2$@ bunu %3$@ aracılığıyla paylaşır; macOS buna bir kez izin vermenizi ister."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хоче поширити ваш екран. %2$@ поширює його через %3$@, і macOS один раз попросить це дозволити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ muốn chia sẻ màn hình của bạn. %2$@ chia sẻ qua %3$@, và macOS sẽ hỏi bạn cho phép một lần."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要共享你的屏幕。%2$@ 通过 %3$@ 共享屏幕，macOS 会请你允许一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要分享你的螢幕。%2$@ 透過 %3$@ 分享螢幕，macOS 會請你允許一次。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperSteps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %1$@.\n2. Come back to %2$@ and choose what to share."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %1$@.\n2. عُد إلى %2$@ واختر ما تريد مشاركته."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %1$@.\n2. Vratite se u %2$@ i odaberite šta želite dijeliti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Slå %1$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %2$@, og vælg, hvad der skal deles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Aktiviere %1$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %2$@ zurück und wähle aus, was geteilt werden soll."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %1$@.\n2. Vuelve a %2$@ y elige qué compartir."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %1$@.\n2. Revenez dans %2$@ et choisissez ce que vous voulez partager."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %1$@.\n2. Torna su %2$@ e scegli cosa condividere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %1$@ をオンにします。\n2. %2$@ に戻り、共有するものを選びます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %1$@។\n2. ត្រឡប់ទៅ %2$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %1$@을(를) 켭니다.\n2. %2$@(으)로 돌아와 공유할 항목을 선택합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Slå på %1$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %2$@, og velg hva som skal deles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %1$@.\n2. Wróć do %2$@ i wybierz, co udostępnić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %1$@.\n2. Volte ao %2$@ e escolha o que compartilhar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %1$@.\n2. Вернитесь в %2$@ и выберите, что показать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %1$@\n2. กลับมาที่ %2$@ แล้วเลือกสิ่งที่จะแชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %1$@ uygulamasını açın.\n2. %2$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %1$@.\n2. Поверніться до %2$@ і виберіть, що поширити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %1$@.\n2. Quay lại %2$@ và chọn nội dung để chia sẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %1$@。\n2. 回到 %2$@ 并选择要共享的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %1$@。\n2. 回到 %2$@ 並選擇要分享的內容。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperStepsStillOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ still can’t record the screen.\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %2$@.\n2. Come back to %3$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال %1$@ غير قادر على تسجيل الشاشة.\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %2$@.\n2. عُد إلى %3$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ još ne može snimati ekran.\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %2$@.\n2. Vratite se u %3$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan stadig ikke optage skærmen.\n1. Slå %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %3$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann den Bildschirm noch nicht aufnehmen.\n1. Aktiviere %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %3$@ zurück."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ todavía no puede grabar la pantalla.\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %2$@.\n2. Vuelve a %3$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut toujours pas enregistrer l’écran.\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %2$@.\n2. Revenez dans %3$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può ancora registrare lo schermo.\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %2$@.\n2. Torna su %3$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はまだ画面を収録できません。\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %2$@ をオンにします。\n2. %3$@ に戻ります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ នៅតែមិនអាចថតអេក្រង់បាន។\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %2$@។\n2. ត្រឡប់ទៅ %3$@ វិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 아직 화면을 녹화할 수 없습니다.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %2$@을(를) 켭니다.\n2. %3$@(으)로 돌아옵니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan fortsatt ikke ta opp skjermen.\n1. Slå på %2$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %3$@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nadal nie może nagrywać ekranu.\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %2$@.\n2. Wróć do %3$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ainda não pode gravar a tela.\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %2$@.\n2. Volte ao %3$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ всё ещё не может записывать экран.\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %2$@.\n2. Вернитесь в %3$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ยังบันทึกหน้าจอไม่ได้\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %2$@\n2. กลับมาที่ %3$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ hâlâ ekranı kaydedemiyor.\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %2$@ uygulamasını açın.\n2. %3$@ uygulamasına dönün."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ досі не може записувати екран.\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %2$@.\n2. Поверніться до %3$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vẫn chưa thể ghi màn hình.\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %2$@.\n2. Quay lại %3$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 仍无法录制屏幕。\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %2$@。\n2. 回到 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 仍無法錄製螢幕。\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %2$@。\n2. 回到 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t share your screen: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ مشاركة شاشتك: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može dijeliti vaš ekran: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke dele din skærm: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Bildschirm nicht teilen: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede compartir tu pantalla: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas partager votre écran : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può condividere lo schermo: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は画面を共有できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចចែករំលែកអេក្រង់របស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 공유할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke dele skjermen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może udostępnić Twojego ekranu: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode compartilhar sua tela: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может показать ваш экран: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ แชร์หน้าจอของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekranınızı paylaşamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може поширити ваш екран: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể chia sẻ màn hình của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法共享你的屏幕：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法分享你的螢幕：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متابعة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nastavi"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsæt"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortfahren"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continua"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "続ける"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្ត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "계속"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsett"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontynuuj"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ดำเนินการต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devam"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продовжити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếp tục"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續"
+          }
+        }
+      }
+    },
+    "browser.location.helperDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your location: Location Services are off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Location Services."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام موقعك: خدمات الموقع متوقفة لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › خدمات الموقع."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu lokaciju: usluge lokacije su isključene za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Usluge lokacije."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din lokalitet: Lokalitetstjenester er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Lokalitetstjenester."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Standort nicht verwenden: Die Ortungsdienste sind für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Ortungsdienste."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu ubicación: la localización está desactivada para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Localización."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre position : le service de localisation est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Service de localisation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la tua posizione: la localizzazione è disattivata per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Localizzazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は位置情報を使用できません: %2$@ の位置情報サービスがオフになっています。システム設定 › プライバシーとセキュリティ › 位置情報サービス で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើទីតាំងរបស់អ្នកបានទេ៖ សេវាទីតាំងត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › សេវាទីតាំង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 위치를 사용할 수 없습니다: %2$@의 위치 서비스가 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 위치 서비스에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke posisjonen din: Stedstjenester er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Stedstjenester."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć Twojej lokalizacji: usługi lokalizacji są wyłączone dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Usługi lokalizacji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua localização: os Serviços de Localização estão desativados para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Serviços de Localização."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать вашу геопозицию: службы геолокации для %2$@ выключены. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Службы геолокации."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ตำแหน่งของคุณไม่ได้: บริการหาตำแหน่งปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › บริการหาตำแหน่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ konumunuzu kullanamıyor: %2$@ için Konum Servisleri kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Konum Servisleri bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати ваше місцезнаходження: служби локації для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Служби локації."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng vị trí của bạn: Dịch vụ định vị đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Dịch vụ định vị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的位置：%2$@ 的定位服务已关闭。请在“系统设置 › 隐私与安全性 › 定位服务”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的位置：%2$@ 的定位服務已關閉。請在「系統設定 › 隱私權與安全性 › 定位服務」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.location.helperServicesOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your location: Location Services are off on this Mac. Turn on Location Services and %2$@ in System Settings › Privacy & Security › Location Services."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام موقعك: خدمات الموقع متوقفة على هذا الـ Mac. شغّل خدمات الموقع و%2$@ في إعدادات النظام › الخصوصية والأمن › خدمات الموقع."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu lokaciju: usluge lokacije su isključene na ovom Macu. Uključite usluge lokacije i %2$@ u Postavke sistema › Privatnost i sigurnost › Usluge lokacije."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din lokalitet: Lokalitetstjenester er slået fra på denne Mac. Slå Lokalitetstjenester og %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Lokalitetstjenester."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Standort nicht verwenden: Die Ortungsdienste sind auf diesem Mac deaktiviert. Aktiviere die Ortungsdienste und %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Ortungsdienste."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu ubicación: la localización está desactivada en este Mac. Activa la localización y %2$@ en Ajustes del Sistema › Privacidad y seguridad › Localización."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre position : le service de localisation est désactivé sur ce Mac. Activez le service de localisation et %2$@ dans Réglages Système › Confidentialité et sécurité › Service de localisation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la tua posizione: la localizzazione è disattivata su questo Mac. Attiva la localizzazione e %2$@ in Impostazioni di Sistema › Privacy e sicurezza › Localizzazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は位置情報を使用できません: この Mac の位置情報サービスがオフになっています。システム設定 › プライバシーとセキュリティ › 位置情報サービス で位置情報サービスと %2$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើទីតាំងរបស់អ្នកបានទេ៖ សេវាទីតាំងត្រូវបានបិទនៅលើ Mac នេះ។ បើកសេវាទីតាំង និង %2$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › សេវាទីតាំង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 위치를 사용할 수 없습니다: 이 Mac의 위치 서비스가 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 위치 서비스에서 위치 서비스와 %2$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke posisjonen din: Stedstjenester er slått av på denne Macen. Slå på Stedstjenester og %2$@ i Systeminnstillinger › Personvern og sikkerhet › Stedstjenester."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć Twojej lokalizacji: usługi lokalizacji są wyłączone na tym Macu. Włącz usługi lokalizacji i %2$@ w Ustawieniach systemowych › Prywatność i ochrona › Usługi lokalizacji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua localização: os Serviços de Localização estão desativados neste Mac. Ative os Serviços de Localização e %2$@ em Ajustes do Sistema › Privacidade e Segurança › Serviços de Localização."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать вашу геопозицию: службы геолокации на этом Mac выключены. Включите службы геолокации и %2$@ в Системных настройках › Конфиденциальность и безопасность › Службы геолокации."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ตำแหน่งของคุณไม่ได้: บริการหาตำแหน่งปิดอยู่บน Mac เครื่องนี้ เปิดบริการหาตำแหน่งและ %2$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › บริการหาตำแหน่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ konumunuzu kullanamıyor: Bu Mac’te Konum Servisleri kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Konum Servisleri bölümünde Konum Servisleri’ni ve %2$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати ваше місцезнаходження: служби локації на цьому Mac вимкнено. Увімкніть служби локації та %2$@ у Системних параметрах › Приватність і безпека › Служби локації."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng vị trí của bạn: Dịch vụ định vị đang tắt trên máy Mac này. Bật Dịch vụ định vị và %2$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Dịch vụ định vị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的位置：这台 Mac 的定位服务已关闭。请在“系统设置 › 隐私与安全性 › 定位服务”中打开定位服务和 %2$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的位置：這部 Mac 的定位服務已關閉。請在「系統設定 › 隱私權與安全性 › 定位服務」中開啟定位服務和 %2$@。"
+          }
+        }
+      }
+    },
+    "browser.location.helperNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your location: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام موقعك: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu lokaciju: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din lokalitet: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Standort nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu ubicación: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre position : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la tua posizione: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は位置情報を使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើទីតាំងរបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 위치를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke posisjonen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć Twojej lokalizacji: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua localização: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать вашу геопозицию: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ตำแหน่งของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ konumunuzu kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати ваше місцезнаходження: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng vị trí của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的位置：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的位置：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.find.count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld matches"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "التطابقات: %lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podudaranja: %lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Resultater: %lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Treffer: %lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Coincidencias: %lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Correspondances : %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Corrispondenze: %lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ត្រូវគ្នា៖ %lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "일치 항목: %lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Treff: %lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dopasowania: %lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Correspondências: %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Совпадений: %lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ผลลัพธ์ที่ตรงกัน: %lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eşleşme: %lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Збігів: %lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Khớp: %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "匹配项：%lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%lld 個相符項目"
+          }
+        }
+      }
+    },
+    "browser.find.noMatches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matches"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致なし"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد تطابقات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nema podudaranja"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen resultater"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Treffer"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin coincidencias"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune correspondance"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna corrispondenza"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានការត្រូវគ្នា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일치하는 항목 없음"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen treff"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Brak dopasowań"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma correspondência"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нет совпадений"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีรายการที่ตรงกัน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eşleşme yok"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Немає збігів"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có kết quả khớp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无匹配项"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無符合項目"
+          }
+        }
+      }
+    },
+    "browser.find.position": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld / %2$lld"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld من %2$lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld od %2$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld af %2$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld von %2$lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld de %2$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld sur %2$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld di %2$lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld នៃ %2$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld/%2$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld av %2$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld z %2$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld de %2$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld из %2$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld จาก %2$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld / %2$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld з %2$lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld/%2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "第 %1$lld 个，共 %2$lld 个"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "第 %1$lld 個，共 %2$lld 個"
+          }
+        }
+      }
+    },
+    "browser.find.matchCase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match Case"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大文字と小文字を区別"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مطابقة حالة الأحرف"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Razlikuj velika i mala slova"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forskel på store og små bogstaver"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Groß-/Kleinschreibung beachten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Coincidir mayúsculas y minúsculas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Respecter la casse"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maiuscole/minuscole"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្គូផ្គងអក្សរធំតូច"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "대소문자 구분"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Skill mellom store og små bokstaver"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uwzględniaj wielkość liter"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diferenciar maiúsculas e minúsculas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Учитывать регистр"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตรงตามตัวพิมพ์เล็ก-ใหญ่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Büyük/küçük harf duyarlı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Враховувати регістр"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phân biệt chữ hoa chữ thường"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "区分大小写"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "區分大小寫"
+          }
+        }
+      }
+    },
+    "browser.protectedMedia.learnedSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الإعدادات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Postavke"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indstillinger"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einstellungen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ajustes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Réglages"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Impostazioni"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការកំណត់"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "설정"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Innstillinger"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ustawienia"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ajustes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Настройки"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ayarlar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Налаштування"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cài đặt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定"
           }
         }
       }

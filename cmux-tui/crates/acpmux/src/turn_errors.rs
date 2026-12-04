@@ -343,6 +343,57 @@ pub fn route_refused_text() -> String {
     )
 }
 
+/// Why a failed turn failed, as one stable code beside `chat.turn_failed` (ask-0d22d5d8ea).
+/// Leo, 2026-12-01: "thsi is the handoff state we need". A moved Cloud chat's first reply was
+/// often `chat.turn_failed`, and a reader had to parse the text to learn whether the machine
+/// was signed out, the sandbox refused it, or no gateway was online. Codes: `cloud.not_signed_in`, `cloud.sandbox_refused`,
+/// `gateway.offline`, `route.refused`, `route.account_signed_out`, `context`, `disk`,
+/// `rate_limit`, `capacity`, `transport`, `agent_exited`, `auth`, `refused_request`, else
+/// `unknown`.
+pub fn failure_cause(error: &str) -> &'static str {
+    let m = error.to_lowercase();
+    if is_route_refused(error) {
+        return "route.refused";
+    }
+    if is_route_account_signed_out(error) {
+        return "route.account_signed_out";
+    }
+    if m.contains("not signed in here") {
+        return "cloud.not_signed_in";
+    }
+    if m.contains("sandbox canary") {
+        return "cloud.sandbox_refused";
+    }
+    if m.contains("no cmux inference gateway") {
+        return "gateway.offline";
+    }
+    if is_context_overflow(error) {
+        return "context";
+    }
+    if is_disk_full(error) {
+        return "disk";
+    }
+    if is_usage_limit_error(error) {
+        return "rate_limit";
+    }
+    if is_capacity_error(error) {
+        return "capacity";
+    }
+    if is_limit_error(error) || crate::recovery::auth_kind(error).is_some() {
+        return "auth";
+    }
+    if is_refused_request(error) {
+        return "refused_request";
+    }
+    if error.starts_with("agent process closed") {
+        return "agent_exited";
+    }
+    if says_connection_dropped(error) || is_transient_not_found(error) {
+        return "transport";
+    }
+    "unknown"
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "turn_errors_tests.rs"]
 mod tests;

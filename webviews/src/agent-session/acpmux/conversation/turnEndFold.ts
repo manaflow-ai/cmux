@@ -1608,10 +1608,34 @@ export function playTurnEnd(
       ms = timing!.ms;
       if (fold.timer !== undefined) arm();
     }
-    const startsInView = (node: HTMLElement, from: number, height: number) => {
+    const startsAndDrawnInView = (node: HTMLElement, from: number, height: number) => {
       const drawn = drawnTop.get(node);
       return (drawn === undefined || bandSeen(drawn, height)) && startSeen(from, height);
     };
+    // A row that starts in the view but is laid out this pass above or below it (a send's rows moving the thread
+    // up) still plays when the row under it plays: that row plays from its captured place, so the captured places
+    // hold, and the two start joined. Gated out, it jumped to its place while the row under it played from where it
+    // was drawn: a band as tall as the move stood bare at the view's top for the fold's first frame (52 px over a
+    // row straddling the top, agent-pane-send-keeps-history-browser; https://github.com/manaflow-ai/cmux/issues/73317).
+    // A captured place gone stale by a scroll (turn-end-fold-row-out-of-view) leaves no row under it playing.
+    const joined = new Set<HTMLElement>();
+    for (let index = nodes.length - 2; index >= 0; index -= 1) {
+      const node = nodes[index]!;
+      const under = nodes[index + 1]!;
+      const before = was.get(node.dataset.rowId!);
+      const underBefore = was.get(under.dataset.rowId!);
+      if (!before || !underBefore) continue;
+      const height = preciseHeights.get(node) ?? 0;
+      const underHeight = preciseHeights.get(under) ?? 0;
+      if (
+        !startsAndDrawnInView(node, startTop(node, before.top), height) &&
+        startSeen(startTop(node, before.top), height) &&
+        (joined.has(under) || startsAndDrawnInView(under, startTop(under, underBefore.top), underHeight))
+      )
+        joined.add(node);
+    }
+    const startsInView = (node: HTMLElement, from: number, height: number) =>
+      joined.has(node) ? startSeen(from, height) : startsAndDrawnInView(node, from, height);
     // Rows excluded from motion are already at their final places. Moving rows must stay outside those
     // boxes, as ghosts do; captured positions no longer bound them.
     const atRest = nodes.flatMap((node, index) => {

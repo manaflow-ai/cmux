@@ -46,6 +46,12 @@ public final class LiveFeed: FeedActions {
     var fullReplies: [String: String] = [:]
     /// The transcript read of each turn item whose reply is being read (one per item).
     var replyReads: [String: Task<Void, Never>] = [:]
+    /// Whether finished turns become Feed cards (each reading its whole reply) and a connect
+    /// reads the Mac's history of them. Off while the Feed is hidden (``FeedGate``, read live):
+    /// those cards show nowhere else. Asks are kept either way (``waitingFor``, their answers).
+    var cards: Bool { cardsOverride ?? FeedGate.isEnabled() }
+    /// A fixed answer for ``cards`` (tests, a coordinator that names one).
+    var cardsOverride: Bool?
 
     /// Whether `itemID` is an ask this feed put in the Feed (its Mac answers it).
     func owns(_ itemID: String) -> Bool { askSessions[itemID] != nil }
@@ -101,7 +107,7 @@ public final class LiveFeed: FeedActions {
                 for id in asks { askKinds[id] = nil }
                 for id in asks { store.resolveElsewhere(id, text: "Answered") }
             }
-            guard recordKind == "turn_result" else { return }
+            guard recordKind == "turn_result", cards else { return }
             let item = turnItem(session, fallbackKey: "\(seq)", at: now())
             store.upsert(item, atTop: true)
             readFullReply(of: item, sessionID: session.id, turnID: session.lastTurnID, through: seq)
@@ -109,12 +115,6 @@ public final class LiveFeed: FeedActions {
             break
         case .sessionsLoaded(let sessions):
             hydrate(sessions)
-        case .sessionsChanged(let followed):
-            // A follow: only these chats changed since the list was current. Their finished turns
-            // join the Feed, and their asks answered elsewhere resolve; every other card stands.
-            let changed = Array(followed.changed.values)
-            resolveAnswered(among: changed)
-            hydrate(changed)
         }
     }
 
@@ -128,6 +128,7 @@ public final class LiveFeed: FeedActions {
     /// turns become cards, and only the newest `fullReplyReads` of those read
     /// their whole reply (older cards keep the summary's preview).
     func hydrate(_ sessions: [AcpmuxSession]) {
+        guard cards else { return }
         let turns = sessions.compactMap { session -> (FeedItem, AcpmuxSession)? in
             guard session.lastTurnStatus != nil, let turnID = session.lastTurnID else { return nil }
             return (turnItem(session, fallbackKey: turnID, at: session.lastTurnEndedAt ?? session.updatedAt ?? now()), session)
@@ -136,23 +137,11 @@ public final class LiveFeed: FeedActions {
         .prefix(FeedStore.memoryLimit)
         log.info("feed history \(turns.count, privacy: .public) of \(sessions.count, privacy: .public) sessions")
         store.mergeHistory(turns.map(\.0))
-        // `sessionsLoaded` is the authoritative watch reply, including an empty list.
-        // Marking here avoids treating channel readiness as a fetched Feed.
-        store.markKnown()
         // Replies of cards no longer in the Feed are let go.
         let shown = Set(store.items.map(\.id))
         fullReplies = fullReplies.filter { shown.contains($0.key) }
         for (item, session) in turns.prefix(Self.fullReplyReads) where shown.contains(item.id) {
             readFullReply(of: item, sessionID: session.id, turnID: session.lastTurnID, through: session.lastSeq)
-        }
-    }
-
-    /// Resolves the asks of `sessions` the Mac no longer has (answered on the Mac or elsewhere).
-    func resolveAnswered(among sessions: [AcpmuxSession]) {
-        for session in sessions where session.pendingPermissions == 0 {
-            guard let asks = openAsks.removeValue(forKey: session.id) else { continue }
-            for id in asks { askKinds[id] = nil }
-            for id in asks { store.resolveElsewhere(id, text: "Answered") }
         }
     }
 
@@ -197,29 +186,15 @@ public final class LiveFeed: FeedActions {
 
     // MARK: FeedActions
 
-    /// Pull to refresh: asks the Mac for the chats changed since the hub's list cursor
-    /// (``AcpmuxHub/followList(timeout:)``), adds their finished turns the Feed missed, resolves
-    /// asks the Mac no longer has, and reads the changed waiting chats' open asks. Its cost is the
-    /// changes: it used to read the whole list again (30-38 MB from a Mac with 10,000 chats). A Mac
-    /// whose acpmux cannot follow, or a hub that does not hold the whole list yet, is read whole
-    /// as before.
+    /// Pull to refresh: re-runs `_acpmux/watch` for the Mac's sessions, adds
+    /// any finished turns the Feed missed, resolves asks the Mac no longer
+    /// has, and reads each waiting session's open asks again.
     public func refresh() async throws {
         await terminal?.refresh()
         guard let hub else { throw AcpmuxConnection.RPCError(code: 0, message: "Not connected to your Mac", reason: nil) }
-        let sessions: [AcpmuxSession]
-        let byID: [String: AcpmuxSession]
-        if let followed = try await hub.followList(timeout: .seconds(20)) {
-            // The changed chats, and any waiting chat whose ask this Feed does not hold (a card
-            // answered from a notification, or an ask missed): a scan on the phone, no list read.
-            sessions = Array(followed.changed.values) + hub.sessions.values.filter {
-                $0.pendingPermissions > 0 && openAsks[$0.id] == nil && followed.changed[$0.id] == nil
-            }
-            byID = hub.sessions
-        } else {
-            sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
-            byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        }
+        let sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
         hydrate(sessions)
+        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0 {
             openAsks[sessionID] = nil
             for id in asks { askKinds[id] = nil }

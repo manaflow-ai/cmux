@@ -59,7 +59,7 @@ export function MachineSizeSection({
                     <span>{cloudPlanBadgeName(row.upgradePlan)}</span>
                   </span>
                 ) : (
-                  // No cmux NEXT plan makes this size (2XL past Max's 16 vCPU): a bare lock, nothing to buy.
+                  // Fallback when no self-serve plan includes this size: a bare lock, nothing to buy.
                   <span className="acpmux-cloud-size-badge" data-plan-lock="">
                     <LockIcon />
                   </span>

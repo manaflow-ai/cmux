@@ -8,6 +8,12 @@ import CmuxNextCompat
 /// (reset); ``cancel()`` drops it. The clock is injected so tests do not
 /// wait. Each fire records one wakeup in the ledger under `owner`.
 ///
+/// A deadline that fired is no longer pending: the fire is claimed on the
+/// timer's queue, then its action waits for its actor. A reset or cancel in
+/// that gap does not stop the action, so an owner whose action must not run
+/// after a reset checks its own generation in the action, on its actor
+/// (`AgentPaneSpareRefiller`, `AgentPaneSpareWarm`).
+///
 /// A timer made with an `early` window may run up to that much before its
 /// deadline on a wake that already happened (``WakeCoalescer``): the ledger
 /// then records it as `coalesced`, not as a wakeup of its own. Each deadline

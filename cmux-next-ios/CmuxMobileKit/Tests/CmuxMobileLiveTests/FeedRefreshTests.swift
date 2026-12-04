@@ -142,7 +142,9 @@ final class WatchReply: @unchecked Sendable {
     @Test func refreshWithNoMacFailsVisibly() async {
         let store = FeedStore(items: [])
         await store.refresh()
-        #expect(store.refreshError == FeedStore.notConnectedMessage)
+        // A refresh sends nothing, so it never says "Nothing was sent" (I37).
+        #expect(store.refreshError == FeedStore.notConnectedRefreshMessage)
+        #expect(store.refreshError?.contains("Nothing was sent") == false)
         store.clearRefreshError()
         #expect(store.refreshError == nil)
     }

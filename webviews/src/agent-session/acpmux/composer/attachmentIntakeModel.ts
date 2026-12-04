@@ -186,9 +186,15 @@ export type PendingAttachment = {
 };
 
 /// Style giving a tile its thumbnail shape (`size`; imageWork.ts thumbRatio): composerAttachments.css
-/// `[data-sized]` holds the height and width bounds, the ratio picks the width within them.
-export function imageShape(size: { width: number; height: number } | undefined): { aspectRatio: string } | undefined {
-  return size?.width && size.height ? { aspectRatio: String(thumbRatio(size.width, size.height)) } : undefined;
+/// `[data-sized]` holds the height and width bounds, the ratio picks the width within them. The ratio
+/// is a variable too, so a thumbnail in the text (markdownField.css) can pick its height from its
+/// width bound: a wide one is shorter, never cropped.
+export function imageShape(
+  size: { width: number; height: number } | undefined,
+): { aspectRatio: string; "--acpmux-thumb-ratio": string } | undefined {
+  if (!size?.width || !size.height) return undefined;
+  const ratio = String(thumbRatio(size.width, size.height));
+  return { aspectRatio: ratio, "--acpmux-thumb-ratio": ratio };
 }
 
 /// How long a dropped or pasted image's or video's tile may be held unseen for its header, so it
