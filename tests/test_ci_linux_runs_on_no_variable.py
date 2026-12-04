@@ -52,8 +52,6 @@ REMAINING: dict[str, int] = {
     "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 4,
-    # mac-fallback: CI_SWIFT_MAC_FALLBACK_STEP puts it on cmux-linux, else the macOS 15 pool.
-    "swift-linux-packages.yml": 1,
 }
 
 

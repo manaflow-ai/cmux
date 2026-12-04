@@ -80,13 +80,18 @@ HARNESS_ID = "gswfake"
 LATENCY_WINDOW_S = 8.0
 
 EDITS = {
+    # The marker opens the row, never sized away: appended after the controls it drew past the end of a narrow
+    # pane's full row (step 6b3a803f, 2026-12-03, four panes on a 1920 px display: GSW in both chats' DOM text,
+    # no change in either pane's film), where the row's own fit steps cannot make room for it.
     "composer": ("webviews/src/agent-session/acpmux/ComposerFoot.tsx",
-                 "{children}</InQuietRow.Provider>",
-                 "{children}<span style={{marginLeft: 6}}>GSW</span></InQuietRow.Provider>"),
-    # Under the search field: Settings has no title since Lawrence 2026-11-23 ("remove settings header").
+                 "<InQuietRow.Provider value={true}>{children}",
+                 "<InQuietRow.Provider value={true}><span style={{flex: \"none\", marginInlineEnd: 6}}>GSW</span>{children}"),
+    # Over the search field: Settings has no title since Lawrence 2026-11-23 ("remove settings header"). The anchor
+    # is the sidebar's own tag, not the search field's props, which change (onRest, 2026-12-02, left this anchor
+    # matching nothing).
     "settings": ("webviews/src/pages/settings/components/SettingsApp.tsx",
-                 "<SearchField query={query} onQuery={setQuery} onSubmit={submit} />",
-                 "<SearchField query={query} onQuery={setQuery} onSubmit={submit} /><span>GSW</span>"),
+                 '<aside className="sidebar">',
+                 '<aside className="sidebar"><span>GSW</span>'),
 }
 # Where each edit's marker draws (its "GSW" span), read in the chat pages' DOM when warm run 0 drew nothing: the
 # marker absent means the save never re-rendered the component; present means it drew out of the watched region.
@@ -631,7 +636,7 @@ class Scenario:
             return f"no dev-server.log at {src}"
         return "\n".join(src.read_text(errors="replace").splitlines()[-lines:])
 
-    def no_change_cause(self, kind, since_rows) -> str:
+    def no_change_cause(self, kind, since_rows, film=None) -> str:
         """Why warm run 0 of a save series drew nothing, named from what can be read: where the pages load from,
         whether the save reached them (the in-page timing rows), and the dev server's last lines."""
         pages = self.page_sources()
@@ -654,11 +659,39 @@ class Scenario:
             else:
                 cause += (f": {MARKERS[kind]} holds the GSW marker in chat-{','.join(shown)}, so it re-rendered and drew "
                           "out of the watched rect, or under something that covers it")
+        if rows > 0 and film:
+            cause += f"; {self.window_change(film)}"
         self.results["latency"][f"{kind}-cause"] = {"cause": cause, "pages": pages, "status": status, "marker": marker,
                                                     "timing_rows": rows, "dev_server_log_tail": self.dev_log_tail()}
         log(f"GSW-FLEET {kind}: warm run 0 showed no change: {cause}\n  pages: {pages}\n  marker: {marker}\n"
             f"  status: {status}\n  dev-server.log tail:\n{self.dev_log_tail()}")
         return cause
+
+    def window_change(self, film) -> str:
+        """Where warm run 0's film changed at all, over the whole movie, against the watched regions (movie pixels):
+        a change outside every region is a region miss (a wrong scale or rect); none anywhere means the update never
+        reached the screen. The cron part's artifact holds only report.json, so this line is all a reader gets."""
+        try:
+            movie = Path(film.get("movie") or "")
+            marks = GS.read_marks(self.out / "runs" / movie.stem / "marks.txt")
+            width, height, _, _ = GS.probe_video(movie)
+            samples, times, sw, _ = GS.frames(movie, (0, 0, width, height))
+            trigger = marks.get("trigger", 1.5)
+            before_idx = [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1] or [0]
+            before, end = samples[before_idx[-1]], samples[max(0, len(samples) - 4)]
+            where = GS.changed_samples(before, end)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError, SystemExit) as error:
+            return f"the window film was not read: {str(error)[:200]}"
+        regions = {name: list(rect) for name, rect in getattr(self, "regions", [])}
+        if not where:
+            return (f"no pixel of the whole {width}x{height} window film changed from before the save to its end "
+                    f"({len(samples)} frames, {sum(1 for t in times if t >= trigger)} after the save): the update "
+                    "never reached the screen")
+        xs, ys = [i % sw for i in where], [i // sw for i in where]
+        k = GS.SCALE
+        box = [min(xs) * k, min(ys) * k, (max(xs) - min(xs) + 1) * k, (max(ys) - min(ys) + 1) * k]
+        return (f"the window film changed in {len(where)} samples at x,y,w,h {box} (movie pixels, {width}x{height}); "
+                f"watched regions {regions}")
 
     def marker_dom(self, kind) -> dict:
         """{chat key: {count, marker, text}}: the edit's element in each chat page (MARKERS) and whether its drawn text
@@ -760,7 +793,7 @@ class Scenario:
                 results.append(result)
             elif watch and not result.get("error") and not any(
                     result.get("regions", {}).get(w, {}).get("first_change_ms") is not None for w in watch):
-                self.no_change_cause(kind, since_rows)
+                self.no_change_cause(kind, since_rows, result)
                 break
             time.sleep(0.5)
         if self.edit(edit, False) == "saved":
@@ -840,20 +873,28 @@ def main():
     GS = load("graceful_swap", harness)
     s = Scenario(opts)
     status = 0
+    stage = "launch"
     try:
         s.launch()
+        stage = "build"
         s.build()
         if opts.films:
+            stage = "films"
             s.films()
         if opts.series:
+            stage = "latency"
             s.latency()
     except SystemExit as error:
         log(f"GSW-FLEET stopped: {error}")
+        # summary.json carries why it stopped, and where: the perf cron's hot-swap part read only "exited 1" for all
+        # three surfaces (step 842906877aee, 2026-11-30) while the reason sat in a Mac log nobody could read.
+        s.results["stopped"] = {"stage": stage, "cause": str(error)[:400]}
         status = 1
     except Exception as error:  # noqa: BLE001
         import traceback
         traceback.print_exc()
         log(f"GSW-FLEET failed: {error}")
+        s.results["stopped"] = {"stage": stage, "cause": f"{type(error).__name__}: {error}"[:400]}
         status = 1
     finally:
         (Path(opts.out) / "summary.json").write_text(json.dumps(s.results, indent=2, default=str) + "\n")

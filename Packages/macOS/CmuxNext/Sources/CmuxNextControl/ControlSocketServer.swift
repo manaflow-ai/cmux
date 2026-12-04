@@ -3,6 +3,7 @@ import CmuxNextSettings
 import Darwin
 import CmuxNextWakeups
 import CmuxNextCompat
+import os
 
 /// The app control socket: a Unix stream socket speaking the old app's
 /// line protocol (one v2 JSON request per line, one JSON response line per
@@ -35,7 +36,8 @@ public final class ControlSocketServer: Sendable {
         public var maxLineBytes: Int
         /// Parsed request lines that may wait per connection before reading pauses.
         public var maxQueuedLinesPerConnection: Int
-        /// Unsent response bytes per connection before the client is dropped.
+        /// Unsent response bytes per connection before the client is dropped. One reply
+        /// longer than this is answered with a `response_too_large` error instead.
         public var maxOutboxBytesPerConnection: Int
         /// A symlink to `path` kept at the socket's old name, for tools that
         /// still use it; made only where nothing is, removed on stop.
@@ -86,12 +88,29 @@ public final class ControlSocketServer: Sendable {
 
     public let configuration: Configuration
     public let router: ControlRouter
-    private let acceptQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept")
-    private let state = Mutex(ServerState())
+    let acceptQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept")
+    let state = Mutex(ServerState())
 
     struct ServerState {
         var listener: (any DispatchSourceRead)?
+        /// The listening socket that `listener` and `acceptWatch` read.
+        var listenerHandle: ListenerDescriptor?
+        /// The stall watch on the listening socket (``acceptWatchFired(_:)``), on its own queue; it never accepts.
+        var acceptWatch: (any DispatchSourceRead)?
+        var acceptWatchSuspended = false
         var socketIdentity: (dev: dev_t, ino: ino_t)?
+        /// The `flock`ed owner lock beside the socket (``ownerLockPath(for:)``), held from start to stop.
+        var ownerLock: Int32?
+        /// Another live server's socket found at the path and left there (logged once, probed once).
+        var leftAlone: (dev: dev_t, ino: ino_t)?
+        /// Runs of the accept handler so far; the stall check compares two readings.
+        var acceptRuns: UInt64 = 0
+        /// While the listener is paused on an accept failure: when its retry is due (uptime nanoseconds).
+        var retryDue: UInt64?
+        /// A stall recovery queued on the accept queue that has not run yet (a blocked accept queue keeps it set).
+        var recoveryQueued = false
+        /// Stall faults seen; logged at 1, 2, 4, 8, ... so a stall that persists does not flood the log.
+        var stallFaults: UInt64 = 0
         var connections: [ControlConnectionID: ControlConnection] = [:]
         var nextConnection: UInt64 = 1
         /// Spacing of accept retries while descriptors are exhausted.
@@ -107,7 +126,13 @@ public final class ControlSocketServer: Sendable {
     typealias BindCall = @Sendable (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32
     private let acceptCall: AcceptCall
     let bindCall: BindCall
-    private let acceptRetry = DemandTimer(owner: "ControlSocketServer.acceptRetry")
+    let acceptRetry = DemandTimer(owner: "ControlSocketServer.acceptRetry")
+    /// The stall watch's queue: never the accept queue, so a blocked accept queue is still seen.
+    let watchQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept-watch")
+    /// The stall watch's confirmation deadline (``acceptWatchFired(_:)``).
+    let stallCheck = DemandTimer(owner: "ControlSocketServer.stallCheck")
+    /// How long a waiting connection may see no run of the accept handler before the listener counts as stalled.
+    let stallConfirmation: Duration
     /// Puts the socket file back when something deletes it (``ControlSocketPathWatch``).
     private let pathWatch = Mutex<[ControlSocketPathWatch]>([])
 
@@ -116,11 +141,12 @@ public final class ControlSocketServer: Sendable {
     }
 
     init(configuration: Configuration, router: ControlRouter, accept: @escaping AcceptCall,
-         bind: @escaping BindCall = { Darwin.bind($0, $1, $2) }) {
+         bind: @escaping BindCall = { Darwin.bind($0, $1, $2) }, stallConfirmation: Duration = .seconds(1)) {
         self.configuration = configuration
         self.router = router
         self.acceptCall = accept
         self.bindCall = bind
+        self.stallConfirmation = stallConfirmation
     }
 
     deinit {
@@ -139,33 +165,70 @@ public final class ControlSocketServer: Sendable {
     /// Open client connections.
     public var connectionCount: Int { state.withLock { $0.connections.count } }
 
-    /// Binds and starts accepting. Throws instead of replacing a live socket.
+    /// Binds and starts accepting. Throws instead of replacing a live socket: one that accepts, or one whose owner
+    /// lock a live server holds (its backlog may be full, which a connect cannot tell from a dead socket).
     public func start() throws {
         guard configuration.accessMode != .off else { throw StartError.disabled }
         guard !isRunning else { return }
         let path = configuration.path
         try Self.makeStateDirectory(for: path, protectExisting: configuration.protectStateDirectory)
-        try Self.reclaimStalePath(path)
-        let (source, identity) = try makeListener()
+        let lock = try Self.takeOwnerLock(for: path)
+        let listener: (source: any DispatchSourceRead, identity: (dev: dev_t, ino: ino_t)?, handle: ListenerDescriptor)
+        do {
+            // Holding the lock, no other server of this build serves the path: a refused socket there is stale.
+            try Self.reclaimStalePath(path, ownerLockHeld: lock != nil)
+            listener = try makeListener()
+        } catch {
+            if let lock { Self.releaseOwnerLock(lock, for: path) }
+            throw error
+        }
+        let source = listener.source
+        let watch = makeAcceptWatch(listener.handle)
         state.withLock {
+            // Resumed before they are published: stop() may cancel them from another thread, and an inactive
+            // source must never be cancelled or released.
+            source.resume()
+            watch.resume()
             $0.listener = source
-            $0.socketIdentity = identity
+            $0.listenerHandle = listener.handle
+            $0.acceptWatch = watch
+            $0.acceptWatchSuspended = false
+            $0.socketIdentity = listener.identity
+            $0.ownerLock = lock
+            $0.leftAlone = nil
+            $0.retryDue = nil
+            $0.recoveryQueued = false
         }
         router.setTransportInfo(socketPath: path, accessMode: configuration.accessMode.rawValue)
-        source.resume()
-        var watches = [ControlSocketPathWatch(path: path, queue: acceptQueue) { [weak self] in self?.restoreSocket() ?? true }]
+        var watches = [
+            ControlSocketPathWatch(path: path, queue: acceptQueue, isCurrent: { [weak self] info in self?.isCurrentEntry(info) ?? true }) { [weak self] in
+                self?.restoreSocket() ?? true
+            },
+        ]
+        if lock != nil {
+            // A regular file: the watch follows the entry itself, so it costs nothing until the file goes.
+            watches.append(ControlSocketPathWatch(path: Self.ownerLockPath(for: path), queue: acceptQueue,
+                                                  isCurrent: { [weak self] info in self?.isOwnLockFile(info) ?? true }) { [weak self] in
+                self?.renewOwnerLock() ?? true
+            })
+        }
         if let link = configuration.compatibilityLink {
             Self.makeLink(link, to: path)
             // The link yields to another app's live socket at its path: no /tmp watch for it.
             watches.append(ControlSocketPathWatch(path: link, queue: acceptQueue, yieldsToHeldPath: true) { Self.makeLink(link, to: path) })
         }
-        pathWatch.withLock { $0 = watches }
-        watches.forEach { $0.start() }
+        // A stop() that ran meanwhile already emptied the watches: none is installed for a stopped server.
+        let installed = pathWatch.withLock { current -> Bool in
+            guard isRunning else { return false }
+            current = watches
+            return true
+        }
+        if installed { watches.forEach { $0.start() } }
     }
 
-    /// A listening socket bound at the configured path, its read source not yet resumed, and the
-    /// socket file's identity.
-    private func makeListener() throws -> (any DispatchSourceRead, (dev: dev_t, ino: ino_t)?) {
+    /// A listening socket bound at the configured path, its read source not yet resumed, the
+    /// socket file's identity, and the listening descriptor.
+    func makeListener() throws -> (source: any DispatchSourceRead, identity: (dev: dev_t, ino: ino_t)?, handle: ListenerDescriptor) {
         let path = configuration.path
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw StartError.system(call: "socket", errno: errno) }
@@ -185,45 +248,10 @@ public final class ControlSocketServer: Sendable {
 
         var info = stat()
         let identity = lstat(path, &info) == 0 ? (dev: info.st_dev, ino: info.st_ino) : nil
-        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: acceptQueue)
-        source.setEventHandler { [weak self] in self?.acceptPending(listener: descriptor) }
-        source.setCancelHandler { close(descriptor) }
+        let handle = ListenerDescriptor(descriptor)
+        let source = makeReadSource(handle)
         shouldClose = false
-        return (source, identity)
-    }
-
-    /// Binds a new listener at the path ``ControlSocketPathWatch`` found
-    /// missing and returns whether the socket is back. The bind's
-    /// `RENAME_EXCL` loses to anyone who created the path meanwhile, so another
-    /// server's socket or a file is never replaced. Runs on `acceptQueue`, the
-    /// queue of the old listener's accept handler, so the swap never races an
-    /// accept pausing on descriptor exhaustion.
-    private func restoreSocket() -> Bool {
-        guard isRunning else { return true }
-        guard let made = try? makeListener() else { return false }
-        let (source, identity) = made
-        let old: (any DispatchSourceRead)? = state.withLock { state in
-            guard let old = state.listener else { return nil }  // stopped meanwhile
-            if state.acceptSuspended { old.resume() }  // a suspended source never runs its cancel handler
-            state.acceptSuspended = false
-            state.acceptBackoff.reset()
-            // Resumed before it is published: stop() may cancel it from another
-            // thread, and an inactive source must never be cancelled or released.
-            source.resume()
-            state.listener = source
-            state.socketIdentity = identity
-            return old
-        }
-        guard let old else {
-            source.resume()  // never resumed above; cancel needs an active source to close the fd
-            source.cancel()
-            Self.unlinkIfOwn(configuration.path, identity)
-            return true
-        }
-        acceptRetry.cancel()
-        WakeupLedger.shared.record("ControlSocketServer.restore", reason: "socket file restored")
-        old.cancel()
-        return true
+        return (source, identity, handle)
     }
 
     /// Closes the listener and every connection, then binds the socket again
@@ -238,48 +266,40 @@ public final class ControlSocketServer: Sendable {
     /// if it is still the one this server created.
     public func stop() {
         acceptRetry.cancel()
+        stallCheck.cancel()
         pathWatch.withLock { watches in
             watches.forEach { $0.stop() }
             watches = []
         }
-        let (listener, identity, connections) = state.withLock { state in
-            let result = (state.listener, state.socketIdentity, Array(state.connections.values))
+        let (listener, watch, identity, connections, lock) = state.withLock { state in
+            let result = (state.listener, state.acceptWatch, state.socketIdentity, Array(state.connections.values), state.ownerLock)
             // A suspended source never runs its cancel handler (the listener fd would leak).
             if state.acceptSuspended { state.listener?.resume() }
+            if state.acceptWatchSuspended { state.acceptWatch?.resume() }
             state.acceptSuspended = false
+            state.acceptWatchSuspended = false
             state.listener = nil
+            state.listenerHandle = nil
+            state.acceptWatch = nil
             state.socketIdentity = nil
+            state.ownerLock = nil
+            state.leftAlone = nil
+            state.retryDue = nil
+            state.recoveryQueued = false
             state.connections = [:]
             return result
         }
-        guard listener != nil || !connections.isEmpty else { return }
+        guard listener != nil || !connections.isEmpty || lock != nil else { return }
         listener?.cancel()
+        watch?.cancel()
         connections.forEach { $0.close() }
         Self.unlinkIfOwn(configuration.path, identity)
+        // After the socket file: a server that takes the lock next finds the path free.
+        if let lock { Self.releaseOwnerLock(lock, for: configuration.path) }
         if let link = configuration.compatibilityLink { Self.unlinkLink(link, to: configuration.path) }
     }
 
     // MARK: - Accepting
-
-    private func pauseAccepting() {
-        let delay: Duration? = state.withLock { state in
-            guard let listener = state.listener, !state.acceptSuspended else { return nil }
-            state.acceptSuspended = true
-            listener.suspend()
-            return state.acceptBackoff.next()
-        }
-        guard let delay else { return }
-        WakeupLedger.shared.record("ControlSocketServer.accept", reason: "descriptor exhaustion")
-        acceptRetry.schedule(after: delay) { [weak self] in self?.resumeAccepting() }
-    }
-
-    private func resumeAccepting() {
-        state.withLock { state in
-            guard state.acceptSuspended else { return }
-            state.acceptSuspended = false
-            state.listener?.resume()
-        }
-    }
 
     /// Accepts every waiting connection. The listener is non-blocking and
     /// its read source level-triggered, so each exit path either drained
@@ -287,7 +307,8 @@ public final class ControlSocketServer: Sendable {
     /// failure that leaves the connection queued (EMFILE, ENFILE, ENOBUFS,
     /// ENOMEM) suspends it and resumes after a capped backoff; retrying at
     /// once would spin at 100% CPU until descriptors free up.
-    private func acceptPending(listener: Int32) {
+    func acceptPending(listener: Int32) {
+        state.withLock { $0.acceptRuns &+= 1 }
         // wakeup-allow: drains the accept backlog; EAGAIN returns (readiness), other failures pause with Backoff
         while true {
             let client = acceptCall(listener)
@@ -297,12 +318,15 @@ public final class ControlSocketServer: Sendable {
                     continue // this connection is gone; try the next one
                 case EAGAIN:
                     return // backlog drained; the source fires on the next one
-                default:
-                    pauseAccepting()
+                case let code:
+                    pauseAccepting(errno: code)
                     return
                 }
             }
-            state.withLock { $0.acceptBackoff.reset() }
+            state.withLock {
+                $0.acceptBackoff.reset()
+                $0.acceptRuns &+= 1  // per connection too: a long drain is progress, not a stall
+            }
             _ = fcntl(client, F_SETFD, FD_CLOEXEC)
             var noSigPipe: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -336,13 +360,31 @@ public final class ControlSocketServer: Sendable {
                         break
                     }
                     let (response, keepOpen) = await authorizer.respond(to: line, router: router, connection: id)
-                    if let response { connection.send(response) }
+                    if let response { connection.send(Self.fitting(response, request: line, limit: limits.maxOutboxBytes)) }
                     connection.lineConsumed()
                     if !keepOpen { break }
                 }
                 connection.close()
             }
         }
+    }
+
+    /// `response`, or, when that one line alone is longer than the outbox cap, a `response_too_large` error for the
+    /// same request that names the cap. Such a line could never be sent: the connection would drop it by closing, and
+    /// the client would read only EOF, with nothing saying why. A client that stops reading is still disconnected once
+    /// its unsent replies pass the cap (`ControlConnection.send`).
+    static func fitting(_ response: String, request: String, limit: Int) -> String {
+        let bytes = response.utf8.count + 1
+        guard bytes > limit else { return response }
+        let line = ControlAuthorizer.unwrapEnvelopes(request.trimmingCharacters(in: .whitespacesAndNewlines))
+        let id = try? ControlWire.decode(line).get().id
+        let error = ControlError(
+            code: "response_too_large",
+            message: ControlStrings.format("control.error.responseTooLarge",
+                                           "Response of %1$lld bytes is over the %2$lld-byte limit for one reply; ask for less", bytes, limit),
+            data: ["bytes": JSONValue(bytes), "limit": JSONValue(limit)]
+        )
+        return ControlWire.encode(id: id, error: error)
     }
 
     struct Peer: Sendable {
@@ -362,3 +404,5 @@ public final class ControlSocketServer: Sendable {
         return Peer(pid: hasPID ? pid : nil, uid: hasUID ? uid : nil, consent: SessionConsentPeer(connection: descriptor))
     }
 }
+
+let controlSocketLog = Logger(subsystem: "com.cmuxterm.app.next", category: "control-socket")

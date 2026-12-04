@@ -72,13 +72,13 @@ import CmuxNextAccounts
         #expect(StripeCheckoutMode(url: welcome) == .unknown)
     }
 
-    @Test func liveCheckoutIsRefusedUntilTurnedOn() throws {
+    @Test func liveCheckoutPolicyGatingAndShippedDefault() throws {
         let live = try #require(URL(string: "https://checkout.stripe.com/c/pay/cs_live_a1B2"))
         let test = try #require(URL(string: "https://checkout.stripe.com/c/pay/cs_test_a1B2"))
         #expect(BillingLivePolicy(liveCheckout: false).refuses(live))
         #expect(!BillingLivePolicy(liveCheckout: false).refuses(test))
         #expect(!BillingLivePolicy(liveCheckout: true).refuses(live))
-        #expect(BillingLivePolicy.shipped.liveCheckout == false)
+        #expect(BillingLivePolicy.shipped.liveCheckout == true)
     }
 
     @Test func checkoutBodyCarriesOnlyThePlanAndTheTeam() throws {

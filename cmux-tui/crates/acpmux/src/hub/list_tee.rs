@@ -1,6 +1,6 @@
 //! One v1 list mark queue and one summary builder, until chat actors own rows.
 mod refused;
-mod summary;
+pub(crate) mod summary;
 use super::*;
 #[cfg(test)]
 use acpmux_book::index::IndexPage;

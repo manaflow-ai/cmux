@@ -32,6 +32,9 @@ Usage: browser-focus-mode-toggle-live.py --socket /tmp/cmux-debug-<tag>.sock [--
 Exit status 0 when no press missed.
 """
 import argparse, http.server, json, os, socket, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import in_tree_mode  # noqa: E402  the page mode --key-window page needs
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
@@ -287,6 +290,12 @@ STATE = {"tab": None}
 def main():
     if not wait(lambda: (rpc("debug.windows") or {}).get("windows"), 60):
         sys.exit("the app does not answer on " + opts.socket)
+    if opts.key_window == "page":
+        # `debug.key key_window: page` makes the Chromium page's own window key, which exists only with in-tree pages
+        # off, and they are on by default. This script attaches, so it can only check the mode (in_tree_mode.py).
+        problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if problem:
+            sys.exit(f"{problem}: launch the app with CMUX_IN_TREE_PAGES=0 for --key-window page")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = opts.url or f"http://127.0.0.1:{server.server_address[1]}/"

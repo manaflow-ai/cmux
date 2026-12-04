@@ -43,6 +43,7 @@ import { LIT_OPACITY, threadMinimapLit } from "./lit.experiment";
 import { MARK_OPACITY, threadMinimapMark } from "./mark.experiment";
 import { threadMinimapWave } from "./wave.experiment";
 import { HoverWave, ZipperWave } from "./hoverWave";
+import { dropListOrigin, listOrigin } from "./listOrigin";
 import { RailRevealIntent } from "./railIntent";
 import { REST_REVEAL_SWITCH, threadMinimapReveal } from "./reveal.experiment";
 import { INCOMING_LOOK, threadMinimapIncoming } from "./incoming.experiment";
@@ -92,6 +93,8 @@ import {
   type RowsChange,
   WAVE_SHAPES,
   replyMore,
+  replyPreview,
+  type ReplyBlock,
   keepsIndexed,
   railEntries,
   sameEntries,
@@ -234,6 +237,12 @@ function latestTopsOf(source: MinimapSource): RowTops {
   };
 }
 
+/// The prompt's seq from its row id (`user-<seq>`, promptHeads.ts `id`), or undefined.
+function turnSeqOf(id: string | undefined): number | undefined {
+  const match = id === undefined ? null : /^user-(\d+)$/.exec(id);
+  return match ? Number(match[1]) : undefined;
+}
+
 type ThreadMinimapProps = Parameters<typeof ThreadMinimapView>[0];
 /// Props compare by value, the box by its numbers (the transcript builds a new one per render).
 function sameMinimapProps(prev: ThreadMinimapProps, next: ThreadMinimapProps): boolean {
@@ -269,6 +278,7 @@ function ThreadMinimapView({
   promptCount: summaryCount,
   loadThrough,
   loadPromptIndex,
+  loadTurnPreview,
   sessionId,
   scroller,
   viewportHeight,
@@ -296,6 +306,9 @@ function ThreadMinimapView({
   /// Asks for the chat's prompt index, which names every pending tick (the pane client's
   /// `loadPromptIndex`): on hover or click of a pending tick. True once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Reads the start of the reply to the prompt at `seq` (the pane client's `loadTurnPreview`): the card
+  /// on an indexed turn the index carried no reply head for (an older daemon) previews it from that.
+  loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
@@ -678,6 +691,9 @@ function ThreadMinimapView({
   // in use (hovered, focused, scrubbed, revealed) so ticks draw whole; at rest it keeps its gutter.
   const inUse = railRevealed || hovered !== undefined || domFocus !== undefined || cardFocus || scrubbing;
   const widens = (placement.overlapsText && railVisible) || (inUse && placement.width < TICK_BOX + 4);
+  // The rail placed anew moves the list's box with no scroll or resize event: the hover path's cached
+  // origin (listOrigin.ts) measures again on its next read.
+  useLayoutEffect(() => dropListOrigin(list.current), [boxTop, height, side, placement.reserve, placement.left]);
   const railWidth = widens ? ROW_WIDTH : placement.width;
   // The occluded rail's hover strip reaches the text edge, so text clicks, links and selection drags
   // stay the text's, and covers at least the resting ticks drawn there: a chat column narrower than
@@ -833,6 +849,7 @@ function ThreadMinimapView({
       railBrowsing.current = { sessionId: live.current.sessionId };
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       target.scrollTop += wheelPixels(event, target.clientHeight);
+      dropListOrigin(target);
     };
     node.addEventListener("wheel", wheel, { capture: true, passive: false });
     return () => node.removeEventListener("wheel", wheel, { capture: true });
@@ -1227,6 +1244,32 @@ function ThreadMinimapView({
   // A card open on a pending tick asks for the prompt index, naming every pending tick in one read; the rail's one ask per chat (askPromptIndex) bounds it, and nothing runs per token.
   // An ask that did not name them is asked again with capped backoff while the card stays open (RFD 0199 §5, indexRetry.ts).
   const cardPending = showCard && cardTurn?.pending === true;
+  // A card on an indexed turn (no row held) with no reply head reads one bounded page for it, kept per
+  // chat in the client's LRU (RFD 0199 4b); the card draws its words once they come.
+  const fallbackSeq =
+    showCard && cardTurn && !cardTurn.pending && cardTurn.index < 0 && cardTurn.reply.length === 0
+      ? turnSeqOf(cardTurn.id)
+      : undefined;
+  const [fallback, setFallback] = useState<{ key: string; reply: ReplyBlock[] } | undefined>(undefined);
+  const loadTurnPreviewNow = useRef(loadTurnPreview);
+  loadTurnPreviewNow.current = loadTurnPreview;
+  const fallbackKey = fallbackSeq === undefined ? undefined : cardTurn!.key;
+  useEffect(() => {
+    const read = loadTurnPreviewNow.current;
+    if (fallbackSeq === undefined || fallbackKey === undefined || !read) return;
+    let live = true;
+    void read(fallbackSeq).then(
+      (text) => {
+        if (live && text) setFallback({ key: fallbackKey, reply: replyPreview(text) });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [fallbackSeq, fallbackKey]);
+  const cardReply =
+    cardTurn && cardTurn.reply.length === 0 && fallback?.key === cardTurn.key ? fallback.reply : cardTurn?.reply;
   useEffect(() => {
     if (!cardPending) return;
     return retryIndexWhileOpen(askPromptIndex);
@@ -1260,6 +1303,7 @@ function ThreadMinimapView({
         if (next !== scrolled) {
           // scroll-writer-ok: the prompt rail's own list, not the transcript.
           node.scrollTop = next;
+          dropListOrigin(node);
           listOffset.current = next;
           moved -= next - scrolled;
           scrolled = next;
@@ -1311,7 +1355,7 @@ function ThreadMinimapView({
       const over = live.current.hovered;
       const y = pointerY.current;
       if (over === undefined || y === undefined || scrub.current?.moved) return;
-      const under = Math.floor((y - node.getBoundingClientRect().top + node.scrollTop) / rowPitch);
+      const under = Math.floor((y - listOrigin(node)) / rowPitch);
       const index = Math.max(0, Math.min(live.current.turns.length - 1, under));
       if (index === over) return;
       setHovered(index);
@@ -1355,6 +1399,7 @@ function ThreadMinimapView({
       if (listOffset.current === 0) return;
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = 0;
+      dropListOrigin(node);
       listOffset.current = 0;
       setListTop(0);
       return;
@@ -1398,6 +1443,7 @@ function ThreadMinimapView({
       if (Math.abs(next - current) < 0.5) return;
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = next;
+      dropListOrigin(node);
       // railScrollTop keeps it inside the list's room, so the list takes it as is.
       listOffset.current = next;
       setListTop(next);
@@ -1600,7 +1646,7 @@ function ThreadMinimapView({
   const indexAt = (clientY: number) => {
     const node = list.current;
     if (!node) return 0;
-    const index = Math.floor((clientY - node.getBoundingClientRect().top + node.scrollTop) / rowPitch);
+    const index = Math.floor((clientY - listOrigin(node)) / rowPitch);
     return Math.max(0, Math.min(turns.length - 1, index));
   };
   /// Ends press `state` on `node` (watchPress: pointerup, or a release the page never heard).
@@ -1619,7 +1665,7 @@ function ThreadMinimapView({
   const fades = railFades(browsing ? undefined : onScreen, turns.length, height, listTop, rowPitch);
   const fadeReach = railFadeReach(turns.length, height, listTop, rowPitch);
   const inTickContent = (event: React.PointerEvent<HTMLElement>, node: HTMLElement) => {
-    const y = event.clientY - node.getBoundingClientRect().top + node.scrollTop;
+    const y = event.clientY - listOrigin(node);
     return y >= 0 && y < turns.length * rowPitch;
   };
   // If the pane can't fit the compact rail beside the transcript, keep the edge strip live and reveal the rail over the text only while strip, rail, card or focus holds it open.
@@ -1656,6 +1702,8 @@ function ThreadMinimapView({
           }}
           onPointerEnter={(event) => {
             overStrip.current = true;
+            // Arriving measures the list once; the moves after it read the cached origin.
+            dropListOrigin(list.current);
             // Beside the text the rail is already drawn; over it, the pointer must rest with no button down before the rail covers the text (railIntent.ts).
             if (placement.overlapsText && revealArm !== "immediate") revealIntent.current?.enter(event.buttons);
             else revealAndWarm();
@@ -1877,7 +1925,7 @@ function ThreadMinimapView({
           pending={cardTurn.pending === true}
           row={cardRow}
           from={cardTurn.from}
-          reply={cardTurn.reply}
+          reply={cardReply ?? cardTurn.reply}
           more={() => replyMore(cardTurn)}
           metadata={cardTurn.metadata}
           bookmark={marks.can(cardTurn) ? { marked: cardMarked, toggle: () => marks.toggle(cardTurn) } : undefined}

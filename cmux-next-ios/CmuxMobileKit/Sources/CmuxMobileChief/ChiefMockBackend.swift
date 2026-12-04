@@ -1,6 +1,5 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
-import CmuxMobileModel
 import Foundation
 import ImageIO
 
@@ -16,11 +15,10 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
 
-    /// `sleep` paces Chief (pass a no-op in tests); `now` stamps the seeded transcript, and
-    /// ``MockClock`` the messages after it (a fixed instant for the App Review gate's stills).
+    /// `sleep` paces Chief (pass a no-op in tests); `now` stamps messages.
     /// `quiet`: a new conversation with people (New Message's demo) — no seeded transcript,
     /// no question and no replies; a sent message is delivered and read.
-    public init(identity: ChiefIdentity = .standard, now: Date = MockClock.now(),
+    public init(identity: ChiefIdentity = .standard, now: Date = Date(),
                 sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }, quiet: Bool = false) {
         let showsLiveDemo = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-live")
         engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet)
@@ -65,11 +63,11 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     public func edit(messageID: String, text: String) async throws -> ConversationMessage {
-        try await engine.update(messageID) { $0.text = text; $0.editedAt = MockClock.now(); $0.editCount += 1 }
+        try await engine.update(messageID) { $0.text = text; $0.editedAt = Date(); $0.editCount += 1 }
     }
 
     public func unsend(messageID: String) async throws -> ConversationMessage {
-        try await engine.update(messageID) { $0.text = ""; $0.unsentAt = MockClock.now(); $0.reactions = [] }
+        try await engine.update(messageID) { $0.text = ""; $0.unsentAt = Date(); $0.reactions = [] }
     }
 
     public func setTyping(_ isTyping: Bool) async {}
@@ -182,7 +180,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             let seq = headSeq + 1
             let message = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: draft.clientMessageID, senderID: identity.meID,
-                sentAt: MockClock.now(), text: draft.text, replyToID: draft.replyToID,
+                sentAt: Date(), text: draft.text, replyToID: draft.replyToID,
                 attachments: draft.attachmentIDs.compactMap { uploads[$0] }, delivery: .delivered,
                 mentions: draft.mentions, textRuns: draft.textRuns, effect: draft.effect
             )
@@ -196,7 +194,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         func respond(to message: ConversationMessage) async {
             await sleep(.milliseconds(700))
             guard var read = messages.first(where: { $0.id == message.id }) else { return }
-            read.delivery = .read(MockClock.now())
+            read.delivery = .read(Date())
             store(read)
             emit(read)
             guard !quiet else { return }
@@ -223,7 +221,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             let tabled = ConversationMarkdownTables.extract(linked.text, links: linked.links)
             let answer = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)", senderID: identity.chiefID,
-                sentAt: MockClock.now(), text: tabled.text, textRuns: tabled.runs, links: tabled.links, tables: tabled.tables
+                sentAt: Date(), text: tabled.text, textRuns: tabled.runs, links: tabled.links, tables: tabled.tables
             )
             store(answer)
             emit(answer)
@@ -254,7 +252,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             let seq = headSeq + 1
             let message = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)", senderID: identity.chiefID,
-                sentAt: MockClock.now(), text: text
+                sentAt: Date(), text: text
             )
             store(message)
             emit(message)
@@ -355,7 +353,77 @@ struct ChiefMockScript {
         if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-markdown-quote") {
             messages += markdownQuote(identity: identity, now: now, after: messages.count)
         }
+        // `-cmux-mobile-chief-shapes`: Aziz's I27 transcript shapes through the real wire: a photo I sent
+        // (its bytes as the Cloud backend now downloads them; with `-cmux-mobile-chief-shapes-nobytes`, none,
+        // as the old Cloud backend left every photo), my x.com link with a question, Chief's long answer,
+        // its "Still can't answer" notes and a table, and my reply to one of them.
+        if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-shapes") {
+            let bytes = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-shapes-nobytes") ? nil : shapesPhoto()
+            messages += shapes(identity: identity, now: now, after: messages.count, photo: bytes)
+        }
         return messages
+    }
+
+    static let shapesPhotoHash = String(repeating: "5a", count: 32)
+
+    /// The `-cmux-mobile-chief-shapes` scene (I27): every message kind of Aziz's empty-bubble screenshot
+    /// and swipe-to-reply recording, after the seeded `count`. Ids `msg_local_<count+1>`...
+    static func shapes(identity: ChiefIdentity, now: Date, after count: Int, photo: Data?) -> [ConversationMessage] {
+        let wire = ChiefWire(identity: identity)
+        let photoPart: [String: Any] = [
+            "type": "attachment", "hash": shapesPhotoHash, "name": "IMG_4210.png", "mime_type": "image/png",
+            "byte_count": photo?.count ?? 812_000, "width": 1179, "height": 2556,
+        ]
+        // `replyTo`: -1 names a parent this phone never loaded (Chief threads a failed turn's
+        // note under the message it answers); an offset names an earlier row of this scene.
+        let parts: [(me: Bool, secondsAgo: Double, parts: [[String: Any]], replyTo: Int?, unsent: Bool)] = [
+            (false, 600, [["type": "text", "text": "Status of the 3 fixes:\n- Group collapse: #73211 is open, unmerged.\n- Tab switch lag: its terminal is gone too, and there's no PR.\n- Archived row dim: #73230 is open and the agent is still running checks.\n\nReply `restart lag` to relaunch the tab-lag agent."]], nil, false),
+            (true, 540, [photoPart], nil, false),
+            (true, 530, [["type": "text", "text": "https://x.com/eastdakota/status/2128329678633287903 is this something we personally need to act on?"]], nil, false),
+            (false, 520, [["type": "text", "text": "Still can't answer \u{201C}is this something we personally need to act on?\u{201D} (2 in a row). Install Claude Code from the Set Up card above, then send again."]], -1, false),
+            (true, 400, [["type": "text", "text": "can i reserve mac minis for a day?"]], nil, false),
+            (false, 390, [["type": "text", "text": "Still can't answer (7 in a row). Install Claude Code from the Set Up card above, then send again."]], 4, false),
+            (false, 300, [["type": "text", "text": "Here are the minis:\n\n| Mini | Holder | Until |\n| --- | --- | --- |\n| cmux-7 | free | |\n| cmux-8 | Aziz | 18:00 |"]], nil, false),
+            (true, 200, [["type": "text", "text": "never mind"]], nil, true),
+        ]
+        let formatter = ISO8601DateFormatter()
+        let bytes = photo.map { [shapesPhotoHash: $0] } ?? [:]
+        return parts.enumerated().compactMap { offset, line in
+            let seq = count + offset + 1
+            var object: [String: Any] = [
+                "id": "msg_local_\(seq)", "seq": seq, "client_msg_id": "seed-\(seq)",
+                "author": line.me ? identity.meID : identity.chiefID,
+                "created_at": formatter.string(from: now.addingTimeInterval(-line.secondsAgo)),
+                "parts": line.parts, "reactions": [],
+            ]
+            if let replyTo = line.replyTo {
+                object["reply_to"] = ["message_id": replyTo < 0 ? "msg_not_loaded" : "msg_local_\(count + replyTo + 1)", "part_index": 0]
+            }
+            if line.unsent { object["retracted_at"] = formatter.string(from: now.addingTimeInterval(-line.secondsAgo + 30)) }
+            return wire.message(object, peerReadSeq: line.me ? seq : 0, bytes: bytes)
+        }
+    }
+
+    /// A phone-screenshot-shaped PNG (393 x 852 px, a gradient with bars), made here so the mock needs no asset.
+    static func shapesPhoto() -> Data? {
+        let width = 393, height = 852
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        for row in 0..<height {
+            let t = CGFloat(row) / CGFloat(height)
+            context.setFillColor(red: 0.12 + 0.2 * t, green: 0.18 + 0.1 * t, blue: 0.35 + 0.4 * t, alpha: 1)
+            context.fill(CGRect(x: 0, y: row, width: width, height: 1))
+        }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.85)
+        for bar in 0..<6 {
+            context.fill(CGRect(x: 32, y: 120 + bar * 90, width: bar % 2 == 0 ? 300 : 220, height: 28))
+        }
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     /// The `-cmux-mobile-chief-markdown-quote` scene: three messages after the seeded `count`, the last my reply.

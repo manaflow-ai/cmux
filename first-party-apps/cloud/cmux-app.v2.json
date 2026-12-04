@@ -75,6 +75,7 @@
       "cloud.machine.keep",
       "cloud.machine.list",
       "cloud.machine.pause",
+      "cloud.machine.place",
       "cloud.machine.rename",
       "cloud.machine.resize",
       "cloud.machine.start",

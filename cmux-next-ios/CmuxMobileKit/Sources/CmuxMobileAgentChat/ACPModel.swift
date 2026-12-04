@@ -269,29 +269,6 @@ public struct ACPToolCall: Hashable, Sendable, Codable, Identifiable {
             return nil
         }.joined(separator: "\n")
     }
-
-    /// The images in this call's output (ACP `image` content blocks: a screenshot, a read PNG),
-    /// base64 `data` with its MIME type. `outputText` leaves them out; the row draws them.
-    public var images: [(mimeType: String, data: String)] {
-        content.compactMap {
-            if case .content(.image(let mimeType, let data)) = $0 { return (mimeType: mimeType, data: data) }
-            return nil
-        }
-    }
-
-    public var hasImages: Bool {
-        content.contains { if case .content(.image) = $0 { return true }; return false }
-    }
-
-    /// An image the agent put in its message (`agent_message_chunk` with `image` content), as a
-    /// finished call holding it, so the transcript draws it as a picture under its own row. Its
-    /// id is the same each time the record is read (a replay places it, never a second copy).
-    public static func agentImage(_ block: ACPContentBlock, messageId: String?) -> ACPToolCall {
-        var mark = "0"
-        if case .image(_, let data) = block { mark = "\(data.utf8.count)-\(data.suffix(16))" }
-        return ACPToolCall(id: "image-\(messageId ?? "message")-\(mark)", title: "Image", kind: .other, status: .completed,
-                           content: [.content(block)])
-    }
 }
 
 /// `tool_call_update`: every field optional.
@@ -411,13 +388,19 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
     /// The plan a plan approval asks about, as Markdown (Claude Code's ExitPlanMode, Grok's and
     /// Cursor's plan modes; `plan(toolCall:)`). Nil for any other ask.
     public var plan: String?
+    /// The phone's own question before a chat starts ("Start in your home folder?"): the card's
+    /// headline in place of "<agent> wants to …", with the tool call's title as its plain body.
+    /// Nil for every ask from an agent.
+    public var heading: String?
 
-    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil) {
+    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil,
+                heading: String? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
         self.cwd = cwd
         self.plan = plan
+        self.heading = heading
     }
 
     /// The plan of a `session/request_permission` tool call, as the Mac pane reads it (webviews
@@ -600,14 +583,7 @@ extension ACPSessionUpdate: Decodable {
         switch kind {
         case "agent_message_chunk":
             let block = try container.decode(ACPContentBlock.self, forKey: .content)
-            let messageId = try container.decodeIfPresent(String.self, forKey: .messageId)
-            // An image the agent sent in its message drew nothing (its text is empty): it is
-            // drawn as the picture it is, in a row of its own (`ACPToolCall.agentImage`).
-            if case .image = block {
-                self = .toolCall(ACPToolCall.agentImage(block, messageId: messageId))
-            } else {
-                self = .agentMessageChunk(text: block.text ?? "", messageId: messageId)
-            }
+            self = .agentMessageChunk(text: block.text ?? "", messageId: try container.decodeIfPresent(String.self, forKey: .messageId))
         case "agent_thought_chunk":
             self = .agentThoughtChunk(text: try container.decode(ACPContentBlock.self, forKey: .content).text ?? "")
         case "tool_call":

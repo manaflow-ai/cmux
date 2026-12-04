@@ -25,7 +25,7 @@ extension PaneController {
               source !== self, !source.isSuspended else { return true }
         if let moving = source.existingContent(for: key)?.view,
            source.view.paintHold.kept === moving {
-            return false
+            return source.view.paintHold.endForSubagentPage() // a subagent pane's chat docks now, not held there
         }
         guard source.currentTabKey == key,
               source.stripIsStale || !source.selectedContentIsAlive else { return true }

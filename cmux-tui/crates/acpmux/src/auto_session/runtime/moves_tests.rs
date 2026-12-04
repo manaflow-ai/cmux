@@ -65,3 +65,15 @@ fn a_move_with_no_sign_in_says_sign_in_and_can_be_asked_again() {
     let silent = move_error(&AutoCloudError::transport("no network"), MoveTo::Cloud);
     assert_eq!(reason(&silent), Some("auto.unreachable"));
 }
+
+#[test]
+fn a_cloud_that_did_not_answer_says_why_when_it_knows() {
+    let error =
+        move_error(&AutoCloudError::transport("connection reset by the network"), MoveTo::Cloud);
+    assert!(
+        error.message.contains("did not answer (connection reset by the network); try again"),
+        "{}",
+        error.message
+    );
+    assert_eq!(reason(&error), Some("auto.unreachable"));
+}

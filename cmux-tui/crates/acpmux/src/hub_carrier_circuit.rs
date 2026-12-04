@@ -94,26 +94,17 @@ impl HubCarrier {
         let endpoint = relay_url(relay)?;
         // The ticket in hand first; a later relay authentication asks the platform again. A
         // placed relay takes its own ticket, never the platform relays' (`hub_carrier_placed.rs`).
-        let first = Arc::new(Mutex::new(Some(Zeroizing::new(placed::ticket_on(answer, relay)))));
-        let tickets = self.tickets.clone();
-        let peer = daemon.to_owned();
-        let on = relay.to_owned();
+        // One attempt authenticates twice with the same ticket (the socket's upgrade, then its
+        // Connect); only a retry after a refusal asks the platform again (`CircuitTicket`).
+        let ticket = Arc::new(CircuitTicket::new(
+            self.tickets.clone(),
+            daemon,
+            relay,
+            placed::ticket_on(answer, relay),
+        ));
         let credentials = RelayCredentialSource::callback(move || {
-            let first = first.lock().unwrap_or_else(|e| e.into_inner()).take();
-            let tickets = tickets.clone();
-            let peer = peer.clone();
-            let on = on.clone();
-            async move {
-                match first {
-                    Some(ticket) => Ok(ticket.to_string()),
-                    // The relay refused the ticket in hand (or wants another): a fresh one.
-                    None => tickets
-                        .connect_fresh(&peer)
-                        .await
-                        .inspect_err(|e| log_ticket_renewal_failure("Connect", e))
-                        .map(|a| placed::ticket_on(&a, &on)),
-                }
-            }
+            let ticket = ticket.clone();
+            async move { ticket.next().await }
         });
         let provider = RelayProvider::with_credentials(
             RelayClientConfig {
@@ -187,3 +178,66 @@ impl HubCarrier {
         Ok(started.elapsed())
     }
 }
+
+/// Use [`CircuitTicket::next`] for each relay authentication of one circuit to a far machine.
+///
+/// The relay provider asks its credential source once per authentication, and one attempt
+/// authenticates twice: the control socket's upgrade, then its Connect message. The source used
+/// to hand out the ticket in hand once, so every dial's Connect asked the platform for a fresh
+/// ticket (`connect_fresh`, which also dropped the kept one): the Connect ticket cache saved
+/// nothing, every dial was a `POST /v1/mesh/carrier`, and a hub answering 503
+/// `mesh.authority_unavailable` failed dials whose kept ticket was still good. Each failure was a
+/// `Connect ticket renewal failed` warn, and the failed dial a redial: 2,773 of them in 20,000
+/// lines of one Mac's daemon log (2026-11-30).
+///
+/// Now a ticket serves [`USES_PER_TICKET`] authentications (one attempt's upgrade and Connect);
+/// the relay checks HMAC, scope and expiry and keeps no nonce, so reuse is what it expects.
+/// Only a further authentication, a retry after the relay refused or dropped the attempt, asks
+/// the platform afresh, and that fresh ticket serves the retry's two.
+pub(crate) struct CircuitTicket {
+    tickets: Arc<dyn Tickets>,
+    peer: String,
+    relay: String,
+    state: Mutex<(Option<Zeroizing<String>>, u8)>,
+}
+
+/// Relay authentications one Connect ticket serves within one circuit's attempt.
+pub(crate) const USES_PER_TICKET: u8 = 2;
+
+impl CircuitTicket {
+    pub(crate) fn new(tickets: Arc<dyn Tickets>, peer: &str, relay: &str, first: String) -> Self {
+        Self {
+            tickets,
+            peer: peer.to_owned(),
+            relay: relay.to_owned(),
+            state: Mutex::new((Some(Zeroizing::new(first)), 0)),
+        }
+    }
+
+    /// The ticket for the next relay authentication.
+    pub(crate) async fn next(&self) -> Result<String, String> {
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ticket) = state.0.as_ref().filter(|_| state.1 < USES_PER_TICKET) {
+                let ticket = ticket.to_string();
+                state.1 += 1;
+                return Ok(ticket);
+            }
+            state.0 = None;
+        }
+        // The relay refused the ticket in hand (or the attempt failed past its Connect): a fresh one.
+        let answer = self
+            .tickets
+            .connect_fresh(&self.peer)
+            .await
+            .inspect_err(|e| log_ticket_renewal_failure("Connect", e))?;
+        let ticket = placed::ticket_on(&answer, &self.relay);
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) =
+            (Some(Zeroizing::new(ticket.clone())), 1);
+        Ok(ticket)
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_circuit_ticket_tests.rs"]
+mod circuit_ticket_tests;

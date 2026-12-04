@@ -25,14 +25,14 @@ fi
 read -r tag archive < <(GHOSTTY_SHA="$sha" "$repo/scripts/download-prebuilt-ghosttykit.sh" --print-release)
 # gh api prints an error body on stdout; only a 404 means "not published yet".
 if ! release="$(gh api "repos/manaflow-ai/ghostty/releases/tags/$tag" 2>/dev/null)"; then
-  if [[ "$(jq -r '.status // empty' <<<"$release" 2>/dev/null)" == 404 ]]; then
+  if [[ "$(jq -r '.status // empty' < <(printf '%s\n' "$release") 2>/dev/null)" == 404 ]]; then
     echo "missing: no GhosttyKit release $tag for ghostty $sha"
     exit 3
   fi
   echo "error: could not read release $tag: $release" >&2
   exit 1
 fi
-digest="$(jq -r --arg name "$archive" '.assets[] | select(.name == $name) | .digest // "none"' <<<"$release")"
+digest="$(jq -r --arg name "$archive" '.assets[] | select(.name == $name) | .digest // "none"' < <(printf '%s\n' "$release"))"
 if [[ -z "$digest" ]]; then
   echo "missing: release $tag has no $archive yet (ghostty $sha)"
   exit 3

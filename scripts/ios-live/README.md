@@ -14,6 +14,48 @@ scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run 
 scripts/ios-live/ios-live lease release
 ```
 
+## Pairs: a Mac and an iPhone, already paired and signed in
+
+Leo, 2026-12-01: "why dont we just have and expect an always on simulator to code up against?"; "this shouldnt be
+so cumberome". A pair is a cmux NEXT Mac app and an iPhone simulator on one fleet Mac, in one GUI user, paired to
+each other and signed in to the staging agent account. It is up before you ask. One command, no setup:
+
+```bash
+scripts/ios-live/ios-live pair                 # take a pair (yours again, else a free one) -> ios-live-pair/phone.png, mac.png
+scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
+scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
+scripts/ios-live/ios-live pair tap X Y | type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
+scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
+```
+
+- Leases are 15 min (`pair beat` extends). With every pair held, `pair` waits its turn (10 s retries, up to
+  `IOS_LIVE_PAIR_WAIT`, 900 s), so no agent overtakes another for long.
+- `IOS_LIVE_PAIRS` (`HOST/N,...`) lists the pairs in the order a take tries them.
+- A reserved pair (`pair reserve HOST/N NAME [IDLE_H]`) is taken only by NAME and NAME's agents (`NAME/...` owners)
+  until NAME has left it idle `IDLE_H` hours (default 4). After that it is shared, and NAME's next take wins once the
+  lease that is on it ends.
+- On the host, pair N is `~/ios-live/pairs/N`: a slot's layout plus the tagged DEBUG Mac app (`mac-dd/`, tag
+  `livepair-HOST-N`) and the same tag's phone app, so the Mac's dev auto-approve pairs the phone with no person. A
+  launchd agent (`com.cmux.ios-live.pair-N`, KeepAlive) runs `scripts/ci/cmux_next_pair_e2e.py --hold`. That
+  launches the Mac app signed in and pairs the phone. Then it writes `pair.json` and holds. When the Mac app exits,
+  the hold ends, launchd starts a new one, and the apps pair again. A crash or a reboot heals itself, and the
+  supervisor keeps the phone's app running in between. NOW pages when a pair is down for more than 5 min
+  (leo-workspace `tools/now_ios_pairs_source.py`, `machines/ios-live-pairs.json`).
+- Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
+  if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
+  on a fleet M4 Pro.
+
+## Sign-in with no password on the host
+
+`ios-live signin HOST` gives HOST the staging agent account's session. The host makes an RSA key. Then
+`cloud-chat-proof.yml`'s `signin` job, the only place the account's password lives, signs in, makes a new session
+and seals it to that key. Only the host can open it (`~/ios-live/signin/agent.json`, 0600). From then on:
+
+- every slot's phone launches signed in, unless its `launch.env` names another stack;
+- `ios-live test pair-e2e` runs the real-link pair-e2e on your slot, signed in, with no fleet queue and no
+  `cmux-ci run --sign-in agent`.
+
 ## test: proof runs with no fleet queue
 
 `ios-live test [--ref SHA] MODE ARG...` runs `scripts/ci/cmux-next-ios-sim.sh MODE ARG...` (MODE `test`, `shots` or
@@ -32,7 +74,25 @@ The supervisor (below) runs on every slot host from the first `lease take` there
 base is behind the tip, is leased to `ios-live-warm`, rebuilt with `up` at nice 10, and its test tree is built once;
 one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800). `lease take` hands out a free
 built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
-2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off.
+2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below).
+
+## Data floor
+
+A slot holds a checkout, a test checkout and a test DerivedData of 10-35 GiB each, on the Data volume the host's
+fleet worker also uses (aws-m4pro-7, 2026-12-04: its 500 GiB volume reached 100%, and its fleet worker refused steps
+for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off) free on the volume that holds
+`~/ios-live` (`df -g`), a host:
+
+- takes no new slot: `slot-take` exits 3, as when every slot is held, so `lease take` goes on to the next host and
+  says why (`ios-live: HOST: Data N GiB free, under the 40 GiB floor; no new slot here`). The slot you hold still
+  renews;
+- starts no test run: `test-start` exits 3 and `ios-live test` exits 3 with the same line (`cmux ios verify` then
+  sends the shard to the fleet);
+- starts no warm build (the line goes to `~/ios-live/logs/supervise.log`, at most once per `IOS_LIVE_WARM_EVERY`).
+
+The client sends its floor (40 when unset) with every host command, so one caller's floor never decides another's;
+host.sh keeps the last `lease take`'s in `host.conf` for the supervisor. A client older than this floor sends none, and
+its host commands still take slots and start runs on a full host until its checkout is past this change.
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
@@ -70,6 +130,8 @@ One device with one driver made agents queue, so the default is slots:
   and frees it. `lease release --erase` erases the device first: use it only if you changed its
   state (sign-in, settings, data).
 - `IOS_LIVE_AT=HOST/SLOT` looks at a slot you do not hold (`status`, `shot`, `tree`, `log`).
+- `IOS_LIVE_MIN_FREE_GIB` (default 40): a host with less free on its Data volume takes no new slot and starts no
+  test run or warm build ([Data floor](#data-floor)).
 
 Each slot is `~/ios-live/slots/N` on its host, with the layout below: its own checkout,
 DerivedData, `simctl` device set, lease and state, so two agents' builds never share a tree. The

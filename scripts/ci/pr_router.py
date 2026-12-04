@@ -160,6 +160,10 @@ def full_ci_kept(event: dict) -> bool:
 MANIFEST = HERE / "pr_router.json"
 ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
+# Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
+# another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
+# fails (scripts/ci/head_fail_fast.py). `check` named it "calls it but pr_router.json does not route it" on every run.
+NOT_ROUTED = frozenset({"head-fail-fast.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -311,6 +315,15 @@ def route(event: dict, callees: dict, files: list[str] | None,
     cheap = tier == "cheap"
     landing_affected = head_tier.land_affected((tier, tier_reason))
     pr = event.get("pull_request") or {}
+    # A person's pull request lands by hand: nothing hands it to land, and land_status posts its cmux/land-tier
+    # success at once (agent gates do not apply, pr_author.py), so the land rule's "not handed off" cheap tier was the
+    # only tier any of its heads ran. cmux#53546 (a person's, 11-30) added MacReachabilityKind.tailscale; its every
+    # router run skipped ios-link-ffi-linux.yml ("not handed off to land yet"), it merged, and the Linux FFI test
+    # compile stayed red on feat-cmux-next until cmux#70795. Such a head runs the affected landing tier instead: the
+    # `land_affected` callees its changed files reach, as an agent's head does when land asks.
+    if (not landing_affected and tier == "cheap" and str(tier_reason).startswith(NOT_HANDED_OFF)
+            and not pr_author.agent_pr(event)):
+        landing_affected = True
     # Fast-track (scripts/ci/fast_track.py): a docs, plans, skills, copy or tests-only change gets the cheap tier.
     # full-ci asks for the full tier, so it beats fast-track.
     fast = False
@@ -569,9 +582,22 @@ def nightly_gate_on() -> bool:
     return os.environ.get("CI_NIGHTLY_GATE_ON_LAND", "").strip() != "0"
 
 
+# An unreadable step table used to route no nightly gate (fail open): from #67120 the route job's sparse checkout
+# lacked a step's `inputs_from` file (ci/test-reads.txt), ci_steps.load raised, and every affected-tier landing ran
+# only phone-speed-icount, so #67655 and #67751 merged red past next-base-red-classifier. A table that does not load
+# now runs the gate jobs' whole route (fail closed); test_every_sparse_table_checkout_loads_the_table is the detector.
+def table_error(table: Path | None = None) -> str:
+    """Why the step table does not load, or "" when it does."""
+    try:
+        ci_steps.load(table or ci_steps.TABLE)
+    except Exception as err:  # noqa: BLE001
+        return str(err) or type(err).__name__
+    return ""
+
+
 def nightly_gates(config: dict, files: list[str] | None, table: Path | None = None) -> list[str]:
     """The nightly-mirroring steps of CONFIG's table jobs FILES route. Unknown files route every such step; an
-    unreadable table routes none here (the full tier and the post-merge batch still run it)."""
+    unreadable table routes none here, and nightly_gate_table then runs those jobs' whole route (fail closed)."""
     jobs = [job for job in config.get("table_jobs", []) if job in NIGHTLY_GATE_JOBS]
     if not jobs:
         return []
@@ -601,6 +627,9 @@ def landing_gates(config: dict, files: list[str] | None, table: Path | None = No
             if name not in gates:
                 gates.append(name)
             reasons.append(f"phone speed gate: runs only {name}")
+        broken = table_error(table)
+        if broken:
+            reasons = [f"step table does not load ({broken}): runs the whole {', '.join(NIGHTLY_GATE_JOBS)} route"]
     return gates, "; ".join(reasons)
 
 
@@ -801,7 +830,7 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
                 if unknown:
                     problems.append(f"{name}: table_jobs {unknown} are not jobs of ci/steps.toml")
     for name in jobs:
-        if name not in callees:
+        if name not in callees and name not in NOT_ROUTED:
             problems.append(f"{name}: pr-router.yml calls it but pr_router.json does not route it")
     if any(config.get("areas") for config in callees.values()):
         known = area_names()
@@ -832,6 +861,8 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
 
 
 HUMAN_DESC = "A person's pull request: agent gates do not apply (scripts/ci/pr_author.py)"
+# The start of head_tier.tier's land-rule reason for a ready head nobody has handed to land yet.
+NOT_HANDED_OFF = "not handed off to land yet"
 
 
 def land_status(event: dict, decided: tuple[str, str]) -> str:
@@ -1077,6 +1108,9 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
     only = [step for name, config in sorted(callees.items()) if name in start
             for step in landing_gates(config, files)[0]]
     jobs = [job for job in NIGHTLY_GATE_JOBS if only and job not in table]
+    if jobs and table_error():
+        # Fail closed: an unreadable table cannot say which gates FILES route, so the gate jobs run their whole route.
+        return table + jobs, []
     return (table + jobs, only) if jobs else (table, [])
 
 

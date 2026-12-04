@@ -115,11 +115,32 @@ impl Disk {
         Some(format!("/{}", now.join("/")))
     }
 
-    fn entry(&self, path: &str) -> Value {
+    fn entry(&self, path: &str, agent_home_base: Option<&str>) -> Value {
         let canonical = self.realpath(path);
         let dir = canonical.as_ref().is_some_and(|c| self.dirs.contains(c));
-        json!({"path": path, "canonical": canonical, "dir": dir})
+        let in_agent_home = agent_home_base.is_some_and(|base| agent_home_contains(base, path));
+        json!({"path": path, "canonical": canonical, "dir": dir, "in_agent_home": in_agent_home})
     }
+}
+
+/// AgentHome.contains: `path` with `.` and `..` resolved as text, by
+/// components under `base`. No disk read.
+fn agent_home_contains(base: &str, path: &str) -> bool {
+    if !path.starts_with('/') {
+        return false;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            name => parts.push(name),
+        }
+    }
+    let root: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
+    parts.len() >= root.len() && root.iter().zip(&parts).all(|(a, b)| a == b)
 }
 
 fn is_combining(c: char) -> bool {
@@ -147,12 +168,17 @@ fn run(case: &Value, fs: &Value) -> Run {
     let strings = |key: &str| subst_value(s.get(key).unwrap_or(&json!([])));
     let mut agent_home = Value::Null;
     let mut home_path: Option<String> = None;
+    let mut home_base: Option<String> = None;
+    let mut home_workspace = String::new();
     if let Some(home) = s.get("agent_home").and_then(Value::as_object) {
         let base = subst(home["base"].as_str().unwrap());
         let workspace = home["workspace"].as_str().unwrap();
         home_path = safe_id(workspace).then(|| format!("{base}/{workspace}"));
-        agent_home = json!({"path": home_path});
+        agent_home = json!({"path": home_path, "workspace": workspace});
+        home_base = Some(base);
+        home_workspace = workspace.to_owned();
     }
+    let base = home_base.as_deref();
     let scope = json!({
         "roots": strings("roots"),
         "gesture_roots": strings("gesture_roots"),
@@ -169,22 +195,30 @@ fn run(case: &Value, fs: &Value) -> Run {
         if let Some(paths) = reply.get("resolve").and_then(Value::as_array) {
             let resolved = request["resolved"].as_array_mut().unwrap();
             for p in paths {
-                resolved.push(disk.entry(p.as_str().unwrap()));
+                resolved.push(disk.entry(p.as_str().unwrap(), base));
             }
             continue;
         }
         if reply.get("ensure_agent_home").is_some() {
             // AgentHome.ensure: nil for an unsafe id, else the folder made
             // when it is its own realpath.
+            // AgentHome.made's why when it makes none.
             let Some(path) = home_path.clone() else {
                 request["ensured"] = Value::Null;
+                request["unmade"] =
+                    json!(format!("workspace id \"{home_workspace}\" names no safe folder"));
                 continue;
             };
             disk.dirs.insert(path.clone());
-            let made =
-                (disk.realpath(&path).as_deref() == Some(path.as_str())).then_some(path.clone());
-            request["ensured"] = json!(made);
-            request["resolved"].as_array_mut().unwrap().push(disk.entry(&path));
+            let real = disk.realpath(&path);
+            if real.as_deref() == Some(path.as_str()) {
+                request["ensured"] = json!(path);
+            } else {
+                request["ensured"] = Value::Null;
+                let spelled = real.unwrap_or_else(|| "(unresolved)".to_owned());
+                request["unmade"] = json!(format!("{path} is spelled {spelled} on disk"));
+            }
+            request["resolved"].as_array_mut().unwrap().push(disk.entry(&path, base));
             continue;
         }
         return Run { reply, rounds };

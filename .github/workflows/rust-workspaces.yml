@@ -32,10 +32,12 @@ on:
       - "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/**"
       - "Packages/Shared/CmuxHomeCore/Tests/CmuxHomeCoreTests/MessagePreviewCases.json"
       - "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h"
+      - "Packages/macOS/CmuxNext/CEFShim/src/**"
       - "Packages/macOS/CmuxNext/Sources/**"
       - "Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/MacOSSystemShortcutsTests.swift"
       - "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json"
       - "Resources/**"
+      - "art/manifest.json"
       - "backend/catalog/**"
       - "backend/packages/home-core/conformance/conversation-cases.json"
       - "backend/packages/home-core/conformance/conversation-search-cases.json"
@@ -66,6 +68,7 @@ on:
       - "schemas/agent-url-policy/vectors.json"
       - "schemas/auto-archive-ledger/vectors.json"
       - "schemas/auto-session-holder/table.json"
+      - "schemas/browser-tab-rules/vectors.json"
       - "schemas/build-identity/vectors.json"
       - "schemas/chief-home/vectors.json"
       - "schemas/chief-profile/chiefs-tool.json"
@@ -116,12 +119,15 @@ on:
       - "schemas/sidebar-pending-records/vectors.json"
       - "schemas/sidebar-region-layout/vectors.json"
       - "schemas/sidebar-row-index/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "schemas/sidebar-row/table.json"
       - "schemas/sidebar-sections/vectors.json"
       - "schemas/sidebar-session-tree/vectors.json"
+      - "schemas/status-glyphs/static-status.json"
       - "schemas/tab-group-rules/vectors.json"
       - "schemas/tab-layout-rules/vectors.json"
       - "schemas/tab-selection/vectors.json"
+      - "schemas/tab-side-rules/vectors.json"
       - "schemas/tab-strip-commands/vectors.json"
       - "schemas/terminal-corpus/**"
       - "schemas/terminal-size-claim/table.json"
@@ -154,6 +160,7 @@ on:
       - "web/**"
       - "webviews/src/agent-session/**"
       - "webviews/src/pages/shared/desktop.css"
+      - "webviews/src/ui/deviceGlyphKinds.json"
       - "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs"
       - "!**/*.md"
       - "cmux-next-ios/PROTOCOL.md"
@@ -262,6 +269,7 @@ on:
       - "cmux-tui/crates/acpmux/docs/orchestration-todo.md"
       - "cmux-tui/crates/acpmux/docs/peer-liveness.md"
       - "cmux-tui/crates/acpmux/docs/prompt-uploads.md"
+      - "cmux-tui/crates/acpmux/docs/register.md"
       - "cmux-tui/crates/acpmux/docs/send-admission.md"
       - "cmux-tui/crates/acpmux/docs/tailnet.md"
       - "cmux-tui/crates/acpmux/docs/tool-permission-rules.md"
@@ -492,6 +500,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/ci_receipt.py
+            /scripts/ci/ci_scratch.py
             /scripts/ci/github_refusal.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py

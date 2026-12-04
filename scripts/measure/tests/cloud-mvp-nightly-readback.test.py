@@ -307,6 +307,34 @@ class AppTrustTest(unittest.TestCase):
             rb.lkr.rpc = old
         self.assertNotIn("app_trust", gate)
 
+    def gate_with_plan(self, plan):
+        old_rpc, old_answer = rb.lkr.rpc, rb.plan_answer
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True, "team_id": "t1"} if method == "auth.status" else {"loaded": True, "machines": [{}]}
+        rb.plan_answer = lambda pid: plan
+        try:
+            return rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc, rb.plan_answer = old_rpc, old_answer
+
+    def test_the_plan_answer_is_the_apps_last_log_line(self):
+        log = ("t0 plan read failed: offline\n"
+               "t1 [app.cloud] plan: unreadable state=none pays=false\n")
+        self.assertEqual(rb.plan_answer(None, log), {"state": "none", "id": None, "read_error": None})
+        self.assertEqual(rb.plan_answer(None, "t2 plan: pro state=active pays=true\nt3 plan read failed: offline")["read_error"], "offline")
+        self.assertIsNone(rb.plan_answer(None, "t4 plan: pro pays=true"))  # a build before state= in the line
+
+    def test_a_team_with_no_plan_is_the_rigs(self):
+        # Run 46240302232: signed in, list loaded, no Runs On; the page's gate wants plan_state active (autoCloud.ts).
+        gate = self.gate_with_plan({"state": "none", "id": None, "read_error": None})
+        self.assertTrue(gate.get("rig"))
+        self.assertIn("plan_state none", gate["cause"])
+
+    def test_an_active_plan_or_an_unread_one_is_not_the_rigs(self):
+        for plan in ({"state": "active", "id": "pro", "read_error": None},
+                     {"state": "unknown", "id": None, "read_error": "offline"}, None):
+            gate = self.gate_with_plan(plan)
+            self.assertFalse(gate.get("rig"), plan)
+        self.assertIn("assumed, not read", self.gate_with_plan(None)["cause"])
 
 class WindowPickTest(unittest.TestCase):
     """Run 46245369027: Cmd-N and the window shot went to a window that was not the one on screen (an all-white shot,

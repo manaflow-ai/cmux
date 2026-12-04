@@ -28,7 +28,7 @@ import { ThoughtRow } from "./ThoughtRow";
 import { groupId, runStretches, stretchStart, toolGroups, type ToolGroup } from "./toolGroups";
 import type { RetryNote } from "../subagents/retryState";
 import { RowReplyButton } from "./SelectionReply";
-import { TurnActionsContext } from "./turnActions";
+import { failureRouteForTurn, TurnActionsContext } from "./turnActions";
 import { FailedSendsContext } from "./promptDeliveryModel";
 import { errorRecovery, signInRetry, type ErrorRecovery } from "./errorRecovery";
 import {
@@ -221,12 +221,8 @@ export function WorkedFor({
       </div>
     );
   return (
-    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
-    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
-    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
     <Button
-      variant="ghost"
-      size="sm"
+      bare
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}
@@ -471,7 +467,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     fork,
     forkSeq,
     forkAny,
-    tryAnotherApproach,
     retry,
     retryFailed,
     canSendPromptAgain,
@@ -483,6 +478,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     resume,
     compact,
     route,
+    harnessName,
     switchModel,
   } = useContext(TurnActionsContext);
   const text = row.text;
@@ -587,11 +583,23 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   // The card's lead (errorRecovery.ts): Continue when the turn had done work, Retry when nothing
   // ran; it shares the footer Retry's one-at-a-time state and refusal note. A sign-in failure's comes
   // only after its Sign in again, so only the card offers it (signInRetry), never the native command.
-  const goOnRecovery = failed ? errorRecovery(row, route, { resume, retry, retryFailed }) : undefined;
-  const recoverToken = cloudClaudeTokenRejected(row.error, route, row.errorCode) ? openClaudeCloudSettings : undefined;
+  // A failure copied from before a cross-harness fork or failover keeps the harness that ran it,
+  // and does not offer the new harness's own sign-in actions.
+  const turnRoute = failureRouteForTurn(route, row.harness, harnessName);
+  const sameHarness = !row.harness || !route?.harness || row.harness === route.harness;
+  const turnReauthenticate = sameHarness ? reauthenticate : undefined;
+  const turnCloudSignIn = sameHarness ? cloudSignIn : undefined;
+  const turnOpenClaudeCloudSettings = sameHarness ? openClaudeCloudSettings : undefined;
+  const turnApiKeySignIn = sameHarness ? apiKeySignIn : undefined;
+  const goOnRecovery = failed ? errorRecovery(row, turnRoute, { resume, retry, retryFailed }) : undefined;
+  const recoverToken = cloudClaudeTokenRejected(row.error, turnRoute, row.errorCode)
+    ? turnOpenClaudeCloudSettings
+    : undefined;
   const recovery =
     goOnRecovery ??
-    (failed ? signInRetry(row, route, { retryFailed, reauthenticate: recoverToken ?? reauthenticate }) : undefined);
+    (failed
+      ? signInRetry(row, turnRoute, { retryFailed, reauthenticate: recoverToken ?? turnReauthenticate })
+      : undefined);
   const goOn =
     recovery &&
     (() => {
@@ -606,6 +614,21 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const showsCard = failed && !waiting && !row.recovered && !dismissed;
   const promptOnly = row.toolCount === 0 && !text && !copy && !row.turnWork?.length && !row.changedFiles;
   if (!failed && promptOnly && !stoppedWord) return null;
+  // A failed turn that said nothing, whose card went (the chat went on, or its × closed it) and that
+  // offers no Retry, is that turn ended without an answer: no row, not a lone Fork glyph held open in
+  // its own line (Leo, 2026-11-30, ask-8789813421: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND
+  // ITS ICONS WOULDVE TAKEN UP").
+  if (
+    failed &&
+    promptOnly &&
+    !stoppedWord &&
+    !showsCard &&
+    !waiting &&
+    !footerRetry &&
+    !retryModels &&
+    !row.githubConnect
+  )
+    return null;
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
@@ -618,13 +641,13 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
           onDismiss={() => dismissFailure(chat, row.id)}
           message={row.error}
           code={row.errorCode}
-          route={route}
+          route={turnRoute}
           switchModel={switchModel}
           compact={compact}
-          reauthenticate={reauthenticate}
-          cloudSignIn={cloudSignIn}
-          openClaudeCloudSettings={openClaudeCloudSettings}
-          apiKeySignIn={apiKeySignIn}
+          reauthenticate={turnReauthenticate}
+          cloudSignIn={turnCloudSignIn}
+          openClaudeCloudSettings={turnOpenClaudeCloudSettings}
+          apiKeySignIn={turnApiKeySignIn}
           retryRowId={row.retryRowId}
           prompt={prompt}
           retry={failedRetry}
@@ -688,9 +711,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
               ) : (
                 <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
               ))}
-            {tryAnotherApproach && seq !== undefined && seq === forkSeq && (
-              <TryAnotherApproachButton onTry={() => tryAnotherApproach(seq)} />
-            )}
             {!messages && <PinButton rowId={row.id} />}
             {!messages && timeline.toggle}
             {!messages && text && <ReadAloudButton id={row.id} text={text} />}
@@ -979,40 +999,5 @@ function TurnFailure({
         </Button>
       )}
     </div>
-  );
-}
-
-/// Cloud's Try another approach, labelled. A machine snapshot takes a while, so the button says it
-/// is working; a refused click or a Cloud error says the fork failed (the Fork button's copy) and a
-/// second click tries again.
-function TryAnotherApproachButton({ onTry }: { onTry(): Promise<unknown> }) {
-  const t = useT();
-  const [state, setState] = useState<"idle" | "pending" | "failed">("idle");
-  const label =
-    state === "pending"
-      ? `${t("turn.tryAnotherApproach")}…`
-      : state === "failed"
-        ? t("notice.forkFailed")
-        : t("turn.tryAnotherApproach");
-  return (
-    <Button
-      bare
-      type="button"
-      className="cv-iconbtn cv-iconbtn--compact cv-turn-try-another"
-      aria-label={label}
-      aria-busy={state === "pending"}
-      data-try-state={state}
-      disabled={state === "pending"}
-      onClick={() => {
-        setState("pending");
-        onTry().then(
-          () => setState("idle"),
-          () => setState("failed"),
-        );
-      }}
-    >
-      {state === "failed" && <AlertCircle size={ROW_ICON} />}
-      {label}
-    </Button>
   );
 }

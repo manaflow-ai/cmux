@@ -15,7 +15,9 @@
 //! `MOVE_MS`.
 
 use super::record::{Record, Wish};
-use super::rules::{Decision, Refuse, Step, assign, fence, has_copy, laptop_for, taken_by};
+use super::rules::{
+    Decision, Refuse, Step, assign, fence, has_copy, laptop_for, taken_by, unheard,
+};
 use super::store::Caller;
 use crate::wire::{AssignmentKind, ErrorCode, Holder, MachineSetting, MoveRefusal, MoveTo};
 
@@ -54,7 +56,7 @@ fn to_cloud(r: &Record, machine: Option<&MachineSetting>, now: u64) -> Decision<
                 "the Cloud has no copy of this chat to start from; open it on its laptop first",
             ));
         }
-        let given = assign(r, machine, AssignmentKind::Takeover);
+        let given = assign(r, machine, AssignmentKind::Takeover, now);
         return Ok(Step::loud((), Record { keep_in_cloud: true, ..given }));
     }
     // The machine is started now, so it is up when the laptop gives the chat.
@@ -74,6 +76,12 @@ fn to_laptop(r: &Record, device: Option<&Holder>, now: u64) -> Decision<()> {
     if r.holder.is_parked() {
         let owes = r.parked_from.as_ref() != Some(&target);
         let taken = taken_by(r, &target, false, now, owes);
+        return Ok(Step::loud((), Record { keep_in_cloud: false, ..taken }));
+    }
+    // A machine given the chat and never heard from since ran none of it: the laptop takes it
+    // now, instead of a wish that a machine which never came up would never read.
+    if unheard(r) {
+        let taken = taken_by(r, &target, r.needs_run, now, true);
         return Ok(Step::loud((), Record { keep_in_cloud: false, ..taken }));
     }
     // A machine that holds the chat may be paused: it is started, so it reads the wish at its
@@ -130,7 +138,7 @@ pub(super) fn give(
     }
     if wish.to == MoveTo::Cloud {
         let Some(machine) = machine else { return Err(no_machine()) };
-        return Ok(Step::loud((), assign(r, machine, AssignmentKind::Takeover)));
+        return Ok(Step::loud((), assign(r, machine, AssignmentKind::Takeover, now)));
     }
     let Some(target) = laptop_for(r, wish.device.as_ref(), now) else {
         return Err(no_laptop(wish.device.as_ref()));

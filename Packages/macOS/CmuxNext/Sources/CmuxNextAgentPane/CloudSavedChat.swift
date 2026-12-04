@@ -9,7 +9,7 @@ public import Foundation
 ///
 /// Which read comes next and the tail it makes are Rust's (cmux-cloud-machine `saved_chat.rs`, FFI
 /// `cloud_machine_saved_chat_next`); this only sends each read and hands its answer back.
-public struct CloudSavedChat {
+public nonisolated struct CloudSavedChat {
     public init() {}
     /// One POST to the API Worker as the person (path, JSON body): its status and body.
     public typealias Post = @Sendable (_ path: String, _ body: Data) async throws -> (status: Int, body: Data)
@@ -30,16 +30,20 @@ public struct CloudSavedChat {
     @MainActor public static func reader(machine: String, auth: CloudAuth) -> @Sendable (String) async -> Data? {
         let transport = InstallHTTPTransport(baseURL: auth.configuration.ownerAPIBaseURL(environment: ProcessInfo.processInfo.environment),
                                              buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO)
-        let post: Post = { path, body in
-            let reply = try await transport.send(path, json: body, bearer: try await auth.tokens().access, headers: [:], attempt: 10)
-            return (reply.status, reply.body)
+        return { session in
+            guard let bearer = try? await auth.tokens().access else { return nil }
+            let post: Post = { path, body in
+                let reply = try await transport.send(path, json: body, bearer: bearer, headers: [:], attempt: 10)
+                return (reply.status, reply.body)
+            }
+            return await tail(machine: machine, session: session, post: post)
         }
-        return { await tail(machine: machine, session: $0, post: post) }
     }
 
     /// The chat pane's tail of chat `session` on machine `machine` (`tailCache.ts` `tailFromHost`'s shape), or nil
-    /// when cmux Cloud keeps no copy of it, or a read fails. At most ten requests.
-    public static func tail(machine: String, session: String, post: Post) async -> Data? {
+    /// when cmux Cloud keeps no copy of it, or a read fails. At most ten requests, each body encoded and each answer decoded
+    /// off the main actor.
+    @concurrent public static func tail(machine: String, session: String, post: Post) async -> Data? {
         guard machine.hasPrefix("vm_"), !machine.contains("/"), !session.isEmpty, !session.contains("/") else { return nil }
         var reads = Reads()
         for _ in 0..<reads.limit {
@@ -60,5 +64,5 @@ public struct CloudSavedChat {
 
 extension CloudSavedChat.Reads {
     /// The head, the tail's pages (cmux-cloud-machine `MAX_PAGES`, 8) and the answer that ends them.
-    var limit: Int { 10 }
+    nonisolated var limit: Int { 10 }
 }

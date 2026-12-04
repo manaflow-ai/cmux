@@ -41,6 +41,8 @@ import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slo
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
 import { WaitingOnContext } from "./waitingOn";
+import { LiveLinkLine } from "./LiveLinkLine";
+import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
 import { motionAllowed } from "../subagents/trayMotionModel";
@@ -633,8 +635,9 @@ function ThinkingLine({
   const t = useT();
   const thinkingGlyph = useThinkingLook().glyph;
   const waiting = useContext(WaitingOnContext);
+  const reconnecting = useContext(LiveReconnectingContext);
   const { jumpButton } = useThinkingLook();
-  const startLook = starting && !waiting ? experimentArm(agentStartLook) : "thinking";
+  const startLook = starting && !waiting && !reconnecting ? experimentArm(agentStartLook) : "thinking";
   // A reply paused only a moment is still being written; one silent longer is the agent thinking, reading "Thinking" (Leo, 2026-11-03).
   const stillWriting = !useQuiet(liveState === "writing" ? quietKey : undefined, WRITING_MS, quietAt, now, pulse);
   // Once the reply stops, nothing is timed until the next step: "Thinking" with no clock or tokens (Leo, 2026-11-12: "the thinking timer is overstaying its welome after you
@@ -642,9 +645,9 @@ function ThinkingLine({
   const replied = liveState === "writing" && !stillWriting;
   // The turn's time runs from the prompt across steps, never restarting at a call (Leo, 2026-11-01: "it should just keep going").
   const from = untimed || replied ? undefined : since;
-  const timed = !waiting && from !== undefined;
+  const timed = !waiting && !reconnecting && from !== undefined;
   // The clock also runs on a line with no time of its own (liveTurnClock.experiment.ts `top`) so it can say "Waiting".
-  const listening = !waiting && turnTotal && heardAt !== undefined && doing === undefined;
+  const listening = !waiting && !reconnecting && turnTotal && heardAt !== undefined && doing === undefined;
   const time = useTicking(timed || listening, now);
   const statusVerbConfig = useStatusVerbConfig();
   const thinkingVerbs = useContext(ThinkingVerbsContext);
@@ -725,8 +728,8 @@ function ThinkingLine({
   const lead = doing === undefined ? undefined : liveLead(label, verbLeads(t), !doingShell && sendName === undefined);
   // A retry shows once it has lasted acpmux's bound (`retryQuietMs`); until then the line is unchanged.
   const retrying = useConnectionQuietFrom(retry !== undefined, retryAt, now, retry && retryQuietMs(retry));
-  // A retry or start look replaces the line's words: coming back rolls nothing.
-  const away = waiting !== undefined || retrying || startLook !== "thinking";
+  // A retry, reconnect or start look replaces the line's words: coming back rolls nothing.
+  const away = waiting !== undefined || reconnecting !== undefined || retrying || startLook !== "thinking";
   const sameCall = call !== undefined && doing !== undefined && experimentArm(oneRowPerCall) === "morph";
   const turnTime = timed ? formatDuration(Math.max(0, time - from)) : undefined;
   // Past the first step a finished step's own time stands beside the label, and the turn's clock
@@ -845,8 +848,23 @@ function ThinkingLine({
   useRollOutWidth(lineRef, roll.turns, moved);
   useCountGlide(lineRef, roll.turns, moved);
   // The question card already asks above the composer. Under a "Working for" header (`headed`, turns.ts) that already says what the chat waits on (WorkingFor.tsx), so the line omits it (Lucas,
-  // 2026-11-28). With no header the line keeps the words.
-  if (waiting === "question" || (waiting && headed)) return null;
+  // 2026-11-28). With no header the line keeps the words. "Reconnecting…" likewise: the header says it (WorkingFor.tsx), so the line under it stays out.
+  if (waiting === "question" || ((waiting || reconnecting) && headed)) return null;
+  // The pane is not live-attached to the machine (kept mid-turn tail awaiting attach or a dropped
+  // link): say "Reconnecting…" in the same box instead of ticking a fake "Waiting on the model"
+  // timer. Waiting on the person still comes first.
+  if (reconnecting && !waiting) {
+    return (
+      <div
+        className={`cv-worked cv-worked--live${below ? " is-below" : ""}`}
+        data-find-skip
+        data-lead-slot
+        data-reconnecting=""
+      >
+        <LiveLinkLine label={reconnecting} className="cv-thinking" />
+      </div>
+    );
+  }
   // An unreachable model: one calm line in the line's own box so nothing moves when it starts or ends (Leo, 2026-11-03), unchanged between retries; failure, count and raw error are its tooltip (`retryParts`). Waiting on the person still comes first.
   if (retry && !waiting && retrying) {
     const parts = retryParts(t, retry);

@@ -113,7 +113,8 @@ jobs:
     # red here is the only place a pull request learns it broke one.
     # 32 vCPU: swift build compiles a package's modules in parallel (tests/test_ci_linux_compile_runners.py);
     # 16 vCPU while the Blacksmith outage switch is on (tests/test_ci_blacksmith_linux_failover.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     # `listed` on a push runs every row (LISTED_ROWS `*`) from a cold .build: Save .build skips a group that
     # handed a package to the Mac, and on feat-cmux-next it hands CmuxAgentCursor, CmuxSpinner and CmuxNext every
     # run. 35 suites took 28 min cold (run 46163879438) and 30 min cut two later base runs off mid-suite
@@ -411,7 +412,8 @@ jobs:
   # this red; ci-guards keeps the list's count at or above its floor, so the count only goes up.
   linux-targets:
     name: Swift targets on Linux (ratchet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 15
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     steps:
@@ -461,17 +463,17 @@ jobs:
   # that routes steps to machines granted by capacity): the job runs on cmux-linux and sends each handed row to the
   # build-fleet controller as one `cmux-ci run --kinds mac` step (scripts/ci/swift-mac-fallback-rerun.sh at this
   # commit), which the controller places on a mini whose capacity ledger fits the light class, beside that mini's
-  # other work. The runner only waits; no Mac's GitHub runner is taken. CI_SWIFT_MAC_FALLBACK_STEP=0 (or no
-  # CMUX_FLEET_CONTROLLER) sends the job back to a Mac runner of the owned pool, which runs the rows itself.
+  # other work. The runner only waits; no Mac's GitHub runner is taken. No repository variable moves it back to a
+  # Mac runner (goal linux-pickers-gone): the runner path below is the fork-owner branch's (macos-26).
   mac-fallback:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || format('{0}', vars.CI_SWIFT_MAC_FALLBACK_STEP) != '0' && vars.CMUX_FLEET_CONTROLLER != '' && 'cmux-linux' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-linux' }}
     timeout-minutes: 40
     env:
       # Restates runs-on's fleet branch for the steps.
-      VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('{0}', vars.CI_SWIFT_MAC_FALLBACK_STEP) != '0' && vars.CMUX_FLEET_CONTROLLER != '' && '1' || '0' }}
+      VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '0' }}
     defaults:
       run:
         shell: bash
@@ -553,7 +555,7 @@ jobs:
           done
           exit "$status"
 
-      # The runner path (CI_SWIFT_MAC_FALLBACK_STEP=0): this Mac runs every row itself.
+      # The runner path (the fork-owner branch, on macos-26): this Mac runs every row itself.
       - name: CmuxMobileLinkFFI.xcframework key
         id: xcf-key
         if: env.VIA_STEP != '1'

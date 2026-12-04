@@ -30,7 +30,12 @@ export class NotFound extends Schema.TaggedError<NotFound>()(
 
 export class ServiceUnavailable extends Schema.TaggedError<ServiceUnavailable>()(
   "ServiceUnavailable",
-  { message: Schema.String, ...CreationRecovery },
+  {
+    message: Schema.String,
+    ...CreationRecovery,
+    retryAfterMs: Schema.optional(Schema.NonNegativeInt).annotations({ description: "Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried." }),
+    queueAhead: Schema.optional(Schema.NonNegativeInt).annotations({ description: "With retryAfterMs: how many creates are ahead of this one in that queue." }),
+  },
   HttpApiSchema.annotations({ status: 503 }),
 ) {}
 

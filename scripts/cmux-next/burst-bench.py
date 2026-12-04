@@ -36,7 +36,10 @@ override). The app runs with CMUX_NEXT_NO_ACTIVATE=1 (never activated), and each
 the window a person's key would go to the app's key window (`key_window`): the shell window for the
 terminal and chat rows, the Chromium page window of the pane's selected page for the Chromium rows,
 as when a person clicked into the page. So a Chromium row's keys take the page-first path a key in a
-focused page takes (the page window's sendEvent and the router's page-first offer).
+focused page takes (the page window's sendEvent and the router's page-first offer). A never-activated
+app's window does not become key on macOS 27 (cmux20, cmux26): the shell rows pass
+`address_when_inactive`, so the app addresses each event to the shell window instead of refusing the
+sequence, and the record's `delivery` says which path the keys took (`key_window` or `addressed`).
 
 Each press is matched to what it did by its key event's timestamp: the action signposts give each
 user run's event time (begin minus input_age_ms) and `debug.burst` marks each outcome with the event
@@ -110,7 +113,8 @@ ACTIONS = {"w": "closeTab", "d": "splitRight", "D": "splitDown", "L": "openBrows
 CLOSE_KINDS = {"cmdw-terminal": "terminal", "cmdw-chromium": "chromium", "cmdw-chat": "chat", "held-cmdw": "terminal"}
 FRAME_FIELDS = ("frames", "refresh_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "missed", "main_p95_ms", "main_max_ms")
 FOCUS_NOTE = ("each sequence makes its key window first (debug.key key_window, the app never activated): the shell "
-              "window for terminal and chat rows, the selected Chromium page's window for Chromium rows")
+              "window for terminal and chat rows, the selected Chromium page's window for Chromium rows; where no window "
+              "can be key (macOS 27), a shell row's keys are addressed to the shell window (each row's `delivery`)")
 # What a press's `debug.burst` marks can say it did.
 PRESS_MARKS = ("refusal", "close_swallowed", "creation_cancelled", "closed")
 LOST_FATES = ("missing", "no_outcome", "close_not_applied", "swallowed_after_create")
@@ -343,7 +347,11 @@ def scenario(opts):
             record["errors"].append(f"no key repeat to play a held key with: {armed}")
             return dump(opts, record)
     steps, offsets = sequence(presses, opts.gap_ms, repeat)
-    sent = rpc("debug.key", {"sequence": steps, "key_window": key_window, "pane": pane}) or {}
+    # A never-activated app has no key window on macOS 27 (the call was refused, no press sent: cmux20, cmux26
+    # 2026-11-29). The shell rows' keys are all the router's shortcuts, which the app routes by the window an event
+    # names, so they allow that delivery; a Chromium page takes keys only as the key window, so its rows do not.
+    sent = rpc("debug.key", {"sequence": steps, "key_window": key_window, "pane": pane,
+                             "address_when_inactive": key_window == "shell"}) or {}
     if sent.get("error") or "base_s" not in sent:
         record["errors"].append(f"debug.key: {sent}")
     duration = float(sent.get("duration_ms") or 0) / 1000
@@ -383,6 +391,7 @@ def scenario(opts):
                    "key_repeat": {k: armed.get(k) for k in ("key_repeat_delay_s", "key_repeat_interval_s")},
                    "held_repeat_ms": repeat, "trace": trace, "frames": {k: frames.get(k) for k in FRAME_FIELDS},
                    "sequence_ms": duration * 1000, "settled_ms": round(settled_after * 1000), "key_window": key_window,
+                   "delivery": sent.get("delivery"),
                    "tabs_after": tabs_after})
     return dump(opts, record)
 
@@ -443,6 +452,7 @@ def summarize(signposts, ndjson, record, busy_surfaces=()):
     trace = record.get("trace") or {}
     times = list(record.get("press_times_s") or [])
     out = {"scenario": record.get("scenario"), "presses": record.get("presses"), "key_window": record.get("key_window"),
+           "delivery": record.get("delivery"),
            "chat_fallbacks": record.get("chat_fallbacks"), "frames": record.get("frames"),
            "key_repeat": record.get("key_repeat"), "held_repeat_ms": record.get("held_repeat_ms"),
            "settled_ms": record.get("settled_ms"), "stream_lost": parsed["lost"], "trace_dropped": trace.get("dropped"),
@@ -618,14 +628,27 @@ def main():
     stress = load("perf_stress_session", "perf-stress-session.py")
     actions = load("action_signposts_bench", "action-signposts-bench.py")
     App = load("activation_perf", "activation-perf.py").App
+    in_tree_mode = load("in_tree_mode", "in_tree_mode.py")
     report = {"host": actions.host_facts(), "gap_ms": opts.gap_ms, "repeat_delay_ms": opts.repeat_delay_ms,
               "repeat_ms": opts.repeat_ms, "focus": FOCUS_NOTE, "phases": {}, "failures": []}
+    # The Chromium rows key the selected page's own window (debug.key key_window page), which exists only with in-tree
+    # pages off, and they are on by default: a run with one launches off and refuses another mode.
+    page_rows = any(is_chromium(name) for name in opts.scenarios.split(","))
     for phase in (["light"] if opts.no_stress else ["light", "stress"]):
         # A new app per phase: nothing the light phase made is in STRESS, which then has exactly its 60 workspaces.
         app = App(os.path.abspath(opts.app), os.path.join(opts.out, phase), 50)
         os.makedirs(app.out, exist_ok=True)
+        if page_rows:
+            in_tree_mode.apply("off", app.extra_env)
         app.launch()
         try:
+            if page_rows:
+                status = in_tree_mode.read(app.rpc)
+                report.setdefault("in_tree", {})[phase] = in_tree_mode.record("off", status)
+                problem = in_tree_mode.mismatch("off", status)
+                if problem:
+                    report["failures"].append(f"{phase}: {problem}; not measured")
+                    continue
             run_phase(opts, phase, app, signposts, stress, report)
         except stress.StressShapeError as error:
             report["failures"].append(f"{phase}: {error}")

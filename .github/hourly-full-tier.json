@@ -39,6 +39,8 @@
         "docs/privacy.md",
         "docs/network-requirements.md",
         "docs/ci/cmux-next-workflow-notes.md",
+        "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md",
+        "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md",
         "docs/benches/coverage-map.md",
         "README.md",
         "README.ja.md",
@@ -58,10 +60,7 @@
         "cmux-tui/crates/cmux-extension-sdk/README.md",
         "cmux-tui/vendor/terminput-crossterm/README.md",
         "mux/packages/brain/conformance/README.md",
-        "Native/OptChat/chief-kernel/src/turn_checks.md",
-        "README.ja.md",
-        "README.md",
-        "docs/ci/cmux-next-workflow-notes.md"
+        "Native/OptChat/chief-kernel/src/turn_checks.md"
       ]
     },
     "auth-refresh-tests.yml": {

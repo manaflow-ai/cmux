@@ -74,8 +74,8 @@ cmux_next_cas_failed() {
   # never read.
   local diag='^([^[:space:]]+: )?(fatal )?error: ' errors
   errors="$(awk '/^xcodebuild exit status:/ { exit } { print }' "$1" | grep -E "$diag" || true)"
-  grep -Eq '\bCAS\b' <<<"$errors" && return 0
-  grep -Eqi 'cach(e|ed|ing)|OnDiskCAS' <<<"$errors"
+  grep -Eq '\bCAS\b' < <(printf '%s\n' "$errors") && return 0
+  grep -Eqi 'cach(e|ed|ing)|OnDiskCAS' < <(printf '%s\n' "$errors")
 }
 
 # Whether a failed build contains one of the compiler's runtime CAS failure
@@ -97,7 +97,7 @@ cmux_next_runtime_cas_failed() {
   # corrupt object '<hash>'", then "clang importer creation failed"; run 42100189059) is the cache failing too,
   # as is one whose object the CAS no longer holds ("module file X.pcm not found: missing module cache key ...:
   # module file is not available in the CAS"; run 42524304475).
-  grep -Eqi "CAS error(:| encountered during)|cannot (create|open) (the )?CAS|failed to (load .* from CAS|open .*CAS|replay cached diagnostics)|cannot create cache key for compilation|((compilation|remote) cache).*(error|failed|unavailable)|((remote service|cache plugin).*(error|failed|unavailable))|unloadable casid|corrupt object '[0-9a-f]+'|missing module cache key|not available in the CAS|^CAS operation failed: |swift-frontend +0x[0-9a-f]+ llvm::cas::" <<<"$errors"
+  grep -Eqi "CAS error(:| encountered during)|cannot (create|open) (the )?CAS|failed to (load .* from CAS|open .*CAS|replay cached diagnostics)|cannot create cache key for compilation|((compilation|remote) cache).*(error|failed|unavailable)|((remote service|cache plugin).*(error|failed|unavailable))|unloadable casid|corrupt object '[0-9a-f]+'|missing module cache key|not available in the CAS|^CAS operation failed: |swift-frontend +0x[0-9a-f]+ llvm::cas::" < <(printf '%s\n' "$errors")
 }
 
 # Drop the CAS (after a cache failure, or when it is over the bound). A CAS

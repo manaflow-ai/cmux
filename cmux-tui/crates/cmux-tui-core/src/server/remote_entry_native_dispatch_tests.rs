@@ -1,6 +1,8 @@
 //! Exercise production admission, connection dispatch and operation policy.
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{FakeAcpmux, Fixture, SESSION};
+use crate::server::agent_transfer::MuxAgentTransferExt;
 
 fn call(stream: &mut UnixStream, reader: &mut BufReader<UnixStream>, mut frame: Value) -> Value {
     frame["id"] = json!(71);

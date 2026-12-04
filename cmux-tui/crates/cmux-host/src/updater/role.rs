@@ -1561,7 +1561,10 @@ fn acpmux_look() -> Result<(Vec<String>, Option<String>), String> {
     if !ok {
         return Err("acpmux ls failed".to_owned());
     }
-    let busy = super::busy_sessions_in(&ls).ok_or_else(|| "acpmux ls is unreadable".to_owned())?;
+    let mut busy =
+        super::busy_sessions_in(&ls).ok_or_else(|| "acpmux ls is unreadable".to_owned())?;
+    // A request in flight (an agent's start, a command's read) holds the restart as a turn does.
+    busy.extend(super::requests_in_flight_in(&status));
     Ok((busy, Some(ls)))
 }
 

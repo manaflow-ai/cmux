@@ -49,7 +49,7 @@ enum CloudCreationRows {
         var header = SidebarBridge.machine(for: session.daemon, name: session.machine.title, kind: .cloud, live: session.machine.status.isLive,
                              compatibility: compatibility)
         header.cost = cost(session.machine, limits: limits)
-        let stage = session.stage
+        let input = session.stageInput, stage = input.stage // its inputs read once per header (each pass makes one per machine)
         if let changing = changeStatus(stage) {
             // A pause, resume or delete on its way reads as itself, whatever the link says.
             header.status = changing
@@ -57,7 +57,7 @@ enum CloudCreationRows {
             // Paused never reads failed or connected (a frozen machine's link may still read up, cmux#57136); an attach resumes it.
             header.status = idle ? .pausedIdle : .paused
         } else if let failure = stage.failure, header.status == .connecting || header.status == .offline {
-            header.status = session.stageInput.isDisconnect ? .disconnected : .failed
+            header.status = input.isDisconnect ? .disconnected : .failed
             header.detail = failure
         }
         // The server answered a pause, resume or resize at once and its provider call failed

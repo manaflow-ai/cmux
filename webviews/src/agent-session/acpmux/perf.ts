@@ -172,6 +172,10 @@ export type TypingSample = {
   chars?: number;
   /** The key's frame to the next frame: a long one means the key's work dropped a frame. */
   next_frame_ms?: number;
+  /** Key to the start of the frame that draws it (the rAF's frame time): the wait for the display's tick. */
+  tick?: number;
+  /** That frame's start to the key's own rAF callback: the frame callbacks that ran ahead of it. */
+  ahead?: number;
 } & Partial<KeyPresentation>;
 
 /// The display's frame interval as the keys show it: the fastest tenth of `next_frame_ms`, capped at a 60 Hz frame
@@ -283,6 +287,8 @@ export function typingSummary(samples: TypingSample[]) {
       samples.flatMap((sample) => (sample.before_input === undefined ? [] : [sample.before_input])),
     ),
     to_edited: stages(samples.flatMap((sample) => (sample.edited === undefined ? [] : [sample.edited]))),
+    to_tick: stages(samples.flatMap((sample) => (sample.tick === undefined ? [] : [sample.tick]))),
+    tick_to_callback: stages(samples.flatMap((sample) => (sample.ahead === undefined ? [] : [sample.ahead]))),
     frame_interval_ms: round2(nominal),
     dropped_frames: dropped.reduce((total, frames) => total + frames, 0),
     keys_with_drops: dropped.filter((frames) => frames > 0).length,
@@ -394,6 +400,8 @@ export class AcpmuxPerf {
         // Handle for traces on the key's frame callback and paint (bench/keyFrameTrace.ts).
         performance.mark?.("acpmux:key-frame");
         sample.frame_timestamp_ms = timestamp;
+        sample.tick = timestamp - start;
+        sample.ahead = frame - timestamp;
         page.removeEventListener("input", input);
         view?.removeEventListener("beforeinput", beforeInput, true);
         view?.removeEventListener("input", edited, true);

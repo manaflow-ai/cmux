@@ -92,6 +92,17 @@ SETTLE_LOAD = 5.0
 SETTLE_MAX_S = 90.0
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S) -> dict:
     """Wait (bounded) for the 1-minute load under LIMIT; the wait and the load it launched at go in the report."""
     started = time.monotonic()
@@ -286,7 +297,7 @@ def wait_for_page(smoke, process: subprocess.Popen, marks_fd: int, marks_path: P
             left = end - time.monotonic()
             if left <= 0:
                 return
-            ready, _, _ = select.select([marks_fd], [], [], min(left, 1.0))
+            ready, _, _ = (_readable([marks_fd], min(left, 1.0)), [], [])
             if not ready:
                 continue
             try:
@@ -361,7 +372,7 @@ def prewarm_until_main(smoke, root: Path, app: Path, executable: str, home_root:
         seen, buf = None, b""
         try:
             while time.monotonic() - started < 60 and process.poll() is None:
-                ready, _, _ = select.select([marks_read], [], [], 0.25)
+                ready, _, _ = (_readable([marks_read], 0.25), [], [])
                 if ready:
                     chunk = os.read(marks_read, 1 << 16)
                     if not chunk:

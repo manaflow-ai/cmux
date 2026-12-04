@@ -1,6 +1,5 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
-# Leo, 2026-11-29: "generally don't keep teh bullshit labels around anymore anywhere". No blacksmith-*, no probe labels.
-# Adding a label here needs a live runner (cmux-ci workers) or the controller's JIT grant behind it.
+# Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
 cmux-gcp-build-jit-x64
 cmux-gcp-deploy-jit-x64
@@ -14,8 +13,16 @@ cmux-gcp-queue-jit-x64
 cmux-gcp-repair-jit-x64
 cmux-gcp-secret-jit-x64
 cmux-has-netem
+cmux-lane-host-linux
+cmux-lawrence-2
 cmux-linux
 cmux-mac
+cmux-macos-vm-1
+cmux-macos-vm-2
+cmux-macos-vm-3
+cmux-macos-vm-4
+cmux-macos-vm-5
+cmux-owned-build-x64
 glaeda-nightly-only-m4pro
 glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing

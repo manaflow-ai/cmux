@@ -108,7 +108,11 @@ if [[ $ax == 1 ]]; then
   "$drv" "$bid" key cmd+shift+p >>"$log" 2>&1; "$drv" "$bid" wait palette.search 5 >>"$log" 2>&1
   "$drv" "$bid" type "Screen Sharing" >>"$log" 2>&1; sleep 1; "$drv" "$bid" key return >>"$log" 2>&1
 else
-  CMUX_SOCKET_PATH="$sock" CMUX_NEXT_SOCKET_PATH="$sock" timeout 30 "$cli" --app-socket "$sock" tab new-mac-screen >>"$log" 2>&1
+  # macOS has no timeout(1): perl's alarm bounds the CLI. A tab that did not open measures an idle app, so stop.
+  CMUX_SOCKET_PATH="$sock" CMUX_NEXT_SOCKET_PATH="$sock" perl -e 'alarm shift; exec @ARGV' 30 \
+    "$cli" --app-socket "$sock" tab new-mac-screen >>"$log" 2>&1
+  rc=$?; echo "SSOOM cli new-mac-screen exit=$rc"
+  [[ $rc == 0 ]] || { echo "SSOOM setup failed (Screen Sharing tab did not open)"; tail -5 "$log"; exit 3; }
 fi
 echo "SSOOM palette $("$drv" "$bid" wait macScreen.home 10 2>>"$log")"
 measure 1-palette || true

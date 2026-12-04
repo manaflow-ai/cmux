@@ -4,7 +4,7 @@
 A workflow whose `push` trigger has a `paths:` (or `paths-ignore:`) filter runs on the base branch only for the files
 the filter admits. When a step runs a tracked script outside the filter, a fix to that script lands and never re-runs
 the workflow, so a red on the base stays up until something else touches a listed path (2026-11-29: #67615 fixed
-scripts/ci/r2-ephemeral-token.py, which `cmux-vmd host artifacts` runs, and feat-cmux-next stayed red for hours).
+scripts/ci/r2-ephemeral-token.py, which a publish workflow runs, and feat-cmux-next stayed red for hours).
 
 workflow_paths_cover_inputs.py follows the inputs of the *tests* a filtered event runs, and it leaves push-only
 filters out. This checks the other half: every tracked file a `push` event's step runs directly (a command's first
@@ -38,7 +38,7 @@ import workflow_paths_cover_inputs as w  # noqa: E402  (GitHub's paths glob and 
 
 RELEASE = re.compile(r"deploy|release|publish|rollout|graduate|roll|rebake|repin|shelf|signed")
 # A workflow whose own fix is in flight in another PR; drop the entry when that PR merges.
-PENDING = {".github/workflows/cmux-vmd-host-artifacts.yml": "#67815"}
+PENDING: dict[str, str] = {}
 
 
 def listed_reason(name: str, patterns: list[str]) -> str | None:
@@ -63,8 +63,25 @@ def local_actions(document) -> list[str]:
     return out
 
 
+# A `case` clause's pattern list (`a|b)`) names words to match, not commands. The lexer the walk shares splits it at
+# `|` and `)` into one-word commands, so a path in a pattern read as a script the step runs (cas-replay.yml's
+# `...|cmux-tui/Cargo.lock)`, #70636). A clause opens the case body or follows `;;`, `;&` or `;;&`.
+CASE = re.compile(r"\bcase\s.*?\sin\b(?P<body>.*?)\besac\b", re.S)
+CASE_PATTERNS = re.compile(r"(?P<lead>^|;;&?|;&)[ \t]*\(?[^\s;&|()]+(?:[ \t]*\|[ \t]*[^\s;&|()]+)*[ \t]*\)", re.M)
+
+
+def without_case_patterns(run: str) -> str:
+    """The run text with each `case` clause's patterns taken out; the clause's commands stay."""
+    def strip(match: re.Match) -> str:
+        start, end = match.span("body")
+        body = CASE_PATTERNS.sub(lambda clause: clause.group("lead") + " ", match.string[start:end])
+        return match.string[match.start():start] + body + match.string[end:match.end()]
+    return CASE.sub(strip, re.sub(r"\\\n", " ", run))
+
+
 def run_scripts(walker: "w.Walker", repo: "w.Repo", run: str, cwd: str, env: dict[str, str]) -> list[str]:
     """The tracked files a step's run text runs directly."""
+    run = without_case_patterns(run)
     env = {"GITHUB_WORKSPACE": str(repo.root), **env}
     found: list[str] = []
     for words in w.shell_words(run, None, env, []):

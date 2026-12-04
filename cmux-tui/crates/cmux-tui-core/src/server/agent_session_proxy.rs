@@ -3,6 +3,8 @@
 //! cannot bind; the host proxy never forwards this verb from a teammate.
 //! A link share's guest binds the same way (`link_guest`, agent_session_shares.rs).
 use super::*;
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[path = "agent_session_shares.rs"]
 pub(super) mod shares;

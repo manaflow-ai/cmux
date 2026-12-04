@@ -51,6 +51,13 @@ elif [[ "$derived_data" == "$own_checkout"/.build/ios-sim-dd/?* && "$derived_dat
   # cmux-next-ios-sim.sh keeps its DerivedData folders (dd, dd-ui, ...) in .build/ios-sim-dd between
   # steps: one of those folders, of this checkout, for its stale-module retry.
   :
+elif [[ "$(basename -- "$own_checkout")" == test-src && "$derived_data" == "${own_checkout%/*}"/test-dd/?* \
+        && "$derived_data" != "${own_checkout%/*}"/test-dd/*/* ]]; then
+  # An ios-live slot (scripts/ios-live/host.sh _test-run) checks its test tree out in SLOT/test-src and
+  # keeps the step's DerivedData folders in SLOT/test-dd (CMUX_DERIVED_DATA_SLOT): one of those folders,
+  # of this checkout's own slot. Refused, every stale module failed the slot's run at its retry
+  # (cmux11s-mac-mini slot 1, 2026-12-04: "refusing unexpected DerivedData path", exit 65).
+  :
 else
   case "$derived_data" in
     /tmp/?*|/private/tmp/?*|*/Library/Caches/cmux-next-ci/?*) ;;

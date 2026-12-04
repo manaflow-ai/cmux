@@ -437,6 +437,10 @@
       "scope": "cloud:write",
       "class": "mutation"
     },
+    "cloud.machine.board": {
+      "scope": "cloud:read",
+      "class": "read"
+    },
     "cloud.machine.connect": {
       "scope": "cloud:write",
       "class": "mutation"
@@ -708,6 +712,14 @@
     "domain.list": {
       "scope": "domain:read",
       "class": "read"
+    },
+    "effect.shake": {
+      "scope": "effect:write",
+      "class": "mutation"
+    },
+    "effect.sparks": {
+      "scope": "effect:write",
+      "class": "mutation"
     },
     "feed.adopt": {
       "scope": "feed:write",
@@ -2243,6 +2255,7 @@
     "cloud.fs.remove",
     "cloud.machine.archive_delete",
     "cloud.machine.chat_access",
+    "cloud.machine.chat_secrets",
     "cloud.machine.chief_resize",
     "cloud.machine.chief_start",
     "cloud.machine.create",
@@ -2250,6 +2263,7 @@
     "cloud.machine.fork",
     "cloud.machine.io",
     "cloud.machine.link_token",
+    "cloud.machine.place",
     "cloud.machine.resize",
     "cloud.machine.setup_desktop",
     "cloud.machine.share_chat",

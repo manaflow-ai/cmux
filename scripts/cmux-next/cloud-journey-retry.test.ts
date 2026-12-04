@@ -16,9 +16,16 @@ const wrapper = (runs: number[], phase: string, compare = 0, pair: Record<string
   Bun.spawnSync(["mkdir", "-p", bin])
   writeFileSync(join(dir, "runs"), runs.join("\n") + "\n")
   if (extra.JOURNEY_FAKE_JSON) writeFileSync(join(dir, "journey"), extra.JOURNEY_FAKE_JSON)
-  // A journey run writes its summary to --out and takes the next exit code; --compare exits COMPARE.
+  // The baseline job's journey.json, which an `after` compare reads (none: a red is red, never regressed).
+  if (extra.JOURNEY_FAKE_BASELINE) {
+    Bun.spawnSync(["mkdir", "-p", join(dir, "cloud-journey", "baseline-test-team")])
+    writeFileSync(join(dir, "cloud-journey", "baseline-test-team", "journey.json"), extra.JOURNEY_FAKE_BASELINE)
+  }
+  // A journey run writes its summary to --out and takes the next exit code; --compare exits COMPARE. --capacity-only
+  // (a red's capacity read, #61877) is no journey run: exit 1, a red of the run's own, never counted as a call.
   writeFileSync(join(bin, "bun"), `#!/usr/bin/env bash
 if [ "$2" = --compare ]; then echo compared; exit ${compare}; fi
+if [ "$2" = --capacity-only ]; then exit 1; fi
 out=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
 mkdir -p "$out"; code="$(head -n1 "${dir}/runs")"; sed -i.bak 1d "${dir}/runs"
 echo "| step | exit $code |" > "$out/summary.md"; cat "${dir}/journey" 2>/dev/null > "$out/journey.json" || echo "{}" > "$out/journey.json"
@@ -59,10 +66,16 @@ describe("cloud-journey-ci.sh retry", () => {
   })
   it("a run that fails twice is red; a compare that finds a new red still says regressed (exit 3, rollback)", () => {
     expect(wrapper([1, 1], "").out).toContain("result=red")
-    const r = wrapper([1, 1], "after", 3)
+    const baseline = { JOURNEY_FAKE_BASELINE: JSON.stringify({ steps: [{ step: "reply", status: "pass", ms: 1 }] }) }
+    const r = wrapper([1, 1], "after", 3, undefined, baseline)
     expect(r.calls).toBe(2)
     expect(r.code).toBe(3)
     expect(r.out).toContain("result=regressed")
+    // No baseline journey (run 46207725851): nothing was seen green, so the red is red and nothing rolls back.
+    const lone = wrapper([1, 1], "after", 3)
+    expect(lone.code).toBe(1)
+    expect(lone.out).toContain("result=red")
+    expect(lone.out).toContain("has no baseline journey")
   })
 })
 
@@ -211,8 +224,12 @@ describe("every workflow reads a Stack pair its job can see", () => {
     }
     // Missing until a production pair is sealed to cmux-vm-production (cmuxterm-hq#8702): its journeys around a
     // deploy end as not-run with an error annotation, and cmux-vm.yml's journey-production job proves the deploy.
-    const awaited = new Set(["CMUX_JOURNEY_PROD_STACK_EMAIL", "CMUX_JOURNEY_PROD_STACK_PASSWORD"]
-      .map((name) => `cmux-vm.yml deploy-production (cmux-vm-production): ${name}`))
+    // The Accounts NIGHTLY probe's own pair (#60284: "dependent on ... dedicated probe secrets"), not sealed to
+    // cmux-next-cloud-journey yet; its job maps it to CMUX_UITEST_STACK_*. Sealed, it moves into `held` above.
+    const awaited = new Set([
+      ...["CMUX_JOURNEY_PROD_STACK_EMAIL", "CMUX_JOURNEY_PROD_STACK_PASSWORD"].map((name) => `cmux-vm.yml deploy-production (cmux-vm-production): ${name}`),
+      ...["CMUX_ACCOUNTS_PROBE_STACK_EMAIL", "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"].map((name) => `accounts-nightly-probe.yml probe (cmux-next-cloud-journey): ${name}`),
+    ])
     expect(wrong.filter((line) => !awaited.has(line))).toEqual([])
   })
 })

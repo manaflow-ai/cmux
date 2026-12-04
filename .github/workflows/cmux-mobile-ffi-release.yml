@@ -283,7 +283,7 @@ jobs:
           found=""
           for attempt in 1 2 3 4 5 6; do
             rm -f "$check/archive.zip"
-            if curl -fsSL -o "$check/archive.zip" "$url" 2>"$check/read.err"; then found=1; break; fi
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$check/archive.zip" "$url" 2>"$check/read.err"; then found=1; break; fi
             echo "read $attempt of $url failed: $(tr '\n' ' ' < "$check/read.err")"
             [[ "$attempt" == 6 ]] || sleep 10
           done
