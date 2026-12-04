@@ -119,6 +119,14 @@ extension Workspace {
 
 /// One tab inside a workspace.
 public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
+    /// Tab ids this phone gives a tab it opened before its Mac made it (a pick in the paged
+    /// strip's New Tab menu). Such a tab is never sent to the Mac; the Mac's tab takes it over.
+    public static let provisionalIDPrefix = "pending-"
+
+    /// Opened here and not made on the Mac yet (`provisionalIDPrefix`).
+    public var isProvisional: Bool { Self.isProvisional(id) }
+    public static func isProvisional(_ id: String) -> Bool { id.hasPrefix(provisionalIDPrefix) }
+
     public enum Kind: String, Hashable, Sendable, Codable {
         case terminal, browser, agent
         /// A Mac phone tab showing an iOS simulator, streamed like a browser tab.

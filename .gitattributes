@@ -70,6 +70,10 @@ webviews/src/experiments/registry.ts merge=cmux-insertions-v1
 scripts/localization-allowed-omissions.json merge=cmux-insertions-v1
 .github/design-surfaces.json merge=cmux-insertions-v1
 Packages/macOS/CmuxNext/Tests/**/*.swift merge=cmux-insertions-v1
+# The iPhone app's registries: one line per entry, each entry declared in its own file beside it
+# (DevSwitch+<Name>.swift, SettingsFeatureRows+<Name>.swift), so lanes that each append an entry keep both.
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitchCatalog.swift merge=cmux-insertions-v1
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/FeatureRows/SettingsFeatureRowCatalog.swift merge=cmux-insertions-v1
 
 # Generated files that two branches always collide in. Line merging cannot
 # combine two builds; the only right result is a rebuild of the merged sources.
