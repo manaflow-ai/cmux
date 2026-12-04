@@ -396,9 +396,10 @@ extension RemoteTmuxControlConnection {
 
     /// Sends `command` and awaits its `%end` reply lines, giving up after `timeout`
     /// seconds instead of awaiting forever. Only callers that pass
-    /// `reconnectOnTimeout` drop and re-establish the control stream on timeout;
-    /// others just resolve this one query so a slow quit/new-workspace command does
-    /// not flap an otherwise healthy stream.
+    /// `reconnectOnTimeout` treat a timeout as a stream that stopped answering (see
+    /// ``handleUnansweredStream(cause:)``, which replaces it unless the transport
+    /// resumes its own stream); others just resolve this one query so a slow
+    /// quit/new-workspace command does not flap an otherwise healthy stream.
     ///
     /// A `%error` reply is reported as `.error`, separately from `.unanswered`. The
     /// two say opposite things about the stream: the server that answers `%error`
@@ -428,7 +429,9 @@ extension RemoteTmuxControlConnection {
                 guard !Task.isCancelled, let self,
                       let completion = self.rawQueryCompletions.removeValue(forKey: token) else { return }
                 self.rawQueryTimeoutTasks.removeValue(forKey: token)
-                if reconnectOnTimeout { self.beginReconnecting() }
+                if reconnectOnTimeout {
+                    self.handleUnansweredStream(cause: "raw-query-timeout after=\(Int(timeout))s")
+                }
                 completion(.unanswered)
             }
         }
