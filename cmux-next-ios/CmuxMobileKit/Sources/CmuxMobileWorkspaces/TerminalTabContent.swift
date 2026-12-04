@@ -52,6 +52,10 @@ public protocol TerminalTabContent: AnyObject {
     /// The tab grid is about to open: the other terminal cards ask the Mac
     /// for its screen now, so none shows an old saved frame (T-TABS-01).
     func overviewWillAppear(inactive tabs: [WorkspaceTab])
+    /// `tab` was left while its page may still be drawn (a live neighbour of the paged strip):
+    /// take its card's still again from the page, off the main thread; nothing when the page is
+    /// not in a window or has drawn nothing new.
+    func refreshCardStill(for tab: WorkspaceTab)
     /// The settled grid shows `tab`'s card (`card(for:)`, its snapshot) in
     /// place of its live page, so the active card shows the page's bottom
     /// like the others (VERIFY-round5 V5-6). True only with a snapshot.
@@ -103,6 +107,7 @@ extension TerminalTabContent {
     public func overviewWillAppear(active tab: WorkspaceTab) {}
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
+    public func refreshCardStill(for tab: WorkspaceTab) {}
     public func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {}

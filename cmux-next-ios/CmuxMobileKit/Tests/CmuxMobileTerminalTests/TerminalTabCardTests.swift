@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import CmuxMobileTerminal
 
 /// D5 / T-TABS-02: a tab never opened in this launch showed "Connecting to
@@ -146,6 +147,17 @@ import Testing
         // Never past the image's top.
         #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).imageTop == 0)
     }
+
+    /// I22 (Aziz, 2026-12-03, a real phone: the dock's cards were empty): a frozen preview is laid
+    /// out at the page's size and shows the frame where the page shows it, its top on the card's
+    /// top, so a fresh shell's prompt on the page's first rows is on the card. The grid's card keeps
+    /// its bottom-aligned crop.
+    @Test func aFrozenPreviewShowsTheFrameWhereThePageDoes() {
+        let crop = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: 82)
+        #expect(TerminalCardCrop.top(crop, asPage: true) == 0)
+        #expect(TerminalCardCrop.top(crop, asPage: false) == crop.imageTop)
+        #expect(crop.imageTop < -100, "the grid's crop moves a page-sized frame up past its first rows")
+    }
 }
 
 /// D11: a kill without backgrounding relaunched to no saved frame. The save
@@ -165,5 +177,45 @@ import Testing
         #expect(TerminalFrameSaveSchedule.delay(sinceLastSave: .infinity) == 0.5)
         #expect(TerminalFrameSaveSchedule.delay(sinceLastSave: 10) == 0.5)
         #expect(TerminalFrameSaveSchedule.delay(sinceLastSave: 1) == 2)
+    }
+}
+
+/// I22 (Aziz, 2026-12-03): the quick slide dock's preview of a terminal showed the Mac's
+/// 120-column screen as text shrunk to fit the phone's width, a tiny terminal in the card's corner,
+/// and sometimes an empty card. A frozen preview shows the page's own frame where there is one and
+/// draws text at the page's font size.
+@MainActor @Suite struct TerminalFrozenPreviewTests {
+    @Test func aFrozenPreviewShowsThePagesFrameOverTheMacsText() {
+        #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
+        #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: true, started: false) == .savedFrame)
+        #expect(TerminalCardContent.connecting.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
+        #expect(TerminalCardContent.snapshot.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
+    }
+
+    @Test func withNoFrameAFrozenPreviewChoosesAsTheGridDoes() {
+        #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: false, started: false) == .screenText)
+        #expect(TerminalCardContent.placeholder.preferringFrame(hasSnapshot: false, started: true) == .placeholder)
+    }
+
+    @Test func aFrozenPreviewDrawsTextAtThePagesFontSize() {
+        // A 120-column Mac screen on a 430-point page: the grid's fit is 5 points, the page's 12.
+        #expect(abs(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false) - 418.0 / 72) < 0.01)
+        #expect(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: true) >= 9)
+    }
+}
+
+/// I22: a blank still (a page whose surface drew nothing) never replaces a card that shows rows.
+@Suite struct TerminalBlankStillTests {
+    @Test func aOneColorFrameIsBlank() {
+        let size = CGSize(width: 40, height: 40)
+        let blank = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.black.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+        }
+        let drawn = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.black.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor.white.setFill(); ctx.fill(CGRect(x: 4, y: 4, width: 20, height: 6))
+        }
+        #expect(TerminalFrameKeep.isBlank(blank))
+        #expect(!TerminalFrameKeep.isBlank(drawn))
     }
 }
