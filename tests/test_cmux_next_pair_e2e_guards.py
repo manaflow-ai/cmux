@@ -94,5 +94,61 @@ class OptionsOnce(unittest.TestCase):
         self.assertEqual(twice, [], f"declared more than once: {twice}")
 
 
+class TerminalBenchReport(unittest.TestCase):
+    """The terminal bench leg pairs the phone's keys with their echoes hop by hop (TerminalLatencyTrace events)."""
+
+    @staticmethod
+    def event(stage, at, probes=0, size=0, marks=()):
+        return [stage, at, size, probes, list(marks)]
+
+    def test_keys_pair_with_their_echo_at_every_hop(self):
+        e = self.event
+        events = [
+            # key 1 at 10.000: drained, written, received, parsed, main, fed, Ghostty parsed, presented
+            e("drain", 10.0005, 1, 1), e("written", 10.001, 1, 1), e("rx", 10.004), e("parsed", 10.0045, 1, 1),
+            e("main", 10.005, 1, 1), e("fed", 10.009, 1, 1), e("gparsed", 10.0095), e("present", 10.017),
+            # key 2 at 10.300; an unrelated chunk arrives before its echo
+            e("drain", 10.3005, 1, 1), e("written", 10.301, 1, 1), e("rx", 10.302), e("rx", 10.306),
+            e("parsed", 10.3065, 1, 1), e("main", 10.307, 1, 1), e("fed", 10.311, 1, 1), e("gparsed", 10.312),
+            e("present", 10.316),
+        ]
+        rows = PAIR.terminal_bench_keys(events, {"start": 9.9, "end": 10.4, "keys": [10.0, 10.3]})
+        self.assertEqual(rows[0]["present"], 17.0)
+        self.assertEqual(rows[1]["rx"], 6.0)  # the chunk that held the echo, not the earlier one
+        self.assertEqual(rows[1]["present"], 16.0)
+        hops, done = PAIR.terminal_bench_hops(rows, [2.0, 2.0])
+        self.assertEqual(done, 2)
+        self.assertEqual(hops["main -> fed"]["p50"], 4.0)
+        self.assertEqual(hops["total key -> present"]["max"], 17.0)
+        self.assertIn("Mac and link beyond one ping (written -> rx minus ping p50)", hops)
+
+    def test_two_echoes_in_one_batch_pair_with_both_keys(self):
+        e = self.event
+        events = [e("main", 5.05, 2, 2), e("fed", 5.06, 2, 2), e("gparsed", 5.061), e("present", 5.07)]
+        rows = PAIR.terminal_bench_keys(events, {"start": 4.9, "end": 5.2, "keys": [5.0, 5.02]})
+        self.assertEqual([r["present"] for r in rows], [70.0, 50.0])
+
+    def test_frames_time_marks_from_the_macs_print(self):
+        e = self.event
+        offset = 1000.0  # uptime + offset = the Mac's wall clock (one host)
+        events = [
+            e("main", 20.0, size=500), e("fed", 20.010, marks=[1_020_000]), e("gparsed", 20.012), e("present", 20.020),
+            e("main", 20.016, size=500), e("fed", 20.026, marks=[1_020_016, 1_020_017]), e("gparsed", 20.028),
+            e("present", 20.036),
+        ]
+        frames = PAIR.terminal_bench_frames(events, {"start": 19.9, "end": 20.1}, offset)
+        self.assertEqual(frames["frames_printed"], 3)
+        self.assertEqual(frames["frames_presented_distinct"], 2)
+        self.assertEqual(frames["mark_to_fed_ms"]["p50"], 10.0)  # 10, 10 and 9 ms
+        self.assertAlmostEqual(frames["mark_to_present_ms"]["max"], 20.0, places=1)
+        self.assertEqual(frames["bytes"], 1000)
+
+    def test_profiles_come_from_the_trailer(self):
+        with patch.object(PAIR, "commit_trailer", return_value="direct, https,bogus"):
+            self.assertEqual(PAIR.terminal_bench_profiles(), ["direct", "https"])
+        with patch.object(PAIR, "commit_trailer", return_value=""):
+            self.assertEqual(PAIR.terminal_bench_profiles(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

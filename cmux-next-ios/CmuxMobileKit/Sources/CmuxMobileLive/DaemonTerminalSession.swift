@@ -801,6 +801,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         return (TerminalSizeState.decode(data["size_state"]), data["participant"] as? String)
     }
 
+    #if DEBUG
+    /// The terminal latency bench traces this session: its keys, its output and its screen
+    /// (`TerminalLatencyTrace`, a run with `-CmuxMobileLatencyTrace`).
+    public func traceLatency() {
+        TerminalLatencyTrace.shared.trace(session: self, channel: client)
+    }
+
+    /// The bench's reattach: closes the attach channel as a dropped one would end, and attaches
+    /// again at once (no backoff), so the reattach's own requests and replay are what it times.
+    public func benchDropAttachChannel() {
+        guard let client else { return }
+        resyncAfterClose = true
+        Task { await client.close() }
+    }
+    #endif
+
     // MARK: Attach
 
     private func attach() async {
@@ -814,6 +830,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let client = try await open()
             guard handler != nil else { return }
             self.client = client
+            #if DEBUG
+            TerminalLatencyTrace.shared.attached(session: self, channel: client)
+            #endif
             await client.start()
             // A reattach (or a retry) first asks where the terminal is: a Mac
             // daemon that restarted numbers its surfaces again, and the old
@@ -867,10 +886,19 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let surface = surface
             let resumeFrom = hybridWanted ? hybridResume : nil
             let resumeAlternate = resumeFrom != nil && isAlternateScreen
+            #if DEBUG
+            let traceChannel = ObjectIdentifier(client)
+            #endif
             eventTask = Task.detached { [weak self] in
                 var parser = DaemonTerminalEventParser(surface: surface, hybridResume: resumeFrom, alternate: resumeAlternate)
                 for await line in events {
-                    await inbox.push(parser.parse(line))
+                    let parsed = parser.parse(line)
+                    #if DEBUG
+                    if TerminalLatencyTrace.shared.isWatched(traceChannel) {
+                        for case .output(let data) in parsed { TerminalLatencyTrace.hit(.parsed, data: data) }
+                    }
+                    #endif
+                    await inbox.push(parsed)
                 }
                 // After the batches already queued (the main queue is FIFO).
                 DispatchQueue.main.async { [weak self] in
@@ -1140,6 +1168,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func apply(_ event: DaemonTerminalInbound) {
         switch event {
         case .output(let data):
+            #if DEBUG
+            if TerminalLatencyTrace.shared.isTraced(self) { TerminalLatencyTrace.hit(.main, data: data) }
+            #endif
             show(.output(data))
         case .alternateScreen(let on):
             setAlternate(on)
@@ -1523,11 +1554,17 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         let surface = surface
         let onLane = target !== client
         let deadline = inputRequestDeadline
+        #if DEBUG
+        let traced = TerminalLatencyTrace.shared.isTraced(self)
+        #endif
         Task { [weak self] in
             guard let self else { return }
             var written = false
             do {
                 let submit: @Sendable () async throws -> String = {
+                    #if DEBUG
+                    if traced { TerminalLatencyTrace.hit(.drain, data: batch) }
+                    #endif
                     var params: [String: Any] = paste != nil
                         ? ["surface": surface, "text": String(decoding: batch, as: UTF8.self), "paste": true, "submit": true]
                         : ["surface": surface, "bytes": batch.base64EncodedString()]
@@ -1546,6 +1583,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 } else {
                     id = try await submit()
                 }
+                #if DEBUG
+                if traced { TerminalLatencyTrace.hit(.written, data: batch) }
+                #endif
                 written = true
                 inputWriting = false
                 if inputUnansweredSince == nil { inputUnansweredSince = .now }

@@ -691,6 +691,14 @@ def main():
     # CMUX_PAIR_E2E_DISCOVERY=0 leaves it out (a ref before it).
     discovery = os.environ.get("CMUX_PAIR_E2E_DISCOVERY") != "0"
     connect_runs = connect_timeline_runs()
+    # The terminal bench (the commit's Pair-E2E-Terminal-Bench trailer): a measurement run, like connect_runs;
+    # the legs that restart, freeze or flap the Mac are left out so nothing else moves while it measures.
+    bench_profiles = [] if connect_runs else terminal_bench_profiles()
+    bench_ok = not bench_profiles
+    if bench_profiles:
+        note(f"- terminal bench: profiles {', '.join(bench_profiles)}, {terminal_bench_runs()} run(s) each "
+             f"(the commit's Pair-E2E-Terminal-Bench trailers); the other legs are skipped")
+        discovery, drops, a.flaps = False, [], None
     if connect_runs:
         note(f"- connect timeline: {connect_runs} runs per profile and launch; foreground after "
              f"{connect_timeline_aways()} s away, {connect_timeline_away_runs(connect_runs)} runs each "
@@ -698,7 +706,7 @@ def main():
     ask_ok = restart_ok = not discovery
     # The open-live leg (cmux-next-ios-sim.sh open-live): after pairing, one Claude chat on the Mac and
     # N launches of the phone straight into it, timed to its latest output on screen. 0 leaves it out.
-    open_live_runs = int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
+    open_live_runs = 0 if bench_profiles else int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
     live_ok = not open_live_runs
     reconnect_ok = not drops
     flaps_ok = not a.flaps
@@ -844,6 +852,14 @@ def main():
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
                 theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and bench_profiles:
+                theme_ok, uploaded, ask_ok, restart_ok = True, True, True, True
+                try:
+                    bench_ok = terminal_bench_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot,
+                                                  a.out, bench_profiles, note)
+                except Exception as error:  # noqa: BLE001
+                    bench_ok = False
+                    note(f"- terminal bench: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and connect_runs:
                 # A measurement run (the commit's Connect-Timeline-Runs trailer): only the connect
                 # leg; the theme, upload and restart legs are left to the ordinary pair-e2e runs.
@@ -859,7 +875,7 @@ def main():
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if paired and a.screens:
                 screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
-            if paired and probe and not connect_runs and not a.web_pane:
+            if paired and probe and not connect_runs and not bench_profiles and not a.web_pane:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -871,7 +887,7 @@ def main():
             attach_ok = attach_ok if a.web_pane else run_attachment_leg(
                 paired,
                 attach,
-                connect_runs,
+                connect_runs or bench_profiles,
                 lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
             )
             if drops and paired and not connect_runs and not a.web_pane:
@@ -953,7 +969,7 @@ def main():
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
-    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok else 1
+    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok and bench_ok else 1
 
 
 # The connect-timeline leg (RFD 0049's connect rows): the paired phone's own ConnectTimeline marks
@@ -1102,6 +1118,349 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
             note(f"| {profile} | {label} | end marks {ends}; transports {transports or ['none dialed']} | | | {len(got)} |")
     note("")
     return ok
+
+
+# The terminal bench leg: the paired phone's DEBUG demo `terminal-bench`
+# (TerminalLatencyBench.swift, -CmuxMobileLatencyTrace) types into the Mac's first terminal and records every
+# hop's uptime (TerminalLatencyTrace.swift); this leg pulls Documents/termbench/result.json per profile and
+# pairs keys with echoes. A measurement run asks for it with trailers on the commit under test:
+#   Pair-E2E-Terminal-Bench: direct,turn,https      (profiles below; the other legs are skipped)
+#   Pair-E2E-Terminal-Bench-Runs: 3                 (runs per profile, 1-10; default 1)
+#   Pair-E2E-Terminal-Bench-Video: 1                (record the phone during each run; off: no encoder load)
+TERMBENCH_PROFILES = {
+    "direct": [],
+    "turn": ["-" + "cmuxMobile.dev.relayOnly", "YES"],
+    "turn-tls": ["-" + "cmuxMobile.dev.blockUDP", "YES"],
+    "https": ["-" + "cmuxMobile.dev.forceRelay", "YES"],
+}
+TERMBENCH_END = re.compile(r"demo step: terminal-bench (done|no |needs)(.*)")
+TERMBENCH_STAGES = ("drain", "written", "rx", "parsed", "main", "fed", "gparsed", "present")
+TERMBENCH_BOUND = 900  # seconds one run may take
+
+
+def terminal_bench_profiles():
+    """The commit's Pair-E2E-Terminal-Bench trailer: the profiles to run, in order ([]: the leg is off)."""
+    got = [p.strip() for p in commit_trailer("Pair-E2E-Terminal-Bench").split(",") if p.strip()]
+    return [p for p in got if p in TERMBENCH_PROFILES]
+
+
+def terminal_bench_runs():
+    got = commit_trailer("Pair-E2E-Terminal-Bench-Runs")
+    return int(got) if got.isdigit() and 1 <= int(got) <= 10 else 1
+
+
+def _pct(values, fraction):
+    return round(percentile(values, fraction), 2) if values else None
+
+
+def _stats(values):
+    """n, p50, p95, max of VALUES (ms), rounded."""
+    values = [v for v in values if v is not None]
+    return {"n": len(values), "p50": _pct(values, 0.5), "p95": _pct(values, 0.95),
+            "max": round(max(values), 2) if values else None}
+
+
+def _probe_times(events, stage, since, until):
+    """The uptime of each probe byte at STAGE within [since, until], one entry per byte, in order."""
+    out = []
+    for name, at, _bytes, probes, _marks in events:
+        if name == stage and since <= at <= until and probes:
+            out.extend([at] * probes)
+    return out
+
+
+def _times(events, stage, since=float("-inf"), until=float("inf")):
+    return [at for name, at, *_ in events if name == stage and since <= at <= until]
+
+
+def _first_at_or_after(times, at):
+    for t in times:
+        if t >= at:
+            return t
+    return None
+
+
+def _last_at_or_before(times, at):
+    best = None
+    for t in times:
+        if t > at:
+            break
+        best = t
+    return best
+
+
+def terminal_bench_keys(events, phase):
+    """Per key of an echo phase: {stage: ms since the key}. The k-th key's echo is the k-th probe byte at each
+    stage that carries bytes (drain, written, parsed, main, fed); rx is the last chunk received at or before
+    the echo was parsed, gparsed the first parse Ghostty finished after it was fed, present the first frame
+    presented after that. A key without an echo at some stage (a replay mixed in, a lost key) stops there."""
+    start, end, keys = phase["start"], phase["end"] + 5, phase["keys"]
+    probe = {s: _probe_times(events, s, start, end) for s in ("drain", "written", "parsed", "main", "fed")}
+    rx, gparsed, present = _times(events, "rx", start, end), _times(events, "gparsed", start, end), _times(events, "present", start, end)
+    rows = []
+    for k, key in enumerate(keys):
+        row = {}
+        for stage in ("drain", "written", "parsed", "main", "fed"):
+            if k < len(probe[stage]) and probe[stage][k] >= key:
+                row[stage] = probe[stage][k]
+        if "parsed" in row:
+            got = _last_at_or_before(rx, row["parsed"])
+            if got is not None and got >= row.get("written", key):
+                row["rx"] = got
+        if "fed" in row:
+            got = _first_at_or_after(gparsed, row["fed"])
+            if got is not None:
+                row["gparsed"] = got
+                shown = _first_at_or_after(present, got)
+                if shown is not None:
+                    row["present"] = shown
+        rows.append({stage: round((at - key) * 1000, 3) for stage, at in row.items()})
+    return rows
+
+
+def terminal_bench_hops(rows, pings):
+    """Each hop's ms (the previous stage to this one) and the total, over the keys that reached `present`."""
+    done = [r for r in rows if "present" in r]
+    hops, prev = {}, None
+    for stage in TERMBENCH_STAGES:
+        label = f"{prev or 'key'} -> {stage}"
+        hops[label] = _stats([r[stage] - (r[prev] if prev else 0) for r in done if stage in r and (prev is None or prev in r)])
+        prev = stage
+    hops["total key -> present"] = _stats([r["present"] for r in done])
+    rtt = statistics.median(pings) if pings else None
+    wire = [r["rx"] - r["written"] for r in done if "rx" in r and "written" in r]
+    if rtt is not None and wire:
+        hops["Mac and link beyond one ping (written -> rx minus ping p50)"] = _stats([w - rtt for w in wire])
+    return hops, len(done)
+
+
+def terminal_bench_frames(events, phase, epoch_offset):
+    """A marked phase (flood, redraw): frames the Mac printed and the phone presented. `mark -> fed` is from the
+    Mac printing a frame to its batch reaching Ghostty (one host, one clock: the simulator's uptime plus
+    epoch_offset is the Mac's wall clock); `mark -> present` from printing the newest frame parsed to the
+    frame presented that shows it."""
+    start, end = phase["start"], phase["end"]
+    fed_marks, parsed_marks = [], []
+    gparsed = _times(events, "gparsed", start, end)
+    for name, at, _bytes, _probes, marks in events:
+        if name == "fed" and start <= at <= end:
+            for mark in marks:
+                fed_marks.append((at, mark))
+    presents = _times(events, "present", start, end)
+    intervals = [(b - a) * 1000 for a, b in zip(presents, presents[1:])]
+    to_fed = [(at + epoch_offset) * 1000 - mark for at, mark in fed_marks]
+    to_present = []
+    for at, mark in fed_marks:
+        done = _first_at_or_after(gparsed, at)
+        shown = _first_at_or_after(presents, done) if done is not None else None
+        if shown is not None:
+            parsed_marks.append((shown, mark))
+    newest = {}
+    for shown, mark in parsed_marks:
+        newest[shown] = max(newest.get(shown, 0), mark)
+    to_present = [(shown + epoch_offset) * 1000 - mark for shown, mark in newest.items()]
+    main_bytes = sum(b for name, at, b, *_ in events if name == "main" and start <= at <= end)
+    marks = [m for _, m in fed_marks]
+    span = (max(marks) - min(marks)) / 1000 if len(marks) >= 2 else None
+    out = {
+        "frames_printed": len(marks), "frames_presented_distinct": len(newest), "presents": len(presents),
+        "present_interval_ms": _stats(intervals),
+        "long_gaps_over_50ms": sum(1 for i in intervals if i > 50),
+        "mark_to_fed_ms": _stats(to_fed), "mark_to_present_ms": _stats(to_present),
+        "bytes": main_bytes, "seconds": round(end - start, 3),
+    }
+    if span:
+        out["mac_print_span_s"] = round(span, 3)
+    if fed_marks:
+        first_mark = min(marks)
+        last = max(fed_marks, key=lambda p: p[1])
+        out["first_mark_to_last_fed_s"] = round((last[0] + epoch_offset) - first_mark / 1000, 3)
+        if out["first_mark_to_last_fed_s"] > 0:
+            out["mbit_per_s"] = round(main_bytes * 8 / 1e6 / out["first_mark_to_last_fed_s"], 1)
+    return out
+
+
+def terminal_bench_steps(events, phase):
+    """A pager phase: per key, ms to the first output on the main actor, its first frame, and the frame after the
+    last parse before the next key (settled)."""
+    keys = phase["keys"]
+    main, gparsed, present = _times(events, "main", phase["start"]), _times(events, "gparsed", phase["start"]), _times(events, "present", phase["start"])
+    rows = []
+    for k, key in enumerate(keys):
+        nxt = keys[k + 1] if k + 1 < len(keys) else phase["end"]
+        first = _first_at_or_after(main, key)
+        if first is None or first > nxt:
+            rows.append({})
+            continue
+        done = _first_at_or_after(gparsed, first)
+        shown = _first_at_or_after(present, done) if done is not None else None
+        last_parse = _last_at_or_before(gparsed, nxt)
+        settled = _first_at_or_after(present, last_parse) if last_parse is not None else None
+        row = {"main": (first - key) * 1000}
+        if shown is not None:
+            row["present"] = (shown - key) * 1000
+        if settled is not None:
+            row["settled"] = (settled - key) * 1000
+        rows.append(row)
+    return rows
+
+
+def terminal_bench_report(result):
+    """The bench's numbers from one result.json: attach, pings, echo hops per phase, frames, pager, reattach."""
+    events = result.get("events") or []
+    events.sort(key=lambda e: e[1])
+    offset = result.get("epoch_offset") or 0
+    pings = result.get("pings") or []
+    report = {"path": result.get("path"), "path_after": result.get("path_after"), "ping_ms": _stats(pings),
+              "events": len(events)}
+    if result.get("attached_at") and result.get("opened_at"):
+        report["attach_ms"] = round((result["attached_at"] - result["opened_at"]) * 1000, 1)
+        shown = _first_at_or_after(_times(events, "present"), result["attached_at"])
+        if shown is not None:
+            report["attach_to_first_present_ms"] = round((shown - result["opened_at"]) * 1000, 1)
+    phases = {}
+    reattach = []
+    for phase in result.get("phases") or []:
+        name = phase["name"]
+        if name in ("idle-echo", "flood"):
+            rows = terminal_bench_keys(events, phase)
+            hops, done = terminal_bench_hops(rows, pings)
+            phases[name] = {"keys": len(phase["keys"]), "echoed": done, "hops": hops}
+            if name == "flood":
+                phases[name]["frames"] = terminal_bench_frames(events, phase, offset)
+        elif name.startswith("redraw"):
+            phases[name] = {"frames": terminal_bench_frames(events, phase, offset)}
+        elif name.startswith("pager"):
+            rows = terminal_bench_steps(events, phase)
+            presents = _times(events, "present", phase["start"], phase["end"])
+            phases[name] = {
+                "keys": len(phase["keys"]),
+                "first_output_ms": _stats([r.get("main") for r in rows if r]),
+                "first_frame_ms": _stats([r.get("present") for r in rows if r]),
+                "settled_ms": _stats([r.get("settled") for r in rows if r]),
+                "present_interval_ms": _stats([(b - a) * 1000 for a, b in zip(presents, presents[1:])]),
+                "bytes": sum(b for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"]),
+            }
+            if name == "pager-hold" and phase["keys"]:
+                last_key = phase["keys"][-1]
+                last_present = _last_at_or_before(presents, phase["end"])
+                if last_present is not None and last_present > last_key:
+                    phases[name]["catch_up_after_last_key_ms"] = round((last_present - last_key) * 1000, 1)
+        elif name == "reattach":
+            row = {}
+            if phase.get("attached"):
+                row["attached_ms"] = (phase["attached"] - phase["start"]) * 1000
+                shown = _first_at_or_after(_times(events, "present"), phase["attached"])
+                if shown is not None:
+                    row["first_present_ms"] = (shown - phase["start"]) * 1000
+                last = _last_at_or_before(_times(events, "gparsed", phase["start"], phase["end"]), phase["end"])
+                if last is not None:
+                    row["replay_parsed_ms"] = (last - phase["start"]) * 1000
+            row["bytes"] = sum(b for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"])
+            reattach.append(row)
+    if reattach:
+        phases["reattach"] = {
+            "runs": len(reattach),
+            "attached_ms": _stats([r.get("attached_ms") for r in reattach]),
+            "first_present_ms": _stats([r.get("first_present_ms") for r in reattach]),
+            "replay_parsed_ms": _stats([r.get("replay_parsed_ms") for r in reattach]),
+            "bytes": _stats([r.get("bytes") for r in reattach]),
+        }
+    report["phases"] = phases
+    return report
+
+
+def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, out, profiles, note):
+    """Each profile's runs of the phone's `terminal-bench` demo; True when every run wrote its result."""
+    runs, video = terminal_bench_runs(), commit_trailer("Pair-E2E-Terminal-Bench-Video") == "1"
+    ok, reports = True, []
+    data = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"],
+                          capture_output=True, text=True).stdout.strip()
+    result_path = os.path.join(data, "Documents/termbench/result.json") if data else None
+    note("")
+    note(f"### Terminal bench ({', '.join(profiles)}; {runs} run(s) each; video {'on' if video else 'off'})")
+    note("")
+    for profile in profiles:
+        for run in range(1, runs + 1):
+            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+            if result_path and os.path.exists(result_path):
+                os.remove(result_path)
+            rec, clip = None, None
+            if video:
+                clip = os.path.join(out, f"termbench-{profile}-{run}.mp4")
+                rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", clip],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(2)  # recordVideo's first frame
+            since = time.monotonic()
+            try:
+                subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo",
+                                         "terminal-bench", "-CmuxMobileLatencyTrace"] + TERMBENCH_PROFILES[profile],
+                               env=phone_env, check=True, capture_output=True)
+                hit = phone_log.wait_at(TERMBENCH_END, TERMBENCH_BOUND, since=since)
+            finally:
+                if rec:
+                    rec.send_signal(signal.SIGINT)  # recordVideo writes the file's index on SIGINT
+                    try:
+                        rec.wait(30)
+                    except subprocess.TimeoutExpired:
+                        rec.kill()
+            took = time.monotonic() - since
+            outcome = (hit[1].group(1) + hit[1].group(2)).strip() if hit else f"no end line in {TERMBENCH_BOUND} s"
+            shot = phone_shot(f"termbench-{profile}-{run}")
+            if not (result_path and os.path.exists(result_path)):
+                ok = False
+                note(f"- terminal bench {profile} run {run}: NO result ({outcome}, {took:.0f} s); phone {shot}")
+                continue
+            kept = os.path.join(out, f"termbench-{profile}-{run}.json")
+            shutil.copyfile(result_path, kept)
+            with open(kept) as f:
+                report = terminal_bench_report(json.load(f))
+            report.update({"profile": profile, "run": run, "seconds": round(took, 1)})
+            reports.append(report)
+            print("TERMBENCH " + json.dumps(report), flush=True)
+            note(f"- terminal bench {profile} run {run}: {report['path']} -> {report['path_after']}; "
+                 f"{report['events']} events in {took:.0f} s; phone {shot}"
+                 f"{'; video ' + os.path.basename(clip) if clip and os.path.exists(clip) else ''}")
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    with open(os.path.join(out, "terminal-bench.json"), "w") as f:
+        json.dump(reports, f, indent=1)
+    terminal_bench_tables(reports, note)
+    return ok and bool(reports)
+
+
+def terminal_bench_tables(reports, note):
+    """SUMMARY.md tables: one row per profile and run."""
+    def cell(stats, key="p50"):
+        return "-" if not stats or stats.get(key) is None else f"{stats[key]:.1f}"
+
+    note("")
+    note("| profile | run | ping p50 | attach | idle echo p50 / p95 | echo under flood p50 / p95 | flood Mbit/s | "
+         "redraw presents (interval p50 / p95) | redraw mark->present p50 | pager first frame p50 | reattach first frame p50 |")
+    note("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for r in reports:
+        ph = r["phases"]
+        idle = ph.get("idle-echo", {}).get("hops", {}).get("total key -> present")
+        flood = ph.get("flood", {}).get("hops", {}).get("total key -> present")
+        redraw = ph.get("redraw", {}).get("frames", {})
+        note(f"| {r['profile']} | {r['run']} | {cell(r['ping_ms'])} | {r.get('attach_ms', '-')} | "
+             f"{cell(idle)} / {cell(idle, 'p95')} | {cell(flood)} / {cell(flood, 'p95')} | "
+             f"{ph.get('flood', {}).get('frames', {}).get('mbit_per_s', '-')} | "
+             f"{redraw.get('presents', '-')} ({cell(redraw.get('present_interval_ms'))} / {cell(redraw.get('present_interval_ms'), 'p95')}) | "
+             f"{cell(redraw.get('mark_to_present_ms'))} | {cell(ph.get('pager-step', {}).get('first_frame_ms'))} | "
+             f"{cell(ph.get('reattach', {}).get('first_present_ms'))} |")
+    for r in reports:
+        for name in ("idle-echo", "flood"):
+            hops = r["phases"].get(name, {}).get("hops")
+            if not hops:
+                continue
+            note("")
+            note(f"{r['profile']} run {r['run']}, {name} hops (ms; n = keys echoed on screen):")
+            note("")
+            note("| hop | n | p50 | p95 | max |")
+            note("| --- | --- | --- | --- | --- |")
+            for hop, st in hops.items():
+                note(f"| {hop} | {st['n']} | {cell(st)} | {cell(st, 'p95')} | {cell(st, 'max')} |")
+    note("")
 
 
 ASKS = re.compile(r"phone (\w+) asks to pair: (\w+)")

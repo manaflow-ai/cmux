@@ -310,6 +310,10 @@ public actor DaemonClient {
             while let chunk = try await channel.receive() {
                 #if DEBUG
                 ReceivedByteCount.shared.add(chunk.count)
+                if TerminalLatencyTrace.isEnabled, TerminalLatencyTrace.shared.isWatched(ObjectIdentifier(self)),
+                   chunk.range(of: Data(#""output""#.utf8)) != nil {
+                    TerminalLatencyTrace.hit(.rx, bytes: chunk.count)
+                }
                 #endif
                 if !chunk.isEmpty { lastReceivedAt = .now }
                 buffer.append(chunk)
