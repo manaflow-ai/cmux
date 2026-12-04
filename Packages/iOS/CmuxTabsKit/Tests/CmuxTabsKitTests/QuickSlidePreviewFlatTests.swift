@@ -34,5 +34,17 @@ struct QuickSlidePreviewFlatTests {
         }
         #expect(!QuickSlidePreviewStore.isFlat(term))
     }
+
+    /// A fresh shell on a real phone (Aziz, 2026-12-03): a two-glyph prompt at the page's top left,
+    /// scaled into the card, on an empty dark page. It is a page, not a blank still.
+    @Test func aFreshPromptIsNotFlat() {
+        let size = CGSize(width: 185, height: 402)
+        let term = UIGraphicsImageRenderer(size: size).image {
+            $0.cgContext.setFillColor(UIColor(white: 0.11, alpha: 1).cgColor); $0.cgContext.fill(CGRect(origin: .zero, size: size))
+            ("~ >" as NSString).draw(at: CGPoint(x: 3, y: 31), withAttributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 5, weight: .regular), .foregroundColor: UIColor.systemGreen])
+        }
+        #expect(!QuickSlidePreviewStore.isFlat(term))
+    }
 }
 #endif

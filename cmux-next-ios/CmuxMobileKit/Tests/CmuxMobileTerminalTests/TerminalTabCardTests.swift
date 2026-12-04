@@ -147,6 +147,17 @@ import UIKit
         // Never past the image's top.
         #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).imageTop == 0)
     }
+
+    /// I22 (Aziz, 2026-12-03, a real phone: the dock's cards were empty): a frozen preview is laid
+    /// out at the page's size and shows the frame where the page shows it, its top on the card's
+    /// top, so a fresh shell's prompt on the page's first rows is on the card. The grid's card keeps
+    /// its bottom-aligned crop.
+    @Test func aFrozenPreviewShowsTheFrameWhereThePageDoes() {
+        let crop = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: 82)
+        #expect(TerminalCardCrop.top(crop, asPage: true) == 0)
+        #expect(TerminalCardCrop.top(crop, asPage: false) == crop.imageTop)
+        #expect(crop.imageTop < -100, "the grid's crop moves a page-sized frame up past its first rows")
+    }
 }
 
 /// D11: a kill without backgrounding relaunched to no saved frame. The save

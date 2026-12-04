@@ -37,6 +37,9 @@ public enum CmuxMobilePreferences {
         /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
         /// slide, `TabsKitQuickSlide`'s raw values): `off`, `rail`, `scrub`, `drop`, `fling`, `dock`.
         public static let quickSlide = "devswitch.tabs.quickSlide"
+        /// Developer switch: how the dock's preview card becomes the page at the lift
+        /// (`TabsKitQuickSlideLanding`'s raw values): `snapshot`, `early`, `live`.
+        public static let quickSlideLanding = "devswitch.tabs.quickSlideLanding"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
     }
@@ -60,6 +63,8 @@ public enum CmuxMobilePreferences {
     #else
     public static let defaultQuickSlide = "off"
     #endif
+    /// The dock's landing a build starts with (I22: the one the frame traces picked).
+    public static let defaultQuickSlideLanding = "snapshot"
 
     /// Whether a workspace's top bar shows the paged strip of its pane's tabs.
     public static func horizontalTabs(_ defaults: UserDefaults = .standard) -> Bool {

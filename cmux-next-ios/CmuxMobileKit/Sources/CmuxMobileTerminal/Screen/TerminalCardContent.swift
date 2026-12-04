@@ -258,6 +258,10 @@ public struct TerminalCardCrop: Equatable, Sendable {
     public var visibleHeight: CGFloat { width * Self.cardAspect }
     /// The image's top in the card view (0 or negative).
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
+
+    /// Where the page's frame goes: the grid card's crop (`imageTop`), or at the top as the page
+    /// shows it (`asPage`: the quick slide's frozen preview, laid out at the page's size).
+    public static func top(_ crop: TerminalCardCrop, asPage: Bool) -> CGFloat { asPage ? 0 : crop.imageTop }
 }
 
 /// When the page's frame is saved for the next cold launch after output is

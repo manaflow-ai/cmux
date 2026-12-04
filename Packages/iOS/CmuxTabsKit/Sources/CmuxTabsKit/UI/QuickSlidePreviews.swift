@@ -195,28 +195,33 @@ import SwiftUI
         stills[id] = image.preparingForDisplay() ?? image
     }
 
-    /// Whether `image` is one colour: read point by point (no averaging: a terminal's thin text on
-    /// its dark ground averaged away at 8 by 8 and read as flat) on a 64 by 128 grid, every pixel
-    /// within a few levels of the first.
+    /// Whether `image` is one colour: every pixel (at most 512 by 1024 of them; a still is a 190-point
+    /// card at 2x at most) within a few levels of the first. A grid of samples read a fresh shell (a
+    /// prompt's few glyphs on an empty page, 5 points tall in the card) as flat, and averaging read
+    /// a terminal's thin text on its dark ground as flat.
     nonisolated static func isFlat(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage else { return true }
-        let w = 64, h = 128
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        let w = min(cg.width, 512), h = min(cg.height, 1024)
+        guard w > 0, h > 0 else { return true }
+        var px = [UInt32](repeating: 0, count: w * h)
+        return px.withUnsafeMutableBufferPointer { buf -> Bool in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return true }
             ctx.interpolationQuality = .none
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let first = buf[0]
+            @inline(__always) func near(_ a: UInt32, _ b: UInt32) -> Bool {
+                for shift: UInt32 in [0, 8, 16] {
+                    let x = Int((a >> shift) & 0xff), y = Int((b >> shift) & 0xff)
+                    if abs(x - y) > 12 { return false }
+                }
+                return true
+            }
+            for v in buf where v != first && !near(v, first) { return false }
             return true
         }
-        guard drawn else { return true }
-        let (r, g, b) = (Int(px[0]), Int(px[1]), Int(px[2]))
-        for i in stride(from: 0, to: px.count, by: 4)
-        where abs(Int(px[i]) - r) > 12 || abs(Int(px[i + 1]) - g) > 12 || abs(Int(px[i + 2]) - b) > 12 {
-            return false
-        }
-        return true
     }
 }
 

@@ -29,6 +29,18 @@ import Testing
         for mode in TabsKitQuickSlide.allCases { #expect(entry.label(of: mode.rawValue) == mode.label) }
     }
 
+    /// `tabs.quickSlideLanding`: the catalog lists every landing CmuxTabsKit has, with its labels,
+    /// and its default is the one WorkspaceScreen starts with.
+    @Test func quickSlideLandingCatalogMatchesTabsKit() throws {
+        let entry = try #require(DevSwitches.named("tabs.quickSlideLanding"))
+        #expect(entry.key == CmuxMobilePreferences.Key.quickSlideLanding)
+        #expect(Set(entry.options.map(\.value)) == Set(TabsKitQuickSlideLanding.allCases.map(\.rawValue)))
+        #expect(entry.options.count == TabsKitQuickSlideLanding.allCases.count)
+        #expect(entry.defaultValue == CmuxMobilePreferences.defaultQuickSlideLanding)
+        #expect(TabsKitQuickSlideLanding(rawValue: entry.defaultValue) != nil)
+        for mode in TabsKitQuickSlideLanding.allCases { #expect(entry.label(of: mode.rawValue) == mode.label) }
+    }
+
     /// `tabs.newTabNow`: the catalog's key is the one the tabs source reads, its default is the
     /// code's (unset reads as on), and its values are the two the code tells apart.
     @Test func newTabNowCatalogMatchesTheTabsSource() throws {

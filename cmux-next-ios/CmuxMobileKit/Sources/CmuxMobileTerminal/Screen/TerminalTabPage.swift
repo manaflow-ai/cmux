@@ -173,7 +173,7 @@ public struct TerminalTabCard: View {
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
-                                           pageFont: prefersFrame)
+                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -184,12 +184,15 @@ public struct TerminalTabCard: View {
                         visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
                     let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
                                                 bottomTrim: max(0, insets.bottom + composer - 6) * scale)
-                    // The newest rows and the prompt at the card's bottom edge (V5-6).
+                    // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
+                    // preview is the page as the page shows it: the frame's top on the card's top. Cut
+                    // to the grid card's bottom, a fresh shell's prompt (on the page's first rows) went
+                    // off the card's top and the dock showed an empty card (Aziz, 2026-12-03).
                     Image(uiImage: image)
                         .resizable()
                         .interpolation(.medium)
                         .frame(width: geo.size.width, height: crop.imageHeight)
-                        .offset(y: crop.imageTop)
+                        .offset(y: TerminalCardCrop.top(crop, asPage: prefersFrame))
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                         // A frame from an earlier launch stands in, dimmed like a page
@@ -227,6 +230,9 @@ struct TerminalCardScreenText: View {
     /// Draw the rows at the page's own terminal font size and clip what runs past the right
     /// edge, as the page shows them, instead of shrinking the font until the Mac's widest row fits.
     var pageFont = false
+    /// The page's height above its composer (a frozen preview laid out as the page): the rows that
+    /// fit there show, not the grid card's share of it.
+    var pageHeight: CGFloat? = nil
 
     /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
     /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
@@ -241,7 +247,7 @@ struct TerminalCardScreenText: View {
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
-            visibleHeight: width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
+            visibleHeight: pageHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                 Text(String(line).isEmpty ? " " : String(line))

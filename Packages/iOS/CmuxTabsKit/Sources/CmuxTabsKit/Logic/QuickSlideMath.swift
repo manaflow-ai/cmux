@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// A straight track the finger slides along to pick one of `count` entries (the quick slide's
 /// rail, its scrubber): the track is cut into `count` equal cells, as the Contacts index rail
@@ -306,5 +307,142 @@ enum QuickSlidePreviewBudget {
     static func cost(count: Int, card: CGSize, scale: CGFloat) -> Int {
         let w = Int((card.width * scale).rounded(.up)), h = Int((card.height * scale).rounded(.up))
         return count * w * h * 4
+    }
+}
+
+/// The dock's landing (Aziz, 2026-12-03: "when I finally select a tab by horizontally sliding, the
+/// transition to that tab is inaccurate, the tab rect ends up in the wrong place and wrong scale"):
+/// the preview card's rect as it was on screen at the lift is the start, the page's frame (the
+/// screen) is the end, and one progress on one spring carries every edge straight from one to the
+/// other. The card's picture is the page laid out at its full size and scaled to the card's width,
+/// so at every step it is the page at that rect's scale, and at the end it is the page.
+enum QuickSlideLanding {
+    /// The docked card's corner radius, and its hairline's opacity.
+    static let cardRadius: CGFloat = 18
+
+    /// The docked card: centered on the dock's focus (the point under the finger, behind its spring),
+    /// kept `margin` in from the screen's sides, `top` under the shelf; `open` (0 closed, 1 open)
+    /// shrinks it toward its top edge's middle (0.86 closed). Its height is the page's proportion
+    /// of its width, as far as the screen leaves room (`bottom` is the lowest it may reach).
+    static func dockedCard(focus: CGFloat, top: CGFloat, card: CGSize, screenWidth: CGFloat, bottom: CGFloat,
+                           open: CGFloat, margin: CGFloat = 12) -> CGRect {
+        let w = card.width, h = max(1, min(card.height, bottom - top))
+        let cx = min(max(focus, w / 2 + margin), screenWidth - w / 2 - margin)
+        let s = 0.86 + 0.14 * open
+        return CGRect(x: cx - w * s / 2, y: top, width: w * s, height: h * s)
+    }
+
+    /// The rect at `progress` from `from` (0) to `to` (1): each edge on a straight line.
+    static func rect(from: CGRect, to: CGRect, progress p: CGFloat) -> CGRect {
+        CGRect(x: from.minX + (to.minX - from.minX) * p, y: from.minY + (to.minY - from.minY) * p,
+               width: from.width + (to.width - from.width) * p, height: from.height + (to.height - from.height) * p)
+    }
+
+    static func radius(from: CGFloat, to: CGFloat, progress p: CGFloat) -> CGFloat {
+        from + (to - from) * p
+    }
+
+    /// The page's scale in a card `width` wide: the page is laid out at its full width.
+    static func contentScale(width: CGFloat, page: CGSize) -> CGFloat {
+        page.width > 0 ? width / page.width : 1
+    }
+
+    /// 0 at `a` and below, 1 at `b` and above, smooth between.
+    static func smoothstep(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
+        let t = min(max((x - a) / max(0.0001, b - a), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+}
+
+/// The frames a landing drew (`QuickSlideLanding`), and what they say: where it started against the
+/// card's rect at the lift, where it ended against the page's frame, the biggest step between two
+/// frames against the ones beside it (a jump), and how far any edge went past its end (an overshoot).
+/// The UI tests read `summary` and the frames from the strip's accessibility value.
+struct QuickSlideLandTrace: Equatable {
+    struct Frame: Equatable {
+        /// Seconds since the lift.
+        var t: Double
+        var progress: CGFloat
+        var rect: CGRect
+        var radius: CGFloat
+        var opacity: CGFloat
+    }
+
+    var variant: String
+    /// The card's rect in the last frame drawn before the lift, and the page's frame.
+    var from: CGRect
+    var to: CGRect
+    var frames: [Frame] = []
+
+    /// Every edge's distance between two rects: the largest.
+    static func distance(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.maxX - b.maxX), abs(a.maxY - b.maxY))
+    }
+
+    /// The first frame against the card at the lift (0: it starts where the card was).
+    var startError: CGFloat { frames.first.map { Self.distance($0.rect, from) } ?? .infinity }
+    /// The last frame against the page's frame (0: it ends exactly on the page).
+    var endError: CGFloat { frames.last.map { Self.distance($0.rect, to) } ?? .infinity }
+
+    /// How far any edge went past the page's (or back past the card's) on its way.
+    var overshoot: CGFloat {
+        var worst: CGFloat = 0
+        for f in frames {
+            let edges: [(CGFloat, CGFloat, CGFloat)] = [(f.rect.minX, from.minX, to.minX), (f.rect.minY, from.minY, to.minY),
+                                                        (f.rect.maxX, from.maxX, to.maxX), (f.rect.maxY, from.maxY, to.maxY)]
+            for (v, a, b) in edges {
+                let lo = min(a, b), hi = max(a, b)
+                worst = max(worst, lo - v, v - hi)
+            }
+        }
+        return worst
+    }
+
+    /// Every edge moves one way only, from the card's toward the page's.
+    var monotonic: Bool {
+        guard frames.count > 1 else { return true }
+        for k in 1..<frames.count {
+            let a = frames[k - 1].rect, b = frames[k].rect
+            let pairs: [(CGFloat, CGFloat, CGFloat)] = [(a.minX, b.minX, to.minX - from.minX), (a.minY, b.minY, to.minY - from.minY),
+                                                        (a.maxX, b.maxX, to.maxX - from.maxX), (a.maxY, b.maxY, to.maxY - from.maxY)]
+            for (p, q, dir) in pairs where (q - p) * dir < -0.01 { return false }
+        }
+        return true
+    }
+
+    /// The biggest frame-to-frame step of any edge, in points.
+    var maxStep: CGFloat {
+        guard frames.count > 1 else { return 0 }
+        return (1..<frames.count).map { Self.distance(frames[$0 - 1].rect, frames[$0].rect) }.max() ?? 0
+    }
+
+    /// A jump: the biggest step over the larger of the steps just before and after it (a spring's
+    /// steps change gradually, about 1 to 1.6 between frames at 60 Hz; a frame the display dropped
+    /// doubles one). The first step is from the card's rect at the lift, so a card that leaps as the
+    /// finger lifts shows too. Steps under 2 points never count.
+    var jumpRatio: CGFloat {
+        guard frames.count > 1 else { return 1 }
+        let rects = [from] + frames.map(\.rect)
+        let steps = (1..<rects.count).map { Self.distance(rects[$0 - 1], rects[$0]) }
+        var worst: CGFloat = 1
+        for k in steps.indices where steps[k] >= 2 {
+            let before = k > 0 ? steps[k - 1] : 0, after = k + 1 < steps.count ? steps[k + 1] : 0
+            worst = max(worst, steps[k] / max(1, max(before, after)))
+        }
+        return worst
+    }
+
+    /// `land snapshot frames 31 start 0.0 end 0.0 over 0.0 step 41.2 jump 1.4 mono 1`.
+    var summary: String {
+        String(format: "land %@ frames %ld start %.1f end %.1f over %.1f step %.1f jump %.2f mono %ld", variant, frames.count,
+               startError, endError, overshoot, maxStep, jumpRatio, (monotonic ? 1 : 0) as Int)
+    }
+
+    /// The frames, `t:x,y,w,h,r,o;` in milliseconds and points.
+    var encoded: String {
+        frames.map { f in
+            String(format: "%.0f:%.1f,%.1f,%.1f,%.1f,%.1f,%.2f", f.t * 1000, f.rect.minX, f.rect.minY, f.rect.width, f.rect.height,
+                   f.radius, f.opacity)
+        }.joined(separator: ";")
     }
 }

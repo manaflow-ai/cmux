@@ -284,8 +284,10 @@ struct PagedTabStrip: View {
                 q.state.trace = "\(q.mode.rawValue) -> \(index) of \(entries.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
                     + (q.state.previews.map { " | \($0.summary) scroll \(Int(q.state.dockScroll))" } ?? "")
                 if q.mode == .dock {
-                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`).
+                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`),
+                    // from the card's rect in the last frame drawn: where it is on the screen now.
                     q.state.didJump()
+                    q.state.landFrom = q.state.landRecorder.docked
                     q.state.landingTarget = index
                     q.state.phase = .landing
                     return
@@ -302,6 +304,10 @@ struct PagedTabStrip: View {
     private func openHold(_ q: QuickSlideContext, finger: CGPoint?) {
         let phase: QuickSlideState.Phase = q.mode == .dock ? .docking : .scrubbing
         guard q.state.phase != phase else { return }
+        // A hold while the card lands takes over: the landing's later steps stop, and the card goes
+        // back into the dock on the dock's spring from wherever it is (`QuickSlideLayer.land`).
+        let interrupting = q.state.phase == .landing
+        if interrupting { q.state.interruptLanding() }
         q.state.begin(phase, hover: activeIndex)
         q.state.frames.start()
         guard q.mode == .dock else { return }
@@ -316,11 +322,13 @@ struct PagedTabStrip: View {
         withTransaction(t) {
             q.state.dockScroll = scroll
             q.state.dockFocus = fisheye.track.center(of: activeIndex) - scroll
-            q.state.landProgress = 0
+            if !interrupting { q.state.landProgress = 0 }
             q.state.landingTarget = nil
+            q.state.landFrom = nil
         }
         withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
             q.state.dockOpen = 1
+            if interrupting { q.state.landProgress = 0 }
             if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x + scroll) - scroll }
         }
     }

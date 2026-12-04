@@ -80,6 +80,12 @@ public enum DevSwitches {
             "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
             "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
         ]),
+        // How the dock's preview card becomes the page at the lift (CmuxTabsKit
+        // `TabsKitQuickSlideLanding`; WorkspaceScreen reads it).
+        DevSwitch("tabs.quickSlideLanding", title: "Quick Slide Landing", default: "snapshot", [
+            "snapshot": "Frozen picture, opens at the end", "early": "Frozen picture, opens at the lift",
+            "live": "Live card, opens at the end",
+        ]),
         // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",

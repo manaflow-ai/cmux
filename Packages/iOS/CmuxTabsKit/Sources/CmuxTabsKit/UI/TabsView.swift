@@ -1030,7 +1030,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
                                           // The rail stops above the composer and the terminal's key row.
                                           railBottom: bottom - 96, dropBottom: bottom - 12)
-        return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump)
+        return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump,
+                                 landing: theme.metrics.quickSlideLanding, screenRadius: theme.metrics.screenRadius)
     }
 
     /// What the dock's stills are drawn from: the pane's tabs (none unless the dock is on), the
@@ -1086,7 +1087,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let entries = stripEntries
         guard entries.indices.contains(index), case .tab(let tab) = entries[index] else { return nil }
         let size = size
-        return AnyView(ScaledContent(pageSize: size) { source.card(for: tab).environment(\.tabsKitCardPageSize, size) })
+        // Drawn as the frozen stills are (`tabsKitFrozenPreview`: a terminal's frame laid out as its
+        // page shows it), so the live card the dock grows with is the page it grows into.
+        return AnyView(ScaledContent(pageSize: size) {
+            source.card(for: tab).environment(\.tabsKitCardPageSize, size).environment(\.tabsKitFrozenPreview, true)
+        })
     }
 
     /// The quick slide picked `entries[index]`: that tab at once (the slide already showed where
