@@ -292,6 +292,7 @@ pub(crate) mod peer_cache_disk;
 #[cfg(test)]
 mod peer_cache_disk_tests;
 mod peer_closed_bound;
+mod peer_cold;
 #[cfg(all(test, target_os = "linux"))]
 mod peer_flap_soak;
 mod peer_grace;
@@ -1266,6 +1267,9 @@ pub struct Hub {
     /// a save writes only what changed. Entries are removed with the peer.
     pub(super) peer_cache_writers:
         StdMutex<HashMap<String, Arc<StdMutex<peer_cache_disk::OnDisk>>>>,
+    /// Peers whose rows are on disk only (`peer_cold.rs`): `None` while cold, `Some(at)` once a
+    /// list that named the peer read them back at `at`. A cold peer's cache is never saved over.
+    pub(super) cold_peers: StdMutex<HashMap<String, Option<std::time::Instant>>>,
     /// Bounds concurrent cache serialization/fsync work; notice application never waits on it.
     pub(super) cache_write_gate: Arc<StdMutex<()>>,
     #[cfg(test)]
@@ -1923,6 +1927,7 @@ impl Hub {
             child_tags: Default::default(),
             peer_leases: StdMutex::new(HashMap::new()),
             peer_cache_writers: StdMutex::new(HashMap::new()),
+            cold_peers: StdMutex::new(HashMap::new()),
             cache_write_gate: Arc::new(StdMutex::new(())),
             #[cfg(test)]
             cache_test_writes: AtomicU64::new(0),

@@ -185,6 +185,14 @@ fn with_tools(params: &Value) -> Result<bool, RpcError> {
 /// [`LIST_PAGE_BYTES`], and builds only those rows ([`page`]): no reply here is too large to
 /// send, and none costs every chat for a few.
 pub(super) async fn sessions(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    // A list that names a cold peer reads its rows back from disk first (`hub/peer_cold.rs`):
+    // they are not in memory while its machine is down, and a list of that machine asks for them.
+    if let Some(peer) = params.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty())
+        && hub.is_cold_peer(peer)
+    {
+        let (hub_ref, peer) = (hub, peer.to_owned());
+        crate::qos::off_worker(|| hub_ref.read_cold_peer(&peer));
+    }
     list(hub, conn, params, None).await
 }
 
