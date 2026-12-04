@@ -45,10 +45,11 @@ struct WorkspaceTabPage: View {
             )
             .background(CmuxMobileChatBackdrop())
             // A page built during a zoom or swipe is laid out before its
-            // composer is measured; once it settles, a following chat lands
-            // on its newest turn above the composer.
+            // composer is measured; once it settles, a following chat goes
+            // to its newest turn above the composer on Jump to bottom's
+            // motion (I57: never a snap; nothing moves when it is there).
             .onChange(of: context.isInteractive) { _, interactive in
-                if interactive, surface.following { surface.scrollToBottom(animated: false) }
+                if interactive, surface.following { surface.scrollToBottom() }
             }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;

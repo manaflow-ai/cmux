@@ -95,7 +95,7 @@ final class ComposerGrowKeepsTranscriptUITests: XCTestCase {
         let probe = app.staticTexts["debug.kbd-pin"]
         XCTAssertTrue(probe.waitForExistence(timeout: 10), "the pin trace's probe")
         let read = { () -> CGFloat? in
-            probe.label.split(separator: " ").first { $0.hasPrefix("ct=") }
+            (probe.value as? String ?? "").split(separator: " ").first { $0.hasPrefix("ct=") }
                 .flatMap { Double($0.dropFirst(3)) }.map { CGFloat($0) }
         }
         var last = read()
@@ -106,16 +106,18 @@ final class ComposerGrowKeepsTranscriptUITests: XCTestCase {
             if let now, now == last { return now }
             last = now
         }
-        XCTFail("the composer's edge did not hold still: \(probe.label)")
+        XCTFail("the composer's edge did not hold still: \(probe.value as? String ?? "-")")
         return last ?? 0
     }
 
-    /// The bottom of the lowest transcript text drawn above `limit` (screen y).
+    /// The bottom of the lowest transcript row drawn above `limit` (screen y): its text, or the row's
+    /// cell when it ends in something other than text (the demo's question card ends in its Back
+    /// and Answer buttons: on an iPhone 17 Pro Max its last text sat 132 pt above the composer).
     @MainActor
     private func lowestRowBottom(_ app: XCUIApplication, above limit: CGFloat) -> CGFloat {
-        app.collectionViews.firstMatch.staticTexts.allElementsBoundByIndex
-            .map(\.frame).filter { $0.height > 0 && $0.maxY <= limit + 1 }
-            .map(\.maxY).max() ?? 0
+        let list = app.collectionViews.firstMatch
+        let frames = list.staticTexts.allElementsBoundByIndex.map(\.frame) + list.cells.allElementsBoundByIndex.map(\.frame)
+        return frames.filter { $0.height > 0 && $0.maxY <= limit + 1 }.map(\.maxY).max() ?? 0
     }
 
     /// Transcript text elements on screen between the header and the composer, by label: their
