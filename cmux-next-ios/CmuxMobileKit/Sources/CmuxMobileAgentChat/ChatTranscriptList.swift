@@ -1672,7 +1672,10 @@ extension ChatRow {
             case .rule: return 9
             }
         case .thought, .tool, .toolGroup, .working: return 32
-        case .worked: return 36
+        // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
+        // when the answer follows. A third of a point off per line moved every row under it as each came
+        // in (40 answer-only turns, one "Worked for" each).
+        case .worked(let line): return line.empty || (line.alone && !line.open) ? 32 : 36 + 1 / 3.0
         case .edit(_, let files): return files == nil ? 44 : 44 + 12 * 19 + 20
         case .permission: return 120
         case .question: return 220
