@@ -859,7 +859,6 @@ public final class LiveCoordinator {
         if let macID { lastShown[macID] = instants.now() }
         publishPairing()
         chiefFollowsFocus()
-        ChiefComputer.shared.macChanged()
         phaseChanged(focused)
     }
 
