@@ -119,14 +119,15 @@ def main():
                 st = None
                 deadline = time.time() + 90
                 while time.time() < deadline:
-                    s = sim.find(ident="connect-mac.status")
-                    if s and "online" in (s[0].label or "").lower():
+                    # One row per Mac; the rig Mac's "is ready" row once it allowed the phone.
+                    s = sim.find(ident="connect-mac.mac.allowed")
+                    if s:
                         st = s[0].label
                         break
                     time.sleep(0.5)
-                check(st, "Connect your Mac never showed the rig Mac online in 90 s")
+                check(st, "Connect your Mac never showed the rig Mac allowing the phone in 90 s")
                 notes.append(f"connect step: {st!r}")
-                sim.shot("connect-mac-online")
+                sim.shot("connect-mac-ready")
                 for _ in range(3):
                     c = sim.wait(label="Continue", kind="Button", timeout=10)
                     check(c, "no Continue on the connect step")

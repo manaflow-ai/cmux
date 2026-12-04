@@ -41,7 +41,7 @@ public final class SidebarDocStore {
     /// `show`, a hop later.
     @ObservationIgnored public internal(set) var shownVersion: UInt64 = 0
 
-    @ObservationIgnored private let mirror: SidebarMirror
+    @ObservationIgnored let mirror: SidebarMirror
     @ObservationIgnored private let remote: (any SidebarDocRemote)?
     /// Why the person's own change was refused or failed (the refusal HUD); a change nobody here made is only logged.
     @ObservationIgnored public var onRefused: @MainActor (String) -> Void = { _ in }
@@ -328,7 +328,7 @@ public final class SidebarDocStore {
 
     /// The sections the rows of `request` draw, regrouped by the reducer (one FFI call; only on a structural rebuild).
     func projected(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
-        isActive ? mirror.projection(request) : nil
+        if isActive { mirror.count("project") }; return isActive ? mirror.projection(request) : nil
     }
 
     /// The ops the reducer plans for `request` on the document as shown (`SidebarMirror.plan`); a refusal while the

@@ -182,9 +182,19 @@
    #828282 on a light picture's #e3e9dc). The step keeps them quieter than the prompt. Reduce
    Transparency draws an opaque window, where the secondary ink holds. New Tab's chips read
    --acpmux-chip-ink, which .nt-composer resolved from the secondary ink above them, so it takes the
-   step here too (#aaaaaa on #126b53 read 2.78:1). */
+   step here too (#aaaaaa on #126b53 read 2.78:1). The location strip takes the step as one, so its
+   folder and computer chips draw in the Cloud options sliders' ink (a picker button) and not a tier
+   below it, and Plan and Steer take it with the chips beside them
+   (https://github.com/manaflow-ai/cmux/issues/72448; test/composer-strip-ink.test.ts). */
 :root[data-cmux-see-through]:not([data-reduce-transparency])
-  :is(.acpmux-header-tool, .acpmux-context-ring, .acpmux-picker-button, .acpmux-access-trigger) {
+  :is(
+    .acpmux-header-tool,
+    .acpmux-context-ring,
+    .acpmux-picker-button,
+    .acpmux-access-trigger,
+    .acpmux-composer-context,
+    .acpmux-composer-bar :is(.acpmux-plan, .acpmux-steer)
+  ) {
   --agent-muted: color-mix(in srgb, var(--agent-text) 75%, var(--cmux-text-secondary, var(--agent-text)));
   --acpmux-chip-ink: var(--agent-muted);
 }
@@ -542,7 +552,7 @@
   border: 0;
   border-radius: 6px;
   background: none;
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
   /* Keep the running-turn action on the same control step as the other composer chips. */
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
