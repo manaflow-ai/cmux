@@ -6,22 +6,31 @@ import QuartzCore
 import Testing
 
 /// `PaneCommitMotionTests`, a pane that comes with no pane that gives it room: a new column at the end of a strip, a
-/// new row under rows that fill their column. No pane gets smaller, so no pane's edge leads it in: it grows in from the
-/// edge that it shares with the pane before it, on the camera's spring when the camera moves to show it. It never
-/// shows whole in the frame that shows the act.
+/// new row under rows that fill their column, a dock that lies over the strip. No pane gets smaller, so no pane's edge
+/// leads it in: it grows in from the edge that it shares with the pane before it, on the camera's spring when the
+/// camera moves to show it. It never shows whole in the frame that shows the act.
 extension PaneCommitMotionTests {
     struct Arrival: CustomTestStringConvertible, Sendable {
         let name: String
         var testDescription: String { name }
     }
 
-    nonisolated static let arrivals = [Arrival(name: "a column at the end of the strip"), Arrival(name: "a row under the last row")]
+    /// Each one starts on the edge that faces `p2`: the strip's new column and the dock on their leading edge, the row
+    /// on its top edge. The row's camera moves `p2` up over the row's rect, but `p2` gives it no room.
+    nonisolated static let arrivals = [Arrival(name: "a column at the end of the strip"), Arrival(name: "a row under the last row"),
+                                       Arrival(name: "a dock that lies over the strip")]
 
-    /// The layouts before and after the arrival; the pane that comes is `p3`, the pane before it `p2`.
+    /// The layouts before and after the arrival; the pane that comes is `p3`, the pane before it `p2`. The dock lies over
+    /// `p2`'s trailing part, and the strip keeps its width.
     static func layouts(of arrival: Arrival) -> (before: [LayoutScreen], after: [LayoutScreen], across: Bool) {
-        arrival.name == arrivals[0].name
-            ? (Commit.strip([1, 2]), Commit.strip([1, 2, 3]), true)
-            : (Commit.rows([500, 500]), Commit.rows([500, 500, 500]), false)
+        switch arrival.name {
+        case arrivals[0].name: return (Commit.strip([1, 2]), Commit.strip([1, 2, 3]), true)
+        case arrivals[1].name: return (Commit.rows([500, 500]), Commit.rows([500, 500, 500]), false)
+        default:
+            let strip = [1, 2].map { LayoutColumn(id: ColumnID("c\($0)"), width: 0.5, root: .leaf(PaneID("p\($0)"))) }
+            let dock = LayoutColumn(id: "c3", width: 0.3, root: .leaf("p3"), dock: DockColumn(edge: .right, mode: .overlay))
+            return (Commit.strip([1, 2]), [LayoutScreen(id: "s", name: "s", layout: .columns(strip + [dock]))], true)
+        }
     }
 
     /// The frame that shows the arrival has a move on the new pane's layer. It starts with no room on the edge that
