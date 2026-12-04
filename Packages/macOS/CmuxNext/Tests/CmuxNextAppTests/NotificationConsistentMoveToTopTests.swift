@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextLayout
 import CmuxNextNotifications
 @testable import CmuxNextSidebar
 import CmuxNextTabs
@@ -44,7 +45,7 @@ import Testing
         let screen = ScreenSnapshot(id: ScreenID(rawValue: handle), layout: .leaf(PaneID(rawValue: handle)),
                                     panes: [PaneSnapshot(id: PaneID(rawValue: handle), tabs: [tab])])
         return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: handle), key: WorkspaceKey(rawValue: id),
-                                 resourceID: ResourceID(rawValue: id), name: name, pinned: pinned, screens: [screen])
+                                 resourceID: ResourceID(rawValue: id), name: name, screens: [screen], pinned: pinned)
     }
 
     private static func loadDoc(_ json: String, stores: [DaemonStore]) async throws -> (SidebarDocStore, FakeSidebarDocRemote, SidebarDocMachines) {

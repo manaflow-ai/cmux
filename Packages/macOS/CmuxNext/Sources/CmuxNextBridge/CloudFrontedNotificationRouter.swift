@@ -25,7 +25,7 @@ public enum CloudFrontedNotificationRouter {
     /// Whether `workspace` shows an unread dot itself or through a fronted Cloud chat.
     public static func showsUnreadDot(_ workspace: WorkspaceModel, localMachineID: String, fronts: CloudFrontedChats,
                                       store: (String) -> DaemonStore?) -> Bool {
-        workspace.showsUnreadDot || frontedTabs(in: workspace, localMachineID: localMachineID, fronts: fronts, store: store).contains(\.showsUnread)
+        workspace.showsUnreadDot || frontedTabs(in: workspace, localMachineID: localMachineID, fronts: fronts, store: store).contains(where: \.showsUnread)
     }
 
     /// Resolves a remote Cloud tab `(tabID, machine)` to the fronting Mac tab, pane, and workspace when fronted in place.
