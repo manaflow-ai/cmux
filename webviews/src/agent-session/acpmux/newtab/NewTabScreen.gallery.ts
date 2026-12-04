@@ -10,6 +10,7 @@ import { composerStatePlays } from "../composerStatePlays";
 import { paneLanguage, translateKey } from "../i18n";
 import { newTabComposerTrailingGap } from "./composerGap.experiment";
 import { createStripLabelsFit } from "./createStripFit";
+import { MODEL_PICKER } from "../composerSelectors";
 
 /// Favicons as the host sends them (cx-d0d.8): small inline PNGs.
 const SITE_ICON =
@@ -214,6 +215,27 @@ async function typePrompt(ctx: PlayContext, text: string): Promise<void> {
   await ctx.type(text, { selector });
 }
 
+async function wrapPrompt(ctx: PlayContext, wrapped: boolean): Promise<void> {
+  await ctx.waitFor(() => Boolean(ctx.document.querySelector<MarkdownFieldElement>(".nt-field")?.acpmuxMarkdownField));
+  const field = ctx.document.querySelector<MarkdownFieldElement>(".nt-field")!;
+  const prompt = "Check the composer layout and keep the first line steady while the prompt wraps. ".repeat(8);
+  const lines = (length: number) => {
+    field.acpmuxMarkdownField!.type(prompt.slice(0, length));
+    const paragraph = field.querySelector<HTMLElement>(".ProseMirror > p")!;
+    const lineHeight = Number.parseFloat(ctx.document.defaultView!.getComputedStyle(paragraph).lineHeight);
+    return Math.round(paragraph.offsetHeight / lineHeight);
+  };
+  let low = 1;
+  let high = prompt.length;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (lines(middle) === 1) low = middle;
+    else high = middle;
+  }
+  lines(wrapped ? high : low);
+  await ctx.waitFor(() => field.getAnimations().length === 0);
+}
+
 /// A suggestion row as the popover draws it: its kind (`data-type`) and its title.
 type SuggestionRow = { type: string; title: string };
 
@@ -346,6 +368,7 @@ export default agentPaneEntry({
     ],
   },
   covers: [
+    "agent-session/acpmux/newtab/screen.css",
     "agent-session/acpmux/newtab/NewTabScreen.tsx#NewTabScreen",
     "agent-session/acpmux/newtab/ChatCards.tsx",
     "agent-session/acpmux/newtab/NowPlayingPlayer.tsx#NowPlayingPlayer",
@@ -368,6 +391,28 @@ export default agentPaneEntry({
     "ui/VirtualList.tsx#VirtualList",
   ],
   variants: withAllChats({
+    ...Object.fromEntries(
+      [0.8, 0.9, 1, 1.1, 1.2].map((scale) => [
+        `density-${Math.round(scale * 100)}`,
+        {
+          note: `Composer and suggestions at ${scale} times Default.`,
+          ready: newTab({ template: "minimal", omnibar: FF_OMNIBAR }),
+          snapshot: reasoningChat(),
+          play: async (ctx: PlayContext) => {
+            for (const key of ["composer-zoom", "density-scale", "density-text-scale"]) {
+              ctx.document.documentElement.style.setProperty(`--cmux-${key}`, String(scale));
+            }
+            ctx.document.documentElement.style.setProperty("--cmux-row-text-scale", String(scale));
+            ctx.document.documentElement.style.setProperty(
+              "--cmux-row-icon-scale",
+              String(Math.round(16.5 * scale * 2) / 2 / 16.5),
+            );
+            ctx.document.defaultView?.dispatchEvent(new Event("cmux-ui-scale-change"));
+            await typedSuggestions(ctx, "ff", ffProblem);
+          },
+        },
+      ]),
+    ),
     "start-refused": {
       note: "A refused new chat keeps the typed prompt and SSH machine, says why in plain words, and keeps the host's reason under Details.",
       ready: newTab({ template: "minimal" }),
@@ -582,8 +627,8 @@ export default agentPaneEntry({
       ready: newTab(),
       snapshot: reasoningChat(),
       play: async (ctx: PlayContext) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-model .acpmux-picker-button") !== null);
-        await ctx.click({ selector: ".acpmux-model .acpmux-picker-button" });
+        await ctx.waitFor(() => ctx.document.querySelector(MODEL_PICKER) !== null);
+        await ctx.click({ selector: MODEL_PICKER });
         await ctx.waitFor(() => ctx.document.querySelector('.acpmux-cols-tune [role="switch"]') !== null);
       },
     },
@@ -595,8 +640,20 @@ export default agentPaneEntry({
     // Minimal, the page as it opens by default (Leo 2026-10-20): the composer alone, no greeting (Leo
     // 2026-10-22) and no widgets (Lawrence 2026-11-09), with chats on this Mac it does not list.
     // `minimal-default` is a host that sends no template (the app's unset key).
+    "wrap-one-line": {
+      note: "One character before wrapping, with the typing caret at the end and suggestions below the box.",
+      ready: newTab({ template: "minimal", location: "Check composer wrapping" }),
+      snapshot: noChat(manySessions(3)),
+      play: (ctx) => wrapPrompt(ctx, false),
+    },
+    "wrap-two-lines": {
+      note: "One character after wrapping, with the same first line and controls, and the caret on the new line.",
+      ready: newTab({ template: "minimal", location: "Check composer wrapping" }),
+      snapshot: noChat(manySessions(3)),
+      play: (ctx) => wrapPrompt(ctx, true),
+    },
     "minimal-default": {
-      note: "Minimal, New Tab's default layout: the composer alone, with its folder and machine, model, effort, mic and Send, and under the page the two dots (Claude Minimal, Codex Minimal), the first marked. No greeting and no widgets.",
+      note: "Minimal, New Tab's default layout: the composer alone, with its folder and machine, model, effort, mic and Send, and no look switcher. No greeting and no widgets.",
       ready: newTab({ template: undefined }),
       snapshot: noChat(manySessions(12)),
       play: async (ctx: PlayContext) => {
@@ -607,9 +664,9 @@ export default agentPaneEntry({
           throw new Error("an unset NewTabScreen template did not render Minimal");
         const extra = ctx.document.querySelector(".nt-greeting, .nt-stage, .nt-cards, .nt-create");
         if (extra) throw new Error(`the minimal page shows ${extra.className}`);
-        // The look dots only (newtab/tabDots.ts, Leo 2026-10-23), not the other styles.
-        const dots = ctx.document.querySelectorAll(".nt-style input[type=radio]").length;
-        if (dots !== 2) throw new Error(`the minimal page shows ${dots} dots, not the two`);
+        if (ctx.document.querySelector(".nt-style")) throw new Error("the minimal page shows a look switcher");
+        if (ctx.document.querySelector(".nt-composer[data-composer-look]"))
+          throw new Error("the minimal page did not keep Claude's look");
       },
     },
     "fix-from-link": {
@@ -1442,6 +1499,46 @@ export default agentPaneEntry({
         } finally {
           popover.style.width = width;
         }
+      },
+    },
+    "omnibar-start-agent": {
+      note: 'Lawrence 2026-11-13 ("launch claude code/codex/opencode in certain directories"): "codex cmux" leads with Codex in each cmux folder, above Ask; Return starts Codex there.',
+      ready: newTab({ omnibar: FF_OMNIBAR, projects: WIDGET_PROJECTS }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await typedSuggestions(ctx, "codex cmux", (rows) =>
+          rows[0]?.type === "launch" && rows[0].title.startsWith("Codex") ? undefined : "Codex does not lead",
+        );
+      },
+    },
+    "omnibar-sections": {
+      note: "The ranked sections: the exact name and Ask lead, then Open, Chats (the chats the index finds), Start an agent and History, each under its heading.",
+      ready: newTab({
+        omnibar: {
+          ...FF_OMNIBAR,
+          history: [{ url: "https://github.com/manaflow-ai/cmux", title: "manaflow-ai/cmux: the terminal for agents" }],
+        },
+        projects: WIDGET_PROJECTS,
+      }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await typedSuggestions(ctx, "cmux", (rows) =>
+          rows.some((row) => row.type === "chat") && rows.some((row) => row.type === "launch")
+            ? undefined
+            : "no chat or start rows",
+        );
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".nt-popover .nt-section").length >= 2);
+      },
+    },
+    "omnibar-folder-complete": {
+      note: "A typed path completes from the folder's subfolders (folder.complete, asked once the field stays still); Tab fills the folder in.",
+      ready: newTab({ omnibar: FF_OMNIBAR, projects: WIDGET_PROJECTS }),
+      snapshot: noChat(manySessions(3)),
+      native: { "chats.page": allChatsPage, "folder.complete": { folders: ["cmux", "cmux-web", "manaflow", "notes"] } },
+      play: async (ctx) => {
+        await typedSuggestions(ctx, "claude ~/src/", (rows) =>
+          rows.filter((row) => row.type === "launch").length >= 2 ? undefined : "no folder rows",
+        );
       },
     },
     "suggestions-url": {
