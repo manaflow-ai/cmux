@@ -68,7 +68,9 @@ Leo and every agent:
   automatically, anyone else's when Lawrence re-runs its CI (tag `pr-<N>-<sha8>`, its own app beside the
   Nightly); the PR's "Dev build" comment holds the install command and follows each push. Put the PR link
   and that command in your report. Lawrence's agents never
-  merge into `feat-cmux-next`; he merges after he dogfoods the build.
+  merge into `feat-cmux-next`; he merges after he dogfoods the build. The PR body's `## Test plan` heading
+  holds 1 to 3 lines that say what to check in the dev build; a draft PR gets no dev build until it is
+  marked ready (`gh pr ready <N>`).
 - Commit the failing behavioral regression before its fix; record the same
   focused command's red and green results ([testing policy](../../skills/cmux-testing/SKILL.md#reproduce-and-repair)).
   A bug-fix PR body names that command, its failure on the base and its pass on the head,

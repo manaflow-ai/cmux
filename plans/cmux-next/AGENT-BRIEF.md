@@ -35,6 +35,9 @@ feat-cmux-next, we must do PRs properly and have dev builds for me to dogfood."
 - A PR head Lawrence's agents push gets a dev build automatically (anyone else's when Lawrence re-runs its CI);
   the PR's "Dev build" comment holds its install command and follows each push. Put the PR link and that command
   in your final reply.
+- Give the PR body a `## Test plan` heading with 1 to 3 lines that say what Lawrence checks in the dev build
+  ("Drag a tab onto a pane's edge; a new pane opens"); his Ready to Test list shows them. A draft PR gets no dev
+  build: mark it ready (`gh pr ready <N>`) when it can be tested.
 - Do not merge. Lawrence merges after he dogfoods the dev build.
 - Report the landed commit SHAs in your final reply.
 
