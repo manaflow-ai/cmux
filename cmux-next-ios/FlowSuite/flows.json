@@ -607,6 +607,24 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
       ]
+    },
+    {
+      "id": "agent-tab-starts-from-first-message",
+      "title": "An agent tab no one sent a message in opens with only the new-chat prompt (no glyph) and the composer, never a \"hasn't started\" notice; the phone's first message starts the agent, and an older Mac answers with one line after Send",
+      "source": ["pr:74236"],
+      "kit": [
+        "CmuxMobileLiveTests/UnstartedAgentTabTests",
+        "CmuxMobileLiveTests/StartOnSendAgentSourceTests",
+        "CmuxMobileAgentChatTests/ChatEmptyStateFitTests"
+      ],
+      "ui": ["AgentChatStartOnSendUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StartOnSendAgentSource.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentStartCopy.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatEmptyStateFit.swift",
+        "cmux-next-ios/UITests/AgentChatStartOnSendUITests.swift"
+      ]
     }
   ]
 }

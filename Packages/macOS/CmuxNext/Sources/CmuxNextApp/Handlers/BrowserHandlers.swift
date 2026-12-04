@@ -189,7 +189,8 @@ enum BrowserHandlers {
         return .waiting(.daemonEcho) {
             do {
                 let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
-                try await connection.split(handle, direction: direction, movingTab: surface)
+                let target = try await daemon.store.daemonTarget(handle)
+                try await connection.split(target, direction: direction, movingTab: surface)
                 // The new pane takes focus (its address bar the keyboard
                 // for a new-tab page). The daemon may report the tab in the
                 // source pane before the move: land only in the new pane.
