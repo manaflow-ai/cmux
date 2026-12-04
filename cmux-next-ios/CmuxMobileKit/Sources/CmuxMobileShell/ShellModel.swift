@@ -522,16 +522,19 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
             // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
-            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1) }
+            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
             NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
                 guard let live else { throw CancellationError() }
                 return try await live.macHTMLPage(url, macID: macID)
             }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
+            // Nil until the Mac's `version` answers on this launch's link.
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
+                macID.flatMap { store.macCapabilities[$0] }.map { $0.contains(NativeBrowserTabs.forwardCapability) }
             }
+            // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
+            NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
