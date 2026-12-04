@@ -37,6 +37,10 @@ public nonisolated struct AgentRemoteStartCoordinator: Sendable {
             return try await start(cwd, harness, model, nil)
         }
         let key = AgentSessionAttachClient.PersonKey(instance: AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID))
+        // A keyed start with no held run is always refused (the daemon's `keyed_by` needs a `person_instance`), and a Cloud
+        // start answers that refusal by starting unkeyed: go unkeyed at once, saving a whole refused try (its folder read,
+        // credential read, start dial and round trip) on every Cloud chat this app holds no key for.
+        guard restartsInStart || key.instance != nil else { return try await start(cwd, harness, model, nil) }
         do { return try await start(cwd, harness, model, key) }
         catch let refusal as AgentRemoteStartRefusal where refusal.code == AgentSessionAttachError.needsKeyedStart {
             let current = AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID)
