@@ -245,8 +245,7 @@ fn geometry(opts: &SurfaceOptions, cell_pixels: (u16, u16)) -> PtyGeometry {
 
 /// What a new holder shell runs.
 struct HolderCommand {
-    /// The argv the holder starts: the frontend's shell through login(1)
-    /// on macOS, as the hosted path starts it (`login_shell`).
+    /// The argv the holder starts, with login-shell mode for macOS frontends.
     spawn_argv: Vec<String>,
     /// The launch command the surface records (the shell's own argv).
     argv: Vec<String>,
