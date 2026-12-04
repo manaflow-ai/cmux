@@ -193,7 +193,7 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
             arrive(id, { error: "bad folder projection" });
             return fail(400, "bad_projection", "bad folder projection");
           }
-          arrive(id, { projection: { v: 1, name: pr.name, root: { n: "", t: "d", m: Number(pr.root.m) & 0o7777, s: 0, mt: Number(pr.root.mt) || 0 } } });
+          arrive(id, { projection: { v: 1, name: pr.name, root: { n: "", t: "d", m: Number(pr.root.m) & 0o7777, s: 0, mt: Number(pr.root.mt) || 0 }, ...(pr.fold === true ? { fold: true } : {}) } });
           return json({ ok: true });
         }
         const m = (b as { manifest?: FolderManifest }).manifest;
@@ -230,7 +230,11 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         clearTimeout(w.timer);
         const code = rc.url.searchParams.get("error");
         if (code) w.done(errno((["ENOENT", "ENOTDIR", "EISDIR", "EACCES"].includes(code) ? code : "EIO") as ProjectionErrorCode, code === "EIO" ? 502 : 404, "the person's computer could not read it"));
-        else w.done(new Response(await req.arrayBuffer(), { headers: { "content-type": req.headers.get("content-type") ?? "application/octet-stream" } }));
+        else {
+          // `enc=gzip`: the body is packed (a listing); it is passed on as it came, and the machine's fetch unpacks it.
+          const packed = rc.url.searchParams.get("enc") === "gzip";
+          w.done(new Response(await req.arrayBuffer(), { headers: { "content-type": packed ? "application/json" : "application/octet-stream", ...(packed ? { "content-encoding": "gzip" } : {}) } }));
+        }
         return json({ ok: true });
       },
     }),

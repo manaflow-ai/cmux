@@ -43,17 +43,18 @@ export const PROJECTION_FETCH_MS = 15_000;
 /** The most bytes of a file one fetch brings. */
 export const PROJECTION_READ_BYTES = 4 * 1024 * 1024;
 /** The most entries one listing answer brings (the asked directory and directories below it). */
-export const PROJECTION_LIST_ENTRIES = 6000;
+export const PROJECTION_LIST_ENTRIES = 20_000;
 
 /** One name in a projected directory: `t` file, directory or link; `m` the mode bits; `s` bytes; `mt` modified, in ms; `l` a link's target. */
 export type ProjectedEntry = { n: string; t: "f" | "d" | "l"; m: number; s: number; mt: number; l?: string };
 /** What the folder itself is: sent once, with the start. */
-export type FolderProjection = { v: 1; name: string; root: ProjectedEntry };
+/** `fold`: the computer's disk takes names without regard to case, so a name is also found by another spelling of its case. */
+export type FolderProjection = { v: 1; name: string; root: ProjectedEntry; fold?: boolean };
 
 export type ProjectionFetch = { op: "list"; path: string } | { op: "read"; path: string; off: number; len: number };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
-/** A `list` answer: the asked directory, and as many directories below it as fit, each by its path from the folder ("" for the folder). */
+/** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */
 export type ProjectionListing = { dirs: Record<string, ProjectedEntry[]> };
 /** Why a fetch failed, as the errno the machine's read ends with. */
 export type ProjectionErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EACCES" | "EIO";

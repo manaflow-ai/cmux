@@ -112,7 +112,11 @@ function projectedStart(client: CloudClient, cwd: string, log: (line: string) =>
     send() {
       const url = `/v1/folders/${encodeURIComponent(id)}`;
       void client.call("POST", url, { projection: src.projection() }).then(
-        () => log(`folder ${src.name}: over the copy's caps (found in ${measuredMs} ms), projected: the machine reads it from here as it goes`),
+        () => {
+          // Said when the folder was added, before the control plane knew of its start: said again now that it does.
+          serving(client, log).announce();
+          log(`folder ${src.name}: over the copy's caps (found in ${measuredMs} ms), projected: the machine reads it from here as it goes`);
+        },
         (e) => log(`folder ${src.name}: ${(e as Error).message}`),
       );
     },

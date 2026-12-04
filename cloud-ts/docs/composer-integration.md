@@ -430,8 +430,8 @@ projected folders do, but as a copy: writes stay on the machine (Bring Back carr
 
 - **Bridge** (`apps/cmux-bridge/src/folders.ts`): at the first prompt of a chat whose `cwd` is a project folder
   (not `/`, the home folder or the temp folder, which a chat with no folder picked gets) it decides what goes
-  (`packages/client/src/folder.ts` `prepareFolder`) before asking for the thread, so a folder over the cap fails
-  the prompt with nothing started. The thread names the folder (`CreateThreadRequest.folder`), then the bridge
+  (`packages/client/src/folder.ts` `prepareFolder`) before asking for the thread; a folder over the cap is
+  projected instead (below). The thread names the folder (`CreateThreadRequest.folder`), then the bridge
   packs and streams it while the control plane places the machine. `CMUX_CLOUD_V2_FOLDERS=off` restores the old
   behavior (a GitHub checkout names its repository to clone).
 - **What goes.** A repository's top: the branch's commits (all of them below 64 MB of objects, else the last one,
@@ -461,6 +461,48 @@ projected folders do, but as a copy: writes stay on the machine (Bring Back carr
 Not done: files over 50 MB and secrets left behind are only logged, not shown in the chat; a sha256 repository's
 subfolder is refused; submodules travel as their commit, not their files; no incremental re-send (each start
 sends the whole pack).
+
+### A folder too big to copy: projected
+
+A folder over the copy's caps (268 MB or 100,000 files: a workspace of many clones) is not refused. It is
+projected, as the current Cloud's projected folders are: the machine shows the folder as it is on this computer
+and reads from here as the agent goes. Nothing is sent up front, so the start takes the same few seconds whatever
+the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words instead.
+
+- **Bridge** (`packages/client/src/projection.ts`, `apps/cmux-bridge/src/folders.ts`): when `prepareFolder` says
+  `too_big`, the start names the folder as `projected` and posts `{ projection }` (the folder's name and its own
+  stat) in place of a manifest. From then on the bridge answers two questions on its live socket (Ext `fetch`, ns
+  `folder`): `list` a directory (the answer brings the directories below it too, then the ones beside it and a few
+  levels up, nearest first, up to 20,000 entries, never one it already sent, not running ahead into
+  `node_modules`, `.git` and the like) and `read` up to 4 MiB of a file. Each answer goes back as one HTTP
+  request, gzipped when that helps (listings, text). A path is plain names from the folder down; the directory that holds the
+  asked name must really be inside the folder, a link is served as a link and never followed, files are opened
+  with `O_NOFOLLOW`, and files whose names say they hold a credential (`.env`, keys, `.npmrc`) are left out unless
+  git tracks them. Nothing is ever written here. The folders a computer serves are kept in
+  `<state>/cloud-v2-projections.json`, so any bridge process of this computer answers for them, also after a
+  restart; with no bridge running, the machine reads what it already holds and gets an I/O error for the rest.
+- **Control plane** (`server/control/src/features/folders.ts`): a relay and nothing more. The machine asks
+  `POST /v1/folders/machine/:id/fetch` with its link token; only the machine the folder's thread runs on may. The
+  question goes to the newest live socket of the folder's owner that said it serves the folder (Ext `serve`); the
+  computer's `POST /v1/folders/:id/answers/:req` is the answer the machine was waiting for. A question waits 15 s
+  (`PROJECTION_FETCH_MS`), then fails as an I/O error. No file content is stored.
+- **Machine** (`apps/machine/src/ext/projection.ts`, `projection-9p.ts`): the agent serves the tree to its own
+  kernel as a read-only 9P2000.L file system on a unix socket (`mount -t 9p -o trans=unix,cache=loose,ro`), and
+  a kernel overlay puts a folder of the machine's own on top: `~/chats/folders/<session>/<name>` is the chat's
+  cwd, everything the agent writes lands in `~/.cloud-ts/projection/<id>/upper`. A directory is asked for once
+  and a file's bytes once, in 256 KiB blocks kept in sparse files on the machine's disk (a file read through gets
+  more ahead of it each time, a read in the middle of a pack only its own blocks; the second file read in a
+  directory brings that directory's other small files); the kernel keeps the names, stats and pages it has seen.
+  On a computer whose disk ignores case, a name is also found by another spelling of its case. The machine sets git's `core.checkStat=minimal` and `core.trustctime=false`, so a
+  repository inside the folder compares size and modified time with its index (which carry over) and `git status`
+  reads no file, and turns git's automatic repack off (it would read every pack through the computer). 9p because the client is built into the machine's kernel and talks to a plain socket: no package
+  in the image, no helper binary, and a read-only tree needs a dozen messages.
+- **Not as the current Cloud's.** There is no way back: writes stay on the machine (the copy's rule too). A change
+  made on this computer after the machine listed a directory or read a file is not seen there. Nothing is
+  uploaded to a store, so the folder reads only while a bridge of this computer runs. Each read the machine does not hold yet is a round
+  trip through the control plane, at the speed of the link (a first `git status` in a large clone takes tens of
+  seconds, a commit there longer). A checkout that is a git worktree of a repository outside the folder has no
+  repository on the machine.
 
 ## At merge
 

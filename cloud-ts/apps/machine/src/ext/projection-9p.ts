@@ -35,6 +35,8 @@ export type P9Tree = {
   children(dir: P9Node): Promise<Map<string, P9Node>>;
   /** Up to `len` bytes at `off` (short only at the end of the file). Rejects with a P9Error. */
   read(file: P9Node, off: number, len: number): Promise<Uint8Array>;
+  /** A name the listing does not have as spelled, found another way (a disk that ignores case). */
+  fold?(dir: P9Node, name: string): P9Node | undefined;
 };
 
 export const ERRNO = { EPERM: 1, ENOENT: 2, EIO: 5, EBADF: 9, EACCES: 13, ENOTDIR: 20, EISDIR: 21, EINVAL: 22, EROFS: 30, EOPNOTSUPP: 95 } as const;
@@ -156,11 +158,13 @@ type Fid = { node: P9Node };
 class Conn {
   private fids = new Map<number, Fid>();
   private msize = 8192;
+  /** Requests being answered, by tag. One the kernel flushed (its caller was interrupted) is never answered. */
+  private running = new Map<number, { flushed: boolean }>();
   constructor(
     private readonly tree: P9Tree,
     private readonly ids: { uid: number; gid: number },
     private readonly send: (d: Uint8Array) => void,
-    private readonly count: { ops: number },
+    private readonly count: { ops: number; faults: number },
   ) {}
 
   async handle(msg: Uint8Array) {
@@ -169,12 +173,26 @@ class Conn {
     const type = r.u8();
     const tag = r.u16();
     this.count.ops++;
+    if (type === T.flush) {
+      // After Rflush the kernel gives the old tag to another request: an answer to the old one
+      // would then be an answer it never asked for, and it drops the whole connection on that
+      // (every later call EIO). So the old request's answer is dropped here, before Rflush goes.
+      const old = this.running.get(r.u16());
+      if (old) old.flushed = true;
+      return this.send(new Writer(type + 1, tag).done());
+    }
+    const job = { flushed: false };
+    this.running.set(tag, job);
+    let reply: Uint8Array;
     try {
-      this.send(await this.dispatch(type, tag, r));
+      reply = await this.dispatch(type, tag, r);
     } catch (e) {
       const errno = e instanceof P9Error ? e.errno : e instanceof RangeError ? ERRNO.EINVAL : ERRNO.EIO;
-      this.send(new Writer(RLERROR, tag).u32(errno).done());
+      if (!(e instanceof P9Error)) this.count.faults++;
+      reply = new Writer(RLERROR, tag).u32(errno).done();
     }
+    if (this.running.get(tag) === job) this.running.delete(tag);
+    if (!job.flushed) this.send(reply);
   }
 
   private fid(n: number): Fid {
@@ -209,7 +227,7 @@ class Conn {
           let next: P9Node | undefined;
           try {
             if (at.t !== "d") throw new P9Error(ERRNO.ENOTDIR);
-            next = name === ".." ? (at.parent ?? at) : name === "." ? at : (await this.tree.children(at)).get(name);
+            next = name === ".." ? (at.parent ?? at) : name === "." ? at : ((await this.tree.children(at)).get(name) ?? this.tree.fold?.(at, name));
             if (!next) throw new P9Error(ERRNO.ENOENT);
           } catch (e) {
             // The first name failing fails the walk; a later one answers the names that did resolve.
@@ -281,7 +299,6 @@ class Conn {
       case T.clunk:
         this.fids.delete(r.u32());
         return w().done();
-      case T.flush:
       case T.fsync:
         return w().done();
       case T.lock:
@@ -301,12 +318,13 @@ class Conn {
   }
 }
 
-export type P9Server = { path: string; count: { ops: number }; stop(): void };
+/** `faults`: calls that failed for a reason of this server's own (a bug), not of the tree. */
+export type P9Server = { path: string; count: { ops: number; faults: number }; stop(): void };
 
 /** Serve `tree` on a unix socket at `path`; files and directories are shown as owned by `ids`. */
 export function serveP9(tree: P9Tree, path: string, ids: { uid: number; gid: number }): P9Server {
   rmSync(path, { force: true });
-  const count = { ops: 0 };
+  const count = { ops: 0, faults: 0 };
   type State = { conn: Conn; inbox: Buffer; out: Uint8Array[]; };
   const flush = (socket: import("bun").Socket<State>) => {
     const st = socket.data;

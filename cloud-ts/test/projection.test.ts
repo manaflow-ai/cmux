@@ -67,18 +67,18 @@ afterAll(() => {
 });
 
 const names = (l: ProjectionListing, path: string) => l.dirs[path]!.map((e) => e.n).sort();
-const code = (f: () => unknown) => {
+const code = async (f: () => unknown) => {
   try {
-    f();
+    await f();
   } catch (e) {
     return e instanceof ProjectionError ? e.code : String(e);
   }
   return "ok";
 };
 
-test("the computer serves what is inside the folder and nothing else", () => {
+test("the computer serves what is inside the folder and nothing else", async () => {
   const src = new ProjectionSource(folder());
-  const l = src.list("");
+  const l = await src.list("");
   // Credentials stay; links are links (their text), also the ones that point out of the folder.
   expect(names(l, "")).toEqual(["a.txt", "docs", "link", "node_modules", "out-dir", "out-file", "repo"]);
   expect(l.dirs[""]!.find((e) => e.n === "out-dir")).toMatchObject({ t: "l", l: dir });
@@ -87,7 +87,7 @@ test("the computer serves what is inside the folder and nothing else", () => {
   expect(names(l, "docs")).toEqual(["b.md", "deep"]);
   expect(names(l, "docs/deep/er")).toEqual(["c.txt"]);
   expect(l.dirs["node_modules"]).toBeUndefined();
-  expect(names(src.list("node_modules"), "node_modules")).toEqual(["pkg"]);
+  expect(names(await src.list("node_modules"), "node_modules")).toEqual(["pkg"]);
   // A credential-named file git tracks comes (a copied folder brings it too); an untracked one does not.
   expect(names(l, "repo")).toEqual([".env", ".git"]);
   expect(new TextDecoder().decode(src.read("repo/.env", 0, 100))).toBe("TRACKED=1\n");
@@ -95,14 +95,14 @@ test("the computer serves what is inside the folder and nothing else", () => {
   expect(new TextDecoder().decode(src.read("a.txt", 0, 100))).toBe("hello\n");
   expect(new TextDecoder().decode(src.read("a.txt", 2, 2))).toBe("ll");
   expect(src.read("a.txt", 100, 10).length).toBe(0);
-  for (const bad of ["../outside.txt", "docs/../../outside.txt", "/etc/passwd", "docs//b.md", ".", "a.txt\0", ".env", "id_rsa", "repo/.env.local", "nope"]) expect(code(() => src.read(bad, 0, 10))).toBe("ENOENT");
+  for (const bad of ["../outside.txt", "docs/../../outside.txt", "/etc/passwd", "docs//b.md", ".", "a.txt\0", ".env", "id_rsa", "repo/.env.local", "nope"]) expect(await code(() => src.read(bad, 0, 10))).toBe("ENOENT");
   // A link is never followed: not as a file, and not as a directory on the way.
-  expect(code(() => src.read("out-file", 0, 10))).toBe("ENOENT");
-  expect(code(() => src.read("link", 0, 10))).toBe("ENOENT");
-  expect(code(() => src.list("out-dir"))).toBe("ENOTDIR");
-  expect(code(() => src.read("out-dir/outside.txt", 0, 10))).toBe("ENOENT");
-  expect(code(() => src.list("a.txt"))).toBe("ENOTDIR");
-  expect(code(() => src.read("docs", 0, 10))).toBe("EISDIR");
+  expect(await code(() => src.read("out-file", 0, 10))).toBe("ENOENT");
+  expect(await code(() => src.read("link", 0, 10))).toBe("ENOENT");
+  expect(await code(() => src.list("out-dir"))).toBe("ENOTDIR");
+  expect(await code(() => src.read("out-dir/outside.txt", 0, 10))).toBe("ENOENT");
+  expect(await code(() => src.list("a.txt"))).toBe("ENOTDIR");
+  expect(await code(() => src.read("docs", 0, 10))).toBe("EISDIR");
 });
 
 test("credential names", () => {
@@ -118,7 +118,7 @@ function treeOver(src: ProjectionSource, name: string) {
     asked.push(ask);
     if (down) throw new Error("the link is down");
     try {
-      const a = src.answer(ask);
+      const a = await src.answer(ask);
       return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
     } catch (e) {
       return Response.json({ code: e instanceof ProjectionError ? e.code : "EIO" }, { status: 404 });
@@ -147,7 +147,7 @@ test("the machine asks once: a listing brings the folders below it, bytes are ke
   expect(whole.length).toBe(3_000_000);
   expect(whole[2_999_999]).toBe(98);
   const reads = asked.filter((a) => a.op === "read").length;
-  expect(reads).toBe(3); // three 1 MiB pieces, each asked once
+  expect(reads).toBe(3); // the piece in the middle, then what is before it and what is after it, each asked once
   expect((await tree.read(big, 5, 10)).length).toBe(10);
   expect(asked.filter((a) => a.op === "read").length).toBe(reads); // kept: nothing more is asked
   expect((await tree.read(big, 3_000_000, 10)).length).toBe(0);
@@ -160,6 +160,63 @@ test("the machine asks once: a listing brings the folders below it, bytes are ke
   setDown(false);
   expect(new TextDecoder().decode(await tree.read(top.get("a.txt")!, 0, 10))).toBe("hello\n");
   expect([...(await tree.children(top.get("node_modules")!)).keys()]).toEqual(["pkg"]);
+});
+
+test("a small answer is filled with the folders beside the asked one, another spelling of a name's case is found, and a second read in a directory brings its other small files", async () => {
+  const f = join(dir, "near");
+  for (const d of ["src/a", "src/b/inner", "lib"]) mkdirSync(join(f, d), { recursive: true });
+  for (const n of ["one.ts", "two.ts", "three.ts"]) writeFileSync(join(f, "src", "a", n), `${n}\n`);
+  writeFileSync(join(f, "src", "b", "inner", "x.ts"), "x\n");
+  writeFileSync(join(f, "lib", "README.md"), "lib\n");
+  const src = new ProjectionSource(f);
+
+  // The machine walks down: the folder, then `src` (each answer here too small to bring more).
+  expect(Object.keys((await src.list("", 1)).dirs)).toEqual([""]);
+  expect(Object.keys((await src.list("src", 1)).dirs)).toEqual(["src"]);
+  // Asked for one directory with a budget only it fits in: nothing else comes.
+  expect(Object.keys((await src.list("src/a", 3)).dirs)).toEqual(["src/a"]);
+  // With room: the ones beside it and below those. Not what is beside the folder's own top level.
+  expect(Object.keys((await src.list("src/a")).dirs).sort()).toEqual(["src/a", "src/b", "src/b/inner"]);
+  // What was sent is not sent twice.
+  expect(Object.keys((await src.list("src/b")).dirs)).toEqual(["src/b"]);
+  // A machine that starts over asks for the folder again and is told everything again.
+  expect(Object.keys((await src.list("")).dirs).sort()).toEqual(["", "lib", "src", "src/a", "src/b", "src/b/inner"]);
+
+  const { tree, asked } = treeOver(src, "near");
+  const top = await tree.children(tree.root);
+  const a = await tree.children((await tree.children(top.get("src")!)).get("a")!);
+  expect(asked.length).toBe(1);
+  // Case: found only when the computer's disk would find it.
+  expect(tree.fold(top.get("lib")!, "readme.md")?.name ?? null).toBe(src.projection().fold ? "README.md" : null);
+  const folding = new ProjectedTree({ ...src.projection(), fold: true }, async (ask) => Response.json((await src.answer(ask) as { json: ProjectionListing }).json), join(dir, "cache", "fold"));
+  const lib = (await folding.children(folding.root)).get("lib")!;
+  await folding.children(lib);
+  expect(folding.fold(lib, "readme.MD")?.name).toBe("README.md");
+  expect(folding.fold(lib, "nope")).toBeUndefined();
+
+  // An answer that lands before the one carrying its parent is kept, not lost: nothing is asked twice.
+  const late = new ProjectionSource(f);
+  const order = new ProjectedTree(
+    late.projection(),
+    async (ask) => {
+      if (ask.path === "") return Response.json({ dirs: { "": (await late.list("", 1)).dirs[""], "src/b/inner": [{ n: "x.ts", t: "f", m: 0o644, s: 2, mt: 1 }] } });
+      if (ask.path === "src") return Response.json({ dirs: { src: (await late.list("src", 1)).dirs.src, "src/b": (await late.list("src/b", 1)).dirs["src/b"] } });
+      throw new Error(`asked again: ${ask.path}`);
+    },
+    join(dir, "cache", "order"),
+  );
+  const s1 = await order.children((await order.children(order.root)).get("src")!);
+  const inner = await order.children((await order.children(s1.get("b")!)).get("inner")!);
+  expect([...inner.keys()]).toEqual(["x.ts"]);
+
+  // One read asks for one file; the second brings the third along.
+  await tree.read(a.get("one.ts")!, 0, 10);
+  expect(asked.filter((q) => q.op === "read").length).toBe(1);
+  await tree.read(a.get("two.ts")!, 0, 10);
+  for (let i = 0; i < 50 && asked.filter((q) => q.op === "read").length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(asked.filter((q) => q.op === "read").map((q) => q.path).sort()).toEqual(["src/a/one.ts", "src/a/three.ts", "src/a/two.ts"]);
+  expect(new TextDecoder().decode(await tree.read(a.get("three.ts")!, 0, 10))).toBe("three.ts\n");
+  expect(asked.filter((q) => q.op === "read").length).toBe(3);
 });
 
 // ---------- the 9p server, as the kernel's client talks to it ----------
@@ -281,6 +338,69 @@ test("the 9p server: walks, stats, lists, reads and links; every write is refuse
     expect(await c.raw(30, c.u32(0), c.u32(9), c.str("trusted.overlay.opaque")).catch((e) => e)).toBe(ERRNO.EOPNOTSUPP);
   } finally {
     c.close();
+    server.stop();
+  }
+});
+
+test("the 9p server: a flushed request is never answered (the kernel drops the connection on an answer it did not ask for)", async () => {
+  const src = new ProjectionSource(folder());
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const tree = new ProjectedTree(
+    src.projection(),
+    async (ask) => {
+      if (ask.op === "read") await gate; // the computer is slow to answer a read
+      const a = await src.answer(ask);
+      return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+    },
+    join(dir, "cache", "flush"),
+  );
+  const server = serveP9(tree, join(dir, "9p-flush.sock"), { uid: 1, gid: 1 });
+  const sock = connect(server.path);
+  await new Promise<void>((res) => sock.once("connect", () => res()));
+  const got: { type: number; tag: number }[] = [];
+  let inbox = Buffer.alloc(0);
+  sock.on("data", (d: Buffer) => {
+    inbox = Buffer.concat([inbox, d]);
+    while (inbox.length >= 4 && inbox.length >= inbox.readUInt32LE(0)) {
+      got.push({ type: inbox[4]!, tag: inbox.readUInt16LE(5) });
+      inbox = inbox.subarray(inbox.readUInt32LE(0));
+    }
+  });
+  const msg = (type: number, tag: number, ...body: Buffer[]) => {
+    const payload = Buffer.concat(body);
+    const h = Buffer.alloc(7);
+    h.writeUInt32LE(7 + payload.length);
+    h[4] = type;
+    h.writeUInt16LE(tag, 5);
+    sock.write(Buffer.concat([h, payload]));
+  };
+  const u = (n: number, bytes = 4) => {
+    const b = Buffer.alloc(bytes);
+    if (bytes === 2) b.writeUInt16LE(n);
+    else if (bytes === 8) b.writeBigUInt64LE(BigInt(n));
+    else b.writeUInt32LE(n);
+    return b;
+  };
+  const s = (x: string) => Buffer.concat([u(x.length, 2), Buffer.from(x)]);
+  try {
+    msg(100, 1, u(1 << 20), s("9P2000.L"));
+    msg(104, 2, u(0), u(0xffffffff), s("u"), s(""), u(0));
+    msg(110, 3, u(0), u(1), u(1, 2), s("a.txt"));
+    await until(() => got.length === 3);
+    msg(116, 7, u(1), u(0, 8), u(100)); // a read that waits for the computer
+    await Bun.sleep(50);
+    msg(108, 8, u(7, 2)); // the reader was interrupted: flush tag 7
+    await until(() => got.some((g) => g.tag === 8));
+    release();
+    msg(24, 7, u(1), u(0x7ff, 8)); // the kernel uses tag 7 again
+    await until(() => got.filter((g) => g.tag === 7).length >= 1);
+    await Bun.sleep(100);
+    // One answer on tag 7, and it is the getattr's (25), not the flushed read's (117).
+    expect(got.filter((g) => g.tag === 7)).toEqual([{ type: 25, tag: 7 }]);
+    expect(server.count.faults).toBe(0);
+  } finally {
+    sock.destroy();
     server.stop();
   }
 });
