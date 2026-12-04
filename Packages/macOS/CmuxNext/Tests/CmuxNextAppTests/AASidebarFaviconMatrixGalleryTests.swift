@@ -12,8 +12,10 @@ import Testing
 /// Rows: a pinned workspace with a favicon and one without, then a colorful wide favicon (Gmail's M; long title,
 /// selected), the same favicon with a short title, a dark mono mark (GitHub; hovered), a white-ground tile (busy
 /// spinner), a white mono mark on transparent (unread dot), a colorful disc with a transparent margin (needs you), a
-/// page with no favicon (unread count), a page whose favicon is still loading, and two text-only rows (one busy).
-/// Columns: a narrow (200 pt) and a wide (300 pt) sidebar at each `sidebar.textSize`, at Default density.
+/// page with no favicon (unread count), a page whose favicon is still loading (it draws the same page placeholder until
+/// the favicon arrives), and two text-only rows (one busy).
+/// Columns: a narrow (200 pt) and a wide (300 pt) sidebar at each `sidebar.textSize`, at the Default interface density
+/// (`DensityPreset.cozy`) and the default sidebar density.
 ///
 /// Written under `favicon-matrix-gallery/`: `matrix-dark.png`, `matrix-light.png`, `densities-dark.png` and
 /// `densities-light.png` (Compact, Default, Spacious at 260 pt), and `screenshot-rows.png` (the four rows of the
@@ -224,7 +226,8 @@ import Testing
             try AAGroupHeaderDensityGalleryTests.write(try Self.sheet(title: "Favicon rows by density, \(look) · \(head)", densities),
                                                        to: out.appending(path: "densities-\(look).png"))
         }
-        // The screenshot's rows: a pinned text-only row, the Gmail row (selected), two text-only rows with spinners.
+        // The screenshot's rows: the Pinned band (a favicon pin, a text-only pin), the Gmail row (selected), a busy text-only
+        // row with its spinner and an idle text-only row.
         let screenshot = try Self.at(.cozy, .standard) {
             let rows = Self.rows
             return try Self.cell(width: 270, dark: true, rows: [rows[0], rows[8], rows[9]], pins: true)
