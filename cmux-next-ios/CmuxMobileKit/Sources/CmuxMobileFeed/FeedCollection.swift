@@ -1962,10 +1962,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         animatingScroll = false
         defer { releaseHeld() }
         trace("animation end at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop) top=\(control.atTop)")
-        if statusBarScroll {
-            statusBarScroll = false
-            scrollViewDidScrollToTop(scrollView)
-        }
         // Land exactly at the top, whatever changed while the list moved.
         if jumpingToTop { finishJump() } else { syncAtTop() }
     }
@@ -2426,24 +2422,44 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if !placingHeldRows { markMoving() }
     }
 
-    /// A status-bar tap jumps as the pill does (`scrollToTop`): with newer events on disk it returns
-    /// the Feed to its newest (UIKit's own scroll would stop at the window's first row).
+    /// A status-bar tap is UIKit's own scroll to the top, to the Feed's top at any depth: with newer
+    /// events on disk the newest go in above the window first, with the reader's row kept (as for the
+    /// pill), and UIKit's scroll (its curve, as shipped) runs to them; it alone would stop at the
+    /// window's first row.
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-        // UIKit's own scroll to the top, to the Feed's top at any depth.
-        guard showHeadNow() else { return true }
-        // The head's table update would stop UIKit's scroll begun now (``afterTableUpdate``): the same
-        // animated scroll to the top starts as that update ends, and lands as UIKit's does.
-        statusBarScroll = true
-        afterTableUpdate { [weak self] in
-            guard let self, let view = self.collectionView else { return }
-            view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: true)
-        }
-        return false
+        guard showHeadNow(), let view = collectionView else { return true }
+        // The insert put the reader's place back already: an update ending during UIKit's scroll puts
+        // back nothing (it stopped the scroll mid-list, fleet 776f834e). Changes that come meanwhile
+        // wait for the list to rest, as at any depth (``holdsForScroll``).
+        keptAnchor = nil
+        watchStatusBarScroll(view, from: view.contentOffset.y)
+        return true
     }
 
-    /// A status-bar scroll the list started itself (``scrollViewShouldScrollToTop``): it lands as
-    /// UIKit's does (``scrollViewDidScrollToTop``).
-    private var statusBarScroll = false
+    /// A status-bar scroll from deep that stopped short of the top (nothing of the list's should stop it;
+    /// this is the net if UIKit's does): the list scrolls the rest of the way to the newest as the pill
+    /// does. Checked twice early in the scroll, while UIKit's moves the list every frame.
+    private func watchStatusBarScroll(_ view: UITableView, from start: CGFloat) {
+        let check = Self.statusBarScrollCheck
+        DispatchQueue.main.asyncAfter(deadline: .now() + check) { [weak self, weak view] in
+            MainActor.assumeIsolated {
+                guard let view, let self, self.store.showsHead, !self.jumpingToTop else { return }
+                let first = view.contentOffset.y
+                DispatchQueue.main.asyncAfter(deadline: .now() + check) { [weak self, weak view] in
+                    MainActor.assumeIsolated {
+                        guard let view, let self, self.store.showsHead, !self.jumpingToTop, !self.atOffsetTop(view),
+                              !self.fingerOnList(view), !view.isDecelerating, abs(view.contentOffset.y - first) <= 0.5 else { return }
+                        self.trace("status bar scroll stopped at \(Int(view.contentOffset.y)) (from \(Int(start)))")
+                        self.scrollToTop(animated: true)
+                    }
+                }
+            }
+        }
+    }
+
+    /// How long after a status-bar tap from deep, and again after that, the list checks that UIKit's
+    /// scroll still moves it (``watchStatusBarScroll``).
+    static let statusBarScrollCheck: TimeInterval = 0.1
 
     /// UIKit's scroll to the top landed: with the head shown, the return to the newest runs now.
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
@@ -2451,7 +2467,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        statusBarScroll = false
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         jumpReturn = false
         // The person took over: a jump to the top in flight ends where they caught it.
