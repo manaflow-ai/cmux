@@ -317,6 +317,13 @@ public nonisolated struct CloudMoveCLI: Sendable {
                                   vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
     }
 
+    /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
+    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318), nil when the move goes on (Leo's 40+ s, 2026-12-03).
+    public func refusalBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> String? {
+        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
+        return try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight").refusal
+    }
+
     /// `cmux link machine update`: updates the machine's cmux-tui to this app's own pinned build when it is outdated;
     /// `toBundled` whenever it runs another build, with `ifOlder` only when that build is older than this app's.
     /// `within`: the run ends (its process killed) after this at most, and answers ``machineUpdateAbandoned``: a chat start's own
@@ -664,16 +671,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         var plan: StartChatPlan?
         var copy: Copy?
         var trust: Trust?
+        var refusal: String?
         /// The reservation's answer object, as JSON.
         var object: Data?
 
-        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, object }
+        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, object }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             answer = try container.decode(Answer.self, forKey: .answer)
             plan = try container.decodeIfPresent(StartChatPlan.self, forKey: .plan)
             copy = try container.decodeIfPresent(Copy.self, forKey: .copy)
             trust = try container.decodeIfPresent(Trust.self, forKey: .trust)
+            refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
             object = try container.decodeIfPresent(JSONValue.self, forKey: .object).flatMap { try? JSONEncoder().encode($0) }
         }
 

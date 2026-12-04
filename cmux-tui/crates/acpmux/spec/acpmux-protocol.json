@@ -3051,6 +3051,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/place_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chat_place",
       "params": true,
       "result": true

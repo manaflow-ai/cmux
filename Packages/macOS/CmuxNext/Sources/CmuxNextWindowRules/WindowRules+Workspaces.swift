@@ -94,15 +94,18 @@ extension WindowRules.ClosePrompt {
         case running([String])
         /// No window stays to undo it.
         case noUndo(incognito: Bool)
+        /// Pinned workspaces close (their names), with the programs still running (may be empty).
+        case pinned(names: [String], programs: [String])
 
-        private enum CodingKeys: String, CodingKey { case kind, programs, incognito }
+        private enum CodingKeys: String, CodingKey { case kind, programs, incognito, names }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            if try container.decode(String.self, forKey: .kind) == "running" {
-                self = .running(try container.decode([String].self, forKey: .programs))
-            } else {
-                self = .noUndo(incognito: try container.decode(Bool.self, forKey: .incognito))
+            switch try container.decode(String.self, forKey: .kind) {
+            case "running": self = .running(try container.decode([String].self, forKey: .programs))
+            case "pinned": self = .pinned(names: try container.decode([String].self, forKey: .names),
+                                          programs: try container.decode([String].self, forKey: .programs))
+            default: self = .noUndo(incognito: try container.decode(Bool.self, forKey: .incognito))
             }
         }
     }
