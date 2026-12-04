@@ -36,9 +36,12 @@ public struct BrowserPlacementDemoRoot: View {
             .overlay(alignment: .top) { caption }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
-                do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
-                guard !Task.isCancelled else { return }
-                fixture.prepareCapture()
+                // The stream page can come a moment after the switch: look again until it is there.
+                for _ in 0..<20 where !fixture.showsBackdrop {
+                    do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    fixture.prepareCapture()
+                }
             }
             .onDisappear { fixture.close() }
             .preferredColorScheme(fixture.scheme)
@@ -66,6 +69,8 @@ public struct BrowserPlacementDemoRoot: View {
         .padding(.horizontal, 12)
         .padding(.top, 54)
         .allowsHitTesting(false)
+        // The shots' label, not the page: it stays small at the largest text sizes, so it covers none of the page.
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityIdentifier("browser.placement.caption")
     }
 }
@@ -168,6 +173,9 @@ private final class BrowserPlacementDemoFixture {
     struct DemoUnreadable: LocalizedError {
         var errorDescription: String? { "/private/tmp/outside-workspace isn't inside a workspace folder on this Mac." }
     }
+
+    /// The Mac's page is drawn behind the stream view.
+    var showsBackdrop: Bool { backdrop != nil }
 
     /// The tab's page is the phone's own now (else it is mirrored from the Mac).
     var isOnPhone: Bool { native.isNative(tab: "placement-tab", macID: "demo") }
