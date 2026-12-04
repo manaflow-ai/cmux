@@ -6,8 +6,9 @@ import XCTest
 /// options ... unique to us"). For each style, in the real Settings screen on mock data: Light chosen on
 /// a light phone, Dark on a dark phone, System on each, and the same at the largest accessibility text
 /// size; the chosen card carries the selected trait. `testSelectingCards` taps through the cards of each
-/// style and prints `APPEARANCECARDS clip=STYLE event=start|end t=EPOCH`, so a `video` run's recording
-/// cuts into one clip per style (`cmux-next-ios-sim.sh test ui=AppearanceCardsUITests video`).
+/// style and marks `APPEARANCECARDS clip=STYLE event=start|end t=EPOCH` (printed and attached), so a
+/// `video` run's recording cuts into one clip per style
+/// (`cmux-next-ios-sim.sh test ui=AppearanceCardsUITests video`).
 final class AppearanceCardsUITests: XCTestCase {
     private static let styles = ["current", "prompt", "workspace", "chevron", "type", "glass"]
     private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -86,7 +87,7 @@ final class AppearanceCardsUITests: XCTestCase {
         for style in Self.styles {
             let app = launch(style: style, selection: "light", look: .dark)
             guard cards(app, style: style) != nil else { app.terminate(); continue }
-            print("APPEARANCECARDS clip=\(style) event=start t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+            mark(style, "start")
             Self.pause(0.8)
             for mode in ["dark", "system", "light"] {
                 let card = app.buttons["settings.appearance.card.\(mode)"]
@@ -94,9 +95,21 @@ final class AppearanceCardsUITests: XCTestCase {
                 Self.pause(1.4)
                 XCTAssertTrue(card.isSelected, "\(style): \(mode) is selected after its tap")
             }
-            print("APPEARANCECARDS clip=\(style) event=end t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+            mark(style, "end")
             app.terminate()
         }
+    }
+
+    /// A clip's edge: printed, and kept as a `clip~STYLE~EVENT` attachment, whose timestamp the
+    /// exported attachments' manifest carries when the run's console log is not in the evidence.
+    @MainActor
+    private func mark(_ style: String, _ event: String) {
+        let line = "APPEARANCECARDS clip=\(style) event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        print(line)
+        let note = XCTAttachment(string: line)
+        note.name = "clip~\(style)~\(event)"
+        note.lifetime = .keepAlways
+        add(note)
     }
 
     /// The whole screen, and the cards' row cropped from the same frame (the selection ring included).
