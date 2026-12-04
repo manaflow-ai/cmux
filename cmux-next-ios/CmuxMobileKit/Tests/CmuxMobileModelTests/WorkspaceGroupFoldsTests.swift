@@ -70,12 +70,13 @@ import Testing
     }
 
     /// The Mac folds or opens the group in its sidebar: the phone keeps its own fold, through the
-    /// whole list and the live path alike, however long after the phone's tap.
+    /// whole list and the live path alike, however long after the phone's tap settled.
     @Test(arguments: [false, true]) func theMacsFoldNeverChangesThePhones(live: Bool) async {
         let (store, creator, _, mac) = setup()
         var now = Date(timeIntervalSince1970: 1_000)
         store.now = { now }
         creator.setGroupCollapsed(red, on: mac, true)
+        await creator.settle()
         macSends(store, mac: mac, collapsed: false, live: live)
         #expect(ws(store, "b").group?.isCollapsed == true, "the Mac's open group opened the phone's")
         now += 3_600
@@ -83,6 +84,8 @@ import Testing
         #expect(ws(store, "b").group?.isCollapsed == true)
 
         creator.setGroupCollapsed(ws(store, "b").group!, on: mac, false)
+        await creator.settle()
+        now += 3_600
         macSends(store, mac: mac, collapsed: true, live: live)
         #expect(ws(store, "b").group?.isCollapsed == false, "the Mac's fold folded the phone's group")
         #expect(ws(store, "c").group?.isCollapsed == false)
