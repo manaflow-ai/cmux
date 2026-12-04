@@ -163,6 +163,18 @@ struct PagedTabStrip: View {
     /// The extra room between the last chip of a pane and the first of the next (the divider
     /// stands in its middle).
     static let paneGap: CGFloat = 12
+    /// How much of the New Tab chip shows at the strip's trailing edge while the row has not brought
+    /// it in (`StripPaging.heldLastStart`): its "+" whole and the start of its title, at rest on any
+    /// tab (Aziz, 2026-12-04: "ensure that a part of it is always visible").
+    static let newTabPeek: CGFloat = 44
+    /// The New Tab chip's own soft trailing edge: it is cut softly at the strip's end, as the
+    /// terminal's key row cuts its last key, and its "+" stays whole.
+    static let newTabEdge: CGFloat = 14
+    /// The chips sliding under the held New Tab chip fade out over this many points before its "+".
+    static let underNewTabFade: CGFloat = 16
+
+    /// The New Tab chip's place in `shown`: the last chip, when the workspace can make a tab.
+    private var newTabIndex: Int? { shown.last?.isNewTab == true ? shown.count - 1 : nil }
 
     /// The active chip's place in `shown` (nil while the active tab is not on screen yet).
     private var activeSlot: Int? { shown.firstIndex { $0.id == activeID } }
@@ -186,28 +198,59 @@ struct PagedTabStrip: View {
         // The chips in view, and a screen's width either side: a page turn or a live change
         // never brings in a chip that was not already laid out.
         let low = min(x, sliding?.lowerBound ?? x), high = max(x, sliding?.upperBound ?? x)
-        let drawn = p.chips(from: low - frame.width, to: high + 2 * frame.width)
-        // Each chip is placed at its own x inside a row as wide as all of them (`StripRow`), so a
-        // chip's frame is where it is drawn: a tap on a chip far from the first one reaches it
-        // (an offset outside its container's frame drew the chip there but taps missed it).
-        StripRow(width: max(frame.width, p.contentWidth), height: frame.height) {
-            // A thin divider between two panes, in the middle of the wider gap.
-            ForEach(drawn.filter { p.breaks.contains($0) }.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
-                Capsule()
-                    .fill(theme.colors.label.opacity(0.22))
-                    .frame(width: 1, height: theme.metrics.stripChipHeight * 0.45)
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
-                    .layoutValue(key: StripRowX.self, value: p.gapCenter(before: slot.index) - 0.5)
+        let newTab = newTabIndex
+        // The New Tab chip is drawn on its own, held at the trailing edge (below).
+        let drawn = p.chips(from: low - frame.width, to: high + 2 * frame.width).filter { $0 != newTab }
+        let fade = theme.metrics.stripEdgeFade
+        ZStack(alignment: .leading) {
+            // Each chip is placed at its own x inside a row as wide as all of them (`StripRow`), so a
+            // chip's frame is where it is drawn: a tap on a chip far from the first one reaches it
+            // (an offset outside its container's frame drew the chip there but taps missed it).
+            StripRow(width: max(frame.width, p.contentWidth), height: frame.height) {
+                // A thin divider between two panes, in the middle of the wider gap.
+                ForEach(drawn.filter { p.breaks.contains($0) }.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
+                    Capsule()
+                        .fill(theme.colors.label.opacity(0.22))
+                        .frame(width: 1, height: theme.metrics.stripChipHeight * 0.45)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                        .layoutValue(key: StripRowX.self, value: p.gapCenter(before: slot.index) - 0.5)
+                }
+                ForEach(drawn.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
+                    chip(slot.entry, index: slot.index, width: p.widths[slot.index],
+                         emphasis: max(0, 1 - abs(CGFloat(slot.index) - at)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        .layoutValue(key: StripRowX.self, value: p.starts[slot.index])
+                }
             }
-            ForEach(drawn.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
-                chip(slot.entry, index: slot.index, width: p.widths[slot.index],
-                     emphasis: max(0, 1 - abs(CGFloat(slot.index) - at)))
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                    .layoutValue(key: StripRowX.self, value: p.starts[slot.index])
+            .offset(x: -x)
+            .frame(width: frame.width, height: frame.height, alignment: .leading)
+            // The tabs slide under the held New Tab chip, gone before its "+".
+            .mask(alignment: .leading) {
+                if newTab != nil {
+                    NewTabHold(part: .cut, paging: p, offset: x, peek: Self.newTabPeek,
+                               inset: newTabCut, fade: Self.underNewTabFade, height: frame.height) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    }
+                } else {
+                    Color.black
+                }
+            }
+            // A chip slides out under Back and Tabs instead of being cut at the strip's edge.
+            .mask(StripEdgeFade(width: frame.width, fade: fade))
+            if let newTab {
+                // Held at the trailing edge with its "+" in view until the row brings it in, then in
+                // its place in the row; frame by frame, as the row springs (`NewTabHold`).
+                NewTabHold(part: .chip, paging: p, offset: x, peek: Self.newTabPeek, height: frame.height) {
+                    chip(shown[newTab], index: newTab, width: p.widths[newTab],
+                         emphasis: max(0, 1 - abs(CGFloat(newTab) - at)))
+                }
+                .frame(width: frame.width, height: frame.height, alignment: .leading)
+                .mask(StripEdgeFade(width: frame.width, fade: fade, trailing: Self.newTabEdge))
+                .transition(.opacity)
             }
         }
-        .offset(x: -x)
         .frame(width: frame.width, height: frame.height, alignment: .leading)
         // One glass capsule held at the anchor: the chips slide under it and it takes the width of
         // the chip in the middle, so only that chip is lit while the row moves (Aziz, 2026-11-28:
@@ -225,7 +268,6 @@ struct PagedTabStrip: View {
         .environment(\.tabsKitNewTabMenuArrived, menuArrived)
         .contentShape(.rect)
         .clipped()
-        .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
         // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
         .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
         .highPriorityGesture(drag, isEnabled: !holdOpens)
@@ -360,11 +402,8 @@ struct PagedTabStrip: View {
                 guard tapStart == nil else { return }
                 tapStart = v.time
                 stripTouchAt = Date()
-                let p = paging
-                tapDown = p.index(at: v.startLocation.x, offset: x)
-                    // The New Tab chip takes no tap while it is faded out (`allowsHitTesting`
-                    // below): the strip's tap skips it too.
-                    .flatMap { shown.indices.contains($0) && (!shown[$0].isNewTab || 1 - abs(CGFloat($0) - p.position(offset: x)) > 0.1) ? $0 : nil }
+                tapDown = stripIndex(at: v.startLocation.x)
+                    .flatMap { shown.indices.contains($0) ? $0 : nil }
                     .map { ($0, shown[$0].id == activeID) }
             }
             .onEnded { v in
@@ -384,6 +423,21 @@ struct PagedTabStrip: View {
                 tapChip(shown[down.index], index: down.index, wasActive: down.wasActive)
             }
     }
+
+    /// The chip under `point` (points from the strip's leading edge): the held New Tab chip from
+    /// just before its "+" on, where the chips sliding under it are gone (`newTabCut`), else the
+    /// row's chip there.
+    private func stripIndex(at point: CGFloat) -> Int? {
+        let p = paging
+        if let n = newTabIndex, let held = p.heldLastStart(offset: x, peek: Self.newTabPeek), point >= held + newTabCut {
+            return n
+        }
+        return p.index(at: point, offset: x)
+    }
+
+    /// How far into the held New Tab chip the chips under it are gone, and its tap begins: just
+    /// before its "+".
+    private var newTabCut: CGFloat { theme.metrics.stripChipPadding - 4 }
 
     /// How far a tap may wander, in points (the hold's `maximumDistance` is 10).
     static let tapSlop: CGFloat = 10
@@ -662,11 +716,10 @@ struct PagedTabStrip: View {
         .buttonStyle(GlassContentButtonStyle())
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
-        // chip shows only as the row comes to it: dimmed beside the last tab it was a lone faint
-        // "+" by the Tabs button, clipped by the edge fade, that read as a disabled control
-        // (Aziz, 2026-12-03). A swipe past the last tab still brings it in, and VoiceOver lists it.
-        .opacity(entry.isNewTab ? Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
-        .allowsHitTesting(!entry.isNewTab || emphasis > 0.1)
+        // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
+        // 2026-12-04: "the new tab chip is pretty unobvious to the user unless they scroll here"),
+        // and never dimmed like a neighbor: a faint "+" read as a disabled control (2026-12-03).
+        .opacity(entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
         .frame(width: width)
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
@@ -815,20 +868,68 @@ extension EnvironmentValues {
     @Entry var tabsKitNewTabMenuArrived = true
 }
 
-/// The strip's ends fade out over `fade` points, so a chip slides out under Back and Tabs
-/// instead of being cut at the strip's edge.
+/// The strip's ends fade out over `fade` points (the trailing end over `trailing`, when given), so
+/// a chip slides out under Back and Tabs instead of being cut at the strip's edge.
 struct StripEdgeFade: View {
     var width: CGFloat
     var fade: CGFloat
+    var trailing: CGFloat? = nil
 
     var body: some View {
-        let f = width > 0 ? min(0.45, fade / width) : 0
+        let lead = width > 0 ? min(0.45, fade / width) : 0
+        let trail = width > 0 ? min(0.45, (trailing ?? fade) / width) : 0
         LinearGradient(stops: [
             .init(color: .clear, location: 0),
-            .init(color: .black, location: f),
-            .init(color: .black, location: 1 - f),
+            .init(color: .black, location: lead),
+            .init(color: .black, location: 1 - trail),
             .init(color: .clear, location: 1),
         ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// The New Tab chip held at the strip's trailing edge (`StripPaging.heldLastStart`), laid out
+/// frame by frame: `offset` (the row's scroll offset) is animatable, so while the row springs to a
+/// page the chip stays held, then rides in with the row exactly as the row moves.
+/// `.chip` places its subview's leading edge there. `.cut` is the mask of the chips sliding under
+/// it: its first subview covers the strip up to `fade` points before `inset` points into the held
+/// chip, its second (a gradient to clear) those `fade` points.
+struct NewTabHold: Layout {
+    enum Part { case chip, cut }
+
+    var part: Part
+    var paging: StripPaging
+    var offset: CGFloat
+    var peek: CGFloat
+    var inset: CGFloat = 0
+    var fade: CGFloat = 0
+    var height: CGFloat
+
+    var animatableData: CGFloat {
+        get { offset }
+        set { offset = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: paging.viewport, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let start = paging.heldLastStart(offset: offset, peek: peek) ?? bounds.width
+        switch part {
+        case .chip:
+            for subview in subviews {
+                subview.place(at: CGPoint(x: bounds.minX + start, y: bounds.midY), anchor: .leading,
+                              proposal: ProposedViewSize(subview.sizeThatFits(.unspecified)))
+            }
+        case .cut:
+            let end = min(bounds.width, max(0, start + inset))
+            let solid = max(0, end - fade)
+            for (i, subview) in subviews.enumerated() {
+                let (x, width) = i == 0 ? (CGFloat(0), solid) : (solid, end - solid)
+                subview.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: width, height: bounds.height))
+            }
+        }
     }
 }
 #endif
