@@ -1650,7 +1650,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                                                   clock: ContinuousClock())
         } else { ready = false }
         guard let hub, ready else {
-            throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) didn't answer. Try again in a moment."))
+            throw AgentFeatureUnavailable(String(localized: "Can't reach agents on \(summary.macName) right now. Make sure cmux is open on it, then try again."))
         }
         do {
             return try await hub.request(method, .object(params))

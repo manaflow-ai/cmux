@@ -62,7 +62,7 @@ struct ReconnectKeepsFaceChoiceTests {
     @Test(arguments: [MacConnection.connected, .connecting])
     func aChatTheAgentsChannelCannotOpenYetShowsNoToast(_ link: MacConnection) async {
         let backend = FailingBackend()
-        backend.error = WorkspaceCreationError("Agents on this Mac didn't answer. Try again in a moment.", isForPerson: true)
+        backend.error = WorkspaceCreationError("Can't reach agents on this Mac right now. Make sure cmux is open on it, then try again.", isForPerson: true)
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.workspaces = [Workspace(id: "w", macID: "mac", title: "CI/CD Automation", directory: "~/p",
                                       tabs: [TerminalChatToggleTests.terminal("s1", agent: "claude", session: "h-1")], lastActivityAt: Date())]
