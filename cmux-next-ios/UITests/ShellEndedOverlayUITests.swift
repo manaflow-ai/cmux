@@ -14,15 +14,15 @@ final class ShellEndedOverlayUITests: XCTestCase {
     }
 
     @MainActor func testWarmSwitchToAParkedTerminalNeverShowsShellEnded() {
-        neverShowsShellEnded(demo: "shell-open-parked", seconds: 8)
+        for dark in [false, true] { neverShowsShellEnded(demo: "shell-open-parked", seconds: 8, dark: dark) }
     }
 
     @MainActor func testColdLaunchFromLastKnownRowsNeverShowsShellEnded() {
-        neverShowsShellEnded(demo: "shell-open-cold", seconds: 10)
+        for dark in [false, true] { neverShowsShellEnded(demo: "shell-open-cold", seconds: 10, dark: dark) }
     }
 
     @MainActor func testSlowAttachNeverShowsShellEnded() {
-        neverShowsShellEnded(demo: "shell-open-slow", seconds: 13)
+        for dark in [false, true] { neverShowsShellEnded(demo: "shell-open-slow", seconds: 13, dark: dark) }
     }
 
     /// Aziz (2026-12-03, TestFlight): "get rid of this shell completed completely, I should never
@@ -113,8 +113,9 @@ final class ShellEndedOverlayUITests: XCTestCase {
 
     /// Samples the screen for `seconds` from launch, as fast as the accessibility tree answers:
     /// "The shell ended." in no sample, and the terminal page on screen at the end.
-    @MainActor private func neverShowsShellEnded(demo: String, seconds: TimeInterval) {
-        let app = launch(demo)
+    @MainActor private func neverShowsShellEnded(demo: String, seconds: TimeInterval, dark: Bool) {
+        let mode = dark ? "dark" : "light"
+        let app = launch(demo, dark: dark)
         defer { app.terminate() }
         let ended = app.staticTexts["The shell ended."].firstMatch
         let terminal = app.buttons["terminal.key.control"].firstMatch
@@ -124,20 +125,20 @@ final class ShellEndedOverlayUITests: XCTestCase {
         while Date() < deadline {
             samples += 1
             if ended.exists {
-                attach(app, "FAIL-\(demo)-shell-ended")
-                XCTFail("\(demo): \"The shell ended.\" showed while the workspace opened (sample \(samples))")
+                attach(app, "FAIL-\(demo)-\(mode)-shell-ended")
+                XCTFail("\(demo) \(mode): \"The shell ended.\" showed while the workspace opened (sample \(samples))")
                 return
             }
             if !opened, terminal.exists {
                 opened = true
-                attach(app, "\(demo)-1-opening")
+                attach(app, "\(demo)-\(mode)-1-opening")
             }
         }
-        XCTAssertTrue(opened, "\(demo): the terminal page opened")
+        XCTAssertTrue(opened, "\(demo) \(mode): the terminal page opened")
         XCTAssertFalse(app.buttons["terminal.restartShell"].firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Process exited"].firstMatch.exists)
-        attach(app, "\(demo)-2-live")
-        print("ShellEndedOverlayUITests \(demo): \(samples) samples, no overlay")
+        attach(app, "\(demo)-\(mode)-2-live")
+        print("ShellEndedOverlayUITests \(demo) \(mode): \(samples) samples, no overlay")
     }
 
     @MainActor private func attach(_ app: XCUIApplication, _ name: String) {
