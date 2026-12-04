@@ -539,7 +539,22 @@ type PendingAdopt = {
   shown?: { sessionId: string; selected: Promise<string | undefined> };
   /// acpmux removed the chat drawn early (its start failed) and the pane left it.
   left?: boolean;
+  /// Settles when the adopt is over: resolves once the tab keeps the chat, rejects on any other end.
+  /// A send or draft request for the chat drawn early waits on it (`adoptStarting`).
+  over: Promise<void>;
+  /// Ends `over`, once: the first call wins.
+  settle: (started: boolean) => void;
 };
+/// `PendingAdopt`'s `over` and its `settle`. The rejection carries no words for the person: the pane
+/// says why itself (`adoptFailed`). One nobody waits on is not reported as unhandled.
+function adoptOver(): Pick<PendingAdopt, "over" | "settle"> {
+  let settle!: (started: boolean) => void;
+  const over = new Promise<void>((resolve, reject) => {
+    settle = (started) => (started ? resolve() : reject(new Error("adopt.notStarted")));
+  });
+  over.catch(() => undefined);
+  return { over, settle };
+}
 type Listener = (snapshot: AcpmuxSnapshot) => void;
 type HiddenTurnListener = (state: {
   sessionId?: string;
@@ -5977,24 +5992,33 @@ export class AcpmuxDirectClient {
       Date.now() - early.at <= EARLY_DRAFT_FRESH_MS
     )
       return early.read;
-    return this.request("_acpmux/draft_get", { sessionId });
+    return this.afterAdoptStart(sessionId, () => this.request("_acpmux/draft_get", { sessionId }));
   }
 
   /// Saves or clears the draft.
   writeDraft(sessionId: string, text: string): Promise<unknown> {
     // A draft read before this write is older than it.
     if (this.earlyDraft?.sessionId === sessionId) this.earlyDraft = undefined;
-    return this.request("_acpmux/draft_set", { sessionId, text });
+    return this.afterAdoptStart(sessionId, () => this.request("_acpmux/draft_set", { sessionId, text }));
   }
 
   /// Unsent chips in order with contents; older daemons omit `attachments`.
   readDraftAttachments(sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/draft_get", { sessionId, attachments: true });
+    return this.afterAdoptStart(sessionId, () => this.request("_acpmux/draft_get", { sessionId, attachments: true }));
   }
 
   /// Saves chips (`[]` clears); contentless chips keep acpmux's; `{held}`; older refuse.
   writeDraftAttachments(sessionId: string, attachments: unknown[]): Promise<unknown> {
-    return this.request("_acpmux/draft_set", { sessionId, attachments });
+    return this.afterAdoptStart(sessionId, () => this.request("_acpmux/draft_set", { sessionId, attachments }));
+  }
+
+  /// Runs a draft request of `sessionId` once its adopt is over, when that chat drew before its
+  /// agent started (`adoptStarting`): until then the host does not count the chat as this pane's
+  /// and refuses the request. A failed start lets it go too, and acpmux answers it. Any other
+  /// chat's goes at once.
+  private afterAdoptStart<T>(sessionId: string, go: () => Promise<T>): Promise<T> {
+    const starting = this.adoptStarting(sessionId);
+    return starting ? starting.then(go, go) : go();
   }
 
   /// `{bookmarks: [seq...]}` (bookmarks.ts).
@@ -15954,7 +15978,17 @@ export class AcpmuxDirectClient {
   private async adoptChat(adopt: AcpmuxAdopt): Promise<void> {
     this.host = { ...this.host, adopt: undefined };
     // A person who moved to another chat meanwhile keeps it shown.
-    const pending: PendingAdopt = { adopt, generation: this.selectionGeneration };
+    const pending: PendingAdopt = { adopt, generation: this.selectionGeneration, ...adoptOver() };
+    // Every end but the kept chat is a failed start for whoever waits (`adoptStarting`). A run again
+    // after Trust has its own pending adopt, and this one ends failed.
+    try {
+      await this.adoptPending(adopt, pending);
+    } finally {
+      pending.settle(false);
+    }
+  }
+  /// `adoptChat`'s run for one pending adopt.
+  private async adoptPending(adopt: AcpmuxAdopt, pending: PendingAdopt): Promise<void> {
     // Before the early draw the adopt's selection is a generation. After it, the adopted chat is the
     // selection: the pane's own second select of that chat (its store sub fell, `chatRows.fell`) moves
     // the generation and is no move of the person's. A pane that left the chat acpmux removed
@@ -16019,7 +16053,10 @@ export class AcpmuxDirectClient {
         pending.shown?.sessionId === sessionId ? await pending.shown.selected.catch(() => undefined) : undefined;
       if (early !== sessionId && moved()) return;
       const selected = early === sessionId ? early : await this.select(sessionId);
-      if (selected === sessionId) this.markAdopted(sessionId);
+      if (selected === sessionId) {
+        this.markAdopted(sessionId);
+        pending.settle(true);
+      }
       return;
     }
     if (sessionId) await this.request("_acpmux/kill", { sessionId, purge: true }).catch(() => undefined);
@@ -16029,6 +16066,14 @@ export class AcpmuxDirectClient {
   }
   /// The adopt in flight, for the early draw of its chat.
   private pendingAdopt?: PendingAdopt;
+  /// The start of chat `sessionId`, when it is the chat an adopt in flight drew early: it resolves
+  /// once the tab keeps the chat and rejects when the adopt ends any other way. Until then the host
+  /// does not count the chat as this pane's and acpmux still sets it up, so a prompt or draft
+  /// request for it waits on this. Undefined for any other chat, and once `session/new` answered.
+  adoptStarting(sessionId: string | undefined): Promise<void> | undefined {
+    const pending = this.pendingAdopt;
+    return sessionId !== undefined && pending?.shown?.sessionId === sessionId ? pending.over : undefined;
+  }
   /// acpmux wrote the adopted chat's past before its harness is up (`_acpmux/adopt_shown`, sent to
   /// the connection that adopts): the chat is selected now, so its rows draw while the harness
   /// starts, as a hibernated chat's do. `adoptChat` keeps it as the tab's once `session/new` answers.
