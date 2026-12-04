@@ -61,7 +61,23 @@ public final class BackdropShaderView: NSView {
     /// wallpaper never jumps from a held frame to full speed.
     public static let resumeRampSeconds = 2.5
 
-    private let renderer: BackdropShaderRenderer?
+    /// Makes the renderer on the first shader shown (``renderer``).
+    private var makeRenderer: (@MainActor () -> BackdropShaderRenderer?)?
+    private var resolvedRenderer: BackdropShaderRenderer?
+    /// The renderer, made the first time a shader needs it: opening the GPU
+    /// (`MTLCreateSystemDefaultDevice`, `makeCommandQueue`) cost the main thread 250 ms to 1 s in
+    /// every window's backdrop at launch (Sentry, NEXT nightly), though most windows never show a
+    /// living wallpaper. Only read once ``shader`` is set.
+    private var renderer: BackdropShaderRenderer? {
+        if let make = makeRenderer {
+            makeRenderer = nil
+            resolvedRenderer = make()
+            metalLayer.device = resolvedRenderer?.device
+        }
+        return resolvedRenderer
+    }
+    /// Whether the renderer has been made (tests).
+    var rendererResolved: Bool { makeRenderer == nil }
     private var frameClient: FrameClient?
     /// What the window's video wallpaper view watches (screens asleep, session inactive): the
     /// backdrop wires it in (`WindowMaterialView`) and calls ``sightChanged()`` on each change.
@@ -89,11 +105,17 @@ public final class BackdropShaderView: NSView {
     /// Frames presented (tests, `debug.themes`).
     public private(set) var framesDrawn = 0
 
-    public init(frame frameRect: NSRect, renderer: BackdropShaderRenderer?) {
-        self.renderer = renderer
+    public convenience init(frame frameRect: NSRect, renderer: BackdropShaderRenderer?) {
+        self.init(frame: frameRect, makeRenderer: { renderer })
+        _ = self.renderer
+    }
+
+    /// A view that makes its renderer with `makeRenderer` when it first shows a shader, so a
+    /// window that never shows one never opens the GPU.
+    public init(frame frameRect: NSRect, makeRenderer: @escaping @MainActor () -> BackdropShaderRenderer?) {
+        self.makeRenderer = makeRenderer
         super.init(frame: frameRect)
         wantsLayer = true
-        metalLayer.device = renderer?.device
         metalLayer.pixelFormat = BackdropShaderRenderer.pixelFormat
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true

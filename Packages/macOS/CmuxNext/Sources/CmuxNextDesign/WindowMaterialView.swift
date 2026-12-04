@@ -173,7 +173,7 @@ public final class WindowMaterialView: NSView {
         self.fillsWindow = fillsWindow
         videoView = BackdropVideoView(frame: frameRect, players: videos)
         liveView = BackdropLiveView(frame: frameRect, programs: images.livePrograms)
-        shaderView = BackdropShaderView(frame: frameRect, renderer: images.shaders)
+        shaderView = BackdropShaderView(frame: frameRect, makeRenderer: { [images] in images.shaders })
         super.init(frame: frameRect)
         artView.wantsLayer = true
         artView.frame = bounds

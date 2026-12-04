@@ -101,7 +101,7 @@ import Testing
         func close() { window.close() }
     }
 
-    func make(_ selection: BackdropSelection, reduceMotion: Bool = false) -> Harness {
+    func make(_ selection: BackdropSelection?, reduceMotion: Bool = false) -> Harness {
         _ = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 320, height: 200)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -128,6 +128,27 @@ import Testing
         h.backdrop.apply(WindowBackdrop(ThemeTokens.derive(from: .ghosttyDefault), selection: nil), tint: .black)
         #expect(h.shader.shader == nil && h.shader.isHidden && !h.backdrop.showsShader)
         #expect(!h.shader.moves)
+    }
+
+    /// Opening the GPU (`MTLCreateSystemDefaultDevice`, `makeCommandQueue`) on main in every
+    /// window's backdrop stalled launch 250 ms to 1 s (Sentry, NEXT nightly, issue 74458): a
+    /// backdrop makes its shader renderer only when it first shows a shader.
+    @Test func aBackdropOpensTheGPUOnlyWhenItShowsAShader() {
+        let h = make(nil)
+        defer { h.close() }
+        #expect(!h.shader.rendererResolved, "a backdrop showing no shader made a Metal renderer")
+        h.backdrop.apply(WindowBackdrop(ThemeTokens.derive(from: .ghosttyDefault), selection: nil), tint: .black)
+        #expect(!h.shader.rendererResolved)
+        h.backdrop.apply(WindowBackdrop(ThemeTokens.derive(from: .ghosttyDefault), selection: .shader(.currents)), tint: .black)
+        #expect(h.shader.rendererResolved, "a shown shader never got its renderer")
+
+        var made = 0
+        let view = BackdropShaderView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)) { made += 1; return nil }
+        view.show(nil, dark: false)
+        #expect(made == 0)
+        view.show(.aurora, dark: true)
+        view.show(.ripples, dark: true)
+        #expect(made == 1, "the renderer is made once, on the first shader")
     }
 
     @Test func reduceMotionHoldsTheFrame() {
