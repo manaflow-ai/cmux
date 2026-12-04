@@ -1,6 +1,5 @@
 #if os(iOS)
 import CmuxMobileArtifacts
-import CmuxMobileDesign
 import CmuxMobileLinkFFI
 public import CmuxMobileRealtime
 public import CmuxMobileDesign
