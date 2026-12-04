@@ -501,14 +501,18 @@ final class PagedTabStripUITests: XCTestCase {
 
     /// The page's background runs up under the bar to the top of the screen: the color at the
     /// very top (beside the status bar's clock and icons) is the page's own color below the bar.
+    /// The top is read at both screen edges, outside the page's text margins: a chat's text runs up
+    /// under the bar, blurred, so the middle of the top reads that text (iOS 27.2, 2026-12-04).
     private func assertNoSeam(_ app: XCUIApplication, below y: CGFloat, _ label: String) {
         let image = app.screenshot().image
-        let top = pixel(image, at: CGPoint(x: app.frame.midX, y: 2))
         let page = pixel(image, at: CGPoint(x: app.frame.maxX - 3, y: y))
-        print("CMUX_STRIP_SEAM \(label) top=\(top) page=\(page) y=\(Int(y))")
-        guard let top, let page else { return XCTFail("\(label): no pixels") }
-        let delta = zip(top, page).map { abs(Int($0) - Int($1)) }.max() ?? 0
-        XCTAssertLessThanOrEqual(delta, 12, "\(label): the top of the screen \(top) is not the page's color \(page)")
+        for x in [app.frame.minX + 3, app.frame.maxX - 3] {
+            let top = pixel(image, at: CGPoint(x: x, y: 2))
+            print("CMUX_STRIP_SEAM \(label) x=\(Int(x)) top=\(top) page=\(page) y=\(Int(y))")
+            guard let top, let page else { return XCTFail("\(label): no pixels") }
+            let delta = zip(top, page).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            XCTAssertLessThanOrEqual(delta, 12, "\(label): the top of the screen at x \(Int(x)) \(top) is not the page's color \(page)")
+        }
     }
 
     /// One pixel's RGB at a point of `image` (points, top-left origin).
