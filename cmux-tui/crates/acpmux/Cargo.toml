@@ -127,6 +127,8 @@ cmux-signed-envelope.workspace = true
 # What an upstream error says (529, 503, retry-after), shared with OptChat's Chief.
 cmux-upstream-error = { path = "../cmux-upstream-error" }
 cmux-transport-rewrite.workspace = true
+# The compute contract the compute MCP tools call through (`compute_mcp.rs`).
+cmux-compute-contract = { path = "../cmux-compute-contract" }
 # Felt-latency metrics (`server/felt.rs`); portable, so every OS builds it.
 cmux-felt.workspace = true
 # The stable node's front and its placement messages (the tsnet part only with `tailnet`, and only

@@ -110,6 +110,8 @@ mod codex_signed_out;
 pub mod collate;
 pub mod complete;
 pub mod compose_wake;
+/// Compute tools (create, list, exec, destroy, status) over the compute contract (`compute_mcp.rs`).
+pub mod compute_mcp;
 pub mod computer_use;
 pub mod config;
 pub mod conn_origin;

@@ -117,7 +117,7 @@ fn crash_between_effect_and_receipt_at_every_write_never_doubles() {
     // Create: the backend made the computer, the answer was lost, cmux restarted.
     {
         let mut s = open(&exec, &path);
-        exec.0.borrow_mut().fail_after_next_effect = true;
+        exec.0.lock().unwrap().fail_after_next_effect = true;
         assert!(matches!(
             s.call(&c, &create(2, 10, false), Some("k1"), NOW),
             Err(Refusal::Executor(_))
@@ -129,7 +129,7 @@ fn crash_between_effect_and_receipt_at_every_write_never_doubles() {
     assert_eq!(s.budget_left("g1"), Some(100), "budget reserved once");
 
     // Exec: the same.
-    exec.0.borrow_mut().fail_after_next_effect = true;
+    exec.0.lock().unwrap().fail_after_next_effect = true;
     let run = Call::Exec { compute: compute.clone(), argv: vec!["make".into()] };
     assert!(s.call(&c, &run, Some("k2"), NOW).is_err());
     drop(s);

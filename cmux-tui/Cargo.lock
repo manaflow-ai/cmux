@@ -41,6 +41,7 @@ dependencies = [
  "cmux-codex-acp",
  "cmux-command-class",
  "cmux-composer-send",
+ "cmux-compute-contract",
  "cmux-computer-use",
  "cmux-config",
  "cmux-deadline",
