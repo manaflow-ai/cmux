@@ -153,7 +153,10 @@ final class EngineCModel {
     /// measured every row above the bottom on open: 1.5 to 4.7 s to the first rows, blocks up to
     /// 560 ms); the rows above join `extendRows` at a time as the reader nears the top of those
     /// shown, and SwiftUI keeps the row being read in place as they go in (the scroll position
-    /// tracks it, as for a page of older history). nil: every row.
+    /// tracks it, as for a page of older history). It never closes again at rest: dropping rows
+    /// above a bottom-anchored LazyVStack moved the newest row 145 pt up off the composer as a jump
+    /// settled, and the keyboard opened next drew an empty transcript for 0.7 s (16e, fleet bench
+    /// at 717de56e, 2026-12-04). nil: every row.
     @ObservationIgnored private var windowTop: String?
     static let openRows = 30
     static let extendRows = 40
@@ -345,17 +348,6 @@ final class EngineCModel {
         applyWindow()
     }
 
-    /// The reader rests at the newest row: the window closes on the newest rows again (nothing
-    /// the reader sees moves: the scroll view holds its bottom edge).
-    private func closeWindowIfResting() {
-        guard surface.following, foldHolds == 0, position.edge == .bottom, geometry.distanceFromBottom < 2,
-              ids.count > Self.openRows * 2 else { return }
-        let top = ids[ids.count - Self.openRows]
-        guard windowTop != top else { return }
-        windowTop = top
-        applyWindow()
-    }
-
     /// The id the store marks replayed for this row (`TurnRow.id`, or the turn's), as the current
     /// engine reads it.
     private static func storeID(_ row: ChatRow) -> String {
@@ -409,7 +401,6 @@ final class EngineCModel {
         #endif
         pinIfFollowing()
         spillIfResting()
-        closeWindowIfResting()
     }
 
     /// A reader scrolled up keeps the bottom of what they see above the composer when the bottom

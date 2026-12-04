@@ -81,6 +81,23 @@ import UIKit
         #expect(model.rows.first?.id != first)
     }
 
+    /// Back at the newest row after reading older rows, the rows shown stay (dropping rows above
+    /// a bottom-anchored LazyVStack moved the newest row off the composer).
+    @Test func restingAtTheNewestRowKeepsTheRowsShown() {
+        let store = Self.store(turns: 60)
+        let surface = AgentChatSurface()
+        let model = EngineCModel.model(store: store, surface: surface)
+        surface.following = false
+        model.phaseChanged(.interacting)
+        let near = Self.geometry(offset: 400)
+        model.geometryChanged(from: near, to: near, onUserScroll: nil)
+        let shown = model.rows.map(\.id)
+        #expect(shown.count == EngineCModel.openRows + EngineCModel.extendRows)
+        surface.following = true
+        model.phaseChanged(.idle)
+        #expect(model.rows.map(\.id) == shown)
+    }
+
     /// Following at the bottom, the window never grows (the reader is not reading older rows).
     @Test func followingNeverGrowsTheWindow() {
         let store = Self.store(turns: 60)
