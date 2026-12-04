@@ -126,3 +126,15 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   console.log(`Duress: ${resolved} links resolved in ${ms.toFixed(1)} ms (${ids.length} ids)`);
   expect(ms).toBeLessThan(5_000);
 });
+
+test("the composer's Environment variables link lands on the environments card", () => {
+  // CloudOptionsMenu opens `<scheme>://settings/cloud/cloudEnvironments`; the app passes it through as
+  // `#/settings/cloud?focus=cloudEnvironments` (DeepLink+AppLink.swift settingsPassThrough).
+  const { section, focus } = splitSettingsPath("cloud/cloudEnvironments");
+  expect(resolveSettingsLink(section, focus)).toMatchObject({
+    section: "cloud",
+    card: "cloudEnvironments",
+    target: '[data-card-slot="cloudEnvironments"]',
+    missing: null,
+  });
+});
