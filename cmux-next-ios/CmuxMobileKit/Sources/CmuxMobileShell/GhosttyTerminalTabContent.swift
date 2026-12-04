@@ -342,6 +342,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             }
         }
         model.setAppActive(appActive)
+        CmuxFrameProbeEvent.note("host-\(live != nil ? "live" : "placeholder"):\(tab.id):\(model.probeTag):frame=\(frame != nil)")
         let host = TerminalTabHost(model: model)
         // A cooled tab's reader goes back to their rows (a live host only: a
         // placeholder never draws them and keeps the place for the live one).
@@ -378,6 +379,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
         }
         guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
+        CmuxFrameProbeEvent.note("rebind:\(provisionalID)->\(id):\(host.model.probeTag)")
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
         if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
@@ -865,10 +867,55 @@ private final class SizeReleaseBackgroundTask {
 @MainActor
 @Observable
 final class TerminalTabSlot {
-    var host: TerminalTabHost
+    var host: TerminalTabHost {
+        didSet {
+            guard host !== oldValue else { return }
+            outgoing = Self.holdsOver(replacedShowedLive: oldValue.model.showsLiveScreen,
+                                      incomingShowsLive: host.model.showsLiveScreen) ? oldValue : nil
+            outgoingFading = false
+        }
+    }
+    /// The page `host` replaced, kept drawn over it until `host` shows the Mac's screen.
+    private(set) var outgoing: TerminalTabHost?
+    /// The held page is fading out; it goes when the fade ends.
+    var outgoingFading = false
 
     init(host: TerminalTabHost) {
         self.host = host
+    }
+
+    /// The hosts drawn, bottom to top: the page's own, then the one it replaced while held over it.
+    var drawn: [TerminalTabHost] { outgoing.map { [host, $0] } ?? [host] }
+
+    /// A takeover (a placeholder's page replaced by the live terminal's) keeps the placeholder's
+    /// page over the new one until the new one has the Mac's screen on it. The new page's first
+    /// frames are an empty surface and a new composer: swapped at once, the page went blank and the
+    /// keyboard dropped and rose (I24, 17 Pro on a quiet host: keyboard down 1249-1459 ms, three
+    /// blank frames). Nothing is held when the new page already shows its screen or the old one was
+    /// live (another Mac, another account: that page goes at once).
+    static func holdsOver(replacedShowedLive: Bool, incomingShowsLive: Bool) -> Bool {
+        !replacedShowedLive && !incomingShowsLive
+    }
+
+    /// Whether the held page goes: the new page shows the Mac's screen, or it has its own state to
+    /// show (the Mac offline, the attach failed: the page says so, nothing is held over it).
+    static func releasesHeld(showsLiveScreen: Bool, keepsWarmFrame: Bool) -> Bool {
+        showsLiveScreen || keepsWarmFrame
+    }
+
+    /// The longest a page is held over its replacement: past it the new page shows as it is.
+    static let holdCap: Duration = .seconds(3)
+
+    /// The held page's fade, the app's 120 ms step. It waits two frames, so the frame that first
+    /// draws the held page (the new page under it) shows it whole.
+    static let fade = Animation.easeOut(duration: 0.12).delay(0.034)
+    /// The longest the faded page waits for its fade to end: a fade that never reports its end
+    /// still lets the page go.
+    static let fadeCap: Duration = .seconds(1)
+
+    func releaseOutgoing() {
+        outgoing = nil
+        outgoingFading = false
     }
 }
 
@@ -878,9 +925,59 @@ struct TerminalTabSlotPage: View {
     let isInteractive: Bool
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive)
-            .id(ObjectIdentifier(slot.host))
+        // One identity per host: the page a takeover replaced keeps its views (its composer keeps
+        // the keyboard until the new composer takes it) and is drawn over the new page, taking no
+        // input, until the new page shows the Mac's screen; then it fades on the app's 120 ms step.
+        // Its touches go off only once its composer has handed the keyboard over: taking touches off
+        // a view resigns the keyboard inside it at once (the keyboard dropped and rose at the takeover).
+        ZStack {
+            ForEach(slot.drawn, id: \.identity) { host in
+                let held = host !== slot.host
+                TerminalTabPage(host: host, insets: insets, isInteractive: isInteractive && !held, heldOver: held)
+                    .allowsHitTesting(!held || host.model.composerFocused)
+                    // Only the held page fades as it goes, by its own opacity: a removal transition
+                    // did not run here (the page went in one frame on 17 Pro, I24 lane b8b433b9).
+                    // Any other page change is the cut it was.
+                    .opacity(held && slot.outgoingFading ? 0 : 1)
+                    .animation(held ? TerminalTabSlot.fade : nil, value: slot.outgoingFading)
+                    .transition(.identity)
+            }
+        }
+        .onChange(of: TerminalTabSlot.releasesHeld(showsLiveScreen: slot.host.model.showsLiveScreen,
+                                                    keepsWarmFrame: slot.host.model.connectionState.keepsWarmFrame),
+                  initial: true) { _, release in
+            if release { fadeHeld() }
+        }
+        .task(id: slot.outgoing?.identity) {
+            guard slot.outgoing != nil else { return }
+            try? await Task.sleep(for: TerminalTabSlot.holdCap)
+            if !Task.isCancelled { fadeHeld() }
+        }
     }
+
+    /// Fades the held page out, then lets it go once the fade has ended. Started on the next
+    /// main-actor turn: set in the update that first draws the held page, its opacity would start
+    /// at 0 and the page would cut. Its end is the animation's, not a fixed time: a busy main thread
+    /// starts the fade late, and a page let go on a timer went while still a third drawn (17 Pro and
+    /// 16e, I24 3301acea).
+    private func fadeHeld() {
+        guard let going = slot.outgoing, !slot.outgoingFading else { return }
+        let slot = slot
+        Task { @MainActor in
+            guard slot.outgoing === going, !slot.outgoingFading else { return }
+            withAnimation(TerminalTabSlot.fade) {
+                slot.outgoingFading = true
+            } completion: {
+                if slot.outgoing === going { slot.releaseOutgoing() }
+            }
+            try? await Task.sleep(for: TerminalTabSlot.fadeCap)
+            if slot.outgoing === going { slot.releaseOutgoing() }
+        }
+    }
+}
+
+private extension TerminalTabHost {
+    var identity: ObjectIdentifier { ObjectIdentifier(self) }
 }
 
 struct TerminalTabSlotCard: View {

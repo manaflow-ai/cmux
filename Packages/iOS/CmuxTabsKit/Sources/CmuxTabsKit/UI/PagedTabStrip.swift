@@ -178,7 +178,9 @@ struct PagedTabStrip: View {
             }
             // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
             // the swipe spring rather than jump.
-            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } } else { rest() }
+            // The tab a pick made sits where the New Tab chip was, so the row moves only by the
+            // difference, on the page's own 240 ms step (`Motion.newTab`), beside its slide.
+            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.newTab)) { rest() } } else { rest() }
         }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } }
@@ -523,6 +525,7 @@ struct PagedTabStrip: View {
         .allowsHitTesting(!entry.isNewTab || emphasis > 0.1)
         .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: chipMaxWidth)
+        .frameProbeMarker("chip.\(entry.viewID)")
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
         // Where the chip sits from the current tab. It changes on every page, and that is what makes
@@ -556,6 +559,11 @@ struct PagedTabStrip: View {
 
 /// The New Tab chip's menu: a popover anchored to the chip, one row per new-tab kind (the rows
 /// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
+///
+/// Rows follow the system menu: the body text style at the person's text size, a title that wraps
+/// instead of being cut ("New Agent Chat With…" lost "With…" to an ellipsis; Aziz, 2026-12-03), an
+/// icon column that scales with the text, and a wider menu at the accessibility sizes. Too many rows
+/// for the screen scroll.
 struct NewTabChipMenu: ViewModifier {
     static let identifier = "tabs.newTabMenu"
 
@@ -567,6 +575,9 @@ struct NewTabChipMenu: ViewModifier {
     @Environment(\.tabsKitNewTabMenuArrived) private var arrived
 
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = 24
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 48
 
     func body(content: Content) -> some View {
         if isNewTab {
@@ -579,34 +590,121 @@ struct NewTabChipMenu: ViewModifier {
         }
     }
 
+    /// The menu's width: the system menu's at the standard sizes, wider at the accessibility sizes
+    /// (a narrow phone's width less the popover's margins at most).
+    static func width(accessibilitySize: Bool) -> CGFloat {
+        accessibilitySize ? 343 : 270
+    }
+
     private var menu: some View {
+        ViewThatFits(in: .vertical) {
+            rows
+            ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: Self.width(accessibilitySize: typeSize.isAccessibilitySize))
+        .onAppear { StripProbe.note { log, now in log.newTabMenuShown(keeping: StripProbe.shared?.keptID, at: now) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(Self.identifier)
+    }
+
+    private var rows: some View {
         VStack(spacing: 0) {
             ForEach(Array((options ?? []).enumerated()), id: \.element.id) { index, option in
-                if index > 0 { Divider().padding(.leading, 52) }
+                if index > 0 { Divider().padding(.leading, 16 + iconColumn + 14) }
                 Button { onPick(option) } label: {
                     HStack(spacing: 14) {
                         Image(systemName: option.systemImage)
-                            .font(.system(size: 17, weight: .regular))
-                            .frame(width: 24)
+                            .font(.body)
+                            .frame(width: iconColumn)
                         Text(option.title)
-                            .font(.system(size: 17))
-                            .lineLimit(1)
-                        Spacer(minLength: 12)
+                            .font(.body)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .modifier(MenuTitleFitProbe(title: option.title))
+                        Spacer(minLength: 0)
                     }
                     .foregroundStyle(theme.colors.label)
                     .padding(.horizontal, 16)
-                    .frame(height: 48)
+                    .padding(.vertical, 11)
+                    .frame(minHeight: rowHeight)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("\(Self.identifier).\(option.id)")
+                .modifier(MenuTitleFitValue(title: option.title))
             }
         }
-        .frame(width: 270)
         .padding(.vertical, 6)
-        .onAppear { StripProbe.note { log, now in log.newTabMenuShown(keeping: StripProbe.shared?.keptID, at: now) } }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(Self.identifier)
+    }
+}
+
+/// DEBUG probe (`-cmux-strip-probe`): whether each menu title is drawn whole. The title's height is
+/// compared with the height it needs at its width; a title cut short reads `truncated` as its row's
+/// accessibility value (`NewTabMenuLabelUITests`).
+@MainActor
+@Observable
+final class MenuTitleFit {
+    static let shared: MenuTitleFit? = StripProbe.shared != nil ? MenuTitleFit() : nil
+    /// Each title's drawn height and the height it needs, as last measured.
+    @ObservationIgnored private var shown: [String: CGFloat] = [:]
+    @ObservationIgnored private var needed: [String: CGFloat] = [:]
+    /// Titles with both heights known, and those drawn shorter than they need.
+    private(set) var judged: Set<String> = []
+    private(set) var cut: Set<String> = []
+
+    func drawn(_ title: String, height: CGFloat) {
+        shown[title] = height
+        judge(title)
+    }
+
+    func needs(_ title: String, height: CGFloat) {
+        needed[title] = height
+        judge(title)
+    }
+
+    /// The title's value: `fits` once both heights are known and the drawn one holds the
+    /// needed one, `truncated` when it is shorter, `measuring` before both are known.
+    func value(_ title: String) -> String {
+        cut.contains(title) ? "truncated" : (judged.contains(title) ? "fits" : "measuring")
+    }
+
+    private func judge(_ title: String) {
+        guard let shown = shown[title], let needed = needed[title] else { return }
+        let isCut = needed > shown + 0.5
+        if isCut != cut.contains(title) {
+            if isCut { cut.insert(title) } else { cut.remove(title) }
+        }
+        if !judged.contains(title) { judged.insert(title) }
+    }
+}
+
+private struct MenuTitleFitProbe: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let fit = MenuTitleFit.shared {
+            content
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { fit.drawn(title, height: $0) }
+                .overlay(alignment: .topLeading) {
+                    // The title at the same width with all the height it asks for.
+                    Text(title).font(.body).fixedSize(horizontal: false, vertical: true).hidden()
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { fit.needs(title, height: $0) }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+private struct MenuTitleFitValue: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let fit = MenuTitleFit.shared {
+            content.accessibilityValue(fit.value(title))
+        } else {
+            content
+        }
     }
 }
 

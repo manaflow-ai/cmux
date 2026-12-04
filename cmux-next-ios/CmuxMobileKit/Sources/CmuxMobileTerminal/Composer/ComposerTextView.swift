@@ -20,6 +20,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// A focus request made before the field existed (a new terminal tab):
     /// take focus once the field is in a window.
     var focusOnAppear = false
+    /// Read as the field reaches the window: false, the focus asked for on appear waits (the page
+    /// is mid-slide; its owner asks again once the page takes input, `TerminalModel.pageTakesInput`).
+    var focusAllowed: () -> Bool = { true }
     /// Dictation owns the text: the field takes no edits until it settles,
     /// so an edit is never overwritten by the next result (classic).
     var isDisabled = false
@@ -74,11 +77,13 @@ struct ComposerTextView: UIViewRepresentable {
         view.setContentHuggingPriority(.required, for: .vertical)
         context.coordinator.lastFocusRequest = focusRequest
         view.focusWhenInWindow = focusOnAppear
+        view.focusAllowed = focusAllowed
         return view
     }
 
     func updateUIView(_ view: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
+        view.focusAllowed = focusAllowed
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
             view.font = .preferredFont(forTextStyle: .body)
@@ -139,11 +144,19 @@ struct ComposerTextView: UIViewRepresentable {
 /// The terminal composer's text view: Return starts a new line.
 final class ComposerUITextView: ComposerReturnTextView {
     var focusWhenInWindow = false
+    var focusAllowed: () -> Bool = { true }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, focusWhenInWindow else { return }
         focusWhenInWindow = false
+        // Read now, not when the field was made: the field of a page built for a slide can be
+        // made before its page knows it takes no input yet (I24: the keyboard rose mid-slide).
+        guard focusAllowed() else {
+            CmuxFrameProbeEvent.note("composer-focus-waits")
+            return
+        }
+        CmuxFrameProbeEvent.note("composer-focus-in-window")
         becomeFirstResponder()
     }
 

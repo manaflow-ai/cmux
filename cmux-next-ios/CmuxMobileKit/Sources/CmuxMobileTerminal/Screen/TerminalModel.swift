@@ -78,11 +78,18 @@ public final class TerminalModel {
     /// Voice mode on this terminal's agent (set by the shell); the composer's
     /// voice button shows only when there is one.
     public var voiceSource: (any AgentVoiceSource)?
-    var composerFocused = false
+    /// Whether this terminal's composer field holds the keyboard. Read by the shell: a takeover's
+    /// held page keeps its touches until its composer hands the keyboard over.
+    public internal(set) var composerFocused = false
     /// Incremented to ask the composer field to take focus.
     var composerFocusRequest = 0
     /// Focus asked for before the composer was on screen (a new tab).
     var composerFocusOnAppear = false
+    /// Whether the tab page showing this terminal takes input (settled full screen: no zoom, swipe
+    /// or page menu); nil outside a tab page. A focus asked for while it does not waits for it: the
+    /// tab New Tab slides in raises its keyboard once it rests, not under the slide (I24: the
+    /// keyboard's first show held the main thread 300-550 ms and ate the slide's frames).
+    @ObservationIgnored var pageTakesInput: Bool?
     public internal(set) var attachments: [ComposerAttachment] = []
     var showPhotoPicker = false {
         didSet { updateCovered() }
@@ -195,6 +202,11 @@ public final class TerminalModel {
     /// replace the tab's cached frame (`TerminalFrameKeep`).
     @ObservationIgnored public private(set) var drewLiveOutput = false
 
+    /// The attached terminal's screen is on the page: its replay placed or its output drawn (set
+    /// once). Until then an attached page shows nothing of the Mac's, so a page put in a
+    /// placeholder's place stays under the placeholder's page until this (I24).
+    public private(set) var showsLiveScreen = false
+
     /// Set by the controller.
     weak var controller: TerminalViewController?
 
@@ -245,7 +257,9 @@ public final class TerminalModel {
     /// the next cold launch.
     func liveOutputDrawn() {
         if connectionState.isAttached {
+            if !drewLiveOutput { CmuxFrameProbeEvent.note("live-drawn:\(self.probeTag)") }
             drewLiveOutput = true
+            if !showsLiveScreen { showsLiveScreen = true }
             if coldFrame != nil { coldFrame = nil }
         }
         lastDrawnOutput = CACurrentMediaTime()
@@ -259,8 +273,15 @@ public final class TerminalModel {
     /// held last frame goes. Without this, an attach to an empty terminal
     /// left the cached frame over the live surface until the next output.
     func mirrorPlaced() {
-        if connectionState.isAttached, coldFrame != nil { coldFrame = nil }
+        if connectionState.isAttached, !showsLiveScreen { showsLiveScreen = true }
+        if connectionState.isAttached, coldFrame != nil {
+            CmuxFrameProbeEvent.note("mirror-placed:\(self.probeTag)")
+            coldFrame = nil
+        }
     }
+
+    /// A short name for this model in the frame probe's trace (`CmuxFrameProbeEvent`).
+    public var probeTag: String { String(UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xFFFFF, radix: 16) }
 
     /// Saves the page's frame (for the next cold launch) at most every few
     /// seconds: called when the frame is captured, it returns the writer for
@@ -589,12 +610,36 @@ public final class TerminalModel {
     @ObservationIgnored private var cardRenders = 0
 
     public func focusComposer() {
+        CmuxFrameProbeEvent.note("focus:\(self.probeTag)")
         directTyping = false
         // The field may not exist yet (a new tab whose page just appeared):
         // it then takes focus once it is in a window.
         composerFocusOnAppear = true
-        composerFocusRequest += 1
+        // A page not taking input asks again once it does (`pageTakesInputChanged`).
+        if pageTakesInput != false { composerFocusRequest += 1 }
     }
+
+    /// The tab page showing this terminal takes input now (`takes`), or stops: a focus that waited
+    /// for it is taken now.
+    func pageTakesInputChanged(_ takes: Bool) {
+        let was = pageTakesInput
+        pageTakesInput = takes
+        if Self.takesWaitingFocus(wasTakingInput: was, takesInput: takes, focusWaits: composerFocusOnAppear && !composerFocused) {
+            CmuxFrameProbeEvent.note("focus-taken:\(self.probeTag)")
+            composerFocusRequest += 1
+        }
+    }
+
+    /// A focus asked for while the page did not take input is taken on the update it starts to.
+    static func takesWaitingFocus(wasTakingInput: Bool?, takesInput: Bool, focusWaits: Bool) -> Bool {
+        focusWaits && takesInput && wasTakingInput == false
+    }
+
+    /// Whether the composer takes a focus asked for before it was on screen as it reaches the window.
+    var composerFocusesOnAppear: Bool { composerFocusOnAppear && composerFocusAllowed }
+
+    /// Whether the composer may take focus now: not while its tab page takes no input.
+    var composerFocusAllowed: Bool { pageTakesInput != false }
 
     /// The send button: text plus Return; empty is a bare Return (Enter).
     /// With attachments, each is uploaded to the Mac first, then the real
