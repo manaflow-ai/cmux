@@ -13,6 +13,7 @@ import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextFocusUI
 import CmuxNextLayout
+import CmuxNextPages
 import CmuxNextAppCore
 import CmuxNextSettings
 
@@ -154,7 +155,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             displayBackdropObservation = Task { [weak self, weak settings] in
                 guard let settings else { return }
                 for await root in ObservationStream({ settings.applied.root }) {
-                    self?.displayBackdrop?.apply(root)
+                    self?.displayBackdrop?.apply(root); self?.applySettingsSidebar() // also Open Settings In
                 }
             }
         }
@@ -169,6 +170,15 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         observeSidebarHidden()
         observeWindowTitle()
         followContentChanges()
+    }
+
+    /// Settings in the app sidebar (`window.settingsPresentation` "sidebar", ``SettingsSidebarTakeover``): Settings on top has the whole window.
+    func applySettingsSidebar() {
+        let on = SettingsSidebarTakeover.wanted(showsSettings: shownTopPage == .page(.settings), browserPresents: pagePresentation != nil, root: services.settings?.snapshot.root)
+        SettingsSidebarTakeover.mark(on, in: topPages.views[.page(.settings)])
+        guard pagePresentation == nil, on != root.presentsPage else { return }
+        SettingsSidebarTakeover.placeTopRow(on, in: root, topPin: root.pagePresentationPins.first { $0.firstAttribute == .top })
+        root.presentsPage = on
     }
 
     @available(*, unavailable)

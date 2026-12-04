@@ -2395,13 +2395,14 @@
         {
           "key": "window.settingsPresentation",
           "title": "Open Settings In",
-          "help": "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left.",
+          "help": "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left. Sidebar also puts its sections in place of the app's sidebar, with Back to return.",
           "kind": "choice",
           "default": "tab",
           "group": "Window",
           "values": [
             "tab",
-            "page"
+            "page",
+            "sidebar"
           ]
         },
         {

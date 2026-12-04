@@ -367,6 +367,8 @@ export class MockSettingsProvider {
   accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
+  /** How many times the page asked to leave (Back to App, `cmux.settings.leave`). */
+  left = 0;
 
   /** Every catalog action the page ran, with its arguments, in order (tests). */
   readonly actionsRun: Array<{ action: string; args: Params }> = [];
@@ -449,6 +451,10 @@ export class MockSettingsProvider {
       "cmux.settings.host.lists": async () => {
         if (this.holdHost) await this.holdHost;
         return this.host;
+      },
+      "cmux.settings.leave": () => {
+        this.left += 1;
+        return { left: true };
       },
       "cmux.settings.accounts.state": () => this.accountsState(),
       "cmux.settings.slack.request": (params) => {
@@ -1303,6 +1309,7 @@ export class MockSettingsProvider {
       "cmux.settings.sound.play",
       "cmux.settings.sound.import",
       "cmux.settings.host.lists",
+      "cmux.settings.leave",
       "cmux.settings.devices.remove",
       "cmux.settings.devices.full_access",
       "cmux.settings.devices.join_consent",

@@ -559,6 +559,11 @@ export class SettingsStore {
     return reply.ok ? reply.value : [];
   }
 
+  /** Back to App (Settings in the app sidebar): the window leaves Settings for what it showed before. */
+  leave(): void {
+    void this.request("cmux.settings.leave", {});
+  }
+
   /** Runs a section button (a registry action; the host allows only the sections' own). */
   runSectionAction(id: string): void {
     void this.request("cmux.app.action.run", { action: id });

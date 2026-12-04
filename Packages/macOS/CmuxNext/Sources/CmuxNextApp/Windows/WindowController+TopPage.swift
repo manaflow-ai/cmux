@@ -71,7 +71,7 @@ extension WindowController {
     /// Forward re-read the shown page's history. The sidebar never shows Back
     /// (Lawrence 2026-10-09); Go Back leaves a page for its workspace.
     func followContentChanges() {
-        root.onContentChange = { [weak self] in self?.services.locationTrail.pageHistoryDidChange() }
+        root.onContentChange = { [weak self] in self?.services.locationTrail.pageHistoryDidChange(); self?.applySettingsSidebar() }
         root.willHideWorkspace = { [weak self] in self?.services.previews.chats.willHide($0, chats: self?.services.madeAgentTabs?.views.entries.map { ($0.key.key, $0.value) } ?? []) }
     }
 
