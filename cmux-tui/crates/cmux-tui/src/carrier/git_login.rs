@@ -100,14 +100,7 @@ fn is_executable_file(path: &Path) -> bool {
 /// kind; `envs` are added to the child's environment (a test's config).
 pub(super) fn fill_with(git: &OsStr, envs: &[(&str, &OsStr)]) -> Option<Zeroizing<String>> {
     let mut child = cmux_process::Command::new(git)
-        .args([
-            "-c",
-            "credential.interactive=false",
-            "-c",
-            "core.askPass=",
-            "credential",
-            "fill",
-        ])
+        .args(["-c", "credential.interactive=false", "-c", "core.askPass=", "credential", "fill"])
         // No prompt: not in a terminal, not through an askpass program, not
         // through Git Credential Manager's browser or dialog.
         .env("GIT_TERMINAL_PROMPT", "0")

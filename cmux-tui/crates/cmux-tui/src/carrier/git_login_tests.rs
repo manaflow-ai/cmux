@@ -21,11 +21,17 @@ fn valid(scopes: Option<&[&str]>) -> Local {
 
 #[test]
 fn only_tokens_github_issued_are_considered() {
-    for token in [TOKEN, "ghp_0123456789abcdef0123", "github_pat_11ABCDEF0_0123456789", "ghu_abcdefghijklmnop"]
-    {
+    for token in [
+        TOKEN,
+        "ghp_0123456789abcdef0123",
+        "github_pat_11ABCDEF0_0123456789",
+        "ghu_abcdefghijklmnop",
+    ] {
         assert!(is_github_token(token), "{token}");
     }
-    for not in ["hunter2", "", "gho_", "gho_short", "glpat-0123456789abcdef", "gho_has space 0123456"] {
+    for not in
+        ["hunter2", "", "gho_", "gho_short", "glpat-0123456789abcdef", "gho_has space 0123456"]
+    {
         assert!(!is_github_token(not), "{not}");
     }
 }
@@ -35,7 +41,10 @@ fn a_fill_answer_gives_only_its_github_token() {
     let answer = format!("protocol=https\nhost=github.com\nusername=octocat\npassword={TOKEN}\n");
     assert_eq!(token_from_fill(&answer).as_deref().map(String::as_str), Some(TOKEN));
     // A password, not a token: never carried.
-    assert!(token_from_fill("protocol=https\nhost=github.com\nusername=a\npassword=hunter2\n").is_none());
+    assert!(
+        token_from_fill("protocol=https\nhost=github.com\nusername=a\npassword=hunter2\n")
+            .is_none()
+    );
     assert!(token_from_fill("protocol=https\nhost=github.com\n").is_none());
 }
 
@@ -51,7 +60,10 @@ fn git_is_found_without_the_macos_install_tools_stub() {
         assert_eq!(found.as_deref(), Some(usr_bin));
     }
     let brew = Path::new("/opt/homebrew/bin/git");
-    assert_eq!(resolve_git_with(path.clone(), |p| p == brew || p == usr_bin).as_deref(), Some(brew));
+    assert_eq!(
+        resolve_git_with(path.clone(), |p| p == brew || p == usr_bin).as_deref(),
+        Some(brew)
+    );
     let tools = Path::new("/Library/Developer/CommandLineTools/usr/bin/git");
     if cfg!(target_os = "macos") {
         assert_eq!(resolve_git_with(path, |p| p == tools || p == usr_bin).as_deref(), Some(tools));
@@ -87,7 +99,8 @@ fn fill_from_store(creds: Option<&str>) -> Option<Option<Zeroizing<String>>> {
 
 #[test]
 fn git_answers_its_saved_github_token_with_no_prompt() {
-    let Some(found) = fill_from_store(Some(&format!("https://octocat:{TOKEN}@github.com\n"))) else {
+    let Some(found) = fill_from_store(Some(&format!("https://octocat:{TOKEN}@github.com\n")))
+    else {
         eprintln!("no git here: skipped");
         return;
     };
@@ -118,7 +131,10 @@ fn githubs_answer_reads_as_gh_s_does() {
         Local::Rejected { fingerprint: "f".repeat(16) }
     );
     assert_eq!(local_from_answer("f".repeat(16), 502, None, body), Local::Unreachable);
-    assert_eq!(local_from_answer("f".repeat(16), 200, None, r#"{"login":"a b"}"#), Local::Unreachable);
+    assert_eq!(
+        local_from_answer("f".repeat(16), 200, None, r#"{"login":"a b"}"#),
+        Local::Unreachable
+    );
 }
 
 #[test]
@@ -152,7 +168,9 @@ fn the_carry_asks_git_only_when_gh_has_no_login() {
     let (token, login) = own_github_login_with(|| None, git).unwrap();
     assert_eq!((token.as_str(), login.as_deref()), (TOKEN, Some("octocat")));
     assert!(own_github_login_with(|| None, || None).is_none());
-    let rejected = || Some((Local::Rejected { fingerprint: "f".repeat(16) }, Zeroizing::new(TOKEN.to_owned())));
+    let rejected = || {
+        Some((Local::Rejected { fingerprint: "f".repeat(16) }, Zeroizing::new(TOKEN.to_owned())))
+    };
     assert!(own_github_login_with(|| None, rejected).is_none());
 }
 
@@ -161,7 +179,8 @@ fn the_lifecycle_takes_git_s_login_only_in_place_of_no_gh_login() {
     let git = || Some((valid(None), Zeroizing::new(TOKEN.to_owned())));
     let accounts = Some(vec!["gh-user".to_owned()]);
     for none in [Local::NoGh, Local::SignedOut] {
-        let (local, kept, token) = with_git_login(None, (none.clone(), accounts.clone(), None), git);
+        let (local, kept, token) =
+            with_git_login(None, (none.clone(), accounts.clone(), None), git);
         assert_eq!(local, valid(None));
         assert_eq!(kept, accounts);
         assert_eq!(token.as_deref().map(String::as_str), Some(TOKEN));
@@ -169,13 +188,21 @@ fn the_lifecycle_takes_git_s_login_only_in_place_of_no_gh_login() {
         let (local, _, token) = with_git_login(Some("gh-user"), (none.clone(), None, None), git);
         assert_eq!((local, token), (none.clone(), None));
         // git's token refused, or none: gh's word stands.
-        let refused = || Some((Local::Rejected { fingerprint: "f".repeat(16) }, Zeroizing::new(TOKEN.to_owned())));
+        let refused = || {
+            Some((
+                Local::Rejected { fingerprint: "f".repeat(16) },
+                Zeroizing::new(TOKEN.to_owned()),
+            ))
+        };
         assert_eq!(with_git_login(None, (none.clone(), None, None), refused).0, none);
         assert_eq!(with_git_login(None, (none.clone(), None, None), || None).0, none);
     }
     // gh answered (valid, rejected, unreachable): git is never asked.
-    for answered in [valid(None), Local::Rejected { fingerprint: "f".repeat(16) }, Local::Unreachable] {
-        let (local, ..) = with_git_login(None, (answered.clone(), None, None), || panic!("git asked"));
+    for answered in
+        [valid(None), Local::Rejected { fingerprint: "f".repeat(16) }, Local::Unreachable]
+    {
+        let (local, ..) =
+            with_git_login(None, (answered.clone(), None, None), || panic!("git asked"));
         assert_eq!(local, answered);
     }
 }
