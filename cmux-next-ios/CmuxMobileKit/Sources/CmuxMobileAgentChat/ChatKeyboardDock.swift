@@ -386,6 +386,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #if DEBUG
         if ChatKeyboardTrace.isEnabled { trace = ChatKeyboardTrace(owner: self) }
         #endif
+        // The chat engines bench measures the transcript from its first frame (and again in
+        // `viewDidAppear`, when it comes back on screen).
+        ChatBench.attach(list)
     }
 
     /// A keyboard frame worth following: as wide as the view and touching
@@ -399,6 +402,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.viewDidAppear(animated)
         // The push has landed: warm the rows' first draws now, not under the push animation.
         list.allowWarmUp()
+        ChatBench.attach(list)
     }
 
     override func viewDidLayoutSubviews() {

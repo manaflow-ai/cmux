@@ -134,6 +134,17 @@ public final class FrameClock {
         return Token(id: nextID)
     }
 
+    /// Makes the display link again for the same listeners: one made while the app was not yet
+    /// active can stay silent (the chat engines bench restarts it when a phase sees no frame).
+    public func restartLink() {
+        guard !listeners.isEmpty else { return }
+        link?.invalidate()
+        let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
     public func unsubscribe(_ token: Token) {
         listeners.removeAll { $0.id == token.id }
         if listeners.isEmpty {
