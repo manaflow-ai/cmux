@@ -8,41 +8,65 @@ public struct WorkspaceGap: Hashable, Sendable {
     private let before: SidebarNode.ID?
     private let after: SidebarNode.ID?
 
+    /// The gap at `position` (counted without `moving`'s rows): the rows on either side of it, read in place up to it.
     public init?(_ position: DropPosition, in sections: [SidebarRowSection], moving: Set<String> = []) {
         guard let members = Self.members(section: position.section, group: position.group, in: sections, moving: moving) else { return nil }
-        let index = min(max(position.index, 0), members.count)
+        let index = max(position.index, 0)
+        var (last, next): (SidebarNode.ID?, SidebarNode.ID?) = (nil, nil)
+        for (offset, id) in members.enumerated() {
+            if offset == index {
+                next = id
+                break
+            }
+            last = id
+        }
         section = position.section
         group = position.group
-        before = index < members.count ? members[index] : nil
-        after = index > 0 ? members[index - 1] : nil
+        before = next
+        after = index > 0 ? last : nil // past the end: after the last row, as the position clamps there
+    }
+
+    /// The gaps right below and right above the row at `index` of `ids` (its container's rows in order; nil for a row
+    /// a gap leaves out): each names the nearest kept row on either side, read in place, none past them.
+    static func around<Rows: BidirectionalCollection<SidebarNode.ID?>>(_ index: Rows.Index, of ids: Rows, section: SectionID,
+                                                                         group: GroupID?) -> [WorkspaceGap] where Rows.Index == Int {
+        let anchor = ids[index]
+        let next = ids[(index + 1)...].lazy.compactMap { $0 }.first
+        let previous = ids[..<index].reversed().lazy.compactMap { $0 }.first
+        return [WorkspaceGap(section: section, group: group, before: next, after: anchor),
+                WorkspaceGap(section: section, group: group, before: anchor, after: previous)]
+    }
+
+    private init(section: SectionID, group: GroupID?, before: SidebarNode.ID?, after: SidebarNode.ID?) {
+        (self.section, self.group, self.before, self.after) = (section, group, before, after)
     }
 
     public func position(moving: Set<String>, in sections: [SidebarRowSection]) -> DropPosition? {
         guard let members = Self.members(section: section, group: group, in: sections, moving: moving) else { return nil }
         let index: Int
         if before == nil, after == nil { index = 0 } // captured in an empty container
-        else if let before, let found = members.firstIndex(of: before) { index = found }
-        else if let after, let found = members.firstIndex(of: after) { index = found + 1 }
+        else if let before, let found = members.enumerated().first(where: { $0.element == before })?.offset { index = found }
+        else if let after, let found = members.enumerated().first(where: { $0.element == after })?.offset { index = found + 1 }
         else { return nil } // Every neighbor it had is gone (the gap below a closed last row too): no slot, not index 0.
         return DropPosition(section: section, group: group, index: index)
     }
 
-    private static func members(section: SectionID, group: GroupID?, in sections: [SidebarRowSection], moving: Set<String>) -> [SidebarNode.ID]? {
+    /// The rows of the gap's container in order without `moving`'s, read lazily: a gap near the top reads the rows
+    /// up to it, never a copy of every row of the section. A group's members are its own rows only.
+    private static func members(section: SectionID, group: GroupID?, in sections: [SidebarRowSection], moving: Set<String>)
+        -> LazyFilterSequence<LazyMapSequence<[SidebarNode], SidebarNode.ID>>? {
         guard let section = sections.first(where: { $0.id == section }) else { return nil }
-        let ids: [SidebarNode.ID]
+        let nodes: [SidebarNode]
         if let group {
-            guard let found = section.nodes.compactMap({ node -> SidebarGroup? in
-                if case let .group(value) = node { return value }
-                return nil
-            }).first(where: { $0.id == group }) else { return nil }
-            ids = found.members.map { member in
+            guard let found = section.nodes.lazy.compactMap(\.group).first(where: { $0.id == group }) else { return nil }
+            nodes = found.members.map { member in
                 switch member {
-                case let .workspace(workspace): .workspace(workspace.id)
-                case let .item(item): .item(item.id)
+                case let .workspace(workspace): .workspace(workspace)
+                case let .item(item): .item(item)
                 }
             }
-        } else { ids = section.nodes.map(\.id) }
-        return ids.filter { id in
+        } else { nodes = section.nodes }
+        return nodes.lazy.map(\.id).filter { id in
             if case let .workspace(workspace) = id { return !moving.contains(workspace.rawValue) }
             return true
         }

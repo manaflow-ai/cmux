@@ -24,7 +24,7 @@ enum SidebarContextMenus {
             guard let first = ids.first, !ids.contains(where: { model.isPlaceholder($0) || CloudCreationRows.isRow($0, services) }) else { return nil }
             // Dismiss Highlight shows only while the row's workspace draws an attention ring (cx-epgo).
             let owner = (workspaceMachineID ?? model.workspace(first)?.machineID.rawValue).flatMap { services.machines.daemon(machine: $0) }
-            let highlighted = owner?.store.workspaces.first { $0.id == first.rawValue }.map(services.notifications.hasHighlight) ?? false
+            let highlighted = owner?.store.workspace(id: first.rawValue).map(services.notifications.hasHighlight) ?? false
             // Several selected rows get Chrome's menu for several tabs (ContextMenuEssentials.selectionMenus).
             // The one-row menu is the person's arrangement (Settings > Menus); the selection menu is not arranged.
             let selection = ids.count > 1

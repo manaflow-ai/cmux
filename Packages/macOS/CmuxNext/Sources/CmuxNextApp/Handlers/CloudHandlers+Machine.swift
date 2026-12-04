@@ -412,7 +412,7 @@ extension CloudHandlers {
         // nothing); a store that did not catch up answers the workspace without them.
         guard origin(of: invocation) != .user, let connection = daemon.connection,
               await daemon.appliedThroughReply(on: connection, after: "new terminal on machine") else { return fields }
-        if let tab = daemon.store.workspaces.first(where: { $0.id == id })?.screens.first?.panes.first?.tabs.first {
+        if let tab = daemon.store.workspace(id: id)?.screens.first?.panes.first?.tabs.first {
             fields.merge(terminalFields(tab.surface, terminal: tab.terminalID)) { _, tab in tab }
         }
         return fields
