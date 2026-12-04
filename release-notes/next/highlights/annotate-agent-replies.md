@@ -1,0 +1,6 @@
+title: Annotate parts of an agent's reply
+category: new
+docs: https://cmux.com/docs/next/agents
+
+Select text in a reply and choose Add to chat to pin a comment to it. Annotations go with your next message as one chip,
+and the agent answers each one by number.
