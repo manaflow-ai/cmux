@@ -60,12 +60,19 @@ public final class CrashReporter: Sendable {
     }
 
     /// Follows `members` (one value per sign-in, sign-out or team change) for
-    /// the app's lifetime: each value names, or stops naming, the member.
-    /// - Parameter members: The signed-in cmux team member over time.
-    public func followTeamMembers(_ members: ObservationStream<CrashTeamMember?>) {
+    /// the app's lifetime: each value names, or stops naming, the member, and
+    /// records for the next launch whether this Mac's account is in the cmux team
+    /// (``CrashReportIdentity/recordTeamMember(_:in:)``).
+    /// - Parameters:
+    ///   - members: The signed-in cmux team member over time.
+    ///   - defaults: The app's own defaults.
+    public func followTeamMembers(_ members: ObservationStream<CrashTeamMember?>, defaults: UserDefaults = .standard) {
         // task-owner: lives for the app; ends when `members` ends.
         Task { [self] in
-            for await member in members { setTeamMember(member) }
+            for await member in members {
+                setTeamMember(member)
+                CrashReportIdentity.recordTeamMember(member, in: defaults)
+            }
         }
     }
 

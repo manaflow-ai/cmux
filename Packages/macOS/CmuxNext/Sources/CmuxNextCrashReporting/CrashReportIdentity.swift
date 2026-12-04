@@ -19,6 +19,10 @@ public nonisolated struct CrashReportIdentity: Sendable, Equatable {
     /// The cmux Cloud team whose members' reports carry their name: the
     /// team "cmux" (the people who build cmux).
     public static let cmuxTeamID = "d13acd51-c77d-438a-9610-5369455e2a2f"
+    /// The `UserDefaults` key that says this Mac's signed-in account was, at its last change, a
+    /// member of the cmux team. The next NIGHTLY launch then sends crash reports unless the person
+    /// turned them off (``CrashReportingPolicy/crashReportsOptIn(in:bundleID:isDebugBuild:)``).
+    public static let cmuxTeamMemberKey = "cmux.next.crashReporting.cmuxTeamMember"
 
     /// This Mac's anonymous install id (a UUID string); nil sends no `install` tag.
     public var installID: String?
@@ -57,6 +61,14 @@ public nonisolated struct CrashReportIdentity: Sendable, Equatable {
             tags["reporter_id"] = member.id
         }
         return tags
+    }
+
+    /// Records whether this Mac's signed-in account is a cmux team member, for the next launch.
+    /// - Parameters:
+    ///   - member: The signed-in cmux team member, or nil (anyone else, or signed out).
+    ///   - defaults: The app's own defaults.
+    public static func recordTeamMember(_ member: CrashTeamMember?, in defaults: UserDefaults) {
+        if member != nil { defaults.set(true, forKey: cmuxTeamMemberKey) } else { defaults.removeObject(forKey: cmuxTeamMemberKey) }
     }
 
     /// This Mac's install id in `defaults`, made and stored on the first call.
