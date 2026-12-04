@@ -56,7 +56,13 @@ pub mod exec_conformance_tree;
 pub mod exec_router;
 pub mod fleet_pause;
 pub mod fork_merge;
+mod link_state;
 pub mod local_share;
+pub mod move_place;
+mod registry_load;
+pub(crate) use link_state::stopped;
+pub use link_state::{hub_only, link_down, peer_down};
+pub use registry_load::{load_registry, registry_path};
 pub(crate) mod move_targets;
 pub mod reach;
 mod role_holders;
@@ -93,7 +99,6 @@ pub fn auto_cloud_in(doc: &Value) -> bool {
 use crate::host_drain_hold as hold;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 /// What the work is: an agent lane, or a lane that builds and runs suites.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -575,62 +580,6 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
     None
 }
 
-/// The `status` words that say a machine is off for now: leo-workspace's host_state.py reads an
-/// `idle-stopped` one (and a `retired` one) as stopped, and reach and the stall reconciler skip it.
-/// `retiring` is still up.
-const STOPPED: [&str; 6] = ["idle-stopped", "stopped", "paused", "retired", "restarting", "stale"];
-
-/// Why a machine's registry `status` keeps new work off it: it starts with one of `STOPPED`
-/// (any case). It holds even while its peer link reads connected: a link that comes back for a
-/// moment says nothing about whether the VM stays up, and a start forwarded to it was refused
-/// with only an ssh hint. Deleting the status line, as the registry asks once it is started for
-/// good, lets it take work again.
-pub(crate) fn stopped(machine: &Value) -> Option<String> {
-    let status = machine.get("status")?.as_str()?.trim().to_ascii_lowercase();
-    let word = STOPPED.iter().find(|w| status.starts_with(**w))?;
-    Some(format!("{word} (its fleet-registry.json status)"))
-}
-
-/// Why a peer row (`Hub::peers`, `peer.rs` `summary`) is no candidate now: its link is not up.
-/// Both its `connected` flag and its live `state` must say up (`degraded` is slow, not gone), so
-/// a flag left set while the link reconnects never makes it one. `None`: it is a candidate.
-///
-/// A machine only the mesh hub lists (`via: "hub"`, `mesh_book_hosts`) is one: its health comes
-/// through the hub (`hub/hub_health.rs`), and a session placed there starts through the hub's
-/// start relay (`server/mesh_control_send.rs` `start_through_hub`), as `acpmux session start
-/// --machine` does. Until 2026-11-24 it never was (a pick of it failed with `no peer "HOST"`),
-/// and on a lane VM, where every fleet host was hub-only, `machine pick` refused them all. A
-/// caller that needs a direct link (a move over ssh, the app's machine list) asks [`link_down`].
-pub fn peer_down(row: &Value) -> Option<String> {
-    if row.get("outdated").and_then(Value::as_bool) == Some(true) {
-        return Some("outdated peer build (stale disk copy)".into());
-    }
-    let state = row.get("state").and_then(Value::as_str);
-    let flag = row.get("connected").and_then(Value::as_bool) == Some(true);
-    let up = flag && state.is_none_or(|s| matches!(s, "connected" | "degraded"));
-    (!up).then(|| format!("not connected ({})", state.unwrap_or("down")))
-}
-
-/// [`peer_down`] for a caller that reaches the machine over a direct link only: a machine only
-/// the mesh hub lists is never one ([`hub_only`] says why).
-pub fn link_down(row: &Value) -> Option<String> {
-    if row.get("via").and_then(Value::as_str) == Some("hub")
-        && row.get("outdated").and_then(Value::as_bool) != Some(true)
-    {
-        let name = row.get("name").and_then(Value::as_str).unwrap_or("HOST");
-        return Some(hub_only(name));
-    }
-    peer_down(row)
-}
-
-/// Why a machine only the mesh hub reaches takes no placed work, and the two ways to start there.
-pub fn hub_only(name: &str) -> String {
-    format!(
-        "only the mesh hub reaches it, and a new session starts only over a direct link: \
-         `acpmux machine add {name}` links it, or start the session from a machine linked to it"
-    )
-}
-
 /// `verdict` with each peer `down` names (its name and `peer_down`'s why) listed in `hosts` as
 /// passed over, so `machine pick` says why a known machine took nothing. They never take work.
 /// Why a Claude start cannot go to `c`: its health says a Claude session started there from
@@ -733,26 +682,6 @@ pub fn disk_floor(registry: Option<&Value>, name: &str) -> u64 {
         .map(|l| Lanes::from_registry(&l))
         .unwrap_or_default();
     (lanes.free_gb_floor * GB) as u64
-}
-
-/// fleet-registry.json: `FLEET_REGISTRY`, else the copy `reach --install`
-/// renders, else the leo-workspace checkout.
-pub fn registry_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("FLEET_REGISTRY").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    let home = dirs::home_dir()?;
-    [".ssh/config.d/fleet-registry.json", "Projects/leo-workspace/machines/fleet-registry.json"]
-        .iter()
-        .map(|p| home.join(p))
-        .find(|p| p.is_file())
-}
-
-pub fn load_registry() -> Option<Value> {
-    let mut registry: Value =
-        serde_json::from_slice(&std::fs::read(registry_path()?).ok()?).ok()?;
-    fold_role_holders(&mut registry);
-    Some(registry)
 }
 
 /// The providers `lane_place.placement_preference` may name besides machine names.
