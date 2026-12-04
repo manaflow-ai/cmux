@@ -9,6 +9,8 @@ import XCTest
 /// - `teammate`, `teammate-filter`: a teammate's Mac: no "Not connected" line, no Filter entry.
 /// - `loading`, `loading-offline`: the first load's placeholder rows, with no caption over them.
 /// - `home-kept`: Home's kept rows while the Mac's list comes: no "Updating…" capsule over them.
+/// - `clip-*`: What's New's clip demo, as it moves: the list, the offline Mac's row waiting (the
+///   badge stays), then an online Mac's (it rises into Needs You and the badge counts it).
 final class SaidOnceCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
 
@@ -38,6 +40,9 @@ final class SaidOnceCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "loading", args: ["-cmux-mobile-demo", "retry-first-launch"], settle: 3),
             Scene(group: g, id: "loading-offline", args: ["-cmux-mobile-demo", "retry-first-launch-offline"], settle: 3),
             Scene(group: g, id: "home-kept", args: Self.demo("home-kept"), settle: 4),
+            // The demo moves at about 4 s and 7 s after launch.
+            Scene(group: g, id: "clip", args: Self.demo("clip"), settle: 0.5,
+                  frames: [("clip-start", 2.5), ("clip-offline-waits", 5.5), ("clip-online-waits", 8.5)]),
         ])
     }
 }
