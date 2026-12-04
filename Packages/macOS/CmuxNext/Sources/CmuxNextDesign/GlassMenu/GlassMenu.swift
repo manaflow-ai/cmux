@@ -57,6 +57,8 @@ public final class GlassMenu {
     /// Every submenu's popup this chain opened, held weakly (root only): ``closeWithoutFade()`` reaches one
     /// still fading after its menu let it go.
     private let submenuHosts = NSHashTable<NativePopupHost>.weakObjects()
+    /// The submenus' panels (root only): a submenu's fade can outlive its menu and host, and keeps its panel.
+    private let submenuPanels = NSHashTable<NativePopupPanel>.weakObjects()
     /// The blink's two steps (root only).
     private lazy var blinkTimer = DemandTimer(owner: "glassMenu.blink")
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
@@ -160,6 +162,11 @@ public final class GlassMenu {
         if !root.closed { root.finish(runs: nil, animated: false) }
         root.host.hide(animated: false)
         root.submenuHosts.allObjects.forEach { $0.hide(animated: false) }
+        for panel in root.submenuPanels.allObjects {
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            panel.close()
+        }
     }
 
     /// Reads the menu's stepper rows (``GlassMenuStepperItem``) again, in its submenus too: the
@@ -372,6 +379,7 @@ public final class GlassMenu {
         closeChild()
         let next = GlassMenu(menu: submenu)
         root.submenuHosts.add(next.host)
+        root.submenuPanels.add(next.panel)
         next.parentMenu = self
         child = next
         childRow = index

@@ -110,7 +110,7 @@ struct MenuStyleTests {
         let window = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 300, height: 200), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.resetPopupScale(); window.orderOut(nil) }
+        defer { window.resetPopupScale(); window.orderOut(nil); window.close() }
         let content = try #require(window.contentView)
         content.wantsLayer = true
         let layer = try #require(content.layer)
