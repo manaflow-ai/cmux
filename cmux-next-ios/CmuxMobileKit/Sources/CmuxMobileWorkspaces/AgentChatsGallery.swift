@@ -20,6 +20,13 @@ import SwiftUI
 /// "No Results"), `oldmac` (the same chats on a Mac whose acpmux cannot search: the list filters the
 /// pages it reads, Show Older Chats reads more), `searchfail` (the Mac refuses the search: its words
 /// and Try Again in place of the matches).
+/// The list's status line over the rows held (``ListStatusRow``), with the search field as the app's
+/// page has it and the first page of chats held from an earlier open: `refreshing` (the newest page
+/// never answers: "Updating…"), `reconnecting` (the Mac can't be reached: "Reconnecting to your
+/// Mac…", which stays), `offline` (the same Mac, on to "Showing chats from earlier" past the bound),
+/// `offlinenone` (none held: the page's words for an unreachable Mac), `refreshfail` (the Mac refuses
+/// the newest page: the alert over the rows held), `plain` (the newest page answers: no line). Their
+/// clock runs 10 times as fast, so the bound (10 s, then 45 s) passes in seconds.
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
     /// Held here: the model keeps its backend weakly, as the app's workspace source owns the real one.
@@ -28,11 +35,14 @@ public struct AgentChatsGallery: View {
     public init(scenario: String) {
         let backend = GalleryChatsBackend(scenario: scenario)
         _backend = State(initialValue: backend)
-        _model = State(initialValue: AgentChatsModel(macID: "gallery", backend: backend, memory: nil))
+        let model = AgentChatsModel(macID: "gallery", backend: backend, memory: GalleryChatsBackend.held(for: scenario))
+        if let clock = GalleryChatsBackend.clock(for: scenario) { model.now = clock }
+        _model = State(initialValue: model)
     }
 
-    /// The search scenarios show the search field and scope, as the app's Agent Chats page does.
+    /// The search and status scenarios show the search field, as the app's Agent Chats page does.
     private var searches: Bool { GalleryChatsBackend.searchScenarios.contains(backend.scenario) }
+    private var statusSearch: Bool { GalleryChatsBackend.statusScenarios.contains(backend.scenario) }
 
     public var body: some View {
         @Bindable var model = model
@@ -56,6 +66,7 @@ public struct AgentChatsGallery: View {
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
             .modifier(GallerySearch(on: searches, model: model))
+            .modifier(GalleryStatusSearch(on: statusSearch, query: $model.query))
             .toolbar {
                 if backend.scenario == "live" {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -101,6 +112,20 @@ private struct GallerySearch: ViewModifier {
                         .accessibilityIdentifier("agentChats.gallery.scope")
                     }
                 }
+        } else {
+            content
+        }
+    }
+}
+
+/// The search field of the app's Agent Chats page, on the status scenarios.
+private struct GalleryStatusSearch: ViewModifier {
+    let on: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if on {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
         } else {
             content
         }
@@ -155,6 +180,30 @@ final class GalleryChatsBackend: AgentChatsBackend {
         return AgentChatPage(chats: Array(rows[start..<end]), nextCursor: end < rows.count ? String(end) : nil)
     }
 
+    /// The scenarios of the list's status line over the rows held (the type's doc lists them).
+    static let statusScenarios: Set<String> = ["refreshing", "reconnecting", "offline", "offlinenone", "refreshfail", "plain"]
+
+    /// The first page of chats, as an earlier open of the list kept it, for the status scenarios that
+    /// hold rows (the list shows them at once and reads the newest page again over them).
+    static func held(for scenario: String) -> AgentChatsMemory? {
+        guard statusScenarios.contains(scenario), scenario != "offlinenone" else { return nil }
+        let memory = AgentChatsMemory()
+        memory.keep(AgentChatPage(chats: page(start: 0, count: 20), nextCursor: "20"), for: "gallery")
+        return memory
+    }
+
+    /// The status scenarios' clock: 10 times as fast from launch, so the list's patience (10 s
+    /// quiet, 45 s to stale) passes in seconds; `reconnecting` stops at 30 s, short of stale.
+    static func clock(for scenario: String) -> (@Sendable () -> ContinuousClock.Instant)? {
+        guard statusScenarios.contains(scenario) else { return nil }
+        let start = ContinuousClock.now
+        let cap: Duration? = scenario == "reconnecting" ? .seconds(30) : nil
+        return {
+            let elapsed = (ContinuousClock.now - start) * 10
+            return start + (cap.map { min(elapsed, $0) } ?? elapsed)
+        }
+    }
+
     struct Refused: LocalizedError {
         var errorDescription: String? { "The gallery's Mac couldn't list its chats." }
     }
@@ -172,6 +221,14 @@ final class GalleryChatsBackend: AgentChatsBackend {
             let end = min(many.count, start + 100)
             return AgentChatPage(chats: Array(many[start..<end]), nextCursor: end < many.count ? String(end) : nil)
         }
+        if Self.statusScenarios.contains(scenario), cursor == nil {
+            switch scenario {
+            case "refreshing": try await Task.sleep(for: .seconds(600))
+            case "refreshfail": throw Refused()
+            case "plain": break
+            default: throw ConnectionInterrupted()
+            }
+        }
         if scenario == "empty" { return AgentChatPage(chats: [], nextCursor: nil) }
         if scenario == "emptythenone", cursor == nil {
             firstReads += 1
@@ -182,16 +239,8 @@ final class GalleryChatsBackend: AgentChatsBackend {
             failed = true
             throw Refused()
         }
-        let harnesses = ["claude", "codex", "claude", "gemini"]
-        let titles = ["Fix the paged list's anchor", "Ship iOS infinite scroll", "Review #45778", "Agent chats search",
-                      "Workspace sidebar groups", "Dark mode pass", "Composer keyboard pin", "Feed pagination plan"]
-        let statuses = ["idle", "running", "waiting", "idle", "idle"]
         let count = scenario == "emptythenone" ? 1 : 20
-        var chats = (start..<(start + count)).map { n in
-            AgentChatListing(id: "chat-\(n)", title: "\(titles[n % titles.count]) \(n)", harness: harnesses[n % harnesses.count],
-                             cwd: "/Users/aziz/Development/cmux/worktrees/task-\(n % 7)", status: statuses[n % statuses.count],
-                             updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 - Double(n) * 3_600), archived: false)
-        }
+        var chats = Self.page(start: start, count: count)
         if scenario == "dupes", start == 0 { chats.insert(chats[3], at: 7) }
         if scenario == "live" {
             chats = chats.map { chat in told.last { $0.id == chat.id }.map(chat.applying) ?? chat }
@@ -199,6 +248,19 @@ final class GalleryChatsBackend: AgentChatsBackend {
         }
         let end = start + count
         return AgentChatPage(chats: chats, nextCursor: end < 60 && count == 20 ? String(end) : nil)
+    }
+
+    /// Chats `start..<start + count` of the gallery's Mac, newest first.
+    static func page(start: Int, count: Int) -> [AgentChatListing] {
+        let harnesses = ["claude", "codex", "claude", "gemini"]
+        let titles = ["Fix the paged list's anchor", "Ship iOS infinite scroll", "Review #45778", "Agent chats search",
+                      "Workspace sidebar groups", "Dark mode pass", "Composer keyboard pin", "Feed pagination plan"]
+        let statuses = ["idle", "running", "waiting", "idle", "idle"]
+        return (start..<(start + count)).map { n in
+            AgentChatListing(id: "chat-\(n)", title: "\(titles[n % titles.count]) \(n)", harness: harnesses[n % harnesses.count],
+                             cwd: "/Users/aziz/Development/cmux/worktrees/task-\(n % 7)", status: statuses[n % statuses.count],
+                             updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 - Double(n) * 3_600), archived: false)
+        }
     }
 
     /// `live`: `chat-0` starts working, then needs you, then works again.
