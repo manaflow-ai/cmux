@@ -945,14 +945,17 @@ struct EngineBTranscript: UIViewControllerRepresentable {
 }
 
 #if DEBUG
-/// `CMUX_ENGINE_B_FRAMELOG=1` (or `-cmux-engine-b-framelog`): every display frame, the rows on screen with
-/// nothing drawn (`blank`) and with no node (`missing`), to `Documents/engine-b-frames.jsonl`, and a
-/// summary line in the log each second. The proof that a fling never shows a blank row.
+/// Every display frame, the rows on screen with nothing drawn (`blank`) and with no node (`missing`),
+/// and a summary line in the app log each second (`ENGINE-B-FRAMES ...`, cumulative). The proof that a
+/// fling never shows a blank row. On in every bench run (counts only); `CMUX_ENGINE_B_FRAMELOG=1` (or
+/// `-cmux-engine-b-framelog`) also writes each frame to `Documents/engine-b-frames.jsonl`.
 @MainActor
 final class BFrameLog {
-    static var isEnabled: Bool {
+    static var writesFrames: Bool {
         ProcessInfo.processInfo.environment["CMUX_ENGINE_B_FRAMELOG"] == "1" || CommandLine.arguments.contains("-cmux-engine-b-framelog")
     }
+
+    static var isEnabled: Bool { writesFrames || ChatBenchSettings.shared.enabled }
 
     private weak var owner: BTranscriptController?
     private var link: CADisplayLink?
@@ -966,13 +969,15 @@ final class BFrameLog {
 
     init(owner: BTranscriptController) {
         self.owner = owner
-        if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+        if Self.writesFrames, let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             let url = documents.appendingPathComponent("engine-b-frames.jsonl")
             FileManager.default.createFile(atPath: url.path, contents: nil)
             handle = try? FileHandle(forWritingTo: url)
         }
-        let link = CADisplayLink(target: BLinkTarget { [weak self] link in self?.tick(link) }, selector: #selector(BLinkTarget.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let link = CADisplayLink(target: BLinkTarget { [weak self] link in
+            guard let self else { return link.invalidate() }
+            self.tick(link)
+        }, selector: #selector(BLinkTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -983,14 +988,18 @@ final class BFrameLog {
             try? handle?.close()
             return
         }
+        // The pager keeps neighbour chats loaded: only the transcript on screen counts.
+        if ChatBenchSettings.shared.enabled, let probe = ChatBench.probe, probe !== owner { return }
         let audit = owner.blankAudit()
         frames += 1
         blankRows += audit.blank
         missingRows += audit.missing
         if audit.blank + audit.missing > 0 { blankFrames += 1 }
-        let line = String(format: "{\"t\":%.4f,\"offset\":%.1f,\"rows\":%d,\"blank\":%d,\"missing\":%d}\n",
-                          link.timestamp - start, audit.offset, audit.rows, audit.blank, audit.missing)
-        try? handle?.write(contentsOf: Data(line.utf8))
+        if let handle {
+            let line = String(format: "{\"t\":%.4f,\"offset\":%.1f,\"rows\":%d,\"blank\":%d,\"missing\":%d}\n",
+                              link.timestamp - start, audit.offset, audit.rows, audit.blank, audit.missing)
+            try? handle.write(contentsOf: Data(line.utf8))
+        }
         let now = CACurrentMediaTime()
         if now - lastSummary >= 1 {
             lastSummary = now
