@@ -58,8 +58,9 @@ struct CoalescingFileWriterTests {
         let kept = try String(contentsOf: older, encoding: .utf8)
         #expect(current.utf8.count <= 400 && kept.utf8.count <= 400)
         #expect(current.hasSuffix("000000099\n"), "the newest line is in the current file")
-        #expect(kept.split(separator: "\n").last.map(String.init).flatMap(Int.init).map { $0 + 1 }
-            == current.split(separator: "\n").first.map(String.init).flatMap(Int.init), "the older file ends where the current one starts")
+        let keptLast: Int? = kept.split(separator: "\n").last.flatMap { Int(String($0)) }
+        let currentFirst: Int? = current.split(separator: "\n").first.flatMap { Int(String($0)) }
+        #expect(keptLast.map { $0 + 1 } == currentFirst, "the older file ends where the current one starts")
         #expect(writer.diskWrites == 1, "still one write per window")
     }
 
