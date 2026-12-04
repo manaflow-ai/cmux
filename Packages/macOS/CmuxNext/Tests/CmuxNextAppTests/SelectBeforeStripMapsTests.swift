@@ -22,7 +22,7 @@ struct SelectBeforeStripMapsTests {
             let model = try #require(services.daemon.store.tab(surface: created.surface))
             try await PinnedPageTests.until({ pane.stripModel.tabs.contains { $0.id.rawValue == model.id } })
             let first = try #require(pane.pane.tabs.first { $0.id != model.id })
-            pane.select(TabID(first.id), source: .intent)
+            pane.select(TabID(first.id))
             try await PinnedPageTests.until({ pane.stripModel.selectedID?.rawValue == first.id })
 
             // The gap, made in one main-actor turn: the strip maps the record without the tab, then the record
@@ -32,7 +32,7 @@ struct SelectBeforeStripMapsTests {
             pane.syncStripFromStore()
             pane.pane.tabs = tabs
             try #require(pane.stripIsStale, "the strip already lists the tab: this test makes no gap")
-            pane.select(TabID(model.id), source: .intent)
+            pane.select(TabID(model.id))
 
             try await PinnedPageTests.until({ pane.stripModel.selectedID?.rawValue == model.id }, report: {
                 "strip selected \(pane.stripModel.selectedID?.rawValue ?? "nil"), strip tabs \(pane.stripModel.tabs.map(\.id.rawValue)), "

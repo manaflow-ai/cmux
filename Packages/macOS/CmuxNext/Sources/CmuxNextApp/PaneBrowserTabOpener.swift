@@ -190,7 +190,7 @@ struct PaneBrowserTabOpener {
         if background { return true }
         if holder !== controller, let content = holder.workspace { PaneHandlers.focus(holder.layoutPaneID, in: content) }
         holder.select(StripTabID(local.id))
-        if url == nil { holder.workspace?.focus.send(.focusTarget(.addressBar, source: .intent)) }
+        if url == nil, let focus = holder.workspace?.focus { focus.send(.focusTarget(.addressBar, source: focus.intent)) }
         return true
     }
 }

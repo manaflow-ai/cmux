@@ -336,7 +336,7 @@ extension WindowController {
         let nearest = direction.flatMap { $0 == .right || $0 == .down ? order.first : order.last }.flatMap { content.panes[$0] }
         guard let pane = nearest ?? focused else { return }
         content.layoutModel.focus(pane.layoutPaneID, notify: false, source: .keyMove(byPerson: true))
-        content.focus.send(.focusPane(pane.layoutPaneID.rawValue, source: .intent))
+        content.focus.send(.focusPane(pane.layoutPaneID.rawValue, source: content.focus.intent))
         chiefPanelView?.yieldKeys(to: window); if let target = pane.currentContent?.focusTarget, window.firstResponder !== target { window.makeFirstResponder(target) }
     }
 

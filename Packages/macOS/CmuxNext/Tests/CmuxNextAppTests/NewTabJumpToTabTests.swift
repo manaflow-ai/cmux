@@ -38,7 +38,7 @@ struct NewTabJumpToTabTests {
             let target = try #require(Self.daemonTab(in: b, beyond: before))
             let other = try #require(before.first)
             b.select(CmuxNextTabs.TabID(other), source: .programmatic)
-            controller.focus.send(.focusPane(a.paneKey, source: .intent))
+            controller.focus.send(.focusPane(a.paneKey, source: controller.focus.intent))
             try await PinnedPageTests.until({ controller.focus.state.pane == a.paneKey && b.stripModel.selectedID?.rawValue == other },
                                             report: { Self.describe(controller) })
 

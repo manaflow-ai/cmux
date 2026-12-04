@@ -45,7 +45,7 @@ extension NewTabPage {
         let openingKey = ObjectIdentifier(pane)
         if reusingShown, let key = pane.currentTabKey, services.agentTabs.isNewTabPage(key), AgentHistoryPage.title(key, services) == nil {
             openingPanes.remove(openingKey)
-            services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
+            if let focus = services.windowController(showing: pane)?.focus { focus.send(.focusPane(pane.paneKey, source: focus.intent)) }
             services.agentTabs.view(for: key)?.focusLocation()
             return
         }
@@ -98,7 +98,7 @@ extension NewTabPage {
         let showedSpare = pane.selectedContentIsAlive && services.presentation.showNow(pane)
         if showedSpare {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
-            services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
+            if let focus = services.windowController(showing: pane)?.focus { focus.send(.focusPane(pane.paneKey, source: focus.intent)) }
         }
         services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
                                            milliseconds: NewTabSparePool.milliseconds(since: start), refit: spare?.refit == true))

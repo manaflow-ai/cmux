@@ -10,7 +10,7 @@ enum AgentHistoryPage {
     static func open(in pane: PaneController) {
         let services = pane.services
         if let key = pane.currentTabKey, title(key, services) != nil {
-            services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
+            if let focus = services.windowController(showing: pane)?.focus { focus.send(.focusPane(pane.paneKey, source: focus.intent)) }
             return
         }
         var page = NewTabPage.page(services, selected: pane.selectedTab, pane: pane, paletteActions: false)

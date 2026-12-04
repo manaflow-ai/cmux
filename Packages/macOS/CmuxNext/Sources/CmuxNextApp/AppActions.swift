@@ -225,7 +225,7 @@ enum AppActions {
             guard let window = services.windows.active else { return }
             if window.sidebar.model.isHidden { window.sidebar.model.toggle() }
             window.sidebar.container.sidebarView.focusList()
-            window.focus.send(.focusTarget(.sidebar(keyboard: true), source: .intent)) // the CLI's run is not the person's intent
+            window.focus.send(.focusTarget(.sidebar(keyboard: true), source: window.focus.intent)) // the CLI's run is not the person's intent
         }
     }
 }

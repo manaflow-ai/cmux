@@ -57,7 +57,7 @@ extension AppServices {
     func returnFocusToPage(_ key: String) {
         for controller in windows.controllers {
             guard let pane = controller.content?.panes.values.first(where: { $0.currentTabKey == key }) else { continue }
-            controller.focus.send(.focusPane(pane.paneKey, source: .intent))
+            controller.focus.send(.focusPane(pane.paneKey, source: controller.focus.intent))
             return
         }
     }
@@ -68,10 +68,10 @@ extension AppServices {
         for controller in windows.controllers {
             guard let pane = controller.content?.panes.values.first(where: { $0.currentTabKey == key }) else { continue }
             if state.isOpen, state.dock.isDocked, focused {
-                if controller.focus.state.pane != pane.paneKey { controller.focus.send(.focusPane(pane.paneKey, source: .intent)) }
-                controller.focus.send(.focusTarget(.devTools, source: .intent))
+                if controller.focus.state.pane != pane.paneKey { controller.focus.send(.focusPane(pane.paneKey, source: controller.focus.intent)) }
+                controller.focus.send(.focusTarget(.devTools, source: controller.focus.intent))
             } else if !state.isOpen, controller.focus.state.resolved == .devTools(pane: pane.paneKey, tab: key) {
-                controller.focus.send(.focusTarget(.content, source: .intent))
+                controller.focus.send(.focusTarget(.content, source: controller.focus.intent))
             }
             return
         }

@@ -21,7 +21,12 @@ final class FocusCoordinator {
     private var pendingTopologies: [(owner: ObjectIdentifier, build: @MainActor () -> FocusTopology?)] = []
     /// The state and rules (`cmux-focus-core`, in the app's one input router); the view above mirrors it.
     private let machine: FocusMachine
-    init(machine: FocusMachine) { self.machine = machine }
+    /// The input event in dispatch (`sendEvent`'s, a person's held key run again, a debug build's stand-in key); a tool (CLI, MCP, script,
+    /// agent, remote) dispatches none. `inputSource`: its device, else programmatic; `intent` (an action's change): its device, else the CLI.
+    let input: InputDispatchContext?
+    init(machine: FocusMachine, input: InputDispatchContext? = nil) { (self.machine, self.input) = (machine, input) }
+    var inputSource: FocusEvent.Source { FocusEvent.Source(dispatching: input?.event) }
+    var intent: FocusEvent.Source { inputSource == .programmatic ? .cli : inputSource }
     private var appliedCloseFocus: CloseFocusPolicy?
     /// The close-focus setting (tests inject one).
     var closeFocus: () -> CloseFocusPolicy = { DesignSettings.shared.closeFocus }
@@ -261,20 +266,12 @@ final class FocusCoordinator {
 }
 
 extension FocusEvent.Source {
-    /// Mouse or keyboard from the input event in dispatch (`InputDispatchContext`: `sendEvent`'s, and a key the app
-    /// routes itself, a held key replayed), else programmatic. `NSApp.currentEvent` named only `sendEvent`'s.
-    static var current: FocusEvent.Source {
-        switch (NSApp as? CmuxApplication)?.inputDispatch?.event?.type {
-        case .keyDown, .keyUp, .flagsChanged: .keyboard
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged: .mouse
-        default: .programmatic
+    /// Mouse or keyboard for `event`, the input event in dispatch (``FocusCoordinator/input``), else programmatic.
+    init(dispatching event: NSEvent?) {
+        switch event?.type {
+        case .keyDown, .keyUp, .flagsChanged: self = .keyboard
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged: self = .mouse
+        default: self = .programmatic
         }
-    }
-
-    /// For user-invoked actions (registry handlers): the current input
-    /// device, else the CLI or a scripted run (still a user intent).
-    static var intent: FocusEvent.Source {
-        let source = current
-        return source == .programmatic ? .cli : source
     }
 }

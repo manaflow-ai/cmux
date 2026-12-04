@@ -96,7 +96,7 @@ extension WorkspaceContentController {
         // topology yet, so waiting for its effect would let a later topology
         // echo restore the previously shown screen.
         layoutModel.focus(pane, notify: false)
-        focus.send(.focusPane(pane.rawValue, source: .intent))
+        focus.send(.focusPane(pane.rawValue, source: focus.intent))
     }
 
     /// Starts a user intent whose result lands later.

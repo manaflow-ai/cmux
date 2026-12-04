@@ -47,7 +47,7 @@ struct NewTabSpareSelectionTests {
             try await PasswordManagerRouteTests.until({
                 guard controller.state.workspaceID == workspace,
                       let pane = controller.content?.panes.values.first(where: { !terminals($0).isEmpty }) else { return false }
-                if controller.content?.focusedPane !== pane { controller.focus.send(.focusPane(pane.paneKey, source: .intent)) }
+                if controller.content?.focusedPane !== pane { controller.focus.send(.focusPane(pane.paneKey, source: controller.focus.intent)) }
                 return controller.content?.focusedPane === pane
             }, report: { "setup: the workspace's terminal pane does not get the focus" })
             let pane = try #require(controller.content?.focusedPane)
