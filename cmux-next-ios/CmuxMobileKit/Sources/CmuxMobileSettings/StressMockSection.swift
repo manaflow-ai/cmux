@@ -46,6 +46,8 @@ struct StressMockSection: View {
                 SettingsLabel(verbatim: "Clear", symbol: "trash")
             }
             .disabled(fleet.seeded == 0)
+            // The label draws in the row's own color, so a disabled Clear dims as other disabled rows do.
+            .opacity(fleet.seeded == 0 ? 0.4 : 1)
             .accessibilityIdentifier("settings.stress.clear")
         } header: {
             Text(verbatim: "Stress")

@@ -40,6 +40,12 @@ final class StressMockAgentsUITests: XCTestCase {
 
     @MainActor
     private func listAndChat(_ appearance: String) {
+        list(appearance)
+        chat(appearance)
+    }
+
+    @MainActor
+    private func list(_ appearance: String) {
         let app = launch(appearance, seed: 500, tab: "workspaces")
         defer { app.terminate() }
         let list = app.collectionViews["workspaces.list"]
@@ -62,19 +68,25 @@ final class StressMockAgentsUITests: XCTestCase {
         edgeNote(note, "STRESS-\(appearance)-list-scroll")
         XCTAssertGreaterThan(seen.count, 60, "scrolling the list shows many seeded rows: \(note)")
         XCTAssertGreaterThan(seen.max() ?? 0, 250, "rows deep in the 500 show: \(note)")
+    }
 
-        // A row asking permission opens on its approval. Waiting rows sit in Needs You at the top of
-        // the 35-page list: swipe back until one shows or the list is at its top (30 swipes from
-        // row 499 reached only about a third of the way, on the fleet's iPhone 17 Pro).
+    /// A chat of the same seeded fleet, from a fresh launch: its waiting rows sit in Needs You at the
+    /// top of the list. (Swiping back up from row 499 is no way there: 120 fast swipes reached 16% of
+    /// the 35 pages on the fleet's iPhone 17 Pro, 2026-12-04.)
+    @MainActor
+    private func chat(_ appearance: String) {
+        let app = launch(appearance, seed: 500, tab: "workspaces")
+        defer { app.terminate() }
+        let list = app.collectionViews["workspaces.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 40), "the Workspaces list\n\(app.debugDescription)")
+        // A row asking permission opens on its approval.
         let asking = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "is asking permission")).firstMatch
-        let scrollBar = list.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Vertical scroll bar")).firstMatch
+        XCTAssertTrue(asking.waitForExistence(timeout: 20), "a waiting row\n\(app.debugDescription)")
         var tries = 0
-        while !(asking.exists && asking.isHittable), tries < 120 {
-            if tries > 0, (scrollBar.value as? String) == "0%" { break }
-            list.swipeDown(velocity: .fast)
+        while !asking.isHittable, tries < 6 {
+            list.swipeDown()
             tries += 1
         }
-        XCTAssertTrue(asking.exists, "a waiting row\n\(app.debugDescription)")
         asking.tap()
         let yes = app.buttons["Allow once"].firstMatch
         XCTAssertTrue(yes.waitForExistence(timeout: 30), "the chat's approval\n\(app.debugDescription)")
