@@ -30,7 +30,8 @@ public struct PickerEnvironment {
         locations: [PickerLocation] = [],
         explainer: (any PickerExplainerMemory)? = nil,
         overwrite: any PickerOverwriteConfirming = PalettePageOverwriteConfirmation(),
-        list: @escaping @Sendable (URL, PickerMode, Int) async -> FolderListing = { await FolderListing.read($0, mode: $1, limit: $2) },
+        // nil, resolved below to avoid cross-module async default-arg thunks (cx-bsue).
+        list: (@Sendable (URL, PickerMode, Int) async -> FolderListing)? = nil,
         fileExists: @escaping @MainActor (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
         createFolder: @escaping @MainActor (URL) throws -> Void = {
             try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: false)
@@ -43,7 +44,7 @@ public struct PickerEnvironment {
         self.locations = locations
         self.explainer = explainer
         self.overwrite = overwrite
-        self.list = list
+        self.list = list ?? { await FolderListing.read($0, mode: $1, limit: $2) }
         self.fileExists = fileExists
         self.createFolder = createFolder
         // nil: open in the default app off the main thread (a public default argument cannot name CmuxNextCompat).

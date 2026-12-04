@@ -55,7 +55,7 @@ extension UpdaterService {
             _ = services?.registry.perform(ActionID(rawValue: id), invocation: ActionInvocation(origin: .user))
         }
         attachTips(registry: services.registry)
-        UpdateSimulation(updater: self).follow(simulating)
+        simulation.follow(simulating)
         attachInstallCheck(host: services.agentTabs.host) { [weak services] title, body in services?.daemon.send("install check notice") { try await $0.notify(title: title, body: body, level: .error, source: NotificationSource.cli.rawValue) } }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarnessProbe.install(updater: self)

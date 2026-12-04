@@ -293,8 +293,7 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     }
 
     public func tableViewSelectionDidChange(_ notification: Notification) {
-        let row = table.selectedRow
-        if row >= 0 { highlighted = row }
+        if let row = table.selectedRowIfValid, rows.indices.contains(row) { highlighted = row }
     }
 
     private static func height(of row: HomeRecipientSuggestion) -> CGFloat {

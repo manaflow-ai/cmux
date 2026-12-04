@@ -61,13 +61,13 @@ extension PageWebView {
     /// Waits for the new document to say it is back (`restored()`), at most ``swapCoverLimit``; its probe as JSON.
     private func waitForSwapRestored() async -> String? {
         let deadline = ContinuousClock.now + Self.swapCoverLimit
-        while ContinuousClock.now < deadline, !isClosed {
+        while ContinuousClock.now < deadline, !isClosed, !Task.isCancelled {
             let left = deadline - ContinuousClock.now
             let answer = await callPageFunction(Self.swapRestoredScript, timeout: min(left, .milliseconds(1800)))
             if let text = answer as? String, text != "old", text != "boot" { return text }
             // The old document still answers, or the new one has no page script yet: look again soon.
             // wakeup-allow: a bounded poll across one reload, never past swapCoverLimit.
-            try? await Task.sleep(for: .milliseconds(30))
+            guard (try? await Task.sleep(for: .milliseconds(30))) != nil else { return nil }
         }
         return nil
     }

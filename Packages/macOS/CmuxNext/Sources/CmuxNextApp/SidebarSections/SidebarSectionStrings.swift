@@ -32,7 +32,7 @@ enum SidebarSectionStrings {
     /// An archived chat's Undo toast (toasts v2): `Archived “<title>”`.
     static func archivedChat(_ title: String) -> String {
         String(format: String(localized: "sidebarSections.priority.archivedToast", defaultValue: "Archived “%@”",
-                              table: "SidebarSections", bundle: .module), title)
+                              table: "SidebarSections", bundle: .module.inAppLanguage), title)
     }
     static var noSuchSection: String {
         String(localized: "sidebarSections.noSuchSection", defaultValue: "no such sidebar section", table: "SidebarSections", bundle: .module.inAppLanguage)

@@ -81,6 +81,7 @@ public actor MobileHostSupervisor {
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
+    private var runOwner: OwnedTask?
     private var process: MobileHostProcess?
     private struct ExposureWaiter {
         var sessionID: String
@@ -140,8 +141,28 @@ public actor MobileHostSupervisor {
             publish { $0.reset(to: .unavailable("cmux-mobile-host is not in this build")) }
             return
         }
-        // task-owner: stored in `run`; stop() cancels it and waits for hostd to exit
-        run = Task { await self.superviseLoop(inputs) }
+        let clock = self.clock
+        // task-owner: stored in `run` (and `runOwner` for release cancellation); stop() cancels it and waits for hostd to exit
+        let task = Task { [weak self] in
+            var backoff = Backoff(initial: .seconds(1), maximum: .seconds(60))
+            // wakeup-allow: one turn per hostd exit (a process event), spaced by Backoff; it never polls
+            repeat {
+                guard let outcome = await self?.runSupervisedStep(inputs) else { return }
+                switch outcome {
+                case .stop: return
+                case .retry(let resetBackoff):
+                    if resetBackoff { backoff.reset() }
+                }
+                do {
+                    // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
+                    try await backoff.wait(owner: "cmux-mobile-host.restart", clock: clock)
+                } catch {
+                    return
+                }
+            } while !Task.isCancelled // wakeup-allow: ends the restart loop above when stop() cancels it
+        }
+        run = task
+        runOwner = task.owned()
     }
 
     /// Ends hostd and shows `phase` (unless a start arrived meanwhile).
@@ -162,6 +183,7 @@ public actor MobileHostSupervisor {
         waiters.values.forEach { $0.continuation.resume(throwing: SessionExposureError.hostUnavailable) }
         let task = run
         run = nil
+        runOwner = nil
         task?.cancel()
         process?.stop()
         await task?.value
@@ -266,7 +288,7 @@ public actor MobileHostSupervisor {
         let line = MobileHostLaunch.devicesLine(devices)
         newestDevicesLine.withLock { $0 = line }
         // task-owner: one hop to the running hostd; it sends the newest line, so hops that land out of order still end on it
-        Task { await self.sendNewestDevices() }
+        Task { [weak self] in await self?.sendNewestDevices() }
     }
 
     /// The `devices` line a hostd started now gets.
@@ -321,46 +343,39 @@ public actor MobileHostSupervisor {
         publish { $0.reset(to: phase) }
     }
 
-    /// Runs hostd until stopped; each exit waits out ``Backoff`` before the next start.
-    private func superviseLoop(_ inputs: Inputs) async {
-        var backoff = Backoff(initial: .seconds(1), maximum: .seconds(60))
-        // wakeup-allow: one turn per hostd exit (a process event), spaced by Backoff; it never polls
-        repeat {
-            let started = now()
-            let reason = await runOnce(inputs)
-            if Task.isCancelled { return }
-            // The owner removed this Mac: hostd said so (`removed`, exit 78) and must stay
-            // stopped; registering again would undo the removal.
-            if state.phase == .removed || reason == Self.removedReason {
-                logger.notice("this Mac was removed from the account's devices; cmux-mobile-host stays stopped")
-                let stopped = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
-                publish {
-                    $0.reset(to: .removed)
-                    $0.stoppedDevice = stopped
-                }
-                return
+    private enum SupervisedStep: Sendable { case stop, retry(resetBackoff: Bool) }
+
+    /// Runs one hostd lifecycle and reports whether the supervisor loop should stop or back off and retry.
+    private func runSupervisedStep(_ inputs: Inputs) async -> SupervisedStep {
+        let started = now()
+        let reason = await runOnce(inputs)
+        if Task.isCancelled { return .stop }
+        // The owner removed this Mac: hostd said so (`removed`, exit 78) and must stay
+        // stopped; registering again would undo the removal.
+        if state.phase == .removed || reason == Self.removedReason {
+            logger.notice("this Mac was removed from the account's devices; cmux-mobile-host stays stopped")
+            let stopped = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
+            publish {
+                $0.reset(to: .removed)
+                $0.stoppedDevice = stopped
             }
-            // Another account owns the device id hostd registered: restarting with it would be
-            // refused again. The iPhone host renews the id and starts a new hostd.
-            if state.phase == .deviceIDTaken || reason == Self.deviceIDTakenReason {
-                logger.notice("another account owns this Mac's device id; cmux-mobile-host waits for a new one")
-                let refused = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
-                publish {
-                    $0.reset(to: .deviceIDTaken)
-                    $0.stoppedDevice = refused
-                }
-                return
+            return .stop
+        }
+        // Another account owns the device id hostd registered: restarting with it would be
+        // refused again. The iPhone host renews the id and starts a new hostd.
+        if state.phase == .deviceIDTaken || reason == Self.deviceIDTakenReason {
+            logger.notice("another account owns this Mac's device id; cmux-mobile-host waits for a new one")
+            let refused = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
+            publish {
+                $0.reset(to: .deviceIDTaken)
+                $0.stoppedDevice = refused
             }
-            if Self.resetsBackoff(started: started, online: onlineSince, ended: now()) { backoff.reset() }
-            logger.notice("cmux-mobile-host ended (\(reason, privacy: .public)); restarting after backoff")
-            publish { $0.reset(to: .waiting(reason)) }
-            do {
-                // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
-                try await backoff.wait(owner: "cmux-mobile-host.restart", clock: clock)
-            } catch {
-                return
-            }
-        } while !Task.isCancelled // wakeup-allow: ends the restart loop above when stop() cancels it
+            return .stop
+        }
+        let reset = Self.resetsBackoff(started: started, online: onlineSince, ended: now())
+        logger.notice("cmux-mobile-host ended (\(reason, privacy: .public)); restarting after backoff")
+        publish { $0.reset(to: .waiting(reason)) }
+        return .retry(resetBackoff: reset)
     }
 
     /// One hostd process from start to exit; returns why it ended.

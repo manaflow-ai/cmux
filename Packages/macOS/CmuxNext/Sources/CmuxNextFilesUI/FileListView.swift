@@ -163,8 +163,8 @@ final class FileListView: NSObject, FileContentView, NSTableViewDataSource, NSTa
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !applyingSelection else { return }
         let names = Set(table.selectedRowIndexes.compactMap { $0 < entries.count ? entries[$0].name : nil })
-        let cursorRow = table.selectedRow
-        actions.select(names, cursorRow >= 0 && cursorRow < entries.count ? entries[cursorRow].name : nil)
+        let cursor = table.selectedRowIfValid.flatMap { $0 < entries.count ? entries[$0].name : nil }
+        actions.select(names, cursor)
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {

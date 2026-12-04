@@ -249,7 +249,7 @@ enum BrowserHandlers {
                         context.registry.settle(effect, of: "browserLinkHintsNewSplit", ActionInvocation())
                     } catch let failure as ActionFailure {
                         state.showNotice(failure.message)
-                    } catch {}
+                    } catch { context.daemon.logger.error("link-hint split-browser failed: \(String(describing: error), privacy: .public)") }
                 }, noLinks: { [weak state = entry.state] in state?.showNotice(LinkHintController.noLinksNotice) })
             })
         }

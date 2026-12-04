@@ -37,19 +37,19 @@ extension GitHubConnections {
 
         static let toastID = "github-complete"
 
-        static var connect: String { String(localized: "github.connect", defaultValue: "Connect GitHub", table: "GitHubConnection", bundle: .module) }
-        static var retryAgain: String { String(localized: "github.retry", defaultValue: "Retry", table: "GitHubConnection", bundle: .module) }
+        static var connect: String { String(localized: "github.connect", defaultValue: "Connect GitHub", table: "GitHubConnection", bundle: .localizedModule) }
+        static var retryAgain: String { String(localized: "github.retry", defaultValue: "Retry", table: "GitHubConnection", bundle: .localizedModule) }
         static var pending: String {
             String(localized: "github.completePending", defaultValue: "GitHub sent your request to the organization's owners. Connect again once approved.",
-                   table: "GitHubConnection", bundle: .module)
+                   table: "GitHubConnection", bundle: .localizedModule)
         }
         static var refused: String {
             String(localized: "github.completeRefused", defaultValue: "GitHub isn't connected: this link expired or is for another sign-in. Connect GitHub again.",
-                   table: "GitHubConnection", bundle: .module)
+                   table: "GitHubConnection", bundle: .localizedModule)
         }
         static var noAnswer: String {
             String(localized: "github.completeNoAnswer", defaultValue: "Couldn't reach cmux Cloud to finish connecting GitHub. Try again.",
-                   table: "GitHubConnection", bundle: .module)
+                   table: "GitHubConnection", bundle: .localizedModule)
         }
     }
 

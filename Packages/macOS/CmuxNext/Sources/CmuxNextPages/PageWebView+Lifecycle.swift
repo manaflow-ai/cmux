@@ -7,6 +7,7 @@ extension PageWebView {
     /// The tab closed: cancels subscriptions and stops the bridge.
     public func close() {
         isClosed = true
+        connectionWatch = nil
         overlayStartTimer.cancel()
         endHeldCrashRetry(resetBackoff: true)
         _ = claimState.end()

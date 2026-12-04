@@ -31,9 +31,18 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     private let timer = DemandTimer(owner: "RemoteRdStreamTransport.deadline")
     // internal for the +Service extension file
     let state: Mutex<Continuations>
+    // internal for the +Service extension file; held only for in-memory Rust input ops (never across I/O or `state`)
+    // so `sendServiceInput` can return the exact assigned sequence without `queue.sync`.
+    let input: Mutex<InputState>
     // internal for the +Service extension file
     // crash-allow: confined to the serial `queue`; every access runs in a queue block or a carrier event, which runs on it.
     nonisolated(unsafe) let engine: Engine
+
+    // internal for the +Service extension file
+    struct InputState {
+        let channel: RemoteRdInput
+        var acceptsService = false
+    }
 
     // internal for the +Service extension file
     struct Continuations {
@@ -59,7 +68,6 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     // internal for the +Service extension file
     nonisolated final class Engine {
         let core: RemoteRdSession
-        let input: RemoteRdInput
         var handshake: RemoteRdHandshake
         var started = false
         /// Cuts received bytes after control frames (surface streams open in between).
@@ -76,9 +84,8 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         /// Whether this session's report went to `reports` (once, at the end).
         var reported = false
 
-        init(core: RemoteRdSession, input: RemoteRdInput, service: String) {
+        init(core: RemoteRdSession, service: String) {
             self.core = core
-            self.input = input
             handshake = RemoteRdHandshake(service: service)
         }
     }
@@ -104,7 +111,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         nowMicros: @escaping @Sendable () -> UInt64 = RemoteRdStreamTransport.monotonicMicros,
         reports: RemoteRdSessionReports = RemoteRdSessionReports()
     ) {
-        guard let core = RemoteRdSession(carrier: .stream), let input = RemoteRdInput(carrier: .stream) else { return nil }
+        guard let core = RemoteRdSession(carrier: .stream), let inputChannel = RemoteRdInput(carrier: .stream) else { return nil }
         var streamHello = hello
         streamHello.udpPort = nil
         if clipboard {
@@ -119,7 +126,8 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         self.control = control
         self.nowMicros = nowMicros
         self.reports = reports
-        engine = Engine(core: core, input: input, service: hello.service)
+        engine = Engine(core: core, service: hello.service)
+        input = Mutex(InputState(channel: inputChannel))
         state = Mutex(Continuations())
     }
 
@@ -157,6 +165,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
                 sendControl(.streamClose(stream: stream))
             }
             engine.handshake.viewerStopped()
+            syncServiceInputGate()
             sendControl(.stop)
             publishStatus()
         }
@@ -167,8 +176,10 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         queue.async { [self] in
             guard !engine.handshake.isEnded else { return }
             let events: [RemoteInputEvent] = if case let .text(text) = event { RemoteInputEvent.textEvents(text) } else { [event] }
-            for event in events {
-                _ = try? engine.input.send(event)
+            input.withLock { state in
+                for event in events {
+                    _ = try? state.channel.send(event)
+                }
             }
             pump()
         }
@@ -295,7 +306,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
             return
         }
         var out: [Data] = (try? engine.core.feedback(nowMicros: now)) ?? []
-        out += (try? engine.input.packets(nowMicros: now)) ?? []
+        out += input.withLock { (try? $0.channel.packets(nowMicros: now)) ?? [] }
         for sender in engine.upstream?.activeSenders ?? [] {
             out += (try? sender.datagrams()) ?? []
         }
@@ -352,6 +363,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
                     _ = try? engine.core.enableClock()
                 }
                 engine.handshake.receive(json)
+                syncServiceInputGate()
                 handleUpstream(control)
             case let .datagram(datagram):
                 // Cursor positions to the pane (latest wins); upstream feedback goes to its
@@ -369,7 +381,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
                 if cursor { continue }
                 let senders = engine.upstream?.activeSenders ?? []
                 if senders.contains(where: { (try? $0.receive(datagram: datagram, nowMicros: now)) == true }) { continue }
-                try? engine.input.acknowledge(datagram: datagram)
+                input.withLock { _ = try? $0.channel.acknowledge(datagram: datagram) }
             case .bulk:
                 // Transfers belong to the service (rb/1 uploads and downloads); the desktop has none.
                 break
@@ -407,7 +419,8 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     }
 
     private func armTimer(now: UInt64) {
-        let deadlines = [engine.core.nextDeadlineMicros, engine.input.nextDeadlineMicros, engine.clipboard?.nextDeadlineMicros].compactMap { $0 }
+        let inputDeadline = input.withLock { $0.channel.nextDeadlineMicros }
+        let deadlines = [engine.core.nextDeadlineMicros, inputDeadline, engine.clipboard?.nextDeadlineMicros].compactMap { $0 }
         guard let next = deadlines.min() else {
             timer.cancel()
             return
@@ -436,6 +449,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         Self.logger.notice("rd transport closed: \(reason, privacy: .public) (session \(self.startKey, privacy: .public), ended \(self.engine.handshake.isEnded))")
         if !engine.handshake.isEnded { engine.endReason = reason }
         engine.handshake.connectionClosed()
+        syncServiceInputGate()
         publishStatus()
         finish()
     }
@@ -457,7 +471,14 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         }
     }
 
+    private func syncServiceInputGate() {
+        let allows = !engine.handshake.isEnded
+            && engine.handshake.welcome?.caps?.contains(Self.inputServiceCap) == true
+        input.withLock { $0.acceptsService = allows }
+    }
+
     private func finish() {
+        input.withLock { $0.acceptsService = false }
         // Session end, host stop or disconnect: revoke and free every sender.
         engine.upstream?.endSession()
         engine.clipboard = nil

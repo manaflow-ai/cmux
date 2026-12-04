@@ -42,7 +42,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeGroupMemberRow.sw
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeRequestsSheet.swift	visible-only-subviews-teardown	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectCardParts.swift	visible-only-foreach-unstable-id	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectPermissionSheet.swift	visible-only-foreach-unstable-id	1
-Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeAgentPillCard.swift	visible-only-stack-set-views	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeFirstRunView.swift	visible-only-subviews-teardown	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/NewMessage/HomeRecipientSuggestionsView.swift	visible-only-reload-data	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefTeleport/ChiefTeleportPlayground.swift	visible-only-subviews-teardown	1

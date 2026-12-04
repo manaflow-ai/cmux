@@ -50,6 +50,8 @@ public final class DaemonService {
     #endif
     /// Retry Now and Restart cmux-tui while the local daemon cannot be reached (cx-jniyz.1).
     public let recovery = DaemonRecovery()
+    /// Recovery toast observer installed by `CmuxNextDaemonRecovery`; released with this service.
+    @ObservationIgnored public var recoveryNotice: AnyObject?
     /// The person's reads of this daemon's tabs, sent until answered (DaemonService+TabReads).
     public let reads = TabReads()
     /// The person's language downloaded on first use, asked of this daemon when it is the home one

@@ -137,9 +137,9 @@ final class CloudAccessAsks {
             }
             backoff[machineID] = nil
             if answer.failures > 0 { services.cloud.logger.error("cloud access triage: \(answer.failures) requests failed") }
-            let listed = answer.asks.map { ($0.session, CloudAccessAsk.Asked.file($0)) } + answer.secrets.map { ($0.session, CloudAccessAsk.Asked.secret($0)) }
+            let chatsBySession = Dictionary(machineChats.map { ($0.session, $0) }, uniquingKeysWith: { first, _ in first }), listed = answer.asks.map { ($0.session, CloudAccessAsk.Asked.file($0)) } + answer.secrets.map { ($0.session, CloudAccessAsk.Asked.secret($0)) }
             for (session, asked) in listed {
-                guard let chat = machineChats.first(where: { $0.session == session }),
+                guard let chat = chatsBySession[session],
                       let tab = chat.tab ?? chat.moved.flatMap({ Self.tab(of: $0, on: machine, services: services) }), let root = chat.remoteRoot else { continue }
                 next[tab, default: []].append(CloudAccessAsk(asked: asked, host: chat.host, session: chat.session, machineID: machineID,
                                                              machineName: machine.machine.title, socket: socket, remoteRoot: root))

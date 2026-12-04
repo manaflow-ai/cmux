@@ -242,10 +242,11 @@ public final class AuthCoordinator {
         launch: AuthLaunchOptions,
         timeouts: AuthTimeouts = .default,
         clock: any Clock<Duration> = ContinuousClock(),
-        isOnline: @escaping @Sendable () async -> Bool = { true },
-        isTokenStorageAvailable: @escaping @Sendable () async -> Bool = { true },
+        // nil, resolved below to avoid cross-module async default-arg thunks (cx-bsue).
+        isOnline: (@Sendable () async -> Bool)? = nil,
+        isTokenStorageAvailable: (@Sendable () async -> Bool)? = nil,
         onSessionWillTransition: @escaping @MainActor @Sendable () -> Void = {},
-        onSignedIn: @escaping @Sendable () async -> Void = {},
+        onSignedIn: (@Sendable () async -> Void)? = nil,
         rateLimitTelemetry: StackRateLimitTelemetry = .shared
     ) {
         self.client = client
@@ -258,10 +259,10 @@ public final class AuthCoordinator {
         self.launch = launch
         self.timeouts = timeouts
         self.clock = clock
-        self.isOnline = isOnline
-        self.isTokenStorageAvailable = isTokenStorageAvailable
+        self.isOnline = isOnline ?? { true }
+        self.isTokenStorageAvailable = isTokenStorageAvailable ?? { true }
         self.onSessionWillTransition = onSessionWillTransition
-        self.onSignedIn = onSignedIn
+        self.onSignedIn = onSignedIn ?? {}
         self.selectedTeamID = teamSelection.selectedTeamID
         primeSessionState()
     }
@@ -558,7 +559,7 @@ public final class AuthCoordinator {
     ///   can't hold `signOut()` open. Sleeps on the injected clock so tests
     ///   drive the deadline with virtual time. Defaults to 5 seconds.
     public func signOut(
-        onSignedOut: @escaping @Sendable (_ accessToken: String?, _ refreshToken: String?) async -> Void = { _, _ in },
+        onSignedOut: (@Sendable (_ accessToken: String?, _ refreshToken: String?) async -> Void)? = nil,
         teardownTimeout: Duration = .seconds(5)
     ) async {
         isCapturingSignOutCredentials = true
@@ -638,7 +639,7 @@ public final class AuthCoordinator {
                     log.log("auth.signOut teardown deadline hit before the sign-out hook; server teardown skipped")
                     return
                 }
-                await onSignedOut(teardownAccessToken, refreshToken)
+                if let onSignedOut { await onSignedOut(teardownAccessToken, refreshToken) }
                 guard !Task.isCancelled else {
                     log.log("auth.signOut teardown deadline hit before revocation; server session left unrevoked")
                     return

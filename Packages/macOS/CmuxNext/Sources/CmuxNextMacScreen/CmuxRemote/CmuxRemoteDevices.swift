@@ -28,16 +28,22 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
         consentNow.store(source)
     }
 
+    private func remaining(until deadline: ContinuousClock.Instant?) -> Duration? {
+        deadline.map { $0 - ContinuousClock.now }
+    }
+
     /// The request channel, opened on first use and again after it ends (a worker or host restart).
-    private func channel() async throws -> RemoteDeviceChannel {
+    private func channel(deadline: ContinuousClock.Instant? = nil) async throws -> RemoteDeviceChannel {
         if let live = control.withLock({ $0 }), live.isOpen { return live }
         let fresh = RemoteDeviceChannel(socket: try await open())
         do {
-            _ = try await fresh.call("host.mode", ["mode": "relay-only"])
+            _ = try await fresh.call("host.mode", ["mode": "relay-only"], timeout: remaining(until: deadline))
             if let source = consentNow.load() {
                 let consent = await source()
-                _ = try? await fresh.call("consent", ["enabled": consent.enabled, "view": consent.view, "full": consent.full])
+                _ = try? await fresh.call("consent", ["enabled": consent.enabled, "view": consent.view, "full": consent.full],
+                                          timeout: remaining(until: deadline))
             }
+            try Task.checkCancellation()
         } catch {
             fresh.close()
             throw error
@@ -67,10 +73,12 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
         try makeIdentity(try blockingCall(renew ? "device.renew" : "device.identity", [:]))
     }
 
-    /// ``blockingIdentity(renew:)`` and the hub user the device signed in as (`user_id`: the acpmux
-    /// daemon's share host sends it while its machine sign-in holds; nil otherwise).
-    func blockingIdentityAndUser() throws -> (identity: DeviceIdentity, userID: String?) {
-        let answer = try blockingCall("device.identity", [:])
+    /// ``identity(renew:)`` and the hub user the device signed in as (`user_id`: the acpmux
+    /// daemon's share host sends it while its machine sign-in holds; nil otherwise), bounded
+    /// by ``RemoteDeviceChannel/timeoutDuration`` without blocking a cooperative thread.
+    @concurrent func identityAndUser() async throws -> (identity: DeviceIdentity, userID: String?) {
+        let deadline = ContinuousClock.now + RemoteDeviceChannel.timeoutDuration
+        let answer = try await channel(deadline: deadline).call("device.identity", [:], timeout: remaining(until: deadline))
         return (try makeIdentity(answer), (answer["user_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
 
@@ -122,13 +130,15 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
         // The worker restarted: reopen the channel (async) and wait for it, bounded; this runs off the main thread.
         // concurrency-allow: the one-shot signal for the bounded reopen wait below (never on the main thread).
         let opened = DispatchSemaphore(value: 0)
-        // task-owner: one reopen; the wait below is bounded.
-        Task.detached(priority: .userInitiated) { [self] in
-            _ = try? await channel()
-            opened.signal()
+        let deadline = ContinuousClock.now + RemoteDeviceChannel.timeoutDuration
+        let reopen = Task.detached(priority: .userInitiated) { [self] in
+            defer { opened.signal() }
+            _ = try? await channel(deadline: deadline)
         }
         // concurrency-allow: never on the main thread (see RemoteDeviceKeys); bounded by the channel timeout.
-        guard opened.blockingWait(timeout: .now() + RemoteDeviceChannel.timeout) == .success,
+        let waited = opened.blockingWait(timeout: .now() + RemoteDeviceChannel.timeout)
+        if waited != .success { reopen.cancel() }
+        guard waited == .success,
               let live = control.withLock({ $0 }), live.isOpen else { throw DeviceHubError.identity("cmux Remote's device channel is closed") }
         return try live.blockingCall(method, params)
     }

@@ -2,7 +2,10 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
+import os
 import Security
+
+nonisolated private let updateDropBackLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "updater.dropback")
 
 /// Drop back to a previous build: the one path every entrypoint takes (the Updated card's Go back,
 /// palette and app menu "Go Back to the Previous Build…", `cmux settings rollback-update --confirm`,
@@ -167,7 +170,7 @@ public struct UpdateDropBack {
         // task-owner: one spawn, then the quit; ends with the app.
         Task { @MainActor in
             guard await relaunchHelper(app) != nil else {
-                NSLog("cmux: could not start the relaunch helper; quit cmux to finish the switch")
+                updateDropBackLogger.error("could not start the relaunch helper; quit cmux to finish the switch")
                 failed()
                 return
             }

@@ -1,5 +1,6 @@
 import CmuxNextCompat
 import CmuxNextDevices
+import CmuxNextWakeups
 import Darwin
 import Foundation
 
@@ -13,6 +14,7 @@ nonisolated final class RemoteDeviceChannel: Sendable {
     private let state = Mutex(ChannelState())
     private let writeLock = Mutex(())
     static let timeout: TimeInterval = 10
+    static let timeoutDuration: Duration = .seconds(10)
     /// The most hub pushes kept for a reader that has not asked yet.
     static let pushLimit = 256
 
@@ -98,8 +100,20 @@ nonisolated final class RemoteDeviceChannel: Sendable {
         Darwin.close(socket)
     }
 
+    private final class PendingCall: Sendable {
+        struct State: Sendable {
+            var id: Int?
+            var cancelled = false
+            var finished = false
+        }
+
+        let state = Mutex(State())
+    }
+
     /// Sends one request line (`params` already encoded as a JSON object); `done` gets its answer line.
-    private func send(_ method: String, _ params: Data, done: @escaping Waiter) {
+    /// Returns the request id when registered and written, or nil when `done` was already failed synchronously.
+    @discardableResult
+    private func send(_ method: String, _ params: Data, done: @escaping Waiter) -> Int? {
         let id = state.withLock { state -> Int? in
             guard state.open else { return nil }
             let id = state.nextID
@@ -107,16 +121,28 @@ nonisolated final class RemoteDeviceChannel: Sendable {
             state.waiting[id] = done
             return id
         }
-        guard let id else { return done(.failure(DeviceHubError.transport("cmux Remote's channel closed"))) }
+        guard let id else {
+            done(.failure(DeviceHubError.transport("cmux Remote's channel closed")))
+            return nil
+        }
         var line = Data(#"{"id":\#(id),"method":"#.utf8)
         line.append((try? JSONSerialization.data(withJSONObject: method, options: .fragmentsAllowed)) ?? Data(#""""#.utf8))
         line.append(Data(#","params":"#.utf8))
         line.append(params)
         line.append(Data("}\n".utf8))
         let written = writeLock.withLock { _ in RemoteSocket.writeAll(socket, line) }
-        if !written, let done = state.withLock({ $0.waiting.removeValue(forKey: id) }) {
-            done(.failure(DeviceHubError.transport("cmux Remote's channel closed")))
+        if !written {
+            if let done = state.withLock({ $0.waiting.removeValue(forKey: id) }) {
+                done(.failure(DeviceHubError.transport("cmux Remote's channel closed")))
+            }
+            return nil
         }
+        return id
+    }
+
+    private func failWaiter(_ id: Int, error: any Error) {
+        let done = state.withLock { $0.waiting.removeValue(forKey: id) }
+        done?(.failure(error))
     }
 
     /// An answer line's `result`, or its error (service.answerResult).
@@ -131,10 +157,43 @@ nonisolated final class RemoteDeviceChannel: Sendable {
         (try? JSONSerialization.data(withJSONObject: params)) ?? Data("{}".utf8)
     }
 
-    func call(_ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+    func call(_ method: String, _ params: [String: Any] = [:], timeout: Duration? = nil) async throws -> [String: Any] {
+        if let timeout, timeout <= .zero {
+            throw DeviceHubError.transport("cmux Remote did not answer \(method)")
+        }
+        try Task.checkCancellation()
         let encoded = Self.encode(params)
-        let line: Data = try await withCheckedThrowingContinuation { continuation in
-            send(method, encoded) { continuation.resume(with: $0) }
+        let timer = timeout.map { _ in DemandTimer(owner: "RemoteDeviceChannel.call") }
+        defer { timer?.cancel() }
+        let pending = PendingCall()
+        let line: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let id = send(method, encoded) { result in
+                    pending.state.withLock { $0.finished = true }
+                    timer?.cancel()
+                    continuation.resume(with: result)
+                }
+                guard let id else { return }
+                let (cancelled, finished) = pending.state.withLock { state -> (Bool, Bool) in
+                    state.id = id
+                    return (state.cancelled, state.finished)
+                }
+                if finished { return }
+                if cancelled {
+                    failWaiter(id, error: CancellationError())
+                } else if let timeout, let timer {
+                    timer.schedule(after: timeout) { [weak self] in
+                        self?.failWaiter(id, error: DeviceHubError.transport("cmux Remote did not answer \(method)"))
+                    }
+                }
+            }
+        } onCancel: {
+            timer?.cancel()
+            let id = pending.state.withLock { state -> Int? in
+                state.cancelled = true
+                return state.id
+            }
+            if let id { failWaiter(id, error: CancellationError()) }
         }
         return try Self.result(line)
     }
@@ -143,12 +202,13 @@ nonisolated final class RemoteDeviceChannel: Sendable {
         // concurrency-allow: the one-shot signal for blockingCall's bounded wait below (never on the main thread).
         let semaphore = DispatchSemaphore(value: 0)
         let box = Mutex<Result<Data, any Error>?>(nil)
-        send(method, Self.encode(params)) { result in
+        let id = send(method, Self.encode(params)) { result in
             box.withLock { $0 = result }
             semaphore.signal()
         }
         // concurrency-allow: DeviceKeyMaterial is synchronous; hub requests sign on the client's actor and ticket signaling on its own tasks, never the main thread; the wait is bounded by `timeout`.
         guard semaphore.blockingWait(timeout: .now() + Self.timeout) == .success, let result = box.withLock({ $0 }) else {
+            if let id { _ = state.withLock { $0.waiting.removeValue(forKey: id) } }
             throw DeviceHubError.transport("cmux Remote did not answer \(method)")
         }
         return try Self.result(result.get())

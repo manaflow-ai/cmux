@@ -85,7 +85,7 @@ public struct ServerHelperDeadline {
 }
 
 /// One allowlisted child process, killable from the deadline.
-final nonisolated class FixChild: @unchecked Sendable {
+final nonisolated class FixChild: Sendable {
     private let process = Process()
     private let pipe = Pipe()
 

@@ -165,6 +165,7 @@ public final class HistoryWriteQueue<Client: Sendable> {
                 historyWritesLog.error("history write dropped after \(count, privacy: .public) unknown outcomes: \(String(describing: error), privacy: .public)")
             } catch {
                 // The daemon answered and refused it: a retry changes nothing.
+                historyWritesLog.debug("history write refused by daemon: \(String(describing: error), privacy: .public)")
             }
             unknown = nil
             backoff.reset()

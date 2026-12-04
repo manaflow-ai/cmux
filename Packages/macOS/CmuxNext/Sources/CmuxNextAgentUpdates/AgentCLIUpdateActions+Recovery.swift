@@ -3,6 +3,9 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextSettings
 import Foundation
+import os
+
+nonisolated private let agentUpdateRecoveryLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-updates")
 
 extension AgentCLIUpdateActions {
     /// Recovered metadata selects only an already admitted original owner.
@@ -75,6 +78,9 @@ extension AgentCLIUpdateActions {
             } catch {
                 // A withdrawn route or uncertain read retains the Rust record.
                 // It cannot select a replacement owner or start another update.
+                if !(error is CancellationError) {
+                    agentUpdateRecoveryLogger.debug("agent CLI update recovery read failed: \(String(describing: error), privacy: .public)")
+                }
             }
         }
     }
@@ -241,6 +247,9 @@ extension AgentCLIUpdateActions {
                     await settle(key, in: intent)
                 } catch {
                     // Lost again or busy: the job and row stay, and the next refresh replays the key.
+                    if !(error is CancellationError) {
+                        agentUpdateRecoveryLogger.debug("agent CLI update replay failed: \(String(describing: error), privacy: .public)")
+                    }
                 }
             }
         }

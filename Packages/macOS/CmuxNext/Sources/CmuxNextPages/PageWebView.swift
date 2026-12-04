@@ -55,6 +55,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Called after the page's effective visibility changes. Owners use this to revoke native
     /// page proofs on hide/detach and rebind them after the Chromium document is visible again.
     public var onVisibilityChanged: (@MainActor (Bool) -> Void)?
+    /// Owner-link connection watcher (`PageConnectionWatch`); cleared on `close()` and released on deinit.
+    public var connectionWatch: AnyObject?
     /// The host keeps the page drawn while no pane shows it (``setDrawnAway(_:)``): to the page and to
     /// its owner it is hidden, though its engine still draws it, off screen.
     public internal(set) var isDrawnAway = false

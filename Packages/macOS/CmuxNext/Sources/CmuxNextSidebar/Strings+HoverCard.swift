@@ -18,14 +18,14 @@ extension Strings {
     }
     /// "desktop-helper on studio-mac": who made a workspace and where (`WorkspaceHoverCardOrigin`).
     static func originOnHost(_ creator: String, _ host: String) -> String {
-        String(format: String(localized: "sidebar.hoverCard.origin.onHost", defaultValue: "%1$@ on %2$@", bundle: .module), creator, host)
+        String(format: String(localized: "sidebar.hoverCard.origin.onHost", defaultValue: "%1$@ on %2$@", bundle: .localizedModule), creator, host)
     }
     /// "Made by desktop-helper · studio-mac": the one-line byline of a workspace's creator.
     static func originMadeBy(_ creator: String) -> String {
-        String(format: String(localized: "sidebar.hoverCard.origin.madeBy", defaultValue: "Made by %@", bundle: .module), creator)
+        String(format: String(localized: "sidebar.hoverCard.origin.madeBy", defaultValue: "Made by %@", bundle: .localizedModule), creator)
     }
     /// The creator's name for a script that ran in no acpmux session.
-    static var originScript: String { String(localized: "sidebar.hoverCard.origin.script", defaultValue: "Script", bundle: .module) }
+    static var originScript: String { String(localized: "sidebar.hoverCard.origin.script", defaultValue: "Script", bundle: .localizedModule) }
     /// A blank browser tab's (about:blank) title in the hover card's tab rows.
     static var hoverCardNewTab: String { String(localized: "sidebar.hoverCard.tab.newTab", defaultValue: "New Tab", bundle: .localizedModule) }
     static var hoverCardKindTerminal: String { String(localized: "sidebar.hoverCard.tab.kind.terminal", defaultValue: "Terminal", bundle: .localizedModule) }

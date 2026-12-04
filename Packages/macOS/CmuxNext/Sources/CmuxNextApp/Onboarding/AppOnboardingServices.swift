@@ -106,6 +106,7 @@ final class AppOnboardingServices: OnboardingServices {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else {
             return unavailable?.domain == LAErrorDomain && unavailable?.code == LAError.Code.passcodeNotSet.rawValue
         }
+        // keychain-prompt: consent
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 

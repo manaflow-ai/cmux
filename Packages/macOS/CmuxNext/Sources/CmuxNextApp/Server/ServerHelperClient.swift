@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextServerHelper
 import Foundation
 import ServiceManagement
@@ -60,7 +61,7 @@ enum ServerHelperClient {
     /// so a build or helper that can never run writes nothing); if it throws,
     /// nothing is sent.
     static func run(_ fix: ServerFix, revert: Bool = false,
-                    willCall: @MainActor () async throws -> Void = {}) async throws(Failure) {
+                    willCall: (@MainActor () async throws -> Void)? = nil) async throws(Failure) {
         // Check our own signature first: an ad hoc app must not register a root
         // daemon that can never serve it.
         guard let bundleID = Bundle.main.bundleIdentifier,
@@ -69,7 +70,7 @@ enum ServerHelperClient {
         else { throw .unsigned }
         try register()
         do {
-            try await willCall()
+            if let willCall { try await willCall() }
         } catch {
             throw .failed(String(describing: error))
         }
@@ -134,21 +135,17 @@ private final nonisolated class HelperConnection: @unchecked Sendable {
 }
 
 /// Resumes a continuation once: XPC may call both the reply and the error handler.
-private final nonisolated class ResumeOnce: @unchecked Sendable {
-    private let lock = NSLock() // concurrency-allow: guards one optional swap, never held across an await or IO
-    private var continuation: CheckedContinuation<String?, any Error>?
+private final nonisolated class ResumeOnce: Sendable {
+    private let continuation: Mutex<CheckedContinuation<String?, any Error>?>
 
-    init(_ continuation: CheckedContinuation<String?, any Error>) {
-        self.continuation = continuation
-    }
-
+    init(_ continuation: CheckedContinuation<String?, any Error>) { self.continuation = Mutex(continuation) }
     func succeed(_ value: String?) { take()?.resume(returning: value) }
     func fail(_ error: any Error) { take()?.resume(throwing: error) }
 
     private func take() -> CheckedContinuation<String?, any Error>? {
-        lock.withLock {
-            defer { continuation = nil }
-            return continuation
+        continuation.withLock { slot -> CheckedContinuation<String?, any Error>? in
+            defer { slot = nil }
+            return slot
         }
     }
 }

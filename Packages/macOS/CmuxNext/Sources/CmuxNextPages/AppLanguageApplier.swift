@@ -30,7 +30,7 @@ public final class AppLanguageApplier {
     private let refreshPages: @MainActor (String?) -> Void
     /// cmux's own string bundles' language (the app's one ``AppLanguage``).
     let language: AppLanguage
-    private var observation: Task<Void, Never>?
+    private var observation: OwnedTask?
 
     /// `defaults` is the app's own domain (`.standard`, named `domain`); `pages` hands a code to the
     /// pages (tests record it); `language` switches cmux's native text.
@@ -43,9 +43,8 @@ public final class AppLanguageApplier {
         self.language = language
     }
 
-    /// Applies every loaded snapshot's `app.language` (Observation, once per change). The
-    /// observation holds this applier: the app makes one when its settings controller is set and
-    /// keeps no other reference.
+    /// Applies every loaded snapshot's `app.language` (Observation, once per change). The caller
+    /// retains this applier; releasing it cancels the observation via ``OwnedTask``.
     public func follow(_ settings: SettingsController) {
         observation?.cancel()
         language.adoptResourceBundles()
@@ -58,11 +57,20 @@ public final class AppLanguageApplier {
                 self.refreshPages(self.language.code)
             }
         }
-        // task-owner: lives as long as the app's settings controller (app lifetime).
-        observation = Task { [self] in
+        // task-owner: stored in `observation` (`OwnedTask`); cancelled on `stop()` or release.
+        observation = Task { [weak self] in
             await settings.waitForLoad(atLeast: 1)
-            for await code in ObservationStream({ settings.snapshot.appLanguage }) { apply(code) }
-        }
+            for await code in ObservationStream({ settings.snapshot.appLanguage }) {
+                guard let self else { return }
+                self.apply(code)
+            }
+        }.owned()
+    }
+
+    /// Stops observing `app.language`.
+    public func stop() {
+        observation?.cancel()
+        observation = nil
     }
 
     func apply(_ code: String?) {

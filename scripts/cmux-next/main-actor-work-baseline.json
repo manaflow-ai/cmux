@@ -230,10 +230,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChiefMove/ChiefMoveHandlers.swift": {
   "synchronous file write or file-system change": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudMoveAsks.swift": {
-  "JSON / property-list encode": 1,
-  "JSON encode with sorted keys": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudPresenter.swift": {
   "line split of a whole input": 1
  },
@@ -361,9 +357,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/PasswordCSVFiles.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/ChangelogPageProvider.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/PageFactory.swift": {
   "JSON / property-list decode": 2,
   "JSON / property-list encode": 5
@@ -413,9 +406,6 @@
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/IncognitoWorkspaceLedger.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Render/AppFailureCopy.swift": {
   "regular expression": 3
  },
@@ -442,13 +432,7 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+PageProfile.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFLinkText.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFMediaBridge.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPageRendererGC.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPaneHost.swift": {
@@ -569,9 +553,6 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/LabelParityProbe.swift": {
   "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift": {
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDiff/DiffPageProvider.swift": {
   "line split of a whole input": 1
@@ -735,8 +716,8 @@
   "JSON / property-list encode": 3
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarMirror.swift": {
-  "JSON / property-list decode": 2,
-  "JSON / property-list encode": 6
+  "JSON / property-list decode": 1,
+  "JSON / property-list encode": 5
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/DebugNativeRowToolsFixtureView.swift": {
   "window-server list query (CGWindowList*)": 1

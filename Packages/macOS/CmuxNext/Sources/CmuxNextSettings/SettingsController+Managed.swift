@@ -1,5 +1,8 @@
 import CmuxNextCompat
 public import Foundation
+import os
+
+private let managedStatusLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.managed")
 
 extension SettingsController {
     /// Re-reads managed preferences and reloads when they changed. The App
@@ -43,6 +46,7 @@ extension SettingsController {
                 }
             } catch {
                 // Best effort: the file is a convenience for local tooling; the backend report is the record.
+                managedStatusLogger.debug("managed status file write failed: \(String(describing: error), privacy: .public)")
             }
         }
     }

@@ -146,7 +146,7 @@ public nonisolated enum AgentPaneHostError: Error, Equatable, Sendable {
 /// share one lookup, so they never race to spawn two daemons. A reconnect
 /// only looks; it never starts a daemon.
 public actor AcpmuxHost: AgentPaneHostProviding {
-    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
+    nonisolated private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
     private let resolveEnvironment: @Sendable () -> AcpmuxEnvironment?
     /// Whether the daemon gets the session offer tools now (`AcpmuxEnvironment.offersSessionTools`:
     /// ``AgentPaneSuggestedTasks/forNextDaemon``: `sessions.promptSuggestions` or the forcing tunable), read at each
@@ -498,7 +498,11 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             _ = try await AcpmuxSharedWait.value(of: task, until: instant)
         } catch is AgentPaneDeadlineExceeded {
             return false
-        } catch {}
+        } catch is CancellationError {
+            return true
+        } catch {
+            Self.logger.debug("acpmux lookup ended with error before deadline: \(String(describing: error), privacy: .public)")
+        }
         return true
     }
 

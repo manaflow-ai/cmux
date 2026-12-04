@@ -71,6 +71,8 @@ public final class UpdaterService {
     @ObservationIgnored let snoozeTimer: DemandTimer
     /// The pulled-build banner (made on first use; it needs `self`).
     @ObservationIgnored public private(set) lazy var pulledWatch = PulledBuildWatch(updater: self)
+    /// The Debug Settings pretend-update simulation; retaining it cancels its observation with the updater.
+    @ObservationIgnored public private(set) lazy var simulation = UpdateSimulation(updater: self)
     /// The app-owned per-PR kill-switch reader; retaining it cancels its observation with the updater.
     /// ``startKillSwitchReader()`` stops the one before through this property.
     @ObservationIgnored var killSwitchReader: KillSwitchReader?

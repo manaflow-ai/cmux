@@ -43,16 +43,22 @@ public struct AgentPaneDrawFirst {
     @MainActor
     public static func holds(within limit: Duration, _ condition: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
         if condition() { return true }
+        guard !Task.isCancelled else { return false }
         let watcher = Task { // on the main actor, as the caller (no hop): it only reads `condition`
             for await held in ObservationStream(condition) where held { return true }
             return false // cancelled by the bound below
         }
         let bound = Task {
             // wakeup-allow: one-shot bound on a replacing page becoming makeable before it shows anyway
-            try? await Task.sleep(for: limit)
+            guard (try? await Task.sleep(for: limit)) != nil else { return }
             watcher.cancel()
         }
         defer { bound.cancel() }
-        return await withTaskCancellationHandler { await watcher.value } onCancel: { watcher.cancel() }
+        return await withTaskCancellationHandler {
+            await watcher.value
+        } onCancel: {
+            watcher.cancel()
+            bound.cancel()
+        }
     }
 }

@@ -3,6 +3,9 @@ public import CmuxNextOnboarding
 import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
+import os
+
+nonisolated private let signInLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.accounts")
 
 /// Settings > Accounts' in-place sign-in (logins done right; Leo, 2026-11-22: "we likewise want gh
 /// auth or device stuff to be much more convienient ui/ux wise ... this is simply logins, done
@@ -136,7 +139,11 @@ extension SettingsHarnesses {
             if let value = try? JSONValue.parse(data) { signInReadiness = value }
         } catch let error as AcpmuxRPCError where error.isMethodMissing {
             signInReadiness = nil
-        } catch {}
+        } catch is CancellationError {
+            return
+        } catch {
+            signInLogger.debug("account readiness read failed: \((error as? AcpmuxRPCError)?.name ?? String(describing: type(of: error)), privacy: .public)")
+        }
     }
 
     /// The daemon's params from the page's: a listed `account`, else a new one's `family` (and `name`).

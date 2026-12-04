@@ -147,7 +147,7 @@ public struct CloudStartSessionStrings {
 
     /// A failed start could not delete the machine it made for itself: it still runs, and the command deletes it.
     public static func newMachineKept(_ name: String, id: String) -> String {
-        String(format: String(localized: "cloud.startSession.newMachineKept", defaultValue: "Its new machine `%1$@` still runs. Delete it with `cmux cloud kill-machine --target machine:%2$@ --confirm true`.", table: "CloudSessions", bundle: .module), name, id)
+        String(format: String(localized: "cloud.startSession.newMachineKept", defaultValue: "Its new machine `%1$@` still runs. Delete it with `cmux cloud kill-machine --target machine:%2$@ --confirm true`.", table: "CloudSessions", bundle: .localizedModule), name, id)
     }
 
     /// A failed start's error once the machine it made for itself is deleted: its `message` without the steps that name

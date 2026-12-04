@@ -4,7 +4,7 @@ import CmuxNextCompat
 public import Foundation
 import os
 
-private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.chatEnv")
+nonisolated private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.chatEnv")
 
 /// A Cloud chat's picked variables (the composer's Cloud options, ``AgentPaneCloudEnvVar``) on its machine, in two
 /// ways (``plan(_:cwd:)``):
@@ -243,10 +243,34 @@ public struct CloudChatEnv {
                 }
             }
             all[machine] = entry
-            guard let data = try? JSONEncoder().encode(all) else { return }
-            try? FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.blockingWrite(to: url, options: .atomic)
-            try? FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            let data: Data
+            do {
+                data = try JSONEncoder().encode(all)
+            } catch {
+                chatEnvLogger.error("record(\(machine, privacy: .public)): failed to encode ledger (\(String(describing: type(of: error)), privacy: .public))")
+                return
+            }
+            do {
+                try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                try data.blockingWrite(to: url, options: .atomic)
+            } catch {
+                let nsError = error as NSError
+                chatEnvLogger.error("record(\(machine, privacy: .public)): failed to write ledger (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
+                return
+            }
+            do {
+                try FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            } catch {
+                let nsError = error as NSError
+                chatEnvLogger.warning("record(\(machine, privacy: .public)): failed to set 0600 permissions on ledger, removing file (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
+                do {
+                    try FileManager.checked.removeItem(at: url)
+                } catch {
+                    let removeError = error as NSError
+                    chatEnvLogger.error("record(\(machine, privacy: .public)): failed to remove ledger after permission failure (\(removeError.domain, privacy: .public):\(removeError.code, privacy: .public))")
+                }
+            }
         }
 
         /// Machine `machine`'s chat variables now: dependency values, then the folder's current plain values (the

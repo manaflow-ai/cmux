@@ -34,6 +34,7 @@ extension AgentPaneView {
         holdsPageAway = true
         defer { holdsPageAway = held }
         PageWebView.syncChromiumVisibility(in: self)
+        guard !Task.isCancelled else { return false }
         let model = model
         let watcher = Task { // on the main actor, as this view (no hop): it only reads `hasPainted`
             for await painted in ObservationStream({ model.hasPainted }) where painted { return true }
@@ -41,10 +42,15 @@ extension AgentPaneView {
         }
         let bound = Task {
             // wakeup-allow: one-shot bound on a page's first paint before its chat shows anyway
-            try? await Task.sleep(for: limit)
+            guard (try? await Task.sleep(for: limit)) != nil else { return }
             watcher.cancel()
         }
         defer { bound.cancel() }
-        return await withTaskCancellationHandler { await watcher.value } onCancel: { watcher.cancel() }
+        return await withTaskCancellationHandler {
+            await watcher.value
+        } onCancel: {
+            watcher.cancel()
+            bound.cancel()
+        }
     }
 }

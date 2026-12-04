@@ -57,12 +57,12 @@ public struct WebViewSwap {
     /// Waits for the new document's `restored()`, at most ``coverLimit``; its probe as JSON.
     private static func waitForRestored(_ webView: WKWebView) async -> String? {
         let deadline = ContinuousClock.now + coverLimit
-        while ContinuousClock.now < deadline {
+        while ContinuousClock.now < deadline, !Task.isCancelled {
             let answer = try? await webView.callAsyncJavaScript(PageWebView.swapRestoredScript, arguments: [:],
                                                                 contentWorld: .page)
             if let text = answer as? String, text != "old", text != "boot" { return text }
             // wakeup-allow: a bounded poll across one reload, never past coverLimit.
-            try? await Task.sleep(for: .milliseconds(16))
+            guard (try? await Task.sleep(for: .milliseconds(16))) != nil else { return nil }
         }
         return nil
     }

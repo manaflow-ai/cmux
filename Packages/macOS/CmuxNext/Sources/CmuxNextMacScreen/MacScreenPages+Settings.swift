@@ -4,6 +4,9 @@ public import CmuxNextRemoteView
 public import CmuxNextSettings
 public import CmuxScreenKit
 import Foundation
+import os
+
+nonisolated private let macScreenSettingsLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "mac-screen.settings")
 
 extension MacScreenPages {
     /// Keyboard > Mac Screen > Send System Shortcuts to the Remote Mac drives the
@@ -25,7 +28,11 @@ extension MacScreenPages {
             Task {
                 do { try await settings?.setSetting(descriptor, to: .bool(on), by: writer) } catch is SettingUserOnly {
                     refuse(String(describing: SettingUserOnly(key: descriptor.id, writer: writer)))
-                } catch {}
+                } catch is CancellationError {
+                    return
+                } catch {
+                    macScreenSettingsLogger.warning("failed to update system shortcuts setting: \(String(describing: error), privacy: .public)")
+                }
             }
         }
         // task-owner: app-lifetime settings observation, made once at launch (AppDelegate); event-driven, holds the tap weakly

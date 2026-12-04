@@ -154,12 +154,12 @@ public final class SidebarSessionTreeFeed {
     static func holding(_ parents: [SidebarWorkspaceID: SidebarWorkspaceID],
                         saved: [SidebarWorkspaceID: SidebarWorkspaceID]) -> [SidebarWorkspaceID: SidebarWorkspaceID] {
         guard !saved.isEmpty else { return parents }
-        var held: [SidebarWorkspaceID: SidebarWorkspaceID] = [:]
+        var forest = ParentForest()
         for (child, parent) in saved.sorted(by: { $0.key.rawValue < $1.key.rawValue })
-            where child != parent && !reaches(from: parent, to: child, in: held) { held[child] = parent }
+            where forest.canSetParent(parent, for: child) { forest.setParent(parent, for: child) }
         for (child, parent) in parents.sorted(by: { $0.key.rawValue < $1.key.rawValue })
-            where held[child] == nil && child != parent && !reaches(from: parent, to: child, in: held) { held[child] = parent }
-        return held
+            where forest.parents[child] == nil && forest.canSetParent(parent, for: child) { forest.setParent(parent, for: child) }
+        return forest.parents
     }
 
     /// `pass` as the settings shape it: the tree shows while `sidebar.sessionTree` is on, or while lineage nesting is
@@ -287,13 +287,14 @@ public final class SidebarSessionTreeFeed {
         // Even daemon-provided lineage can be cyclic after a corrupted replay or two peers
         // reporting each other as parent. Keep the same cycle guard as recorded fallbacks:
         // the sidebar needs a forest, and a bad edge must never hide either chat.
+        var forest = ParentForest()
         for (id, refs) in remote {
             if let parent = refs.lazy.compactMap({ child -> SidebarWorkspaceID? in
                 guard let session = child.session,
                       let parentID = daemonLinks(child.host)[session] else { return nil }
                 return owning(child.host, parentID)
-            }).first(where: { $0 != id && !Self.reaches(from: $0, to: id, in: state.parents) }) {
-                state.parents[id] = parent
+            }).first(where: { forest.canSetParent($0, for: id) }) {
+                forest.setParent(parent, for: id)
             }
         }
         for (id, refs) in sessions {
@@ -301,8 +302,8 @@ public final class SidebarSessionTreeFeed {
             if let parent = shown.lazy.compactMap({ lane -> SidebarWorkspaceID? in
                 guard let parentID = lane.spawnedBy, let localHost else { return nil }
                 return owner[AgentSessionParents.identity(host: localHost, session: parentID)]
-            }).first(where: { $0 != id && !Self.reaches(from: $0, to: id, in: state.parents) }) {
-                state.parents[id] = parent
+            }).first(where: { forest.canSetParent($0, for: id) }) {
+                forest.setParent(parent, for: id)
             }
             // The strongest of its agents' states: one waiting on you outranks one still running.
             if let state = shown.map({ Self.state($0.state) }).max() { agentStates[id] = state }
@@ -314,7 +315,7 @@ public final class SidebarSessionTreeFeed {
         // The parent recorded when an agent opened the workspace, only for a session whose daemon lists no
         // lineage at all: a daemon parent wins even when no workspace here shows it. Applied last, to the
         // workspaces the daemons left without a parent, and never where it would close a loop.
-        for (id, refs) in chats where state.parents[id] == nil {
+        for (id, refs) in chats where forest.parents[id] == nil {
             let recorded = refs.lazy.compactMap { ref -> SidebarWorkspaceID? in
                 guard let session = ref.session else { return nil }
                 let daemon = ref.host == localHost ? lanes[session]?.spawnedBy
@@ -322,11 +323,46 @@ public final class SidebarSessionTreeFeed {
                 guard daemon == nil else { return nil }
                 return recordedParent(ref.host, session).flatMap { parent in parent.session.flatMap { owning(parent.host, $0) } }
             }
-            if let parent = recorded.first(where: { $0 != id && !Self.reaches(from: $0, to: id, in: state.parents) }) {
-                state.parents[id] = parent
+            if let parent = recorded.first(where: { forest.canSetParent($0, for: id) }) {
+                forest.setParent(parent, for: id)
             }
         }
+        state.parents = forest.parents
         return Pass(state: state, asks: asks)
+    }
+
+    /// Maintains a directed forest (`child -> parent`) with path-compressed root lookups so
+    /// cycle checks on unparented nodes stay amortized near O(1) instead of walking O(N) chains.
+    private struct ParentForest {
+        var parents: [SidebarWorkspaceID: SidebarWorkspaceID] = [:]
+        private var roots: [SidebarWorkspaceID: SidebarWorkspaceID] = [:]
+
+        mutating func root(of node: SidebarWorkspaceID) -> SidebarWorkspaceID {
+            var current = node
+            var trail: [SidebarWorkspaceID] = []
+            while let next = roots[current] ?? parents[current], next != current {
+                trail.append(current)
+                current = next
+            }
+            for visited in trail { roots[visited] = current }
+            return current
+        }
+
+        mutating func canSetParent(_ parent: SidebarWorkspaceID, for child: SidebarWorkspaceID) -> Bool {
+            guard parent != child else { return false }
+            if parents[child] == nil {
+                return root(of: parent) != child
+            }
+            return !SidebarSessionTreeFeed.reaches(from: parent, to: child, in: parents)
+        }
+
+        mutating func setParent(_ parent: SidebarWorkspaceID, for child: SidebarWorkspaceID) {
+            if let old = parents.updateValue(parent, forKey: child) {
+                if old != parent { roots.removeAll(keepingCapacity: true) }
+            } else {
+                roots[child] = root(of: parent)
+            }
+        }
     }
 
     /// True when following `parents` up from `start` reaches `target` (a new edge target -> start would loop).

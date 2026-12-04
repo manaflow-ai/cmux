@@ -236,7 +236,6 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        let index = table.selectedRow
-        model.selection = index >= 0 && index < rows.count ? rows[index].url : nil
+        model.selection = table.selectedRowIfValid.flatMap { $0 < rows.count ? rows[$0].url : nil }
     }
 }

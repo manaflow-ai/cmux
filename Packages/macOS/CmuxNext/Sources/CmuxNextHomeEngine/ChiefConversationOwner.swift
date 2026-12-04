@@ -195,7 +195,11 @@ public final class ChiefConversationOwner {
                     if IdleOwnerRestart.mayEndBusy(envelope.event) { restartFeed?.yield(envelope.event) }
                     self.handle(envelope.event, connection: connection)
                 }
-            } catch {}
+            } catch {
+                if !(error is CancellationError) {
+                    logger.debug("chief conversation event stream ended: \(String(describing: error), privacy: .public)")
+                }
+            }
             restartFeed?.finish()
             self.connection = nil
         }

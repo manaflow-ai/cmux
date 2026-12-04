@@ -3,6 +3,9 @@ import CmuxNextWakeups
 import Darwin
 import Dispatch
 public import Foundation
+import os
+
+private let runMarkerLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "crash-reporting.run-marker")
 
 /// Writes `run.json` for `AppRunMarker` on a serial background queue, so
 /// the main thread never waits on the disk.
@@ -163,6 +166,7 @@ public nonisolated final class RunMarkerFile: Sendable {
                 }
             } catch {
                 // The next submit tries again; a waiter gets its deadline.
+                runMarkerLogger.warning("run marker write failed: \(String(describing: error), privacy: .public)")
             }
         }
         resumeFinished()

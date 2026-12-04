@@ -7,15 +7,12 @@ import Foundation
 /// Home core's types (CmuxHomeCore, plans/cmux-next/home-mac.md). Pure; the
 /// owner's ids and seqs pass through unchanged.
 public nonisolated enum HomeCoreMapping {
-    nonisolated(unsafe) private static let dates: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()  // ISO8601DateFormatter is thread safe.
+    private static let fractionalDates = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeSecondDates = Date.ISO8601FormatStyle()
 
     static func date(_ text: String?) -> Date? {
         guard let text else { return nil }
-        return dates.date(from: text)
+        return (try? fractionalDates.parse(text)) ?? (try? wholeSecondDates.parse(text))
     }
 
     /// The local mux is the chief (N1: "Chief"); `mapping.participant`.

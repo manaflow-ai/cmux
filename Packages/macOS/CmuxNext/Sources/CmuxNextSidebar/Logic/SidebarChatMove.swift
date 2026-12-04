@@ -26,46 +26,105 @@ public nonisolated struct SidebarChatMove: Hashable, Sendable {
     /// Pure: no clock, no I/O.
     public static func applying(_ moves: [SidebarChatMove], to sections: [SidebarSection], moving: String) -> [SidebarSection] {
         guard !moves.isEmpty else { return sections }
-        var sections = sections
-        for move in moves {
-            let show = { (row: inout SidebarWorkspace) in
-                row.status = move.line ?? moving
-                row.progress = SidebarProgress(value: move.fraction)
+        var sectionIndexByMachine: [MachineID: Int] = [:]
+        for (index, section) in sections.enumerated() {
+            if let id = section.machine?.id, sectionIndexByMachine[id] == nil {
+                sectionIndexByMachine[id] = index
             }
-            let target = move.machine.flatMap { machine in sections.firstIndex { $0.machine?.id == machine } }
-            if let target, sections[target].workspaces.first(where: { $0.id == move.workspace }) == nil {
-                var removed = SidebarEdits.removeWorkspaces([move.workspace], from: &sections)
-                guard var row = removed.popLast() else { continue }
-                show(&row)
-                // A travelling row is never selected, closed, renamed or dragged: it is neither machine's row until
-                // the chat's own row lands. A row that stays (its other tabs stay) keeps working.
-                row.rowState = .moving
-                row.isClosable = false
-                row.machineID = sections[target].machine?.id ?? row.machineID
-                sections[target].nodes.append(.workspace(row))
+        }
+        let moveIDs = Set(moves.map(\.workspace))
+        var sectionsContaining: [WorkspaceID: Set<Int>] = [:]
+        for (index, section) in sections.enumerated() {
+            for node in section.nodes {
+                switch node {
+                case let .workspace(ws):
+                    if moveIDs.contains(ws.id) { sectionsContaining[ws.id, default: []].insert(index) }
+                case let .group(group):
+                    for member in group.members {
+                        if case let .workspace(ws) = member, moveIDs.contains(ws.id) {
+                            sectionsContaining[ws.id, default: []].insert(index)
+                        }
+                    }
+                case .item:
+                    break
+                }
+            }
+        }
+        var idsToRemove: Set<WorkspaceID> = []
+        var relocatedTarget: [WorkspaceID: Int] = [:]
+        var relocatedOrder: [WorkspaceID: Int] = [:]
+        var latestMove: [WorkspaceID: SidebarChatMove] = [:]
+        var inPlaceMoves: [WorkspaceID: SidebarChatMove] = [:]
+        for (step, move) in moves.enumerated() {
+            let id = move.workspace
+            guard let initialSections = sectionsContaining[id] else { continue }
+            let target = move.machine.flatMap { sectionIndexByMachine[$0] }
+            let alreadyInTarget: Bool = if let target {
+                if let movedTo = relocatedTarget[id] { movedTo == target } else { initialSections.contains(target) }
             } else {
-                for s in sections.indices { sections[s].nodes = sections[s].nodes.map { node in node.updatingWorkspace(move.workspace, show) } }
+                true
             }
+            latestMove[id] = move
+            if let target, !alreadyInTarget {
+                idsToRemove.insert(id)
+                relocatedTarget[id] = target
+                relocatedOrder[id] = step
+                inPlaceMoves.removeValue(forKey: id)
+            } else if relocatedTarget[id] == nil {
+                inPlaceMoves[id] = move
+            }
+        }
+        var sections = sections
+        var lastRemoved: [WorkspaceID: SidebarWorkspace] = [:]
+        if !idsToRemove.isEmpty {
+            for ws in SidebarEdits.removeWorkspaces(idsToRemove, from: &sections) {
+                lastRemoved[ws.id] = ws
+            }
+        }
+        if !inPlaceMoves.isEmpty {
+            for s in sections.indices {
+                sections[s].nodes = sections[s].nodes.map { $0.updatingWorkspaces(inPlaceMoves, moving: moving) }
+            }
+        }
+        for (step, move) in moves.enumerated() {
+            let id = move.workspace
+            guard relocatedOrder[id] == step, let target = relocatedTarget[id],
+                  let finalMove = latestMove[id], var row = lastRemoved[id] else { continue }
+            row.status = finalMove.line ?? moving
+            row.progress = SidebarProgress(value: finalMove.fraction)
+            // A travelling row is never selected, closed, renamed or dragged: it is neither machine's row until
+            // the chat's own row lands. A row that stays (its other tabs stay) keeps working.
+            row.rowState = .moving
+            row.isClosable = false
+            row.machineID = sections[target].machine?.id ?? row.machineID
+            sections[target].nodes.append(.workspace(row))
         }
         return sections
     }
 }
 
 private extension SidebarNode {
-    /// This node with workspace `id` (itself, or a member of this group) changed by `change`.
-    nonisolated func updatingWorkspace(_ id: WorkspaceID, _ change: (inout SidebarWorkspace) -> Void) -> SidebarNode {
+    /// This node with any workspace in `updates` (itself, or a member of this group) updated in place.
+    nonisolated func updatingWorkspaces(_ updates: [WorkspaceID: SidebarChatMove], moving: String) -> SidebarNode {
         switch self {
-        case var .workspace(ws) where ws.id == id:
-            change(&ws)
+        case var .workspace(ws):
+            guard let move = updates[ws.id] else { return self }
+            ws.status = move.line ?? moving
+            ws.progress = SidebarProgress(value: move.fraction)
             return .workspace(ws)
-        case var .group(group) where group.workspaces.contains(where: { $0.id == id }):
-            group.setMembers(group.members.map { member in
-                guard case var .workspace(ws) = member, ws.id == id else { return member }
-                change(&ws)
+        case var .group(group):
+            var changed = false
+            let updated = group.members.map { member in
+                guard case var .workspace(ws) = member, let move = updates[ws.id] else { return member }
+                changed = true
+                ws.status = move.line ?? moving
+                ws.progress = SidebarProgress(value: move.fraction)
                 return .workspace(ws)
-            })
+            }
+            guard changed else { return self }
+            group.setMembers(updated)
             return .group(group)
-        default:
+        case .item:
             return self
         }
     }

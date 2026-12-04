@@ -343,7 +343,10 @@ public final class MobileHostPairedStore: Sendable {
                     do {
                         try file.save(list)
                         publish(list, generation: selected, completed: [removal: marker.id])
-                    } catch { /* Memory and the marker stay revoked; a later load retries. */ }
+                    } catch {
+                        // Memory and the marker stay revoked; a later load retries.
+                        Self.logger.warning("paired device removal save failed (will retry on load): \(String(describing: error), privacy: .public)")
+                    }
                 }
             }
             return (Change(list: state.list, removed: removed, generation: selected), state.observers)

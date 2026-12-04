@@ -40,7 +40,7 @@ public enum HoverCardPlacement: Sendable {
 @MainActor
 final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     /// Live instances (the debug single-card check counts them).
-    nonisolated(unsafe) static var liveInstances = 0
+    static var liveInstances = 0
 
     /// The card's material; its `contentView` holds the body.
     let glass: OverlaySurfaceView

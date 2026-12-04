@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Where the helper keeps the value each applied fix replaced, so `revert`
@@ -10,9 +11,9 @@ public protocol ServerFixPriorStore: Sendable {
 }
 
 /// A JSON file owned by root (the helper runs as root), one per helper label.
-public final nonisolated class FileFixPriorStore: ServerFixPriorStore, @unchecked Sendable {
+public final nonisolated class FileFixPriorStore: ServerFixPriorStore, Sendable {
     private let url: URL
-    private let lock = NSLock() // concurrency-allow: guards one small file read-modify-write, never held across an await
+    private let lock = Mutex(())
 
     public init(url: URL) {
         self.url = url
@@ -24,11 +25,11 @@ public final nonisolated class FileFixPriorStore: ServerFixPriorStore, @unchecke
     }
 
     public func prior(_ fix: ServerFix) -> Int? {
-        lock.withLock { load()[fix.rawValue] }
+        lock.withLock { _ in load()[fix.rawValue] }
     }
 
     public func record(_ fix: ServerFix, prior: Int) throws {
-        try lock.withLock {
+        try lock.withLock { _ in
             var values = load()
             guard values[fix.rawValue] == nil else { return }
             values[fix.rawValue] = prior
@@ -37,7 +38,7 @@ public final nonisolated class FileFixPriorStore: ServerFixPriorStore, @unchecke
     }
 
     public func clear(_ fix: ServerFix) throws {
-        try lock.withLock {
+        try lock.withLock { _ in
             var values = load()
             guard values.removeValue(forKey: fix.rawValue) != nil else { return }
             try save(values)
@@ -68,13 +69,12 @@ public final nonisolated class FileFixPriorStore: ServerFixPriorStore, @unchecke
 }
 
 /// In memory, for tests and dry runs.
-public final nonisolated class MemoryFixPriorStore: ServerFixPriorStore, @unchecked Sendable {
-    private let lock = NSLock() // concurrency-allow: guards one dictionary access, never held across an await or IO
-    private var values: [ServerFix: Int] = [:]
+public final nonisolated class MemoryFixPriorStore: ServerFixPriorStore, Sendable {
+    private let values = Mutex<[ServerFix: Int]>([:])
 
     public init() {}
 
-    public func prior(_ fix: ServerFix) -> Int? { lock.withLock { values[fix] } }
-    public func record(_ fix: ServerFix, prior: Int) throws { lock.withLock { if values[fix] == nil { values[fix] = prior } } }
-    public func clear(_ fix: ServerFix) throws { lock.withLock { _ = values.removeValue(forKey: fix) } }
+    public func prior(_ fix: ServerFix) -> Int? { values.withLock { $0[fix] } }
+    public func record(_ fix: ServerFix, prior: Int) throws { values.withLock { if $0[fix] == nil { $0[fix] = prior } } }
+    public func clear(_ fix: ServerFix) throws { values.withLock { _ = $0.removeValue(forKey: fix) } }
 }

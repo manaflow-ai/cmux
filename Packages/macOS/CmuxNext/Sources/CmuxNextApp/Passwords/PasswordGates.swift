@@ -53,6 +53,7 @@ final class LocalDeviceOwnerAuthenticator: DeviceOwnerAuthenticating {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 reply.install(continuation)
                 // The reply runs on a LocalAuthentication queue, never the main actor.
+                // keychain-prompt: consent
                 contextBox.context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { @Sendable success, _ in
                     reply.finish(success)
                 }

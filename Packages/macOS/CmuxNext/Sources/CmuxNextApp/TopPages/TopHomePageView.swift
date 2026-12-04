@@ -189,9 +189,9 @@ final class TopHomePageView: NSView {
                     home.refreshChiefAvatars()
                 }
                 rows = HomeArchivedChiefs(archived, me: store.me?.id).visible(all)
-                chats.keep { id in rows.contains { $0.id == id } }  // a kept chat that left the list goes
+                let rowIDs = Set(rows.map(\.id)); chats.keep { rowIDs.contains($0) }  // a kept chat that left the list goes
                 // A conversation came or went (a lease arrived, a request was accepted): requests may have changed.
-                if Set(all.map(\.id)) != listed { listed = Set(all.map(\.id)); home.requests.refresh() }
+                let allIDs = Set(all.map(\.id)); if allIDs != listed { listed = allIDs; home.requests.refresh() }
                 list.update(sidebar.model())
                 // Archive Chief on the conversation that shows: the default conversation takes its place.
                 if let shown, Self.isHidden(shown, rows: rows, home: home) { conversationLeft(shown, next: nil) }

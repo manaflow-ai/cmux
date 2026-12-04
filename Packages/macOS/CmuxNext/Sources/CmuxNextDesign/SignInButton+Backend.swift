@@ -11,12 +11,12 @@ extension SignInButton {
     /// know), then the detail after a middle dot.
     public nonisolated static func backendLine(kind: String, title: String, detail: String?) -> String {
         let name = switch kind {
-        case "development": String(localized: "signIn.backend.development", defaultValue: "Development backend", bundle: .module)
-        case "local": String(localized: "signIn.backend.local", defaultValue: "Local backend", bundle: .module)
+        case "development": String(localized: "signIn.backend.development", defaultValue: "Development backend", bundle: .localizedModule)
+        case "local": String(localized: "signIn.backend.local", defaultValue: "Local backend", bundle: .localizedModule)
         default: title
         }
         let target = detail.map { "\(name) · \($0)" } ?? name
-        return String(format: String(localized: "signIn.backend", defaultValue: "Signs in to %@", bundle: .module), target)
+        return String(format: String(localized: "signIn.backend", defaultValue: "Signs in to %@", bundle: .localizedModule), target)
     }
 
     /// The identifier of the line under a Sign In button, so automation and tests find it.
