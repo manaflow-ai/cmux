@@ -20,8 +20,9 @@ import QuartzCore
 extension LayoutRootView {
     /// The catcher's hit test (``LinkDragCatcherView``) at `local` (this view's coordinates): whether a live link drag
     /// is here with Shift held where the layout opens a target. It shows, moves or hides the hint as it goes.
-    func linkShiftTakes(at local: CGPoint) -> Bool {
-        guard linkDropHandler != nil, let url = linkWatch.liveLink() else { return false }
+    /// `link`: the drag's own link, when a drag call asks (``LinkDragCatcherView``); a hit test reads the live drag.
+    func linkShiftTakes(at local: CGPoint, link: URL? = nil) -> Bool {
+        guard linkDropHandler != nil, let url = link ?? linkWatch.liveLink() else { return false }
         let shift = linkWatch.shiftHeld
         let target = shift ? linkShiftTarget(url, at: local) : nil
         linkShift.last = "shift=\(shift) target=\(target.map { String(describing: $0) } ?? "none") pane=\(linkHintPane(at: local)?.rawValue ?? "none")"

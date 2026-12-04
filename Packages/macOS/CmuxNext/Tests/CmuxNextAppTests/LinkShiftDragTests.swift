@@ -14,10 +14,20 @@ import Testing
 struct LinkShiftDragTests {
     /// A pane's content that takes link and text drops, as a page or a terminal does.
     final class Page: NSView {
+        /// The drag calls it got, in order.
+        var calls: [String] = []
+
         override init(frame: NSRect) {
             super.init(frame: frame)
             registerForDraggedTypes([.URL, .string])
         }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { calls.append("entered"); return .copy }
+        override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { calls.append("updated"); return .copy }
+        override func draggingExited(_ sender: (any NSDraggingInfo)?) { calls.append("exited") }
+        override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { calls.append("prepare"); return true }
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { calls.append("perform"); return true }
+        override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) { calls.append("conclude") }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("unused") }
@@ -125,7 +135,7 @@ struct LinkShiftDragTests {
         f.dragLink()
         let dragging = points.map { f.hit($0) }
         #expect(zip(idle, dragging).allSatisfy { $0 === $1 })
-        #expect(dragging.first === f.provider.pages["p2"])
+        #expect(dragging.first.flatMap { $0 } === f.provider.pages["p2"])
         #expect(f.root.linkShiftCaptures == 0)
     }
 
@@ -242,6 +252,51 @@ struct LinkShiftDragTests {
         f.flags = .shift
         #expect(f.hit(at) === f.root.linkShift.catcher)
         #expect(f.root.draggingUpdated(drag) == .copy)
+    }
+
+    /// AppKit gives the drag to the catcher wherever it lies (it routes by registration, not by hit test: the
+    /// 2026-12-04 live run's page got no `dragover`). Without Shift the catcher hands every call to the page below.
+    @Test func withoutShiftThePageGetsEveryDragCall() throws {
+        let f = Fixture()
+        defer { f.close() }
+        f.dragLink()
+        let catcher = f.root.linkShift.catcher
+        let page = try #require(f.provider.pages["p2"])
+        let drag = Drag(f.board, at: try f.rightEdge("p2"))
+        #expect(catcher.draggingEntered(drag) == .copy)
+        #expect(catcher.draggingUpdated(drag) == .copy)
+        #expect(catcher.prepareForDragOperation(drag))
+        #expect(catcher.performDragOperation(drag))
+        catcher.concludeDragOperation(drag)
+        #expect(page.calls == ["entered", "updated", "prepare", "perform", "conclude"])
+        #expect(!f.asked.contains { $0.2 })
+        #expect(!f.root.dropHighlightShowing)
+    }
+
+    /// Shift at the page's edge takes the drag from the page (it gets `draggingExited`); Shift up gives it back.
+    @Test func shiftTakesTheDragFromThePageAndGivesItBack() throws {
+        let f = Fixture()
+        defer { f.close() }
+        f.dragLink()
+        let catcher = f.root.linkShift.catcher
+        let page = try #require(f.provider.pages["p2"])
+        let drag = Drag(f.board, at: try f.rightEdge("p2"))
+        _ = catcher.draggingEntered(drag)
+        f.flags = .shift
+        #expect(catcher.draggingUpdated(drag) == .copy)
+        #expect(page.calls == ["entered", "exited"])
+        #expect(f.root.dropHighlightShowing)
+        f.flags = []
+        _ = catcher.draggingUpdated(drag)
+        #expect(page.calls == ["entered", "exited", "entered"])
+        #expect(!f.root.dropHighlightShowing)
+        // The middle of the page stays the page's with Shift.
+        f.flags = .shift
+        drag.draggingLocation = try f.point("p2", x: 0.5)
+        _ = catcher.draggingUpdated(drag)
+        #expect(page.calls.last == "updated")
+        #expect(catcher.performDragOperation(drag))
+        #expect(page.calls.last == "perform")
     }
 
     // MARK: What is not a link drag

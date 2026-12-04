@@ -484,8 +484,8 @@ CASES = {
     # With Shift: the layout's targets.
     "shift-terminal-right-edge": ({"side": "right", "shift": "before-dest"}, lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "split right of the terminal with the link")),
     "shift-page-left-edge": ({"pane": "page", "side": "left", "shift": "before-dest"}, lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "split left of the page with the link")),
-    "shift-window-right-edge": ({"point": lambda g: (g["panes"][-1]["cellS"]["x"] + g["panes"][-1]["cellS"]["w"] + 3, g["panes"][-1]["cellS"]["y"] + g["panes"][-1]["cellS"]["h"] * 0.5), "shift": "before-dest"},
-                                lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "new column at the window's right edge")),
+    "shift-window-right-edge": ({"point": lambda g: (g["panes"][-1]["cellS"]["x"] + g["panes"][-1]["cellS"]["w"] - 2, g["panes"][-1]["cellS"]["y"] + g["panes"][-1]["cellS"]["h"] * 0.5), "shift": "before-dest"},
+                                lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "the window's right edge: a split there (a new column in a columns layout)")),
     "shift-terminal-tab-bar": ({"point": lambda g: (g["terminal"]["stripS"]["x"] + g["terminal"]["stripS"]["w"] * 0.6, g["terminal"]["stripS"]["y"] + g["terminal"]["stripS"]["h"] / 2), "shift": "before-dest"},
                                lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"], "new tab in the terminal's pane")),
     "shift-page-zone": ({"pane": "page", "side": "zone", "shift": "before-dest"}, lambda c: (page_saw_shift_drop(c) and nothing_opened(c), "the page keeps its own drop zone with Shift")),

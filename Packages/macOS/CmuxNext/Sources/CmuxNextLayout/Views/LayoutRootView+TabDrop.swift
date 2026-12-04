@@ -169,7 +169,8 @@ extension LayoutRootView {
     /// per update (Shift may come down after the drag entered); ``LinkDragWatch`` reads the pasteboard once per drag.
     private func linkURL(from info: any NSDraggingInfo) -> URL? {
         let drag = dragContents(info)
-        return drag.link ?? (linkDropHandler != nil && drag.tab == nil && linkWatch.shiftHeld ? linkWatch.liveLink() : nil)
+        guard drag.link == nil, linkDropHandler != nil, drag.tab == nil, linkWatch.shiftHeld else { return drag.link }
+        return linkShift.catcher.link(of: info) ?? linkWatch.liveLink()
     }
 
     /// May the link drop on `target`: the App's answer, asked once per target in a drag.
