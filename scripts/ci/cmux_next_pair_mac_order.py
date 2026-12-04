@@ -151,15 +151,18 @@ def seed(daemon):
             raise LegError(f"workspace.create {name}: no workspace_id in {json.dumps(made)[:200]}")
         ids[name] = ws
     for group, color, folded, members in SEED_GROUPS:
-        made = daemon.op("workspace_group.create", {"name": group, "color": color}, mutate=True) or {}
+        # A folded group is made folded, so the phone (already linked, listening) first sees it folded.
+        params = {"name": group, "color": color, **({"collapsed": True} if folded else {})}
+        made = daemon.op("workspace_group.create", params, mutate=True) or {}
         gid = (made.get("value") or made).get("id")
         if not gid:
             raise LegError(f"workspace_group.create {group}: no id in {json.dumps(made)[:200]}")
         groups[group] = gid
         for name in members:
             daemon.op("workspace.place", {"workspace": ids[name], "group": gid}, mutate=True)
-        if folded:
-            daemon.op("workspace_group.update", {"workspace_group": gid, "collapsed": True}, mutate=True)
+    for group, _, folded, _ in SEED_GROUPS:
+        if folded and not mac_folds(daemon, {group: groups[group]}).get(group):
+            daemon.op("workspace_group.update", {"workspace_group": groups[group], "collapsed": True}, mutate=True)
     return ids, groups, local
 
 
@@ -417,9 +420,10 @@ def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, ma
                      f"Mac Ship collapsed {mac_has}; phone shows Ship's rows: {still}")
         capture("mac-folded", ids, groups, daemon, local)
 
+        # Docs is folded on the Mac: the phone shows it as it first saw it (folded), and the phone opens it.
         first_sight = folded_on_phone(docs, docs_rows)
         header = phone.header(docs)
-        if header:
+        if header and first_sight:
             phone.tap(header)
         opened = phone.wait(lambda n: len(phone.rows(docs_rows, n)) == len(docs_rows), 10)
         time.sleep(2)
