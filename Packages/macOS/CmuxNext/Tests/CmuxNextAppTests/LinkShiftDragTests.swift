@@ -259,7 +259,7 @@ struct LinkShiftDragTests {
     }
 
     /// A press in the App after the drag pasteboard was written (a click, a text selection, a tab drag that tracks the
-    /// mouse itself) is no link drag, and neither is a pointer with no button down or a drag a release ended.
+    /// mouse itself) is no link drag, and neither is a pointer with no button down.
     @Test func noDragAfterAPressHereOrWithNoButtonDown() throws {
         let f = Fixture()
         defer { f.close() }
@@ -271,10 +271,7 @@ struct LinkShiftDragTests {
         f.dragLink()
         f.buttons = 0
         #expect(f.hit(edge) === f.provider.pages["p2"])
-        // A release ended that drag: the button down again with the same pasteboard is a click, not a drag.
         f.buttons = 1
-        #expect(f.hit(edge) === f.provider.pages["p2"])
-        f.dragLink()
         #expect(f.hit(edge) === f.root)
         // The pasteboard is read once per drag, not per move.
         let reads = f.root.linkWatch.reads

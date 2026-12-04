@@ -66,20 +66,19 @@ public enum LinkDragPayload: Equatable, Sendable {
 /// Whether a native drag of a link is going on now, read where a drag is hit-tested (one per ``LayoutRootView``: its
 /// hit test and its drag destination calls).
 ///
-/// A drag is live while a mouse button is down and the drag pasteboard changed since the last press in this App (the
-/// layout's event monitor) or the last release it saw: a click, a text selection or a tab drag that tracks the mouse
-/// itself never counts, and a drag from another app (its press is not ours) does. The pasteboard is read once per drag (its change count), never per move.
+/// A drag is live while a drag's button is down (``dragButtons()``) and the drag pasteboard changed since the last
+/// press in this App (the layout's event monitor): a click, a text selection or a tab drag that tracks the mouse
+/// itself never counts, and a drag from another app (its press is not ours) does. The pasteboard is read once per
+/// drag (its change count), never per move.
 @MainActor
 public final class LinkDragWatch {
     private let board: NSPasteboard
-    private let buttons: () -> Int
-    private let flags: () -> NSEvent.ModifierFlags
+    private let buttons: @MainActor () -> Int
+    private let flags: @MainActor () -> NSEvent.ModifierFlags
     /// The drag pasteboard's change count at the last press, and that press's time (one read per press).
     private var countAtPress: Int
     private var pressTime: TimeInterval = -1
     private var cached: (count: Int, payload: LinkDragPayload)?
-    /// The last read saw a button down: the next read with none ends that drag (one pasteboard read per release).
-    private var wasDown = true
     /// Pasteboard reads of drag contents, cumulative (`debug.drop_highlight` report), and the last drag's types.
     public private(set) var reads = 0
     public private(set) var lastTypes: [String] = []
@@ -87,14 +86,24 @@ public final class LinkDragWatch {
     public private(set) var noButton = 0
     public private(set) var noDrag = 0
 
-    /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, `NSEvent.pressedMouseButtons`
-    /// and `NSEvent.modifierFlags`).
-    public init(board: NSPasteboard = NSPasteboard(name: .drag), buttons: @escaping () -> Int = { NSEvent.pressedMouseButtons },
-                flags: @escaping () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }) {
+    /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, ``dragButtons()``, and the
+    /// modifier keys: the mouse's state and the event being handled, which posted input sets).
+    public init(board: NSPasteboard = NSPasteboard(name: .drag), buttons: @escaping @MainActor () -> Int = { LinkDragWatch.dragButtons() },
+                flags: @escaping @MainActor () -> NSEvent.ModifierFlags = {
+                    NSEvent.modifierFlags.union(NSApp?.currentEvent?.modifierFlags ?? [])
+                }) {
         self.board = board
         self.buttons = buttons
         self.flags = flags
         countAtPress = board.changeCount
+    }
+
+    /// A drag's button is down: the event being handled is a drag (a drag session's destination calls run with one,
+    /// as classic's file drop overlay found, `WindowInputRoutingContext`), or the mouse reports a button. Posted input
+    /// (the live check's CGEvents) leaves `pressedMouseButtons` at 0 mid-drag (2026-12-03 trace: 29 of 30 hit tests).
+    public static func dragButtons() -> Int {
+        if let type = NSApp?.currentEvent?.type, [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(type) { return 1 }
+        return NSEvent.pressedMouseButtons
     }
 
     /// A press in this App (`event`; nil in tests): a drag pasteboard written before it belongs to an earlier drag.
@@ -110,15 +119,12 @@ public final class LinkDragWatch {
     public var shiftHeld: Bool { flags().contains(.shift) }
 
     /// The link of the native drag going on now; nil when no drag is (no button down, or no drag since the last
-    /// press here or the last release) or it carries no link.
+    /// press in this App) or it carries no link.
     public func liveLink() -> URL? {
         guard buttons() != 0 else {
             noButton += 1
-            if wasDown { countAtPress = board.changeCount }
-            wasDown = false
             return nil
         }
-        wasDown = true
         let count = board.changeCount
         guard count != countAtPress else {
             noDrag += 1
