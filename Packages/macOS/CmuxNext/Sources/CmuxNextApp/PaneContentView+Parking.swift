@@ -176,3 +176,10 @@ extension PaneContentView {
         prunePark(live: { _ in false }, keeps: keepsClosed ? keepsClosedPage : nil)
     }
 }
+
+/// A divider or edge drag of the pane holds its hidden chats' sizes too (`layoutParked`), and a release that springs nothing
+/// starts and ends no layout motion: the drag's end (`active` false: the pane's frame is final) sizes them once.
+extension PaneContentView: PaneResizeGestureFollowing {
+    func paneResizeGestureDidChange(active: Bool) { if !active { parkedLayoutRests() } }
+    override func viewWillMove(toWindow newWindow: NSWindow?) { super.viewWillMove(toWindow: newWindow); paneResizeGestureFollowerWillMove(toWindow: newWindow) }
+}
