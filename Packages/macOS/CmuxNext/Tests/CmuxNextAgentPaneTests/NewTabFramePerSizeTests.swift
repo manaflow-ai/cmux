@@ -25,8 +25,10 @@ struct NewTabFramePerSizeTests {
         frames.store(first, size: Self.whole, appearance: nil, generation: frames.generation)
         frames.store(again, size: Self.whole, appearance: nil, generation: frames.generation)
         #expect(frames.image(size: Self.whole, appearance: nil) === again)
+        // Each picture as wide as its pane (the store keeps only a picture that fits its pane, ``AgentPaneNewTabFrame/fits(_:in:)``).
         for width in 1...AgentPaneNewTabFrame.sizes {
-            frames.store(NSImage(), size: CGSize(width: width, height: 1), appearance: nil, generation: frames.generation)
+            let size = CGSize(width: width, height: 1)
+            frames.store(NSImage(size: size), size: size, appearance: nil, generation: frames.generation)
         }
         #expect(frames.image(size: Self.whole, appearance: nil) == nil)
         #expect(frames.image(size: CGSize(width: 1, height: 1), appearance: nil) != nil)
