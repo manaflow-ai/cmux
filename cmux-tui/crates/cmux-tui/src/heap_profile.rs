@@ -88,3 +88,8 @@ fn watch_marks(out: &std::path::Path) {
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
 }
+
+/// The test binary's counting allocator ([`test_heap`]): probes that hold code to what it keeps.
+#[cfg(test)]
+#[path = "test_heap.rs"]
+pub(crate) mod test_heap;

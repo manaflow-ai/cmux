@@ -8,9 +8,41 @@ use std::path::Path;
 use anyhow::{Context as _, bail};
 
 use super::{
-    GitDirs, LocalSet, Rules, Skips, add_git_state, add_worktree, git_command, git_state_path,
-    holdable, note_ignored, place, plain_ignores, skips, walk_plain_in,
+    GitDirs, LocalFile, LocalSet, Rules, Skips, Source, add_git_state, add_worktree, git_command,
+    git_state_path, holdable, list_into, note_ignored, place, plain_ignores, skips, walk_plain_in,
 };
+
+/// [`super::listed`] of `folder` by the copy's rules, uncapped, as a projection lists it: each
+/// file at its own path below `folder` is kept as [`Source::Here`] ([`LocalSet::lean`]). A big
+/// folder's listing held a second, absolute copy of every path beside its relative one, 1 GB of
+/// its 5 GB peak at 10 million files (cmux#74045). A copy's and a share's keep [`Source::File`].
+pub(in super::super) fn listed_lean(folder: &Path) -> anyhow::Result<LocalSet> {
+    let mut set = LocalSet::new(Skips::new(folder));
+    set.lean = Some(folder.to_path_buf());
+    list_into(&mut set, folder, Rules::Copy, &|_| true)?;
+    Ok(set)
+}
+
+/// `file`, added at `relative` of a lean listing of `top`: [`Source::Here`] when it is the file
+/// at that path, with no path of its own.
+pub(super) fn lean(top: Option<&Path>, relative: &str, file: LocalFile) -> LocalFile {
+    match (top, &file.source) {
+        (Some(top), Source::File(path))
+            if path.strip_prefix(top).is_ok_and(|rest| rest == Path::new(relative)) =>
+        {
+            LocalFile { source: Source::Here, ..file }
+        }
+        _ => file,
+    }
+}
+
+/// Whether `relative` is a repository's own state (`.git` or inside one, at any depth).
+pub(in super::super) fn in_history(relative: &str) -> bool {
+    relative == ".git"
+        || relative.starts_with(".git/")
+        || relative.ends_with("/.git")
+        || relative.contains("/.git/")
+}
 
 /// Whether `path` is in a harness folder (`.claude`, ...), which a head lists whole.
 pub(in super::super) fn harness(path: &str) -> bool {

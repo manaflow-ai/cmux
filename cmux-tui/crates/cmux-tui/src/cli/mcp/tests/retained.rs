@@ -3,7 +3,7 @@
 //! tree, the ~1 MB catalog held ~17 MB of heap in each (about 160 servers on one Mac held
 //! ~2.7 GB). The probe runs in a fresh copy of this test binary, so no other test has
 //! filled the catalog first, and counts only its own thread's allocations
-//! ([`crate::test_heap`]).
+//! ([`crate::heap_profile::test_heap`]).
 
 use super::*;
 
@@ -18,18 +18,18 @@ fn retained_probe() {
     if std::env::var_os(PROBE_ENV).is_none() {
         return;
     }
-    crate::test_heap::thread_start();
+    crate::heap_profile::test_heap::thread_start();
     let listed: Vec<Value> = v2_tools::tools().iter().map(|tool| tool.descriptor_json()).collect();
     let schemas: Vec<Value> = v2_tools::tools().iter().map(|tool| tool.input_schema()).collect();
     assert!(!listed.is_empty() && listed.len() == schemas.len());
     drop((listed, schemas));
-    let retained = crate::test_heap::thread_stop();
+    let retained = crate::heap_profile::test_heap::thread_stop();
     println!("{PROBE_LINE}{retained}");
 }
 
 #[test]
 fn listing_every_v2_tool_keeps_no_parsed_catalog() {
-    let probed = crate::test_heap::probe(
+    let probed = crate::heap_profile::test_heap::probe(
         &format!("{}::retained_probe", module_path!()),
         PROBE_ENV,
         PROBE_LINE,

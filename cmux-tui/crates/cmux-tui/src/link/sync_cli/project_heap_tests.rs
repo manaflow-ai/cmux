@@ -3,7 +3,7 @@
 //! file folder each held 2.2 GB for as long as it served (about 620 bytes a file: an absolute and a
 //! relative path beside the manifest's own name) and peaked at 5 GB listing it, seven of them 13.5
 //! GB on one Mac. The probe lists a folder of [`FILES`] files in a fresh copy of the test binary
-//! and counts every thread's heap ([`crate::test_heap`]): no other test allocates meanwhile.
+//! and counts every thread's heap ([`crate::heap_profile::test_heap`]): no other test allocates meanwhile.
 
 use super::*;
 
@@ -40,11 +40,11 @@ fn heap_probe() {
     }
     let dir = folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
-    crate::test_heap::process_start();
+    crate::heap_profile::test_heap::process_start();
     let listed = list(&root).unwrap();
-    let (held, listing_peak) = crate::test_heap::process_now();
+    let (held, listing_peak) = crate::heap_profile::test_heap::process_now();
     let encoded = listed.manifest.encode().unwrap();
-    let (_, peak) = crate::test_heap::process_now();
+    let (_, peak) = crate::heap_profile::test_heap::process_now();
     drop(encoded);
     let served = listed.served.iter().flatten().count();
     assert_eq!(served, FILES, "every file is served");
@@ -53,8 +53,11 @@ fn heap_probe() {
 
 #[test]
 fn a_served_file_keeps_no_path_and_its_listing_peaks_low() {
-    let probed =
-        crate::test_heap::probe(&format!("{}::heap_probe", module_path!()), PROBE_ENV, PROBE_LINE);
+    let probed = crate::heap_profile::test_heap::probe(
+        &format!("{}::heap_probe", module_path!()),
+        PROBE_ENV,
+        PROBE_LINE,
+    );
     let [held, peak, ..] = probed[..] else { panic!("no counts in {probed:?}") };
     let files = FILES as isize;
     eprintln!(
