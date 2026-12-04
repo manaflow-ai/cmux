@@ -234,8 +234,8 @@ export type MachineInfo = {
   environmentId?: string | null;
 };
 
-/** Where a thread's start is: getting a machine, cloning its repo, or starting the harness. */
-export type StartStage = "machine" | "clone" | "harness";
+/** Where a thread's start is: getting a machine, cloning its repo, bringing the person's folder, or starting the harness. */
+export type StartStage = "machine" | "clone" | "folder" | "harness";
 
 export type ThreadInfo = {
   id: string;
@@ -277,6 +277,8 @@ export type CreateThreadRequest = {
   mode?: PermissionMode;
   cwd?: string; // a folder on the machine
   repo?: RepoRef; // clone and start there (environments/repos workstream)
+  /** A folder of the person's computer to start in; its manifest arrives by `POST /v1/folders/:id` (ext/folder.ts). */
+  folder?: { id: string; name: string };
   environmentId?: string; // boot from this environment's snapshot
   projectId?: string;
   /**
