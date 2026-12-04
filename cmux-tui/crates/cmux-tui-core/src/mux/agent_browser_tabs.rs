@@ -152,15 +152,37 @@ pub(crate) fn valid_agent_name(agent: &str) -> bool {
 }
 
 impl Mux {
+    /// The agent tab table, kept beside the idle-close tracker on its lock.
+    fn agent_tabs(&self) -> AgentTabsGuard<'_> {
+        AgentTabsGuard(self.idle_close.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// A name `--agent` may give a tab (`browser.profile.open {agent}`).
+    pub(crate) fn valid_browser_tab_agent(agent: &str) -> bool {
+        valid_agent_name(agent)
+    }
+
+    /// `snapshot` (a `browser.list` row) with `extra.agent` when an agent
+    /// opened the tab on `surface`; the person's tabs stay as they are.
+    pub(crate) fn with_browser_agent(
+        &self,
+        mut snapshot: Value,
+        surface: Option<&Arc<Surface>>,
+    ) -> Value {
+        if let Some(agent) = surface.and_then(|surface| self.agent_of_browser_tab(surface.id)) {
+            snapshot["extra"] = serde_json::json!({"agent": agent});
+        }
+        snapshot
+    }
     /// `agent` opened the browser tab on `surface` at `url`.
     pub(crate) fn record_agent_browser_tab(&self, surface: SurfaceId, agent: &str, url: &str) {
-        self.agent_browser_tabs.lock().unwrap().record(surface, agent, url, Instant::now());
+        self.agent_tabs().record(surface, agent, url, Instant::now());
         self.wake_idle_close_reaper();
     }
 
     /// The live tab `agent` already has for `url`, its idle period restarted.
     pub(crate) fn reuse_agent_browser_tab(&self, agent: &str, url: &str) -> Option<SurfaceId> {
-        let mut tabs = self.agent_browser_tabs.lock().unwrap();
+        let mut tabs = self.agent_tabs();
         tabs.tabs.retain(|surface, _| self.surface(*surface).is_some());
         let found = tabs.find(agent, url, |surface| {
             self.surface(surface).and_then(|runtime| runtime.browser_url())
@@ -171,12 +193,12 @@ impl Mux {
 
     /// The agent that opened the tab on `surface`, if one did.
     pub(crate) fn agent_of_browser_tab(&self, surface: SurfaceId) -> Option<String> {
-        self.agent_browser_tabs.lock().unwrap().agent_of(surface).map(str::to_string)
+        self.agent_tabs().agent_of(surface).map(str::to_string)
     }
 
     /// An agent's tab was used (it navigated): its idle period restarts.
     pub(crate) fn touch_agent_browser_tab(&self, surface: SurfaceId) {
-        self.agent_browser_tabs.lock().unwrap().touch(surface, Instant::now());
+        self.agent_tabs().touch(surface, Instant::now());
     }
 
     /// One reaper pass over agent tabs: closes the ones idle past the
@@ -185,20 +207,16 @@ impl Mux {
         &self,
         now: Instant,
     ) -> (Vec<SurfaceId>, Option<Instant>) {
-        if self.agent_browser_tabs.lock().unwrap().len() == 0 {
+        if self.agent_tabs().len() == 0 {
             return (Vec::new(), None);
         }
         let idle = AGENT_BROWSER_TAB_IDLE;
-        let due = self
-            .agent_browser_tabs
-            .lock()
-            .unwrap()
-            .due(now, idle, |surface| self.surface(surface).is_some());
+        let due = self.agent_tabs().due(now, idle, |surface| self.surface(surface).is_some());
         let mut closed = Vec::with_capacity(due.len());
         for surface in due {
             // Closed or not, this entry is done: a failed close is not
             // retried on every pass.
-            self.agent_browser_tabs.lock().unwrap().forget(surface);
+            self.agent_tabs().forget(surface);
             match self.close_tabs_for(
                 vec![surface],
                 false,
@@ -211,8 +229,24 @@ impl Mux {
                 )),
             }
         }
-        let next = self.agent_browser_tabs.lock().unwrap().next_deadline(idle);
+        let next = self.agent_tabs().next_deadline(idle);
         (closed, next)
+    }
+}
+
+/// The idle-close tracker's lock, read as the agent tab table.
+struct AgentTabsGuard<'a>(std::sync::MutexGuard<'a, super::IdleCloseTracker>);
+
+impl std::ops::Deref for AgentTabsGuard<'_> {
+    type Target = AgentBrowserTabs;
+    fn deref(&self) -> &AgentBrowserTabs {
+        &self.0.agent_tabs
+    }
+}
+
+impl std::ops::DerefMut for AgentTabsGuard<'_> {
+    fn deref_mut(&mut self) -> &mut AgentBrowserTabs {
+        &mut self.0.agent_tabs
     }
 }
 

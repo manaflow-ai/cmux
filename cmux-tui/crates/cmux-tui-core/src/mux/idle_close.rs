@@ -21,6 +21,9 @@ use std::thread::JoinHandle;
 
 use super::*;
 
+#[path = "agent_browser_tabs.rs"]
+mod agent_browser_tabs;
+
 /// Kept for API compatibility: the reaper no longer ticks. It wakes at the
 /// next policy deadline or when a policy or an attachment changes.
 pub const IDLE_CLOSE_REAP_INTERVAL: Duration = Duration::from_secs(15);
@@ -49,6 +52,9 @@ struct Unattached {
 #[derive(Debug, Default)]
 pub(crate) struct IdleCloseTracker {
     unattached: HashMap<String, Unattached>,
+    /// Browser tabs agents opened with `--agent` (`agent_browser_tabs.rs`),
+    /// closed on this reaper's thread too.
+    agent_tabs: agent_browser_tabs::AgentBrowserTabs,
 }
 
 impl IdleCloseTracker {

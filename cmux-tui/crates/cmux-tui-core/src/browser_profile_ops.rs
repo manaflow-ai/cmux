@@ -200,7 +200,7 @@ fn open(
     }
     let agent = string(fields, "agent");
     if let Some(agent) = &agent
-        && !crate::mux::valid_agent_name(agent)
+        && !Mux::valid_browser_tab_agent(agent)
     {
         return Err(ResourceError::validation_invalid(
             Some("agent"),
