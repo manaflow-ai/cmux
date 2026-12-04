@@ -1541,6 +1541,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// resize, a jump), the pass keeps them where the list put them.
     func keepReader(during layout: () -> Void) {
         Self.probeCount("layoutPass")
+        let jumpT0 = CACurrentMediaTime()
+        defer {
+            if jumpingToTop {
+                Self.jumpFrames.passes += 1
+                let spent = (CACurrentMediaTime() - jumpT0) * 1000
+                Self.jumpFrames.layoutMs += spent
+                Self.jumpFrames.worstMs = max(Self.jumpFrames.worstMs, spent)
+                Self.jumpFrames.cells += Self.probeCounts["cellJ"] ?? 0
+            }
+        }
         let interval = Self.signposter.beginInterval("FeedLayout")
         defer { Self.signposter.endInterval("FeedLayout", interval) }
         #if DEBUG
@@ -1907,13 +1917,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         landingTries = 0
         jumpingToTop = true
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
+        Self.jumpFrames = (0, 0, 0, 0, 0, 0)
         listPlaced = true
         if animates, insertedHead {
             // The head's table update ends a main-queue turn later by setting its offset again
             // (``restoreAfterUpdate``), which stops a scroll begun with it: the scroll starts as that
             // update ends, before the next frame is drawn.
+            let askedAt = CACurrentMediaTime()
+            Self.probeCounts = [:]; Self.probeCounting = true
             afterTableUpdate { [weak self] in
-                self?.trace("PROBE after table update jumping=\(self?.jumpingToTop ?? false)")
+                Self.probeCounting = false
+                self?.trace(String(format: "PROBE after table update %.0f ms jumping=%@ ", (CACurrentMediaTime() - askedAt) * 1000, (self?.jumpingToTop ?? false) ? "true" : "false")
+                    + Self.probeCounts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
                 guard let self, self.jumpingToTop, let view = self.collectionView else { return }
                 view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: true)
             }
@@ -2122,6 +2137,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         animatingScroll = false
         defer { releaseHeld() }
         trace("animation end at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop) top=\(control.atTop)")
+        let f = Self.jumpFrames
+        trace(String(format: "PROBE jump frames passes=%ld layout=%.0f ms worst=%.0f ms scrolls=%ld scroll=%.0f ms", f.passes, f.layoutMs, f.worstMs, f.scrolls, f.scrollMs))
+        Self.jumpFrames = (0, 0, 0, 0, 0, 0)
         // Land exactly at the top, whatever changed while the list moved.
         if jumpingToTop { finishJump() } else { syncAtTop() }
     }
@@ -2143,6 +2161,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     // MARK: Cells
 
     /// Exact heights: the header's measured height, each row's from its layout.
+    static var jumpFrames = (passes: 0, layoutMs: 0.0, worstMs: 0.0, cells: 0, scrolls: 0, scrollMs: 0.0)
     static var probeCounts: [String: Int] = [:]
     static var probeCounting = false
     static func probeCount(_ what: String) { if probeCounting { probeCounts[what, default: 0] += 1 } }
@@ -2573,6 +2592,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         Self.probeCount("didScroll")
+        let scrollT0 = CACurrentMediaTime()
+        defer {
+            if jumpingToTop {
+                Self.jumpFrames.scrolls += 1
+                Self.jumpFrames.scrollMs += (CACurrentMediaTime() - scrollT0) * 1000
+            }
+        }
         #if DEBUG
         FeedShiftProbe.shared.scrolled(scrollView)
         #endif
