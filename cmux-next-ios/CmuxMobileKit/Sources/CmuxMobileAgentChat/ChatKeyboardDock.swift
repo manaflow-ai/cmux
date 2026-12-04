@@ -418,7 +418,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let top = headerBottom
         if openAreaTop?.constant != top { openAreaTop?.constant = top }
         fitEmptyState()
-        updateStackCeiling(headerBottom: top)
+        updateStackRoom(headerBottom: top)
         scrollView.edgeTopInset = top
         if placement == .external {
             let chromeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
@@ -453,16 +453,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         return max(0, top)
     }
 
-    /// The bottom stack's ceiling (window y) for the composer's slash-command list: under
-    /// the header, and for the pushed chat inside the dock's host, which draws nothing and
-    /// takes no touch past its top. The dock measures its stack at its ideal height and
-    /// proposes no height, so the list bounds itself by this.
-    private func updateStackCeiling(headerBottom: CGFloat) {
+    /// The bottom stack's room for the composer's slash-command list: from the stack's bottom
+    /// (the dock guide's, which only the keyboard or the resting place moves) up to under the
+    /// header and, for the pushed chat, the top of the dock's host, which draws nothing and
+    /// takes no touch past it. The dock measures its stack at its ideal height and proposes no
+    /// height, so the stack offers this to its composer as a height (`BottomStackColumn`). A
+    /// height from UIKit's layout alone: the list's cap was once read back from where the
+    /// stack was drawn, and on an iPhone 16e at AX5 the overflowing stack moved with its own
+    /// height, which hung the app on "/" (I35, I52).
+    private func updateStackRoom(headerBottom: CGFloat) {
         guard view.window != nil else { return }
         var top = headerBottom + Self.contentGap
         if let dock = dockContainer { top = max(top, dock.frame.minY) }
-        let ceiling = view.convert(CGPoint(x: 0, y: top), to: nil).y
-        if surface.stackCeiling.map({ abs($0 - ceiling) > 0.5 }) ?? true { surface.stackCeiling = ceiling }
+        let room = max(0, dockGuide.layoutFrame.maxY - top)
+        if surface.stackRoom.map({ abs($0 - room) > 0.5 }) ?? true { surface.stackRoom = room }
     }
 
     /// The stack's top is its bottom (which only the keyboard or the
