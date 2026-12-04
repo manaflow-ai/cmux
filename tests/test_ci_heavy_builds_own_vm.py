@@ -21,6 +21,9 @@ BUILD_LABEL = "cmux-gcp-build-jit-x64"
 SHARED = re.compile(r"cmux-fleet-linux-x64|'cmux-linux'|RUNNER_POOLS|LINUX_RUNNER")
 HEAVY = {
     ".github/workflows/vault-e2e.yml": ("proof",),
+    # Inference gateway E2E: a debug cmux-tui build whose acpmux lib rustc peaks at 11-14 GiB; an 8 GiB pool slot
+    # SIGKILLed it (run 47235511266, 2026-12-04).
+    ".github/workflows/gateway-e2e.yml": ("e2e",),
 }
 
 
