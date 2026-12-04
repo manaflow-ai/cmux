@@ -56,6 +56,10 @@ const DROP_MEMORY: Duration = Duration::from_secs(300);
 /// and sent a same-network link to TURN (I29). A route that is really cut still
 /// goes: about this long plus one probe after its last packet.
 pub(super) const DIRECT_LIVENESS: Duration = Duration::from_millis(2500);
+/// A probe on a dead route at least this old (or two of its round trips) is
+/// given up when the route is heard again: it went out into the cut.
+/// Bounds the fresh probes to one per this long, however much arrives.
+const FRESH_PROBE_MIN_AGE: Duration = Duration::from_millis(50);
 
 struct Entry {
     id: PathId,
@@ -258,14 +262,17 @@ impl Paths {
 
     /// An authenticated datagram arrived on `route`. On a dead path that
     /// is a sign it works again (the peer's upgrade spray, a network that
-    /// came back): probe it now rather than at the dead path's 30 s turn.
+    /// came back): probe it now rather than at the dead path's 30 s turn,
+    /// and give up a probe still out on it that went into the cut, rather
+    /// than wait out its 1 s timeout ([`FRESH_PROBE_MIN_AGE`]).
     pub fn heard(&mut self, route: Route, now: Instant) {
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.route == route) else { return };
         entry.watch.heard();
         entry.last_heard = Some(now);
         entry.deferred_losses = 0;
-        if self.selector.path(entry.id).is_some_and(|view| view.state == PathState::Dead) {
-            entry.watch.probe_now(now);
+        if let Some(view) = self.selector.path(entry.id).filter(|view| view.state == PathState::Dead) {
+            let rtt = Duration::from_micros(view.rtt_us.unwrap_or(0));
+            entry.watch.probe_now_fresh(now, FRESH_PROBE_MIN_AGE.max(rtt.saturating_mul(2)));
         }
     }
 
@@ -753,6 +760,60 @@ mod tests {
         .expect("a silent LAN route still falls to the relay");
         let took = moved.duration_since(cut);
         assert!(took <= DIRECT_LIVENESS + std::time::Duration::from_millis(2500), "relay after {took:?}");
+    }
+
+    /// I29: back from a real cut, the LAN's peer reaches us while our own
+    /// relay-time retry probe on that route, sent into the cut, still waits
+    /// out its 1 s timeout. That probe was lost: a fresh one goes at once, so
+    /// the session is back on the LAN within a round trip, not after the
+    /// timeout (the bench's real-cut return was 0.3–0.8 s, base 0.1–0.2 s).
+    #[test]
+    fn a_dead_lan_route_heard_again_is_probed_at_once_not_after_the_cut_probe_times_out() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        let on_relay = drive(
+            &mut paths,
+            start,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("the relay takes over once the LAN path dies");
+        // Ride the relay until a LAN probe goes out into the cut.
+        let mut now = on_relay;
+        let mut probed = None;
+        while probed.is_none() && now.duration_since(on_relay) < std::time::Duration::from_secs(10) {
+            now += ms(10);
+            paths.sent(relay, now);
+            for (id, probe) in paths.poll(now).pings {
+                if paths.route_of(id) == Some(relay) {
+                    paths.on_pong(id, probe, now + ms(2));
+                } else {
+                    probed = Some(now);
+                }
+            }
+        }
+        let probed = probed.expect("the relay retries the LAN route");
+        // 100 ms later the cut ends and the peer's datagram arrives on the LAN.
+        let healed = probed + ms(100);
+        paths.heard(lan, healed);
+        let back = drive(
+            &mut paths,
+            healed,
+            std::time::Duration::from_secs(5),
+            |_| true,
+            |paths| paths.current() == Some(lan),
+        )
+        .expect("the LAN path comes back");
+        let took = back.duration_since(healed);
+        assert!(
+            took < ms(300),
+            "back on the LAN {took:?} after the peer reached us, not after the cut probe's timeout"
+        );
     }
 
     #[test]
