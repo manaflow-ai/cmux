@@ -213,6 +213,7 @@ struct ShellView: View {
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
+            MockGroupsLiveTicker.runIfConfigured(store: shell.store)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
