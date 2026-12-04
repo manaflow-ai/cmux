@@ -383,6 +383,10 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
     orphaned to launchd by an earlier run (ppid 1). For a caller that launched the app with no ACPMUX_HOME of its own:
     the guesses from the bundle id under the account's ~/.acpmux and from lsof names found nothing in 90 s beside a
     daemon that was up, because the app ran with a scratch HOME (graceful-swap-fleet, step 842906877aee, 2026-11-30).
+    Among live daemons, the one the app launched (`--ready-fd`, its readiness pipe) comes before any other: Chief runs
+    its own acpmux daemon of the same bundle (a bare `daemon run`, a live parent too), and `agent.harness.add` reaches
+    only the app's. Picked by process-table order, the CLI asked Chief's for `acp new` and every chat was refused with
+    `unknown harness "bench-memory-fake"`, so memory-agents opened 1 of 10 chats (step 5da3bd7b1d70, 2026-12-03).
     `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
     if read_env is None:
         def read_env(pid):
@@ -397,9 +401,9 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
         except (OSError, subprocess.TimeoutExpired):
             continue
         if sock and not sock.endswith(".mcp.sock"):
-            found.append((ppid == 1, sock))
+            found.append(((ppid == 1, " --ready-fd" not in cmd), sock))
     ordered = []
-    for _orphan, sock in sorted(found, key=lambda row: row[0]):
+    for _rank, sock in sorted(found, key=lambda row: row[0]):
         if sock not in ordered:
             ordered.append(sock)
     return ordered
