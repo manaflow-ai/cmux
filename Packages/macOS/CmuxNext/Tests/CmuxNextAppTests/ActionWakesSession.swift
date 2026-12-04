@@ -233,7 +233,7 @@ final class ActionWakesSession {
 }
 
 /// The probe parts that fired, written inside the mutation that fired them.
-private final class ProbeFired: Sendable {
+private nonisolated final class ProbeFired: Sendable {
     private let names = Mutex<[String]>([])
 
     func add(_ name: String) { names.withLock { $0.append(name) } }
