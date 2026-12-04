@@ -294,7 +294,10 @@ final class PagedTabLandingUITests: XCTestCase {
         // current tab, but once we roll to the new tab chip, the new tab chip surfaces a menu").
         let lastTab = activeID(app)
         let lower = CGRect(x: 0, y: app.frame.height * 0.52, width: app.frame.width, height: app.frame.height * 0.3)
-        let still = isStill(app, region: lower)
+        // The last tab is the third pane's terminal, which may still be playing its scripted
+        // session (ls, git log, a build): wait for it to finish, so only the strip's own effect
+        // on the page is measured.
+        let still = waitStill(app, region: lower, timeout: 12)
         let before = XCUIScreen.main.screenshot().image
         let released = fling(center)
         var frames: [UIImage] = []
@@ -459,10 +462,23 @@ final class PagedTabLandingUITests: XCTestCase {
     }
 
     /// The region shows the same thing twice 0.3 s apart (no scripted output playing in it).
-    private func isStill(_ app: XCUIApplication, region: CGRect) -> Bool {
-        let one = gray(XCUIScreen.main.screenshot().image, region: region)
-        pause(0.3)
-        return difference(gray(XCUIScreen.main.screenshot().image, region: region), one) <= 0.02
+    /// Waits until `region` stops changing for a second (up to `timeout`).
+    private func waitStill(_ app: XCUIApplication, region: CGRect, timeout: TimeInterval) -> Bool {
+        let start = Date()
+        var stillSince: Date?
+        var last = gray(XCUIScreen.main.screenshot().image, region: region)
+        while Date().timeIntervalSince(start) < timeout {
+            pause(0.25)
+            let now = gray(XCUIScreen.main.screenshot().image, region: region)
+            if difference(now, last) <= 0.02 {
+                if stillSince == nil { stillSince = Date() }
+                if let since = stillSince, Date().timeIntervalSince(since) >= 1.0 { return true }
+            } else {
+                stillSince = nil
+            }
+            last = now
+        }
+        return false
     }
 
     private func waitGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {

@@ -156,24 +156,26 @@ struct PagedTabStrip: View {
         // never brings in a chip that was not already laid out.
         let low = min(x, sliding?.lowerBound ?? x), high = max(x, sliding?.upperBound ?? x)
         let drawn = p.chips(from: low - frame.width, to: high + 2 * frame.width)
-        ZStack(alignment: .leading) {
+        // Each chip is placed at its own x inside a row as wide as all of them (`StripRow`), so a
+        // chip's frame is where it is drawn: a tap on a chip far from the first one reaches it
+        // (an offset outside its container's frame drew the chip there but taps missed it).
+        StripRow(width: max(frame.width, p.contentWidth), height: frame.height) {
             // A thin divider between two panes, in the middle of the wider gap.
             ForEach(drawn.filter { p.breaks.contains($0) }.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
                 Capsule()
                     .fill(theme.colors.label.opacity(0.22))
                     .frame(width: 1, height: theme.metrics.stripChipHeight * 0.45)
-                    .offset(x: p.gapCenter(before: slot.index) - 0.5)
-                    .transition(.opacity)
                     .accessibilityHidden(true)
+                    .transition(.opacity)
+                    .layoutValue(key: StripRowX.self, value: p.gapCenter(before: slot.index) - 0.5)
             }
             ForEach(drawn.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
                 chip(slot.entry, index: slot.index, width: p.widths[slot.index],
                      emphasis: max(0, 1 - abs(CGFloat(slot.index) - at)))
-                    .offset(x: p.starts[slot.index])
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    .layoutValue(key: StripRowX.self, value: p.starts[slot.index])
             }
         }
-        .frame(width: max(frame.width, p.contentWidth), height: frame.height, alignment: .leading)
         .offset(x: -x)
         .frame(width: frame.width, height: frame.height, alignment: .leading)
         // One glass capsule held at the anchor: the chips slide under it and it takes the width of
@@ -563,6 +565,31 @@ struct PagedTabStrip: View {
         case .newTab: "New Tab"
         }
     }
+}
+
+/// The paged strip's row (`PagedTabStrip`): `width` wide, each subview's leading edge at its
+/// `StripRowX` and its middle on the row's middle. A chip moved to a new x animates there with the
+/// transaction that moved it.
+struct StripRow: Layout {
+    var width: CGFloat
+    var height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            subview.place(at: CGPoint(x: bounds.minX + subview[StripRowX.self], y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(size))
+        }
+    }
+}
+
+/// A subview's leading edge in the strip's row (`StripRow`), in the row's coordinates.
+struct StripRowX: LayoutValueKey {
+    static let defaultValue: CGFloat = 0
 }
 
 /// A chip's text and symbol widths, measured once per title (a 40+ tab row asks for every chip's

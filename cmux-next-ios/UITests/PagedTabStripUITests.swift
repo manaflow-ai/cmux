@@ -64,7 +64,7 @@ final class PagedTabStripUITests: XCTestCase {
         shot(app, "\(a)-01-rest-first")
         assertNoSeam(app, below: strip.frame.maxY + 40, "\(a) agent chat, strip on")
         assertRun(app, first: "t-strip-wellbeing", "the strip starts at the first pane's first tab")
-        XCTAssertTrue((strip.value as? String ?? "").hasSuffix("of 10"), "nine tabs of three panes and New Tab: \(strip.value ?? "-")")
+        XCTAssertEqual(rowCount(strip), 10, "nine tabs of three panes and New Tab: \(strip.value ?? "-")")
         assertCentered(app, "t-strip-wellbeing")
 
         // A slow drag, held half way: both pages show, side by side.
@@ -219,7 +219,7 @@ final class PagedTabStripUITests: XCTestCase {
         // The Mac opens one in the first pane, far to the left.
         live(app, "add-first", a, "25-mac-opened-tab-in-first-pane")
         assertCentered(app, "t-strip-tests")
-        XCTAssertTrue((strip.value as? String ?? "").hasSuffix("of 12"), "two more tabs: \(strip.value ?? "-")")
+        XCTAssertEqual(rowCount(strip), 12, "two more tabs: \(strip.value ?? "-")")
 
         // The Mac reorders the third pane: the active chip moves one place and the row follows it.
         live(app, "move", a, "26-mac-moved-tabs")
@@ -232,11 +232,11 @@ final class PagedTabStripUITests: XCTestCase {
         live(app, "close", a, "28-mac-closed-second-pane-tab")
         XCTAssertFalse(app.buttons["tabs.strip.chip.t-strip-live-1"].exists, "the closed tab's chip is gone")
         assertCentered(app, "t-strip-tests")
-        XCTAssertTrue((strip.value as? String ?? "").hasSuffix("of 10"), "back to nine tabs: \(strip.value ?? "-")")
+        XCTAssertEqual(rowCount(strip), 10, "back to nine tabs: \(strip.value ?? "-")")
 
         // Eight more panes of five tabs: a 49 tab row. Only the chips near the screen are views.
         live(app, "many", a, "29-mac-laid-out-49-tabs")
-        XCTAssertTrue((strip.value as? String ?? "").hasSuffix("of 50"), "49 tabs and New Tab: \(strip.value ?? "-")")
+        XCTAssertEqual(rowCount(strip), 50, "49 tabs and New Tab: \(strip.value ?? "-")")
         let drawn = chipIDs(app).count
         print("CMUX_STRIP_MANY drawn=\(drawn)")
         XCTAssertLessThanOrEqual(drawn, 20, "a 49 tab row draws the chips near the screen only (\(drawn))")
@@ -335,6 +335,14 @@ final class PagedTabStripUITests: XCTestCase {
     private func chipIDs(_ app: XCUIApplication) -> [String] {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
             .map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
+    }
+
+    /// How many chips the row has (New Tab included), from the strip's value ("... centered 3 of
+    /// 10; quick dock: idle"): its chips near the screen are the only views.
+    private func rowCount(_ strip: XCUIElement) -> Int? {
+        let value = strip.value as? String ?? ""
+        guard let range = value.range(of: #" of (\d+)"#, options: .regularExpression) else { return nil }
+        return Int(value[range].dropFirst(4))
     }
 
     private func activeID(_ app: XCUIApplication) -> String? {
