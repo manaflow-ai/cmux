@@ -97,7 +97,8 @@ import Testing
             .turnResult(turnId: "t1", status: .completed, errorText: nil, at: Self.at),
         ])
         let rows = Self.rows(store)
-        let drawn = String(reflecting: rows.map(\.kind))
+        // What the rows draw: the actions row carries its whole turn (raw items) but draws none of it.
+        let drawn = String(reflecting: rows.filter { !$0.isActions }.map(\.kind))
         #expect(!drawn.contains("<think>"))
         #expect(!drawn.contains("backoff."), "the reasoning draws nowhere")
         #expect(drawn.contains("The retry backs off now."))
