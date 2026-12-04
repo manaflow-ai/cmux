@@ -231,5 +231,16 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
         });
       });
     }
+    // prosemirror-view 1.43 ends its own lost composition on the next key, so the line comes with
+    // the library alone; the field's flag (and the composer's) must end with it, or every list
+    // that waits for a composition to end (emoji, /, @) stays shut.
+    test(`${engine}: after a composition the field never saw end, typing still opens the emoji list`, async () => {
+      const page = await newChat(engine);
+      await page.keyboard.type("so ", { delay: 5 });
+      await strandComposition(page);
+      await page.keyboard.type(":plead", { delay: 5 });
+      await page.locator("#acpmux-emoji-menu .acpmux-emoji-row").first().waitFor({ timeout: 5_000 });
+      await page.close();
+    });
   }
 });

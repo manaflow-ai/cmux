@@ -696,6 +696,21 @@ test("a paragraph the input method inserts with no Return key behind it adds a l
   expect({ sent, inserted, lines: lines(field) }).toEqual({ sent: [], inserted: false, lines: 2 });
 });
 
+// A composition whose end never reached the field (WebKit ended it on a replaced node) left the
+// field composing, and Dictation's "new paragraph" then did nothing: the guard above read it as an
+// input method's candidate confirmation. That one comes right after the input method's key; this
+// one comes long after the composition last showed life.
+test("Dictation's paragraph long after a composition that never ended adds a line and sends nothing", async () => {
+  const { field, sent } = await composer(working(), "What is Spotlight?");
+  await dispatch(field, new window.CompositionEvent("compositionstart", { bubbles: true }), 1_000);
+  const inserted = await dispatch(
+    field,
+    new window.InputEvent("beforeinput", { inputType: "insertParagraph", bubbles: true, cancelable: true }),
+    20_000,
+  );
+  expect({ sent, inserted, lines: lines(field) }).toEqual({ sent: [], inserted: false, lines: 2 });
+});
+
 test("a dictated message with paragraphs stays one draft until Return sends it once", async () => {
   const { field, sent } = await composer(chat(), "First paragraph");
   for (const inputType of ["insertParagraph", "insertLineBreak"])
