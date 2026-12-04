@@ -31,9 +31,10 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)
     }
 
-    /// An older Mac starts a tab's chat only from its own first message.
-    public static func notStarted(agent: String, mac: String) -> String {
-        String(localized: "mobile.agentChat.start.notStarted \(agent) \(mac)", bundle: .module)
+    /// A Mac too old to start a tab's chat from the phone: the one line after Send, the
+    /// message back in the composer. Never shown before a Send (I51).
+    public static func update(_ mac: String) -> String {
+        String(localized: "mobile.agentChat.start.update \(mac)", bundle: .module)
     }
 
     /// The Mac refused or failed the start: its reason.

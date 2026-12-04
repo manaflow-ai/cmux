@@ -5,7 +5,8 @@ import XCTest
 /// (`-cmux-mobile-demo start-on-send`, a scripted Mac's `agent-session-start`, then the demo
 /// agent): the message shows at once with "Starting Claude…", the chat streams, and its approval
 /// is answered on the phone. The other scripts cover the home-folder question, a folder above
-/// home and a failed start (the draft comes back), an offline Mac and an older Mac. Every state is captured light and dark.
+/// home and a failed start (the draft comes back), an offline Mac and an older Mac (nothing until
+/// Send, then one line: I51). Every state is captured light and dark.
 final class AgentChatStartOnSendUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -95,25 +96,55 @@ final class AgentChatStartOnSendUITests: XCTestCase {
         }
     }
 
+    /// I51 (Aziz, 2026-12-03): the tab opens with the new-chat prompt and the composer only: no
+    /// glyph above the prompt, no "hasn't started" notice above the composer.
     @MainActor
-    func testAnOlderMacKeepsTheDraft() {
+    func testAnUnstartedTabOpensWithOnlyItsPromptAndComposer() {
+        for dark in [false, true] {
+            let app = launch("bound", dark: dark)
+            let mode = dark ? "dark" : "light"
+            XCTAssertTrue(app.descendants(matching: .any)["agentChat.emptyState"].firstMatch.waitForExistence(timeout: 20),
+                          "the new-chat prompt\n\(app.debugDescription)")
+            assertNoStartNotice(app)
+            attach(app, "unstarted-open-\(mode)")
+            app.terminate()
+        }
+    }
+
+    /// I51: an older Mac shows nothing on open either; its one line comes after Send, with the
+    /// message back in the composer.
+    @MainActor
+    func testAnOlderMacSaysNothingUntilSendThenKeepsTheDraft() {
         for dark in [false, true] {
             let app = launch("older", dark: dark)
             let mode = dark ? "dark" : "light"
-            XCTAssertTrue(text(app, "hasn’t started in this tab").waitForExistence(timeout: 20), "the old banner\n\(app.debugDescription)")
-            attach(app, "older-mac-\(mode)")
-            send("Hello", in: app)
             let field = app.textViews["chat.composer.field"]
+            let collapsed = app.buttons["agentChat.composer.collapsed"]
+            XCTAssertTrue(field.waitForExistence(timeout: 20) || collapsed.exists, "the composer\n\(app.debugDescription)")
+            assertNoStartNotice(app)
+            attach(app, "older-mac-open-\(mode)")
+            send("Hello", in: app)
+            XCTAssertTrue(text(app, "Update cmux on MacBook Pro").waitForExistence(timeout: 10), "the one line after Send\n\(app.debugDescription)")
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             let kept = NSPredicate(format: "value == 'Hello'")
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: kept, object: field)], timeout: 10), .completed,
                            "the draft stays\n\(app.debugDescription)")
-            attach(app, "older-mac-draft-\(mode)")
+            XCTAssertFalse(text(app, "hasn").exists, "never the old notice\n\(app.debugDescription)")
+            attach(app, "older-mac-after-send-\(mode)")
             app.terminate()
         }
     }
 
     // MARK: Helpers
+
+    /// No notice that the agent hasn't started, by its words or by the error capsule's place,
+    /// held for a moment (the old one came in the chat's first batch).
+    @MainActor
+    private func assertNoStartNotice(_ app: XCUIApplication) {
+        let notice = NSPredicate(format: "label CONTAINS[c] 'hasn' OR label CONTAINS[c] 'Send the first message' OR label CONTAINS[c] 'Update cmux'")
+        let shown = app.descendants(matching: .any).matching(notice).firstMatch
+        XCTAssertFalse(shown.waitForExistence(timeout: 3), "no start notice before a Send\n\(app.debugDescription)")
+    }
 
     @MainActor
     private func launch(_ script: String, dark: Bool, pause: String = "2") -> XCUIApplication {

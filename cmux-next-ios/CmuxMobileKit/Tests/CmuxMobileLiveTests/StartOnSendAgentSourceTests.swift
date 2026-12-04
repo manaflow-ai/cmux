@@ -256,17 +256,35 @@ import Testing
         #expect(store.clientError == AgentStartCopy.offline("MacBook Pro"))
     }
 
-    @Test func anOlderMacKeepsTheDraftWithTheOldBanner() async throws {
+    /// I51: an older Mac shows nothing when the chat opens (no "hasn't started" notice); the
+    /// message comes back after Send with the chat's one line.
+    @Test func anOlderMacSaysNothingUntilSendThenGivesTheDraftBack() async throws {
         let mac = Mac([])
         let source = source(mac, supported: false)
         let (store, task) = store(source)
         defer { task.cancel() }
-        try await waitUntil { store.clientError != nil }
-        #expect(store.clientError == AgentStartCopy.notStarted(agent: "Claude", mac: "MacBook Pro"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(store.clientError == nil, "nothing before a Send")
+        #expect(!store.hasTurns)
         source.send(prompt("hi", "p1"))
         try await waitUntil { store.returnedDraft != nil }
         #expect(store.returnedDraft?.text == "hi")
+        #expect(store.clientError == AgentStartCopy.update("MacBook Pro"))
+        #expect(!store.hasTurns, "the message never ran")
         #expect(mac.starts == 0)
+    }
+
+    /// A later reader of an older Mac's chat (the chat reopened) sees nothing either.
+    @Test func anOlderMacsReopenedChatSaysNothing() async throws {
+        let mac = Mac([])
+        let source = source(mac, supported: false)
+        let (first, task) = store(source)
+        defer { task.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        let reopened = AgentChatStore(source: source)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(first.clientError == nil)
+        #expect(reopened.clientError == nil)
     }
 
     @Test func anUnsupportedAnswerGivesTheMessageBack() async throws {
@@ -276,7 +294,7 @@ import Testing
         defer { task.cancel() }
         source.send(prompt("hi", "p1"))
         try await waitUntil { store.returnedDraft != nil }
-        #expect(store.clientError == AgentStartCopy.notStarted(agent: "Claude", mac: "MacBook Pro"))
+        #expect(store.clientError == AgentStartCopy.update("MacBook Pro"))
     }
 
     @Test func stopBeforeTheChatStartedGivesTheMessagesBack() async throws {

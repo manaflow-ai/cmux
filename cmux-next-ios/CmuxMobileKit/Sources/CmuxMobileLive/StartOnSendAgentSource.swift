@@ -21,7 +21,8 @@ private let startLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-sta
 /// - A folder no agent was trusted in yet: the messages come back, to trust it on the Mac.
 /// - The Mac offline: the messages wait ("Waiting for <Mac>…") and go once it is back. A start
 ///   that fails, Don't Start, Stop, or a Mac too old to start it: every waiting message comes
-///   back to the composer with why. None is ever dropped.
+///   back to the composer with the chat's one-line why. None is ever dropped.
+/// - Nothing shows before the first message: no notice that the agent hasn't started (I51).
 @MainActor
 public final class StartOnSendAgentSource: AgentSessionSource {
     /// What the source asks of the coordinator (its Mac's daemon and acpmux).
@@ -63,7 +64,8 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     public let summary: AgentSessionSummary
     let macName: String
     /// The Mac starts a tab's chat from the phone (`agent-session-start-app-tab-v1`); false: an
-    /// older Mac, whose first message still comes from cmux there (the old banner, drafts kept).
+    /// older Mac, where a message comes back after Send with "Update cmux on <Mac>…" (nothing
+    /// shows before it).
     let supported: Bool
     private let hooks: Hooks
     /// How many times the start waits for the Mac before the messages come back.
@@ -110,10 +112,9 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
         continuations.append(continuation)
         // A reader that comes later (the chat reopened) sees what is waiting now.
+        // Nothing before the first message: an older Mac answers that message (``enqueue``), not
+        // the open chat (Aziz, I51: no "hasn't started" notice, ever).
         var replay: [AgentSessionEvent] = []
-        if !supported, waiting.isEmpty {
-            replay.append(.clientError(AgentStartCopy.notStarted(agent: summary.agentName, mac: macName)))
-        }
         for (index, prompt) in waiting.enumerated() { replay += opened(prompt, at: index) }
         if let ask = openAsk { replay.append(.permissionRequest(ask)) }
         if !replay.isEmpty { continuation.yield(.batch(replay)) }
@@ -159,8 +160,9 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         // The same message sent again (its reply lost) is the one already waiting.
         guard !waiting.contains(where: { $0.promptID == prompt.promptID }) else { return }
         guard supported else {
+            // The chat's one line after Send, the draft back in the composer (as I17's refused tabs).
             emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
-                                reason: AgentStartCopy.notStarted(agent: summary.agentName, mac: macName)))
+                                reason: AgentStartCopy.update(macName)))
             return
         }
         waiting.append(prompt)
@@ -222,7 +224,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 emit(.permissionRequest(homeAsk(cwd: cwd, id: askID)))
                 return
             case .unsupported:
-                giveBack(AgentStartCopy.notStarted(agent: summary.agentName, mac: macName))
+                giveBack(AgentStartCopy.update(macName))
                 return
             case .offline:
                 waits += 1

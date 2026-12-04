@@ -2533,61 +2533,61 @@
         }
       }
     },
-    "mobile.agentChat.start.notStarted %@ %@": {
+    "mobile.agentChat.start.update %@": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يبدأ %1$@ في علامة التبويب هذه. أرسل الرسالة الأولى من cmux على %2$@؛ وستستمر المحادثة هنا."
+            "value": "حدِّث cmux على %@ لبدء هذه المحادثة. لم يُرسل."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ wurde in diesem Tab noch nicht gestartet. Sende die erste Nachricht von cmux auf %2$@; der Chat geht hier weiter."
+            "value": "Aktualisiere cmux auf %@, um diesen Chat zu starten. Nicht gesendet."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ hasn’t started in this tab. Send the first message from cmux on %2$@; the chat continues here."
+            "value": "Update cmux on %@ to start this chat. Not sent."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ no se ha iniciado en esta pestaña. Envía el primer mensaje desde cmux en %2$@; el chat continúa aquí."
+            "value": "Actualiza cmux en %@ para iniciar este chat. No enviado."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ n’a pas démarré dans cet onglet. Envoyez le premier message depuis cmux sur %2$@ ; la conversation continue ici."
+            "value": "Mettez à jour cmux sur %@ pour démarrer cette conversation. Non envoyé."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このタブでは %1$@ がまだ起動していません。%2$@ の cmux から最初のメッセージを送信すると、ここでチャットが続きます。"
+            "value": "このチャットを開始するには %@ の cmux をアップデートしてください。未送信。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 탭에서 %1$@이(가) 아직 시작되지 않았습니다. %2$@의 cmux에서 첫 메시지를 보내면 여기서 채팅이 이어집니다."
+            "value": "이 채팅을 시작하려면 %@에서 cmux를 업데이트하세요. 보내지 않음."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 尚未在此标签页中启动。请从 %2$@ 上的 cmux 发送第一条消息；聊天将在这里继续。"
+            "value": "请更新 %@ 上的 cmux 以开始此聊天。未发送。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 尚未在此分頁啟動。請從 %2$@ 上的 cmux 傳送第一則訊息；聊天會在這裡繼續。"
+            "value": "請更新 %@ 上的 cmux 以開始此聊天。未傳送。"
           }
         }
       }
