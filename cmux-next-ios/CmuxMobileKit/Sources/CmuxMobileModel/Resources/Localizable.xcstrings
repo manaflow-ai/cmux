@@ -28,6 +28,21 @@
         "ko": {"stringUnit": {"state": "translated", "value": "자동으로 다시 연결될 수 있습니다. 이를 방지하려면 Mac의 설정 → Mobile에서 끄세요."}},
         "ja": {"stringUnit": {"state": "translated", "value": "自動的に戻ることがあります。Mac の「設定」→「Mobile」でオフにすると防げます。"}}
       }
+    },
+    "mobile.mac.signedOut": {
+      "comment": "A Mac's status on the phone when its cmux lost its account (session revoked or expired): it stays offline until the person signs in on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Signed out — sign in on the Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abgemeldet – melde dich auf dem Mac an"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Déconnecté — connectez-vous sur le Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم تسجيل الخروج — سجّل الدخول على جهاز Mac"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sesión cerrada: inicia sesión en el Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已登出 — 請在 Mac 上登入"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已退出登录 — 请在 Mac 上登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃됨 — Mac에서 로그인하세요"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウトしました — Macでサインインしてください"}}
+      }
     }
   },
   "version": "1.0"

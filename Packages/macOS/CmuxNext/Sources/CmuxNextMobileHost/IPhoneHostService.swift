@@ -96,6 +96,8 @@ public final class IPhoneHostService {
         /// and its socket once connected. hostd's `chief` service dials it; without it hostd
         /// guesses `~/.cmux/chief/default`, which is not a DEV or tagged build's Chief.
         var chief: (@MainActor () async -> ChiefPlacement?)?
+        /// The account went away on its own (revoked or expired): hostd says so first (``signsOff``).
+        var sessionEnded: @MainActor () -> Bool = { false }
         /// Tests only: reads this Mac's identity key in place of the Keychain store
         /// (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``). Nil in the app.
         var macIdentity: (@Sendable (_ fileStoreOnRefusal: Bool) throws -> MobileHostMacIdentity)?
@@ -547,11 +549,6 @@ public final class IPhoneHostService {
         }
     }
 
-    /// The account (Stack user id) of a running key (`<user> NUL <team>`).
-    static func owner(of key: String) -> String? {
-        key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
     /// The person allowed iPhone connections again after a removal (Settings > Mobile >
     /// Allow Again): hostd registers this Mac as a new device.
     public func allowAgain() {
@@ -664,6 +661,7 @@ public final class IPhoneHostService {
         // signing out meanwhile must still stop it and show that state, not the wait.
         let waitingOnIdentity = identityRetry != nil
         guard key != running || (key == nil && waitingOnIdentity) else { return }
+        let signsOff = Self.signsOff(wasRunning: running != nil, allowed: allowed, signedIn: account != nil, sessionEnded: { self.dependencies?.sessionEnded() ?? false })
         identityRetry?.cancel()
         identityRetry = nil
         running = key
@@ -681,6 +679,7 @@ public final class IPhoneHostService {
         applying = Task { [weak self, logger, loginKeychain] in
             await previous?.value
             guard let want, let dependencies else {
+                if signsOff { await supervisor.signOff() }
                 await supervisor.stop(phase: .off)
                 if allowed, self?.account == nil { await supervisor.show(.unavailable(IPhoneHostStrings.signedOut)) }
                 return

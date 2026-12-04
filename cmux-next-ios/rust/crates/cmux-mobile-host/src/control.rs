@@ -310,6 +310,11 @@ pub enum Inbound {
     /// The app's theme and wallpaper, the whole state (`appearance.rs`).
     /// Boxed: the theme, wallpaper and look make it several times any other line.
     Appearance(Box<crate::appearance::FromApp>),
+    /// The app's account was signed out without the person asking (its session was revoked or expired):
+    /// say so on the signaling socket (`signed_out`, PROTOCOL.md "Signed-out Mac"), answer
+    /// `signed_out_sent`, and stop for good ([`crate::host::EXIT_SIGNED_OUT`]) so phones show the Mac
+    /// signed out instead of "Last seen".
+    SignedOut,
     /// The app's Cloud links for `need_cloud_links` `request`. `paid` (absent from an
     /// older app: false) says the account pays for cmux Cloud; `desktops` (absent: false) that
     /// the person lets phones view their Cloud machine's screen (`phone.cloudDesktop`).
@@ -358,6 +363,11 @@ pub enum Event {
     /// (`POST /v1/devices` answered `403 not_owner`). hostd exits (status 79); the app
     /// makes a new id for the signed-in account and starts hostd again.
     DeviceNotOwned,
+    /// The answer to `signed_out`: whether the `signed_out` frame reached the signaling socket
+    /// (false: no socket was up, or it did not go out in time). hostd exits (status 80) after it.
+    SignedOutSent {
+        sent: bool,
+    },
     /// A phone's link is up.
     PhoneUp {
         session_id: String,
@@ -481,6 +491,8 @@ pub struct Supplied {
     /// Simulator surface sources the app starts for the `surface` service.
     pub surface: std::sync::Arc<crate::browser::BrowserBroker>,
     pub session_exposure: watch::Receiver<SessionExposure>,
+    /// True once the app said its account was signed out (`signed_out`); the host loop stops on it.
+    pub signed_out: watch::Receiver<bool>,
 }
 
 /// Reads stdin until it ends, then exits the process (the app is gone).
@@ -490,6 +502,7 @@ pub fn spawn_stdin_reader() -> Supplied {
     let (devices_tx, devices) = watch::channel(None);
     let (identity_tx, identity) = watch::channel(None);
     let (exposure_tx, session_exposure) = watch::channel(load_session_exposure());
+    let (signed_out_tx, signed_out) = watch::channel(false);
     let initial = exposure_tx.borrow().clone();
     emit_exposure_state(&initial);
     let browser = std::sync::Arc::new(crate::browser::BrowserBroker::new(std::sync::Arc::new(emit)));
@@ -564,6 +577,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                         }
                     }
                 }
+                Some(Inbound::SignedOut) => {
+                    signed_out_tx.send_replace(true);
+                }
                 Some(Inbound::NeedsYou { items }) => crate::needs_you::set(items),
                 // Read off this loop: a wallpaper read never holds a token or a device line.
                 Some(Inbound::Appearance(appearance)) => {
@@ -593,7 +609,7 @@ pub fn spawn_stdin_reader() -> Supplied {
         crate::size_release::stop_and_release(crate::size_release::EXIT_WAIT).await;
         std::process::exit(0);
     });
-    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure }
+    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure, signed_out }
 }
 
 /// The wire name of a transport.
@@ -736,6 +752,11 @@ mod tests {
             Some(Inbound::BrowserGone { tab: "s4".into() })
         );
         assert_eq!(Inbound::parse(r#"{"type":"network_changed"}"#), Some(Inbound::NetworkChanged));
+        assert_eq!(Inbound::parse(r#"{"type":"signed_out"}"#), Some(Inbound::SignedOut));
+        assert_eq!(
+            serde_json::to_string(&Event::SignedOutSent { sent: true }).unwrap(),
+            r#"{"type":"signed_out_sent","sent":true}"#
+        );
         assert_eq!(
             Inbound::parse(
                 r#"{"type":"cloud_links","request":7,"links":[{"machine_id":"m","team_id":"t","name":"Cloud","socket":"/tmp/s","owner":true}]}"#

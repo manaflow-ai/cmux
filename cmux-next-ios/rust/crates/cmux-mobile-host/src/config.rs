@@ -114,6 +114,8 @@ pub struct HostConfig {
     /// Never offer or use 100.64.0.0/10 (Tailscale) addresses.
     pub exclude_cgnat: bool,
     pub session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    /// True once the supervising app said its account was signed out (`signed_out`); None unsupervised.
+    pub signed_out: Option<tokio::sync::watch::Receiver<bool>>,
     pub services: ServiceConfig,
 }
 
@@ -481,7 +483,8 @@ impl HostConfig {
             owner_user_id: env("CMUX_MOBILE_OWNER_USER_ID"),
             include_loopback: env("CMUX_MOBILE_INCLUDE_LOOPBACK").is_some_and(|v| v == "1"),
             exclude_cgnat: env("CMUX_MOBILE_EXCLUDE_CGNAT").is_some_and(|v| v == "1"),
-            session_exposure: supplied.map(|value| value.session_exposure),
+            session_exposure: supplied.as_ref().map(|value| value.session_exposure.clone()),
+            signed_out: supplied.map(|value| value.signed_out),
             services: ServiceConfig {
                 chief_socket: Some(chief_socket(
                     &env("CMUX_MOBILE_TUI_SOCKET_DIR")

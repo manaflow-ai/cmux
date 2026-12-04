@@ -32,6 +32,10 @@ pub struct MacPresence {
     pub last_seen_at: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_user_id: Option<String>,
+    /// When the Mac's cmux said its account was signed out (PROTOCOL.md "Signed-out Mac"), ISO; absent once it
+    /// connects again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_out_at: Option<String>,
 }
 
 /// `payload` of a `signal` message, tagged by `kind`.
@@ -237,6 +241,10 @@ pub enum SignalMessage {
     MailboxAck {
         results: Vec<MailboxResult>,
     },
+    /// Mac → backend: this Mac's cmux lost its account without the person signing out, and its host is
+    /// about to stop (PROTOCOL.md "Signed-out Mac"). Phones show it signed out instead of "Last seen".
+    #[serde(rename = "signed_out")]
+    SignedOut,
     Error {
         code: String,
         #[serde(default)]
@@ -760,6 +768,23 @@ impl SignalingClient {
         self.shared.out.push_signal(Signal::Text(text))
     }
 
+    /// Tell the backend this Mac's cmux is signed out (`signed_out`, PROTOCOL.md "Signed-out Mac"), before
+    /// the host stops.
+    pub fn send_signed_out(&self) -> Result<(), SignalingError> {
+        let text = serde_json::to_string(&SignalMessage::SignedOut).expect("signed_out serializes");
+        self.shared.out.push_signal(Signal::Text(text))
+    }
+
+    /// Say `signed_out`, close the socket and wait (at most `within`) until the frame went out: the host
+    /// stops right after, so a frame still queued would be lost. True when it went out in time.
+    pub async fn sign_off(&self, within: std::time::Duration) -> bool {
+        if self.send_signed_out().is_err() {
+            return false;
+        }
+        self.close();
+        tokio::time::timeout(within, self.shared.out.finished()).await.is_ok()
+    }
+
     /// Send one `link_stat` frame (PROTOCOL.md "Link stats"), already serialized. Refused (no
     /// send) once this socket's Worker said it does not know the frame ([`Self::sends_link_stats`]).
     pub fn send_link_stat(&self, text: String) -> Result<(), SignalingError> {
@@ -870,7 +895,7 @@ impl Shared {
                 let _ = self.mailbox.send(items.clone());
                 let _ = self.events.send(SignalingEvent::Mailbox(items));
             }
-            SignalMessage::MailboxAck { .. } => {}
+            SignalMessage::MailboxAck { .. } | SignalMessage::SignedOut => {}
             SignalMessage::Signal(envelope) => {
                 let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tx) = sessions.get(&envelope.session_id) {
@@ -1052,6 +1077,15 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(hello, SignalMessage::Hello { .. }));
+        // PROTOCOL.md "Signed-out Mac": the Mac's frame, and a presence that carries the mark.
+        assert_eq!(serde_json::to_string(&SignalMessage::SignedOut).unwrap(), r#"{"type":"signed_out"}"#);
+        let presence: SignalMessage = serde_json::from_str(
+            r#"{"type":"presence","mac":{"deviceId":"m","name":"Mac","online":false,"signedOutAt":"2026-12-03T23:53:37.000Z"}}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(presence, SignalMessage::Presence { ref mac } if mac.signed_out_at.as_deref() == Some("2026-12-03T23:53:37.000Z"))
+        );
     }
 
     #[test]

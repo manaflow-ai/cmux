@@ -404,7 +404,8 @@ extension AuthCoordinator {
                 generation: generation,
                 storeWriteHighWater: storeWriteHighWater,
                 expectedRefreshToken: nil,
-                reason: "validation returned no current user and no refresh token survives"
+                reason: "validation returned no current user and no refresh token survives",
+                ending: .sessionEnded
             )
         } catch {
             // Same staleness rule for the failure paths: a stale clear here
@@ -456,7 +457,8 @@ extension AuthCoordinator {
                     generation: generation,
                     storeWriteHighWater: storeWriteHighWater,
                     expectedRefreshToken: nil,
-                    reason: "validation failed and no refresh token survives"
+                    reason: "validation failed and no refresh token survives",
+                    ending: .sessionEnded
                 )
                 return
             }
@@ -472,7 +474,8 @@ extension AuthCoordinator {
                     generation: generation,
                     storeWriteHighWater: storeWriteHighWater,
                     expectedRefreshToken: survivingRefreshToken,
-                    reason: "validation failed with a session-clearing error"
+                    reason: "validation failed with a session-clearing error",
+                    ending: .sessionEnded
                 )
             case .preserveCachedSession:
                 preserveCachedSessionAfterValidationFailure()
@@ -512,7 +515,8 @@ extension AuthCoordinator {
         generation: UInt64,
         storeWriteHighWater: UInt64,
         expectedRefreshToken: String?,
-        reason: String = "unspecified"
+        reason: String = "unspecified",
+        ending: AuthSignOutRecord.Ending = .other
     ) async {
         guard tokenStoreWriteHighWater == storeWriteHighWater else { return }
         authLog.error(
@@ -525,6 +529,6 @@ extension AuthCoordinator {
         }
         guard generation == sessionGeneration,
               tokenStoreWriteHighWater == storeWriteHighWater else { return }
-        clearAuthState(reason: reason, preservePendingCode: true)
+        clearAuthState(reason: reason, ending: ending, preservePendingCode: true)
     }
 }

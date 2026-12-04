@@ -260,6 +260,11 @@ export interface MacPresence {
   kind?: string | null
   /** The peer relay the Mac offers its owner's other devices (PROTOCOL.md "Peer relays"); only while `online`. */
   peerRelay?: PeerRelayOffer
+  /**
+   * When the Mac's cmux said its account was signed out (a `signed_out` frame, PROTOCOL.md "Signed-out Mac"), ISO;
+   * absent once it connects again. The phone shows "signed out — sign in on the Mac" instead of "Last seen".
+   */
+  signedOutAt?: string
 }
 
 /** A Mac's peer relay offer as presence carries it (cmux-mobile-link `peer_relay.rs` `PeerRelayOffer`). */
@@ -442,6 +447,8 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("macs", "last_ping_at")
     // The Mac's last signaling connects, JSON ms (connectivity alerts: a host that restarted).
     addColumn("macs", "connects")
+    // When the Mac's cmux last said it was signed out (`signed_out` frame), ms; cleared by its next connect.
+    addColumn("macs", "signed_out_at", "INTEGER")
     // Devices deleted here, so a database read that raced the deletion cannot seed them back.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS forgotten (device_id TEXT PRIMARY KEY)`)
     // The last turn-ending push per Mac and session (`turnPushAllowed`); rows older than the window go.
@@ -1081,6 +1088,20 @@ export class TeamHub extends DurableObject<Env> {
     this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
   }
 
+  /**
+   * `signed_out` from a Mac socket (PROTOCOL.md "Signed-out Mac"): the Mac's cmux lost its account without the
+   * person signing out (the session was revoked or expired), and its host is about to stop. Recorded on the Mac's
+   * row, so a phone that connects later still reads it, and every socket of the team hears the Mac's presence
+   * again. The socket itself authenticated the Mac when it opened; the frame carries nothing else.
+   */
+  private signedOut(ws: WebSocket, att: Attachment) {
+    if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac says it is signed out")
+    const now = Date.now()
+    this.sql.exec(`UPDATE macs SET signed_out_at = ?, last_seen_at = ? WHERE device_id = ?`, now, now, att.deviceId)
+    const mac = this.macRow(att.deviceId)
+    if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
+  }
+
   /** `mailbox_ack` from a Mac socket: settles that Mac's own queued items; anything else is ignored or refused. */
   private mailboxAck(ws: WebSocket, att: Attachment, results: unknown) {
     if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac acknowledges mailbox items")
@@ -1176,7 +1197,8 @@ export class TeamHub extends DurableObject<Env> {
         att.modelKind ?? null
       )
       const connects = [...this.connectsOf(att.deviceId), Date.now()].slice(-8)
-      this.sql.exec(`UPDATE macs SET connects = ? WHERE device_id = ?`, JSON.stringify(connects), att.deviceId)
+      // A Mac connects only while its cmux is signed in: a signed-out mark from before is over.
+      this.sql.exec(`UPDATE macs SET connects = ?, signed_out_at = NULL WHERE device_id = ?`, JSON.stringify(connects), att.deviceId)
     }
 
     server.send(
@@ -1208,6 +1230,7 @@ export class TeamHub extends DurableObject<Env> {
       }
       if (f.type === "mailbox_ack") return this.mailboxAck(ws, att, f.results)
       if (f.type === "peer_relay") return this.peerRelay(ws, att, (f as { url?: unknown }).url)
+      if (f.type === "signed_out") return this.signedOut(ws, att)
       if (f.type === "link_stat") return message.length > MAX_LINK_STAT_FRAME ? undefined : this.linkStat(ws, att, f as Record<string, unknown>)
       if (f.type !== "signal") return this.error(ws, "bad_request", "unknown frame type")
       if (typeof f.to !== "string" || !UUID.test(f.to)) return this.error(ws, "bad_request", "to must be a deviceId")
@@ -1488,8 +1511,8 @@ export class TeamHub extends DurableObject<Env> {
 
   private macRow(deviceId: string) {
     return this.sql
-      .exec<{ name: string; owner_user_id: string; owner_project_id: string | null; team_id: string | null; last_seen_at: number | null; machine_id: string | null; model_kind: string | null }>(
-        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind FROM macs WHERE device_id = ?`,
+      .exec<{ name: string; owner_user_id: string; owner_project_id: string | null; team_id: string | null; last_seen_at: number | null; machine_id: string | null; model_kind: string | null; signed_out_at: number | null }>(
+        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind, signed_out_at FROM macs WHERE device_id = ?`,
         deviceId
       )
       .toArray()[0]
@@ -1517,7 +1540,8 @@ export class TeamHub extends DurableObject<Env> {
       machineId: r.machine_id ?? null,
       kind: r.model_kind ?? null,
       ...(quietMs !== undefined ? { quietMs } : {}),
-      ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {})
+      ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {}),
+      ...(r.signed_out_at ? { signedOutAt: new Date(r.signed_out_at).toISOString() } : {})
     }
   }
 
@@ -1531,7 +1555,7 @@ export class TeamHub extends DurableObject<Env> {
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 
-  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, peerRelay}`. */
+  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, peerRelay, signedOutAt}`. */
   private presenceOf(deviceId: string) {
     const p = this.presence(deviceId)!
     return {
@@ -1542,7 +1566,8 @@ export class TeamHub extends DurableObject<Env> {
       ...(p.machineId ? { machineId: p.machineId } : {}),
       ...(p.kind ? { kind: p.kind } : {}),
       ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
-      ...(p.peerRelay ? { peerRelay: p.peerRelay } : {})
+      ...(p.peerRelay ? { peerRelay: p.peerRelay } : {}),
+      ...(p.signedOutAt ? { signedOutAt: p.signedOutAt } : {})
     }
   }
 

@@ -156,14 +156,18 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     /// build of one account on one Mac. Lists do not group by it (``MacRoster``
     /// lists each build as its own Mac). Nil when the Mac never said (an older host).
     public var machineID: String?
+    /// When the Mac's cmux said its account was signed out (PROTOCOL.md "Signed-out Mac"); nil once it
+    /// connects again, and for a Worker or host that predates it. Shown instead of "Last seen".
+    public var signedOutAt: Date?
 
     public init(id: String, name: String, isOnline: Bool, lastSeenAt: Date? = nil, ownerUserID: String? = nil,
-                machineID: String? = nil) {
+                machineID: String? = nil, signedOutAt: Date? = nil) {
         self.id = id
         self.name = name
         self.isOnline = isOnline
         self.lastSeenAt = lastSeenAt
         self.ownerUserID = ownerUserID
         self.machineID = machineID
+        self.signedOutAt = signedOutAt
     }
 }

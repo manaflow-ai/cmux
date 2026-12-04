@@ -116,6 +116,11 @@ public final class AuthCoordinator {
     @ObservationIgnored var signOutEpoch: UInt64 = 0
     /// Why the app last signed out locally (``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)``).
     @ObservationIgnored private(set) var lastSignOutReason: String?
+    /// The last local sign-out, observable: the app shows "cmux is signed out" for a session that ended on its
+    /// own (``AuthSignOutRecord/Ending/sessionEnded``). Nil until the first sign-out of this launch.
+    public private(set) var lastSignOut: AuthSignOutRecord?
+    /// Called on the main actor with each local sign-out (telemetry: its ending and reason, never a token).
+    @ObservationIgnored public var onSignOut: (@MainActor (AuthSignOutRecord) -> Void)?
     /// Monotonic sign-in attempt count, allocating each flow's attempt id.
     @ObservationIgnored var signInAttemptCounter: UInt64 = 0
     @ObservationIgnored var authenticatedSessionIdentityContinuations: [
@@ -599,7 +604,7 @@ public final class AuthCoordinator {
         await client.clearLocalSession()
         finishSignOutCredentialCapture()
         if launch.includesDevAuth { debugCredentials = nil }
-        clearAuthState(reason: "signed out by the person", sessionTransitionAlreadyAnnounced: true)
+        clearAuthState(reason: "signed out by the person", ending: .deliberate, sessionTransitionAlreadyAnnounced: true)
         await waitForPostSignInHooksAfterSignOut(timeout: teardownTimeout)
 
         // Best-effort bounded server-side teardown with the captured tokens:
@@ -799,11 +804,15 @@ public final class AuthCoordinator {
     /// nothing could not be diagnosed (manaflow-ai/cmuxterm-hq#8831).
     func clearAuthState(
         reason: String,
+        ending: AuthSignOutRecord.Ending = .other,
         preservePendingCode: Bool = false,
         sessionTransitionAlreadyAnnounced: Bool = false
     ) {
-        authLog.error("Signing out locally reason=\(reason, privacy: .public)")
+        authLog.error("Signing out locally reason=\(reason, privacy: .public) ending=\(ending.rawValue, privacy: .public)")
         lastSignOutReason = reason
+        let record = AuthSignOutRecord(ending: ending, reason: reason, at: Date())
+        lastSignOut = record
+        onSignOut?(record)
         advanceSessionGeneration(notifySessionWillTransition: !sessionTransitionAlreadyAnnounced)
         cancelTeamScopeRecovery()
         latestSignInRefreshToken = nil
