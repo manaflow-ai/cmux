@@ -132,29 +132,36 @@ fn rescan_of_a_removed_worktree_still_says_so() {
     assert!(moved.map(|w| w.prunable || w.facts.is_err()).unwrap_or(true));
 }
 
-/// The time of one rescan with 20 and with 400 linked worktrees, printed;
-/// the larger repository may take at most twice as long (it took 20 times
-/// as long while every rescan listed them all).
+/// The git runs one rescan makes with 10 and with 150 linked worktrees:
+/// the same runs, none of them a listing. (On a real repository with 1,302
+/// linked worktrees one listing took 0.6 to 4.3 s; reading one worktree's
+/// HEAD took 0.05 to 0.12 s.)
 #[test]
-#[ignore = "measurement: cargo test -p cmux-worktree-care --test care_rescan -- --ignored --nocapture"]
-fn rescan_cost_is_flat_in_the_worktree_count() {
+fn rescan_runs_the_same_git_whatever_the_count() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut medians = Vec::new();
-    for count in [20, 400] {
-        let (_root, common, _paths) = repository(count);
+    let mut runs = Vec::new();
+    for count in [10, 150] {
+        let (root, common, _paths) = repository(count);
         let repo =
             inventory::scan_with_memo(&common, &[], Arc::new(FinishedMemo::memory())).unwrap();
         let target = repo.worktrees[0].path.clone();
-        let mut times: Vec<u128> = (0..9)
-            .map(|_| {
-                let start = Instant::now();
-                inventory::rescan(&repo, &target).unwrap();
-                start.elapsed().as_micros()
-            })
-            .collect();
-        times.sort_unstable();
-        println!("rescan_us worktrees={count} median={}", times[4]);
-        medians.push(times[4]);
+        let trace = shim(root.path());
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut path = root.path().join("bin").into_os_string();
+        path.push(":");
+        path.push(&old_path);
+        // SAFETY: ENV_LOCK keeps the other tests of this binary from reading PATH meanwhile.
+        unsafe { std::env::set_var("PATH", &path) };
+        let start = Instant::now();
+        let again = inventory::rescan(&repo, &target);
+        let elapsed = start.elapsed();
+        unsafe { std::env::set_var("PATH", &old_path) };
+        again.unwrap();
+        let log = std::fs::read_to_string(&trace).unwrap_or_default();
+        let git_runs = log.lines().count();
+        println!("rescan worktrees={count} git_runs={git_runs} us={}", elapsed.as_micros());
+        assert_eq!(listings(&trace), 0, "a rescan listed every worktree");
+        runs.push(git_runs);
     }
-    assert!(medians[1] <= medians[0] * 2 + 5_000, "rescan grew with the count: {medians:?}");
+    assert_eq!(runs[0], runs[1], "a rescan's git runs grew with the count: {runs:?}");
 }
