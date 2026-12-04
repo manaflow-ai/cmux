@@ -146,14 +146,14 @@ final class EngineDRowElement: UIAccessibilityElement {
         let context = document.context
         switch row.kind {
         case .prompt(let prompt, _, _, let isLast):
-            accessibilityLabel = String(localized: "You: \(prompt)")
-            actions.append(UIAccessibilityCustomAction(name: String(localized: "Copy")) { _ in
+            accessibilityLabel = String(localized: "mobile.agentChat.row.you", defaultValue: "You: \(prompt)", bundle: .module)
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "mobile.agentChat.row.copy", defaultValue: "Copy", bundle: .module)) { _ in
                 UIPasteboard.general.string = prompt
                 return true
             })
             if isLast {
                 let turnID = row.turnID
-                actions.append(UIAccessibilityCustomAction(name: String(localized: "Edit and Resend")) { _ in
+                actions.append(UIAccessibilityCustomAction(name: String(localized: "mobile.agentChat.row.editAndResend", defaultValue: "Edit and Resend", bundle: .module)) { _ in
                     context.editAndResend(turnID: turnID)
                     return true
                 })
@@ -161,13 +161,13 @@ final class EngineDRowElement: UIAccessibilityElement {
         case .block(let messageID, let block):
             accessibilityLabel = text
             if case .heading = block.kind { traits.insert(.header) }
-            actions.append(UIAccessibilityCustomAction(name: String(localized: "Copy")) { _ in
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "mobile.agentChat.row.copy", defaultValue: "Copy", bundle: .module)) { _ in
                 UIPasteboard.general.string = context.messageText(messageID)
                 return true
             })
             if let turn = document.turn(of: id), !document.store.isRunning || document.store.turns.last?.id != turn.id {
                 let store = document.store
-                actions.append(UIAccessibilityCustomAction(name: String(localized: "Retry")) { _ in
+                actions.append(UIAccessibilityCustomAction(name: String(localized: "mobile.agentChat.row.retry", defaultValue: "Retry", bundle: .module)) { _ in
                     store.retry(turn)
                     return true
                 })
