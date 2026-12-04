@@ -38,6 +38,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
+    /// The DEV switch `settings.appearanceCards` (``AppearanceCardStyle``); release builds ignore it.
+    @AppStorage(AppearanceCardStyle.switchKey) private var appearanceCardsSwitch: String?
     @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
@@ -145,7 +147,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     .accessibilityIdentifier("settings.longPressMenus")
                 }
                 Section {
-                    AppearanceTiles(selection: $settings.appearance)
+                    // Today's tiles, or one of cmux's own card directions in DEBUG and Demo builds (I39).
+                    AppearanceCards(selection: $settings.appearance, style: AppearanceCardStyle.resolve(stored: appearanceCardsSwitch))
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                     // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
                     // the app's own backgrounds stay the stock ones.
@@ -554,6 +557,7 @@ struct AppearanceTiles: View {
                 }
                 .buttonStyle(.cmuxPressFill)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("settings.appearance.card.\(mode.rawValue)")
             }
         }
     }
