@@ -294,8 +294,8 @@ jobs:
   # UNASKED_PUSH_NO_RUNNER (GitHub Zero phase 0, 2026-12-04): a branch push nobody asked to build takes no runner at
   # all. With CMUX_TUI_BRANCH_ON_REQUEST on (the default), cmux_tui_superseded_push.py keeps an ordinary branch's push
   # only for the trailer Cmux-Daemon-Tests: run or an earlier cmux-next dispatch of the same commit; every other push
-  # answered stale on this gate's runner and the run ended. 24 h to 2026-12-04 22Z: 2,194 of 3,054 runs of this
-  # workflow ran only this gate (629 runner-min, 6,252 queued min). The trailer is in the push event, so the decision
+  # answered stale on this gate's runner and the run ended; most runs of this workflow were only that gate. The
+  # trailer is in the push event, so the decision
   # moves into `if:` here and in tree-preflight: such a run is created with every job skipped. A re-run (attempt > 1),
   # a feat-cmux-next-* integration push, the trailer, or vars.CMUX_TUI_BRANCH_ON_REQUEST = '0' still take the gate as
   # before; a cmux-next dispatch made before the push no longer keeps it (dispatch this workflow on the branch, or
