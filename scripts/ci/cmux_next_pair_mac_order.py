@@ -1,7 +1,7 @@
-"""pair-e2e's mac-order leg (`cmux-next-ios-sim.sh pair-e2e mac-order`, or the trailer `Pair-E2E-Mac-Order: 1` on
-the commit under test while the fleet controller's word allowlist does not take `mac-order`): the paired phone's
-Workspaces list beside the Mac's sidebar, both real, from groups and loose workspaces seeded through the tagged
-Mac's daemon.
+"""pair-e2e's mac-order leg: the paired phone's Workspaces list beside the Mac's sidebar, both real, from groups and
+loose workspaces seeded through the tagged Mac's daemon. On with the trailer `Pair-E2E-Mac-Order: 1` on the commit
+under test (`cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --sign-in agent --arg pair-e2e
+--ref SHA`); the step script and the controller's pair-e2e words are reviewed-only, as for `Pair-E2E-Screens`.
 
 1. Seed, on the Mac's own daemon (its socket from the app's `debug.daemon`): two loose workspaces, a group
    "Ship" (open) and a group "Docs" (folded in the Mac's sidebar), two workspaces in each.
