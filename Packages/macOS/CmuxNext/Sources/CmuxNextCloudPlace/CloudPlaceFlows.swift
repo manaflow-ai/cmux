@@ -130,6 +130,8 @@ public final class CloudPlaceFlows {
     @ObservationIgnored private let liveLinger: Duration
     /// Each chat's pending linger (``finished(_:)``); dropped once it fires.
     @ObservationIgnored private var lingers: [String: DemandTimer] = [:]
+    /// Each move's step times, logged as it goes (``CloudMoveSpans``).
+    @ObservationIgnored private let spans = CloudMoveSpans()
 
     public init(defaults: UserDefaults = .standard, key: String = "cmux.cloud.placeModes", core: Core? = nil, clock: (@Sendable () -> UInt64)? = nil,
                 liveLinger: Duration = .milliseconds(2500)) {
@@ -340,7 +342,7 @@ public final class CloudPlaceFlows {
     }
 
     private func report(_ session: String, _ event: [String: Any]) -> Next {
-        var request: [String: Any] = ["event": event]
+        spans.note(session, event, at: nowMs); var request: [String: Any] = ["event": event]
         // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
         if let flow = flows[session], let object = try? JSONSerialization.jsonObject(with: flow) { request["flow"] = object }
         // main-actor-ok: the same one chat's flow plus one event.
