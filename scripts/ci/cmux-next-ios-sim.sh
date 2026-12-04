@@ -211,7 +211,9 @@
 #           sidebar beside the phone's Workspaces list (screens/mac-order-*.png),
 #           a live sidebar.move, and each device's own group folds: the phone's
 #           fold leaves the Mac's, the Mac's leaves the phone's, a relaunch keeps
-#           the phone's (cmux_next_pair_mac_order.py; mac-order.json).
+#           the phone's (cmux_next_pair_mac_order.py; mac-order.json). Until the
+#           fleet controller's word allowlist takes it, turn it on with the
+#           trailer `Pair-E2E-Mac-Order: 1` on the commit under test.
 #   open-live [runs=N]   (also `pair-e2e open-live=N`, `shots open-live=N`)
 #           pair-e2e, then one Claude chat on the paired Mac and N (5-20, default 5)
 #           launches of the phone into it (CMUX_MOBILE_OPEN_URL=cmux://tab/ID): launch
