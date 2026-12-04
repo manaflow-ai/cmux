@@ -603,8 +603,8 @@ def _run_jobs_paged(repo: str, run_id: int, api, size: int) -> list[dict]:
         data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={size}&page={page}") or {}
         batch = list(data.get("jobs") or [])
         jobs += batch
-        if len(batch) < size or page * size >= JOBS_MAX:
-            return jobs
+        if len(batch) < size or len(jobs) >= JOBS_MAX:
+            return jobs[:JOBS_MAX]
         page += 1
 
 
