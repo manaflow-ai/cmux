@@ -1131,6 +1131,9 @@ private struct LocalTmuxTransportProfile: RemoteTmuxTransportProfile {
     var remoteHalfSurvivesLocalExit: Bool { false }
 }
 
+private let localTmuxExecutablePath = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
+    .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+
 /// A stream that ends without tmux hearing a `detach-client` leaves its control client on the view
 /// session. On a live host an app's reconnect loop left 89 of them on one view session. The next
 /// stream must detach them, against a real tmux server rather than a scripted one, because the
@@ -1138,11 +1141,9 @@ private struct LocalTmuxTransportProfile: RemoteTmuxTransportProfile {
 @MainActor
 @Suite(.serialized)
 struct RemoteTmuxViewStaleClientTests {
-    @Test func connectingDetachesControlClientsEarlierStreamsLeftOnTheViewSession() async throws {
-        guard let tmuxPath = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            return
-        }
+    @Test(.enabled(if: localTmuxExecutablePath != nil, "requires a local tmux executable"))
+    func connectingDetachesControlClientsEarlierStreamsLeftOnTheViewSession() async throws {
+        let tmuxPath = try #require(localTmuxExecutablePath)
         let directory = URL(fileURLWithPath: "/tmp/cmux-xctest-iso", isDirectory: true)
             .appendingPathComponent("stale-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1189,11 +1190,9 @@ struct RemoteTmuxViewStaleClientTests {
     /// Two SSH aliases can reach the same account on the same tmux server. Each gets its own view
     /// stream because the aliases differ, and the second one's sweep must not detach the first
     /// one's live client: that ends the first view's stream and every mirror on it.
-    @Test func twoAliasesOfOneServerKeepBothViewStreams() async throws {
-        guard let tmuxPath = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            return
-        }
+    @Test(.enabled(if: localTmuxExecutablePath != nil, "requires a local tmux executable"))
+    func twoAliasesOfOneServerKeepBothViewStreams() async throws {
+        let tmuxPath = try #require(localTmuxExecutablePath)
         let directory = URL(fileURLWithPath: "/tmp/cmux-xctest-iso", isDirectory: true)
             .appendingPathComponent("alias-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

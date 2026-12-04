@@ -25,6 +25,11 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// Directory holding cmux's control sockets, or `nil` when cmux shares
     /// no connections because no private directory is available.
     public let controlSocketDirectoryPath: String?
+    /// The release app's generated socket directory. Keep this separately from
+    /// `controlSocketDirectoryPath`: a tagged directory can be unavailable
+    /// because its path is too long, but an old release path still must not be
+    /// reused by that build.
+    private let legacyGeneratedReleaseControlSocketDirectory: String?
     private let authenticationLockDirectory: URL
     /// Private option key carrying a resolved route's identity, or `true`
     /// when the route is sensitive but no identity could be resolved.
@@ -79,13 +84,23 @@ public struct SSHConnectionSharingOptions: Sendable {
             executableURL: Bundle.main.executableURL
         )
     ) {
-        let userID = Int(getuid())
+        self.init(home: NSHomeDirectory(), userID: Int(getuid()), build: build)
+    }
+
+    init(home: String, userID: Int, build: SSHControlSocketBuildIdentity) {
         self.userID = userID
         self.controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
-            home: NSHomeDirectory(),
+            home: home,
             userID: userID,
             build: build
         )
+        if build.namespace != nil, home.hasPrefix("/") {
+            let releaseDirectory = (home as NSString).appendingPathComponent(".cmux/ssh")
+            self.legacyGeneratedReleaseControlSocketDirectory =
+                (releaseDirectory as NSString).resolvingSymlinksInPath
+        } else {
+            self.legacyGeneratedReleaseControlSocketDirectory = nil
+        }
         self.authenticationLockDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     }
 
@@ -105,6 +120,15 @@ public struct SSHConnectionSharingOptions: Sendable {
         authenticationLockDirectoryPath: String? = nil
     ) {
         self.userID = userID
+        self.legacyGeneratedReleaseControlSocketDirectory = controlSocketDirectoryPath.flatMap {
+            let directory = URL(fileURLWithPath: $0, isDirectory: true)
+            let releaseDirectory = directory.deletingLastPathComponent()
+            guard Self.isBuildDirectoryName(directory.lastPathComponent),
+                  releaseDirectory.lastPathComponent == "ssh",
+                  releaseDirectory.deletingLastPathComponent().lastPathComponent == ".cmux"
+            else { return nil }
+            return releaseDirectory.path
+        }
         self.controlSocketDirectoryPath = controlSocketDirectoryPath.flatMap {
             SSHControlSocketDirectory.isUsable($0) ? $0 : nil
         }
@@ -747,28 +771,11 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// path to its own directory; preserving it as a custom path would reconnect to the release
     /// app's master. Custom paths under the same parent remain user-managed.
     private func isLegacyGeneratedReleaseControlPath(_ path: String) -> Bool {
+        guard let releaseDirectory = legacyGeneratedReleaseControlSocketDirectory else { return false }
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Recognize the old generated release route independently of whether the
-        // current build's namespaced directory could be prepared. A long home
-        // path can make that destination unusable, but preserving the old
-        // generated path would still join the release app's master.
-        if trimmed == "~/.cmux/ssh/%C"
-            || trimmed.range(of: #"\A(?:/Users/[^/]+|/private/var/[^/]+/[^/]+|~)/\.cmux/ssh/(?:%C|[0-9a-f]{40})\z"#, options: .regularExpression) != nil {
-            return true
+        return ["\(releaseDirectory)/", "~/.cmux/ssh/"].contains { prefix in
+            trimmed == prefix + "%C" || isResolvedControlPath(trimmed, in: String(prefix.dropLast()))
         }
-        guard let directory = controlSocketDirectoryPath else { return false }
-        let url = URL(fileURLWithPath: directory, isDirectory: true)
-        let directoryName = url.lastPathComponent
-        guard Self.isBuildDirectoryName(directoryName),
-              url.deletingLastPathComponent().lastPathComponent == "ssh" else {
-            return false
-        }
-        let releaseDirectory = url.deletingLastPathComponent().path
-        let prefix = releaseDirectory + "/"
-        guard trimmed.hasPrefix(prefix) else { return false }
-        let socketName = String(trimmed.dropFirst(prefix.count))
-        return socketName == "%C"
-            || socketName.range(of: #"\A[0-9a-f]{40}\z"#, options: .regularExpression) != nil
     }
 
     private func isResolvedControlPath(_ path: String, in directory: String) -> Bool {

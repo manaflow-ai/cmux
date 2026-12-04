@@ -383,7 +383,7 @@ final class RemoteTmuxControlConnection {
     }
 
     var isAwaitingCredentials: Bool {
-        guard !enterReceived, !sawMasterRefusedSession,
+        guard !enterReceived, credentialPromptCheck == nil, !sawMasterRefusedSession,
               !RemoteTmuxSSHTransport.indicatesMasterRefusedSession(stderrBuffer) else {
             return false
         }
@@ -1431,6 +1431,9 @@ final class RemoteTmuxControlConnection {
             // passcode reports as an unexplained failure instead of offering one.
             if !enterReceived {
                 await stderrTask?.value
+                // The prompt check already recorded a match. Let it decide even
+                // if later output pushed the prompt out of the bounded buffer.
+                await credentialPromptCheck?.value
                 guard generation == processGeneration,
                       connectionState == .connecting || connectionState == .connected
                 else { return }
@@ -1464,6 +1467,7 @@ final class RemoteTmuxControlConnection {
             // stream finishes) BEFORE classifying, so the decision can't race a
             // not-yet-delivered chunk and misclassify a gone session as transient.
             await stderrTask?.value
+            await credentialPromptCheck?.value
             // A teardown or state change may have raced the drain (e.g. deliberate
             // stop or stderr overflow aborting this reconnect attempt).
             guard generation == processGeneration,
