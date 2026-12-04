@@ -748,6 +748,14 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// app's master. Custom paths under the same parent remain user-managed.
     private func isLegacyGeneratedReleaseControlPath(_ path: String) -> Bool {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Recognize the old generated release route independently of whether the
+        // current build's namespaced directory could be prepared. A long home
+        // path can make that destination unusable, but preserving the old
+        // generated path would still join the release app's master.
+        if trimmed == "~/.cmux/ssh/%C"
+            || trimmed.range(of: #"\A(?:/Users/[^/]+|/private/var/[^/]+/[^/]+|~)/\.cmux/ssh/(?:%C|[0-9a-f]{40})\z"#, options: .regularExpression) != nil {
+            return true
+        }
         guard let directory = controlSocketDirectoryPath else { return false }
         let url = URL(fileURLWithPath: directory, isDirectory: true)
         let directoryName = url.lastPathComponent
@@ -757,10 +765,7 @@ public struct SSHConnectionSharingOptions: Sendable {
         }
         let releaseDirectory = url.deletingLastPathComponent().path
         let prefix = releaseDirectory + "/"
-        guard trimmed.hasPrefix(prefix) else {
-            return trimmed == "~/.cmux/ssh/%C"
-                || trimmed.range(of: #"\A~/.cmux/ssh/[0-9a-f]{40}\z"#, options: .regularExpression) != nil
-        }
+        guard trimmed.hasPrefix(prefix) else { return false }
         let socketName = String(trimmed.dropFirst(prefix.count))
         return socketName == "%C"
             || socketName.range(of: #"\A[0-9a-f]{40}\z"#, options: .regularExpression) != nil

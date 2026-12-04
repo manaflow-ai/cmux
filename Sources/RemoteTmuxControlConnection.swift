@@ -1436,7 +1436,7 @@ final class RemoteTmuxControlConnection {
                 else { return }
                 let disposition = RemoteTmuxReconnectDisposition.classify(
                     stderr: stderrForClassification,
-                    preControlOutput: preControlOutputBuffer,
+                    preControlOutput: preControlOutputBuffer + parser.unterminatedTail,
                     decoding: decoding
                 )
                 if disposition == .authRequired {
@@ -1477,7 +1477,7 @@ final class RemoteTmuxControlConnection {
             // refused) stays transient and keeps retrying.
             let disposition = RemoteTmuxReconnectDisposition.classify(
                 stderr: stderrForClassification,
-                preControlOutput: preControlOutputBuffer,
+                preControlOutput: preControlOutputBuffer + parser.unterminatedTail,
                 decoding: decoding
             )
             let unrecoverable = RemoteTmuxSSHTransport.indicatesUnrecoverableTransportFailure(stderrBuffer)
