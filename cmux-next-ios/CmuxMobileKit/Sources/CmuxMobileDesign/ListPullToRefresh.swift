@@ -19,11 +19,18 @@ import UIKit
 /// and a refresh at 186 pt of pull.
 ///
 /// The refresh never moves the rows: it opens no slot above them. Once it starts,
-/// the wheel turns on a glass circle that stays `overlayCenter` points under the
-/// search field, over the rows, as they spring back to their top (and while they
-/// are scrolled), then shrinks away. A slot held open while the refresh ran moved
-/// every row down 60 pt and back up again (Aziz, 2026-12-03: "there's always a
-/// weird loading spinner at the top", with the rows shifting under it).
+/// the wheel turns `overlayCenter` points under the search field, over the rows,
+/// as they spring back to their top (and while they are scrolled), then shrinks
+/// away. A slot held open while the refresh ran moved every row down 60 pt and
+/// back up again (Aziz, 2026-12-03: "there's always a weird loading spinner at the
+/// top", with the rows shifting under it).
+///
+/// The wheel is all it draws, as the system's: nothing behind it. A glass circle
+/// under the turning wheel showed for the first 0.25 s of every refresh, then
+/// dropped out in one frame (Aziz's recording, 2026-12-03: "a weird glass circle
+/// background somewhere behind the spinner"). One pull starts one refresh: a
+/// refresh that ends while the finger still holds the list shows nothing more
+/// until the finger lifts.
 @MainActor
 public final class ListPullToRefresh {
     /// Pull past the list's top that starts a refresh.
@@ -55,6 +62,10 @@ public final class ListPullToRefresh {
     private let action: () async -> Void
     private let indicator = ListRefreshIndicator()
     public private(set) var isRefreshing = false
+    /// This pull already started its refresh: no ticks and no second refresh until the finger
+    /// lifts or the list is back at its top (a refresh that ended under a held finger started
+    /// another one at once, the wheel restarting in place).
+    private var awaitsRelease = false
 
     public init(scrollView: UIScrollView, action: @escaping () async -> Void) {
         self.scrollView = scrollView
@@ -79,10 +90,13 @@ public final class ListPullToRefresh {
     public func scrolled() {
         guard let scrollView else { return }
         let distance = distance(scrollView)
+        // A new pull starts once the finger lets go or brings the list back to its top.
+        if !scrollView.isDragging || distance <= 0 { awaitsRelease = false }
         if !isRefreshing {
             let pull = Pull(distance: distance)
-            indicator.showTicks(scrollView.isDragging ? pull.ticks : min(pull.ticks, indicator.shownTicks))
-            if scrollView.isDragging, pull.triggers { begin() }
+            let ticks = awaitsRelease ? 0 : pull.ticks
+            indicator.showTicks(scrollView.isDragging ? ticks : min(ticks, indicator.shownTicks))
+            if scrollView.isDragging, !awaitsRelease, pull.triggers { begin() }
         }
         layout(scrollView, distance: distance)
     }
@@ -97,6 +111,7 @@ public final class ListPullToRefresh {
     private func begin() {
         guard let scrollView else { return }
         isRefreshing = true
+        awaitsRelease = scrollView.isDragging
         indicator.startSpinning()
         layout(scrollView, distance: distance(scrollView))
         Task { @MainActor [weak self] in
@@ -135,40 +150,26 @@ public final class ListPullToRefresh {
 }
 
 /// The refresh wheel: 8 rounded ticks around a centre, as `UIRefreshControl`
-/// draws them (30 pt across, measured on the iOS 27 simulator). While it turns
-/// over the rows it sits on a glass circle `side` across, so the rows under it
-/// never show through its ticks.
+/// draws them (30 pt across, measured on the iOS 27 simulator), and nothing else:
+/// no glass, fill or shadow behind them, pulled or turning.
 @MainActor
 final class ListRefreshIndicator: UIView {
+    /// The wheel's frame (its ticks reach 15 pt from the centre).
     static let side: CGFloat = 40
     /// Above every row and header of the list (their layers' `zPosition` is their layout `zIndex`).
     static let overRows: CGFloat = 1_000
     private static let count = 8
     private var ticks: [CAShapeLayer] = []
     private let wheel = CALayer()
-    /// The glass circle under the turning wheel; clear while the list is pulled.
-    private let chip: UIVisualEffectView = {
-        let chip = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        chip.isUserInteractionEnabled = false
-        // Glass draws its own round shape: a clip would render it offscreen every frame the rows move.
-        chip.layer.cornerRadius = ListRefreshIndicator.side / 2
-        chip.layer.cornerCurve = .circular
-        chip.alpha = 0
-        return chip
-    }()
     private(set) var shownTicks = 0
     private(set) var isCollapsing = false
     private var collapse: UIViewPropertyAnimator?
-    /// The chip is shown (tests).
-    var showsChip: Bool { chip.alpha > 0 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityIdentifier = "list.refresh"
-        addSubview(chip)
-        // The wheel draws above the chip's layer.
         layer.addSublayer(wheel)
         for index in 0 ..< Self.count {
             let tick = CAShapeLayer()
@@ -196,7 +197,6 @@ final class ListRefreshIndicator: UIView {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        chip.frame = bounds
         wheel.frame = bounds
         for tick in ticks { tick.position = CGPoint(x: bounds.midX, y: bounds.midY) }
         CATransaction.commit()
@@ -225,10 +225,6 @@ final class ListRefreshIndicator: UIView {
         transform = .identity
         alpha = 1
         shownTicks = Self.count
-        // The glass comes in under the wheel as it starts over the rows.
-        let glassIn = CmuxMobileTheme.standard.motion.snap.animator()
-        glassIn.addAnimations { [chip] in chip.alpha = 1 }
-        glassIn.startAnimation()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, tick) in ticks.enumerated() {
@@ -248,8 +244,8 @@ final class ListRefreshIndicator: UIView {
         wheel.add(turn, forKey: "turn") // motion: allow activity indicator (shows work; discrete steps, as UIActivityIndicatorView)
     }
 
-    /// Done: the wheel and its glass shrink away (fade under Reduce Motion), as `UIRefreshControl`'s
-    /// wheel does; `done` runs once they are gone.
+    /// Done: the wheel shrinks away (fades under Reduce Motion), as `UIRefreshControl`'s
+    /// wheel does; `done` runs once it is gone.
     func stopSpinning(_ done: (() -> Void)? = nil) {
         isCollapsing = true
         let theme = CmuxMobileTheme.standard
@@ -275,7 +271,6 @@ final class ListRefreshIndicator: UIView {
         isCollapsing = false
         transform = .identity
         alpha = 1
-        chip.alpha = 0
         shownTicks = -1
         showTicks(0)
         isHidden = true

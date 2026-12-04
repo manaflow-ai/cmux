@@ -1,0 +1,21 @@
+{
+  "id": "list-refresh-wheel-only",
+  "title": "Pull to refresh on the iPhone's lists (Workspaces, Home's Chiefs, PagedList) draws only the wheel, as the system's: no glass, blur, fill or shadow behind it at the start of the pull, at the threshold, while it turns, while it shrinks away or after a cancelled pull; one held pull starts one refresh",
+  "source": [
+    "regression:32"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"
+  ],
+  "ui": [
+    "WorkspacesPullToRefreshUITests",
+    "HomePullToRefreshUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift",
+    "cmux-next-ios/UITests/WorkspacesPullToRefreshUITests.swift"
+  ]
+}
