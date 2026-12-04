@@ -29,6 +29,7 @@ SWITCH = KIT / "CmuxMobileModel/DevSwitches/DevSwitch+BillingEnabled.swift"
 CATALOG = KIT / "CmuxMobileModel/DevSwitches/DevSwitchCatalog.swift"
 AUTH = KIT / "CmuxMobileAuth/CmuxMobileAuthModel.swift"
 ROOT_VIEW = KIT / "CmuxMobileShell/RootView.swift"
+SHELL_VIEW = KIT / "CmuxMobileShell/ShellView.swift"
 MANAGE = KIT / "CmuxMobileSettings/ManageSubscriptions.swift"
 ENTRY_POINT = BILLING / "CmuxMobileBilling/BillingEntryPoint.swift"
 # Sources the app links that may name StoreKit APIs: the billing package (reached only through a
@@ -118,9 +119,10 @@ class BillingGateSourceTests(unittest.TestCase):
         for surface in (".environment(offeredBilling)", "guard let billing = offeredBilling else { return nil }",
                         "sellsPlans: offeredBilling != nil"):
             self.assertIn(surface, root)
-        ungated = [m.group(0) for m in re.finditer(r"\.environment\(billing\)", root)]
-        # ShellView re-injects what it read from the environment (already the gated model).
-        shell_view = root[root.index("struct ShellView: View {"):]
+        # ShellView (its own file) re-injects what it read from the environment (already the gated model).
+        shell_view = SHELL_VIEW.read_text()
+        self.assertIn("@Environment(BillingModel.self) private var billing: BillingModel?", shell_view)
+        ungated = [m.group(0) for m in re.finditer(r"\.environment\(billing\)", root + shell_view)]
         # ShellView's and setupPlanPage's (whose `billing` is `let billing = offeredBilling`).
         self.assertEqual(len(ungated), shell_view.count(".environment(billing)") + 1, "the root injects only offeredBilling")
         uses = {case: [] for case in cases}
