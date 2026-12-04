@@ -73,7 +73,9 @@ import UiShellShootKit
 // (`cmux-ci run --class light --script scripts/ci/run-swift-testing-suites.sh --arg Prototypes/UiLayerHost --display`);
 // it writes Prototypes/UiLayerHost/.build/ui-shell (the step's --artifact is that folder's shots.tar).
 @MainActor
-@Suite struct UiShellShootTests {
+// Serialized: every test opens, shows and hides windows in the one NSApp, and the shooter counts the windows a
+// scene made visible, so two tests at once take and hide each other's windows (the suite hung on cmux8, 7c24f6a).
+@Suite(.serialized) struct UiShellShootTests {
     @Test func shotsAreOpaqueInEachAppearance() throws {
         // A transparent 4x4 bitmap with one half-clear pixel: the copy has no clear pixel left.
         let clear = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
