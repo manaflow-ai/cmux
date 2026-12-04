@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47254598573",
+  "recorded_at": "2026-12-04T03:00:38Z",
+  "reason": "cmux-tui 5557a0fa20ec changes the image's cmux-tui (pinned b6a0ccdc54ec)",
+  "dry_run": false,
+  "cmux_tui": "5557a0fa20ecb975eaec83707f7bf7bfc92c4b7e",
+  "fixes": [
+    {
+      "sha": "1ef69abccb3a16fd6774ecc6b6827bff4dd7f925",
+      "mergedAt": "2026-12-03T18:20:18-08:00",
+      "subject": "daemon: the phone's first prompt starts any agent tab (#73978)"
+    },
+    {
+      "sha": "e05bc0bbcf99c3faedeba578685aa68fa4f69e44",
+      "mergedAt": "2026-12-04T02:15:22Z",
+      "subject": "Cloud: the agent resizes its own machine (cmux machine resize, machine_resize) (#73916)"
+    },
+    {
+      "sha": "b643ef27715980f4a5001485c801fa78e5b84cb5",
+      "mergedAt": "2026-12-03T18:15:05-08:00",
+      "subject": "Move to Cloud: an agent's move asks the person in the chat instead of refusing (#73947)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T03:00:38Z",
+    "snapshot_id": "sh-2a88fdc15ecb457abf4888d8c66d1c5c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47254598573): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d74a3a4f977b7cb4f0bd0283e69db6409c6e2195",
+    "image": "cloud-native-auto-5557a0fa-47254598573-1",
+    "revision": "ci-47254598573-1",
+    "at": "2026-12-04T03:00:38Z"
+  },
+  "rolled_back": false
+}
