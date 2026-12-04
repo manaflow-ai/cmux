@@ -460,11 +460,16 @@ for m in majors:
             s.get("crashes", "-"), s.get("hang_reports", "-"), s.get("faults", "-"), fail)
     else:
         s = load("summary.json")
-        bad = fail or s.get("crashes", 0) or s.get("hangs", 0) or s.get("relaunches", 0) or s.get("guest_lost_at") is not None
+        # A run whose input or palette never worked tested nothing it claims: FAIL, never a quiet PASS.
+        # A summary without the palette canary (an older fuzz.py) is one too.
+        harness = list(s.get("harness_failed", [])) + ([] if not s or "palette_canary" in s else ["no palette canary"])
+        bad = (fail or harness or s.get("crashes", 0) or s.get("hangs", 0) or s.get("relaunches", 0)
+               or s.get("guest_lost_at") is not None)
         verdict = "NO-VERDICT" if not s else ("FAIL" if bad else "PASS")
-        line = "%-4s %-8s %-5s %-10s steps=%-5s crashes=%-3s hangs=%-3s dead=%-3s faults=%-4s %s" % (
+        line = "%-4s %-8s %-5s %-10s steps=%-5s crashes=%-3s hangs=%-3s dead=%-3s faults=%-4s %s%s" % (
             m, s.get("os", "?"), suite, verdict, s.get("steps", 0), s.get("crashes", 0),
-            s.get("hangs", 0), s.get("relaunches", 0), s.get("faults", 0), fail)
+            s.get("hangs", 0), s.get("relaunches", 0), s.get("faults", 0), fail,
+            (" harness=" + "; ".join(harness)) if harness else "")
     rows[m] = {**s, "suite": suite, "verdict": verdict, "failure": fail}
     verdicts.append(verdict)
     print(line)

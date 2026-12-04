@@ -1,5 +1,70 @@
 # macOS matrix results
 
+## Every release, 2026-12-04 (sweep.sh)
+
+Build under test: nightly 4727772471501 (cmux NIGHTLY, notarized); upgrade suite from nightly 4648621833801. Suites
+basics (fresh home), upgrade (the older build's data, then the bundle swapped) and fuzz (10 min, seed 1). Hosts:
+aws-m4pro-6 (macOS 26.5.2), aws-m4pro-5, ultra2 (macOS 27.0), Tart 2.40.1, Cirrus Labs vanilla images pinned by
+digest in images.json. A tag that boots a later point release is listed as "tag (boots)".
+
+| Release | Boots (build) | Basics | Upgrade | Fuzz | Notes |
+|---------|---------------|--------|---------|------|-------|
+| 14.0 | 14.0 (23A339) | PASS; FAIL with the hook step | PASS | PASS | Crash E below: the daemon aborts after a hook |
+| 14.1 tag | 14.3 (23D56) | PASS | PASS | PASS | |
+| 14.2 | - | - | - | - | no public image |
+| 14.3 tag | 14.4 (23E214) | PASS | PASS | PASS | |
+| 14.4.1 tag | 14.5 (23F79) | FAIL (old hook check) | PASS | PASS | rerun pending |
+| 14.5 | 14.5 (23F79) | PASS | FAIL new_launch | PASS | see "Upgrade: new build exits 0" |
+| 14.6 tag | 14.7.4 (23H420) | PASS | PASS | PASS | |
+| 14.6.1 | 14.6.1 (23G93) | PASS | PASS | PASS | |
+| 14.7.6 | 14.7.6 (23H626) | PASS | PASS | PASS | |
+| 14.7.7 | 14.7.7 (23H723) | PASS | PASS | PASS | |
+| 14.8 | 14.8 (23J21) | PASS | PASS | PASS | |
+| 14.8.3 | 14.8.3 (23J220) | PASS | PASS | PASS | |
+| 14.8.7 | 14.8.7 (23J520) | PASS | PASS | PASS | |
+| 15.0 tag | 15.0.1 | PASS | FAIL new_launch (aws-m4pro-5) | PASS | |
+| 15.1 | 15.1.1 | PASS | FAIL (aws-m4pro-5); PASS (ultra2) | PASS | |
+| 15.1.1 | 15.1.1 (24B91) | PASS | PASS | PASS | |
+| 15.2 tag | 15.3.1 (24D70) | PASS | FAIL new_launch | PASS | |
+| 15.3.2 | 15.3.2 (24D81) | PASS | FAIL new_launch | PASS | |
+| 15.4 | 15.4 (24E248) | PASS | PASS | PASS | |
+| 15.4.1 to 15.7.7 | | | | | running |
+| 26.0 | 26.0 | PASS | PASS | PASS | |
+| 26.1 | 26.1 | PASS | PASS | PASS | |
+| 26.2, 26.3 | | FAIL (old hook check) | PASS | PASS | rerun pending |
+| 26.4 | | FAIL (Settings OCR) | | | rerun pending |
+| 26.5 | | FAIL (Settings OCR) | FAIL (quit, exit 137) | | rerun pending |
+| 26.6.1 | 26.6.1 | PASS | PASS | PASS | |
+| 26.6.2 | 26.6.2 | FAIL (omnibar OCR) | | | rerun pending |
+| 27.0 | 27.0 (26A428) | PASS on rerun (first: Home OCR) | PASS on rerun (first: quit, exit 137) | PASS | |
+| 27.2 | - | - | - | - | needs a macOS 27.2 host |
+
+Renders (render_diff.py over every tour shot): within each major, 0 surfaces differ on 14 and 15; on 26 the only
+two flags are 0-byte shots (a capture that failed, not a frame). Across majors every surface differs by about the
+same amount (wallpaper, Dock, and the tour's own state); no surface is blank on any release.
+
+### Harness bug: named keys typed their letters (fixed at cause)
+
+- `rfb.parse_chord("return")` read the name letter by letter, so the VNC client pressed r, e, t, u, n together and
+  typed "retun"; "esc" typed "esc" and "down" typed "down". Every palette step of the tour and the fuzz typed its
+  title and never ran it, Escape never closed a sheet, and the Settings walk never moved. Seen in the 27.0 tour
+  shots: the composer holds "new workspaceretunecho tour-...". Every fuzz run from a230b06e7457 (2026-10-19) to
+  this fix covered the CLI actions and the modifier chords only.
+- Fix: a name in `KEYSYM` is one key (`tests/test_macos_matrix_rfb.py`). The fuzz suite runs again on every
+  release with the fix (table above: "fuzz, fixed tour").
+
+### Crash E: macOS 14.0, the daemon aborts on the first hook (fixed at cause)
+
+- basics' hook step (a producer, a hook running `/usr/bin/touch`, a journal append) on 14.0 (23A339): the bundled
+  `bin/cmux` (`cmux-tui`) aborts with `DYLD, missing symbol called` 25 times; every hook after that is lost. 14.5 and
+  later have the symbol. Evidence: `artifacts/macos-matrix/14.0-before/` (the .ips, result.json, shots).
+- Cause: dda8c8f2a52ad67784895220e26c5387377cc181 (lawrencecchen, 2026-08-09, "fix(tui): preserve process identity
+  through cleanup") calls `proc_signal_with_audittoken`, which libsystem_kernel on 14.0 does not export. ld64 binds
+  it lazily, so the binary loads and the call aborts.
+- Fix: 159b132a3f96 looks the function up with dlsym once and falls back to `kill(2)` after the same identity check.
+  Class fix: `macho_minos.py exports` checks every import of every Mach-O against the real 14.0 export list
+  (`scripts/ci/macos-floor/exports-14.0.bin`, 195,875 symbols of 211 libraries, dumped from the 14.0 guest).
+
 ## Smoke (smoke.py)
 
 One line per major. Build perf-1023-2138-v1 = fleet DEV build job 41616be56ffa91bfe6ad62d4 (commit 86d19391a0c, Linux

@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""scripts/fuzz/macos-matrix/rfb.py: a chord spec becomes the keys the VNC client presses."""
+"""scripts/fuzz/macos-matrix/rfb.py: a chord spec becomes the keys the VNC client presses; and a fuzz run whose
+palette never ran a command (scripts/fuzz/macos-matrix/vm.sh's verdict, fuzz.py's palette canary) is no PASS."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
+import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RFB = ROOT / "scripts/fuzz/macos-matrix/rfb.py"
+VM = ROOT / "scripts/fuzz/macos-matrix/vm.sh"
+FUZZ = ROOT / "scripts/fuzz/macos-matrix/fuzz.py"
 spec = importlib.util.spec_from_file_location("macos_matrix_rfb", RFB)
 rfb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rfb)
@@ -32,6 +40,59 @@ class ParseChord(unittest.TestCase):
             names = rfb.parse_chord(spec_)
             syms = [rfb.KEYSYM.get(n, ord(n) if len(n) == 1 else None) for n in names]
             self.assertNotIn(None, syms, spec_)
+
+
+    def test_a_spec_that_is_not_one_key_is_refused(self) -> None:
+        # The bug class: a spec read as several keys types letters into the focused field and the step "passes".
+        for spec_ in ("retrun", "cmd+foo", "⌘K ⌘S", "escape key"):
+            with self.assertRaises(ValueError, msg=spec_):
+                rfb.chord_keysyms(spec_)
+        self.assertEqual(rfb.parse_chord("⌃⇧Tab"), ["ctrl", "shift", "tab"])
+        self.assertEqual(len(rfb.chord_keysyms("⌃⇧Tab")), 3)
+
+    def test_every_key_the_fuzz_presses_is_one_key(self) -> None:
+        # fuzz.py refuses its own tour and named keys at start when one is not one key (check_script_keys).
+        src = FUZZ.read_text()
+        chords = re.findall(r'_k\("([^"]+)"', src) + re.findall(r'vnc\.chord\("([^"]+)"\)', src)
+        self.assertIn("return", chords)
+        for c in chords:
+            rfb.chord_keysyms(c)
+
+
+def verdict_script() -> str:
+    text = VM.read_text()
+    start = text.index('python3 -I - "$RUN" "$MAJORS" "$SUITE" "$RESULTS" <<\'PY\'\n')
+    body = text[text.index("\n", start) + 1:]
+    return body[:body.index("\nPY\n")]
+
+
+class FuzzVerdict(unittest.TestCase):
+    def verdict(self, summary: dict) -> tuple[str, str]:
+        with tempfile.TemporaryDirectory() as run:
+            pathlib.Path(run, "15").mkdir()
+            pathlib.Path(run, "15", "summary.json").write_text(json.dumps(summary))
+            r = subprocess.run([sys.executable, "-I", "-", run, "15", "fuzz", ""], input=verdict_script(),
+                               text=True, capture_output=True, timeout=60)
+            return re.search(r"MATRIX VERDICT (\S+)", r.stdout).group(1), r.stdout
+
+    BASE = {"os": "15.5", "steps": 200, "crashes": 0, "hangs": 0, "relaunches": 0, "faults": 0}
+
+    def test_a_clean_run_whose_palette_ran_passes(self) -> None:
+        ok = {**self.BASE, "harness_failed": [], "palette_canary": [{"ok": True, "at": "start"}]}
+        self.assertEqual(self.verdict(ok)[0], "PASS")
+
+    def test_a_dead_palette_fails_loudly(self) -> None:
+        dead = {**self.BASE, "harness_failed": ["palette canary (start): 'New Workspace' ran no command (workspaces 1 -> 1)"],
+                "palette_canary": [{"ok": False, "at": "start"}]}
+        verdict, out = self.verdict(dead)
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("harness=palette canary", out)
+
+    def test_a_summary_without_the_canary_is_no_pass(self) -> None:
+        # An older fuzz.py checked nothing: its clean-looking summary must not pass.
+        verdict, out = self.verdict(dict(self.BASE))
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("no palette canary", out)
 
 
 if __name__ == "__main__":

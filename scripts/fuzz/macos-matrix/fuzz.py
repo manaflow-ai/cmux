@@ -31,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rfb import RFB  # noqa: E402
+from rfb import RFB, chord_keysyms  # noqa: E402
 
 # Shortcuts the user named, sent as real keys whatever the action table says.
 NAMED_KEYS = (
@@ -309,7 +309,8 @@ def plan_step(rng: random.Random, actions: list[dict]) -> dict:
         a = rng.choice(actions)
         return {"kind": "palette", "title": a["title"]}
     if r < 0.58:
-        bound = [x["shortcut"] for x in actions if x.get("shortcut") and "…" not in x["shortcut"]]
+        bound = [x["shortcut"] for x in actions if x.get("shortcut") and "…" not in x["shortcut"]
+                 and is_one_key(x["shortcut"])]
         return {"kind": "key", "chord": rng.choice(NAMED_KEYS + bound)}
     if r < 0.66:
         return {"kind": "type", "text": rng.choice(TEXT)}
@@ -386,6 +387,46 @@ def run_step(step: dict, g: Guest, vnc: RFB) -> str:
         # sleep-ok: the repro step's own recorded length; replaying it is the point
         time.sleep(min(max(float(step.get("seconds", 1)), 0), 120))
     return "ok"
+
+
+def is_one_key(spec: str) -> bool:
+    """A chord the VNC client can press as modifiers plus one key (rfb.chord_keysyms)."""
+    try:
+        chord_keysyms(spec)
+        return True
+    except ValueError:
+        return False
+
+
+def check_script_keys(steps: list[dict]) -> None:
+    """Refuse a tour or repro whose key step is not one key: it would type its name's letters and pass."""
+    bad = [s["chord"] for s in steps if s.get("kind") == "key" and not is_one_key(s["chord"])]
+    bad += [k for k in NAMED_KEYS if not is_one_key(k)]
+    if bad:
+        raise SystemExit(f"key steps that are not modifiers plus one key: {bad}")
+
+
+CANARY_TITLE = "New Workspace"
+
+
+def palette_canary(g: Guest, vnc: RFB) -> dict:
+    """Run one palette command whose effect the CLI can see (New Workspace adds a workspace).
+
+    A palette step only types a title and presses Return; nothing else checks that the command ran. This is
+    that check: when it fails, every palette step of the run was a no-op, and the run is not a PASS. (The
+    "retun" bug, 2026-10-19 to 2026-12-04, made every palette step type its title and run nothing.)
+    """
+    g.refocus()
+    vnc.chord("esc")
+    before = workspace_count(g)
+    note = run_step(_p(CANARY_TITLE), g, vnc)
+    after = before
+    for _ in range(10):  # the new workspace shows in the list within a few seconds
+        after = workspace_count(g)
+        if after > before >= 0:
+            break
+        time.sleep(0.5)
+    return {"ok": after > before >= 0, "title": CANARY_TITLE, "before": before, "after": after, "note": note}
 
 
 def workspace_count(g: Guest) -> int:
@@ -550,6 +591,8 @@ def main() -> int:
         walk = (plan_step(rng, actions) for _ in (itertools.count() if count is None else range(count)))
         steps = itertools.chain(tour, walk)
 
+    check_script_keys([dict(t) for t in TOUR] if not o.replay else
+                      [json.loads(l)["step"] for l in open(o.replay) if l.strip()])
     summary_input = check_input(g, vnc)
     print("input check:", json.dumps(summary_input), flush=True)
     if o.probe_keys or not summary_input["ok"]:
@@ -567,7 +610,12 @@ def main() -> int:
     seen: set[str] = set()
     t0 = time.time() - 5
     summary = {"os": osver, "seed": o.seed, "steps": 0, "crashes": 0, "hangs": 0, "relaunches": 0,
-               "actions_known": len(actions), "input": summary_input}
+               "actions_known": len(actions), "input": summary_input, "harness_failed": []}
+    if not summary_input["ok"]:
+        summary["harness_failed"].append("input check: no keysym gives Command (Cmd+N added no workspace)")
+    # The palette must run commands, at the start and again at the end (vm.sh fails the run otherwise).
+    canaries = summary["palette_canary"] = [dict(palette_canary(g, vnc), at="start")]
+    print("palette canary:", json.dumps(canaries[-1]), flush=True)
 
     def finding(kind: str, i: int, step: dict, extra: dict) -> None:
         rec = {"kind": kind, "os": osver, "seed": o.seed, "index": i, "step": step, "t": time.time(), **extra}
@@ -687,6 +735,17 @@ def main() -> int:
             g.sh(": >/tmp/cmux-fuzz-app.log", timeout=20)
             g.launch(exit_file=exit_file)
 
+    if g.pid() is not None:
+        canaries.append(dict(palette_canary(g, vnc), at="end"))
+        print("palette canary:", json.dumps(canaries[-1]), flush=True)
+    for c in canaries:
+        if not c["ok"]:
+            summary["harness_failed"].append(
+                f"palette canary ({c['at']}): {c['title']!r} ran no command (workspaces {c['before']} -> {c['after']})")
+            try:
+                open(os.path.join(o.out, f"palette-canary-{c['at']}.png"), "wb").write(vnc.screenshot_png())
+            except Exception:
+                pass
     faults = g.sh(f"log show --style ndjson --start '@{int(t0)}' --predicate "
                   "'(process CONTAINS \"cmux\") AND (messageType == fault)' 2>/dev/null | tail -500", timeout=120)
     open(os.path.join(o.out, "faults.ndjson"), "w").write(faults.stdout)

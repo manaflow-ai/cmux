@@ -259,7 +259,12 @@ there). For each major, it:
    - It runs CLI app actions with random enum, string and number arguments. The list comes from
      `cmux action list` (about 900 actions). Quit, update, sign-out, uninstall and cloud or billing actions
      are excluded.
-   - It runs GUI-only actions by typing their title into the Cmd+Shift+P palette.
+   - It runs GUI-only actions by typing their title into the Cmd+Shift+P palette. A palette canary runs New
+     Workspace through the palette at the start and at the end and checks the workspace count went up. A run
+     whose canary or input check failed is FAIL with `harness=...` on its line, never a quiet PASS, and so is a
+     summary with no canary (an older fuzz.py). Every key step must be modifiers plus one key
+     (`rfb.chord_keysyms`): a name read as letters typed "retun" for Return from 2026-10-19 to 2026-12-04, so no
+     palette step ran then.
    - It sends real keys over VNC: Cmd+1-9, Ctrl+1-9, Cmd+D, Cmd+Shift+D, Cmd+W, Cmd+T, Cmd+N, Cmd+P,
      Cmd+Shift+P and every bound shortcut in the action table.
    - It sends clicks, right-clicks, double-clicks, drags (resizes, tab and sidebar drags), scrolls and typed
