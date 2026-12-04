@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
 ///   only the levels the shown model takes.
 /// - Vault: the names of the credentials the Chief and its agents use (``HomeChiefVaultSection``).
 /// - Connections: Gmail and Google Calendar, connect and disconnect (``HomeChiefConnectionsSection``).
-/// - Reactions: whether a tapback wakes the Chief, and the classifier that decides (``HomeChiefReactionRows``).
+/// - Agent also holds whether a tapback wakes the Chief, and the classifier that decides (``HomeChiefReactionRows``).
 /// - Automations: what the Chief runs on a schedule or an event, with Pause, Resume and Delete
 ///   (``HomeChiefAutomationRows``), for a brain that keeps them.
 /// - Appearance: rows other features add (`addAppearanceRow`), hidden while empty.
@@ -38,7 +38,7 @@ public final class HomeChiefSettingsView: NSView {
     static let inset: CGFloat = 16
     /// The width of a grouped row's text (``HomeChiefFormGroup``): the card's column less the group's padding.
     static let groupWidth: CGFloat = width - 2 * inset - 2 * HomeChiefFormGroup.padding
-    static let avatarSize: CGFloat = 52
+    static let avatarSize: CGFloat = 72
     static let pickerWidth: CGFloat = 188
     /// The shown Chief's mux home (its avatar, traces, the brain line); `use` moves it.
     var muxHome: URL
@@ -78,7 +78,7 @@ public final class HomeChiefSettingsView: NSView {
     let reactionRows = HomeChiefReactionRows(width: HomeChiefSettingsView.groupWidth)
     /// The Chief's automations (issue 25573): hidden for a brain that keeps none (a hosted cloud Chief).
     let automationsHeader = ThemedLabel(labelWithString: HomeEngineStrings.automationsSection)
-    let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
+    let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.groupWidth)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
     let diagnosticsToggle = NSButton()
@@ -95,7 +95,6 @@ public final class HomeChiefSettingsView: NSView {
     /// The profile's tabs' parts of the card (``showSection(_:)``); `addFullWidth` adds to ``filling``'s.
     let sections = HomeChiefSettingsSections()
     var filling: HomeChiefProfileTab?
-    lazy var editChief = Self.footerButton(HomeEngineStrings.editChief, target: self, action: #selector(openAllSettings))
     var source: any HomeChiefEngineSource
     /// The engine the pickers last showed (the brain's answer), which a refused pick shows again.
     var shownEngine: HomeChiefSnapshot?
@@ -207,6 +206,7 @@ public final class HomeChiefSettingsView: NSView {
         filling = .details
         let who = HomeChiefFormGroup()
         who.add(identityRow())
+        who.add(placeRow())
         addPrimaryRow(to: who)
         addFullWidth(who)
         gap(after: who)
@@ -230,9 +230,8 @@ public final class HomeChiefSettingsView: NSView {
             diagnosticsGroup.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: diagnosticsGroup.widthAnchor).isActive = true
         }
-        editChief.setAccessibilityIdentifier("cmux.home.chief.editChief")
-        sections[.details].addArrangedSubview(editChief)
-        // Settings: how the Chief works and looks, one group per kind; the rest is in All Chief Settings….
+        // Settings: how the Chief works and looks, one group per kind (cmux issue 74459: Agent, Automations, Appearance),
+        // then All Chief Settings, a row of its own; the rest is there.
         filling = .settings
         addFullWidth(Self.sectionHeader(HomeEngineStrings.agentSection))
         let agent = HomeChiefFormGroup()
@@ -253,24 +252,23 @@ public final class HomeChiefSettingsView: NSView {
             }
         }
         speed.superview?.isHidden = true
-        addFullWidth(agent)
-        gap(after: agent)
-        // Reactions: whether a tapback wakes this Chief, and the classifier that decides (a416).
-        addFullWidth(Self.sectionHeader(HomeEngineStrings.reactionsSection))
+        // Whether a tapback wakes this Chief, and the classifier that decides (a416), close the Agent group: how the
+        // agent answers, not a section of one row (cmux issue 74459).
         reactionRows.onPick = { [weak self] fields in self?.pick(fields) }
         reactionRows.onResize = { [weak self] in self?.onResize() }
-        let reactions = HomeChiefFormGroup()
-        reactions.add(reactionRows)
-        addFullWidth(reactions)
-        gap(after: reactions)
+        agent.add(reactionRows)
+        addFullWidth(agent)
+        gap(after: agent)
         // Automations: what the Chief runs on a schedule or an event; pause, resume and delete here. Shown only
         // while it has one.
         automationsHeader.font = Typography.header
         automationsHeader.ink = .secondary
         addFullWidth(automationsHeader)
         automationRows.onAction = { [weak self] id, action in self?.changeAutomation(id, action) }
-        addFullWidth(automationRows)
-        gap(after: automationRows)
+        let automations = HomeChiefFormGroup()
+        automations.add(automationRows)
+        addFullWidth(automations)
+        gap(after: automations)
         showsAutomations = false
         // Appearance: rows other features add; the section shows once it has one.
         appearanceHeader.font = Typography.header
@@ -281,9 +279,11 @@ public final class HomeChiefSettingsView: NSView {
         appearanceHeader.isHidden = true
         appearanceRows.isHidden = true
         // The rest of the Chief's settings (every Chief, the Feed in the chat) live in Settings.
-        let allSettings = Self.footerButton(HomeEngineStrings.allChiefSettings, target: self, action: #selector(openAllSettings))
+        let allSettings = HomeChiefLinkRow(title: HomeEngineStrings.allChiefSettings, target: self, action: #selector(openAllSettings))
         allSettings.setAccessibilityIdentifier("cmux.home.chief.allSettings")
-        sections[.settings].addArrangedSubview(allSettings)
+        let more = HomeChiefFormGroup()
+        more.add(allSettings)
+        addFullWidth(more)
         // Computer: where a Chief of this Mac does computer use.
         filling = .computer
         addComputerRow()

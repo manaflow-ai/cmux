@@ -95,9 +95,10 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
     }
 }
 
-/// The Chief profile's tabs: quiet labels, the selected one on a small-radius rect (not a
-/// capsule; Lawrence 2026-11-04). Rest: secondary ink, no fill. Hover: primary ink. Press: the hover
-/// fill. Selected: primary ink on the rect. Keyboard focus: the system ring around the rect.
+/// The Chief profile's tabs as Messages' contact card draws its actions (cmux issue 74459, "look more like Apple
+/// iMessage profiles"): a row of equal rounded tiles, each a glyph over its name. Rest: secondary ink on the group
+/// fill. Hover: primary ink. Press: the pressed fill. Selected: the accent's ink on the hover fill. Keyboard focus: the
+/// system ring around the tile.
 @MainActor
 final class HomeChiefSettingsTabs: NSStackView {
     typealias Tab = HomeChiefProfileTab
@@ -115,10 +116,10 @@ final class HomeChiefSettingsTabs: NSStackView {
         super.init(frame: .zero)
         orientation = .horizontal
         alignment = .centerY
-        spacing = 2
+        spacing = Pill.gap
         setAccessibilityRole(.radioGroup)
         for tab in Tab.allCases {
-            let pill = Pill(title: tab.title, target: self, action: #selector(picked(_:)))
+            let pill = Pill(title: tab.title, symbol: tab.symbol, target: self, action: #selector(picked(_:)))
             pills.append((tab, pill))
             addArrangedSubview(pill)
         }
@@ -142,34 +143,53 @@ final class HomeChiefSettingsTabs: NSStackView {
         onPick(tab)
     }
 
+    /// One tile: the glyph over the name, centered.
     private final class Pill: HomeChiefCardButton {
-        static let height: CGFloat = 26
-        static let padding: CGFloat = 10
-        static let corner: CGFloat = 6
-        static var font: NSFont { Typography.system(size: TypeScale.field, weight: TypeScale.regular) }
-        private let text: String
+        static let width: CGFloat = 84
+        static let height: CGFloat = 52
+        static let gap: CGFloat = 8
+        static let corner: CGFloat = 10
+        static var font: NSFont { Typography.system(size: TypeScale.detail, weight: TypeScale.regular) }
+        private let glyph = NSImageView()
+        private let label = ThemedLabel(labelWithString: "")
         var isChosen = false { didSet { applyTheme() } }
 
-        init(title: String, target: AnyObject, action: Selector) {
-            text = title
+        init(title: String, symbol: String, target: AnyObject, action: Selector) {
             super.init(cornerRadius: Self.corner)
             self.target = target
             self.action = action
+            self.title = ""
             setAccessibilityRole(.radioButton)
             setAccessibilityLabel(title)
-            let width = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width) + 2 * Self.padding
-            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: width), heightAnchor.constraint(equalToConstant: Self.height)])
+            glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            glyph.setAccessibilityElement(false)
+            label.stringValue = title
+            label.font = Self.font
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingTail
+            label.setAccessibilityElement(false)
+            let stack = NSStackView(views: [glyph, label])
+            stack.orientation = .vertical
+            stack.alignment = .centerX
+            stack.spacing = 3
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: Self.width), heightAnchor.constraint(equalToConstant: Self.height),
+                stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+                label.widthAnchor.constraint(lessThanOrEqualToConstant: Self.width - 8),
+            ])
             applyTheme()
         }
 
         override func applyTheme() {
             setAccessibilityValue(isChosen)
             performWithTheme {
-                layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
-                let ink = isChosen || isHovering ? Palette.textPrimary : Palette.textSecondary
-                let style = NSMutableParagraphStyle()
-                style.alignment = .center
-                attributedTitle = NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: ink, .paragraphStyle: style])
+                layer?.backgroundColor = (isPressed ? Palette.pressedFill : isChosen || isHovering ? Palette.hoverFill : Palette.groupFill).cgColor
+                let ink = isChosen ? Palette.accent : isHovering ? Palette.textPrimary : Palette.textSecondary
+                glyph.contentTintColor = ink
+                label.themeColor = { ink }
             }
         }
     }

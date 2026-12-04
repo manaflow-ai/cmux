@@ -175,3 +175,76 @@ final class HomeChiefLinkButton: NSButton {
         invalidateIntrinsicContentSize()
     }
 }
+
+/// A row of a grouped section that opens something (All Chief Settings), as Messages' and System Settings' rows
+/// do: its title at the leading edge in primary ink, a chevron at the trailing edge, the whole row one click target.
+@MainActor
+final class HomeChiefLinkRow: NSButton {
+    private let label = ThemedLabel(labelWithString: "")
+    private let chevron = NSImageView()
+    private var tracking: NSTrackingArea?
+    private var isHovering = false { didSet { applyTheme() } }
+
+    init(title: String, target: AnyObject, action: Selector) {
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.title = ""
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryChange)
+        imagePosition = .noImage
+        setAccessibilityLabel(title)
+        label.stringValue = title
+        label.font = Typography.body
+        label.lineBreakMode = .byTruncatingTail
+        label.setAccessibilityElement(false)
+        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        chevron.setAccessibilityElement(false)
+        for view in [label, chevron] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Metrics.controlHeight),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -Metrics.space2),
+        ])
+        applyTheme()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTheme()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme()
+    }
+
+    private func applyTheme() {
+        let hovering = isHovering
+        label.themeColor = { hovering ? Palette.litGlyph : Palette.textPrimary }
+        performWithTheme { chevron.contentTintColor = Palette.textTertiary }
+    }
+}

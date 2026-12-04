@@ -4,8 +4,8 @@ import CmuxNextDesign
 import Foundation
 
 /// The Chief Settings card's Automations block (issue 25573): the tasks the person asked the
-/// Chief to run on a schedule or when an event happens (`chief.automation.list`), each with what
-/// starts it, its next run or that it is paused, and Pause or
+/// Chief to run on a schedule or when an event happens (`chief.automation.list`), each on one line
+/// with that it is paused (what starts it and its next run in its tooltip), and Pause or
 /// Resume and Delete (`chief.automation.update` through `onAction`). The Chief makes them in
 /// chat with its `automation` tool; this block only shows and changes them.
 @MainActor
@@ -49,40 +49,45 @@ final class HomeChiefAutomationRows: NSStackView {
         for automation in automations { add(row(automation)) }
     }
 
-    /// One automation: its name, what starts it and when it runs next, then its actions.
+    /// One automation, one line (cmux issue 74459, no caption under it): its name, "Paused" while it is, then Pause or
+    /// Resume and Delete as glyph buttons at the trailing edge. What starts it and when it runs next is the name's
+    /// tooltip (``detail(_:locale:timeZone:)``).
     private func row(_ automation: ChiefAutomation) -> NSView {
         let name = ThemedLabel(labelWithString: automation.name)
         name.font = Typography.body
         name.lineBreakMode = .byTruncatingTail
-        name.toolTip = automation.prompt
-        let detail = ThemedLabel(wrappingLabelWithString: Self.detail(automation))
-        detail.font = Typography.caption
-        detail.ink = .secondary
-        detail.preferredMaxLayoutWidth = width
-        var views: [NSView] = [name, detail]
+        name.toolTip = [Self.detail(automation), automation.prompt].filter { !$0.isEmpty }.joined(separator: "\n")
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        var views: [NSView] = [name, spacer]
+        if automation.paused {
+            let paused = ThemedLabel(labelWithString: HomeEngineStrings.automationPaused)
+            paused.font = Typography.body
+            paused.ink = .secondary
+            paused.setContentCompressionResistancePriority(.required, for: .horizontal)
+            views.append(paused)
+        }
         let toggle = button(automation.paused ? HomeEngineStrings.automationResume : HomeEngineStrings.automationPause,
-                            id: automation.id, action: automation.paused ? .resume : .pause)
-        let delete = button(HomeEngineStrings.automationDelete, id: automation.id, action: .delete)
+                            symbol: automation.paused ? "play.fill" : "pause.fill", id: automation.id,
+                            action: automation.paused ? .resume : .pause)
+        let delete = button(HomeEngineStrings.automationDelete, symbol: "trash", id: automation.id, action: .delete)
         delete.ink = .danger
-        let buttons = NSStackView(views: [toggle, delete])
-        buttons.orientation = .horizontal
-        buttons.spacing = Metrics.space3
-        views.append(buttons)
-        let column = NSStackView(views: views)
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = Metrics.space1
-        column.setAccessibilityElement(true)
-        column.setAccessibilityRole(.group)
-        column.setAccessibilityLabel(automation.name)
-        column.setAccessibilityIdentifier("cmux.home.chief.automation.\(automation.id)")
-        name.translatesAutoresizingMaskIntoConstraints = false
-        name.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
-        return column
+        views += [toggle, delete]
+        let line = NSStackView(views: views)
+        line.orientation = .horizontal
+        line.alignment = .centerY
+        line.spacing = Metrics.space2
+        line.setAccessibilityElement(true)
+        line.setAccessibilityRole(.group)
+        line.setAccessibilityLabel(automation.name)
+        line.setAccessibilityIdentifier("cmux.home.chief.automation.\(automation.id)")
+        line.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        return line
     }
 
-    private func button(_ title: String, id: String, action: ChiefAutomationAction) -> HomeChiefLinkButton {
-        let button = HomeChiefLinkButton(title: title, target: self, action: #selector(clicked(_:)))
+    private func button(_ title: String, symbol: String, id: String, action: ChiefAutomationAction) -> AutomationButton {
+        let button = AutomationButton(title: title, symbol: symbol, target: self, action: #selector(clicked(_:)))
         button.setAccessibilityIdentifier("cmux.home.chief.automation.\(id).\(action.rawValue)")
         actions[ObjectIdentifier(button)] = (id, action)
         return button
@@ -122,6 +127,55 @@ final class HomeChiefAutomationRows: NSStackView {
         case .agentDone(nil): HomeEngineStrings.automationAgentDone
         case .agentDone(let matches?): String(format: HomeEngineStrings.automationAgentDoneMatchingFormat, matches)
         case .other(let type): type
+        }
+    }
+}
+
+/// An automation's Pause, Resume or Delete: its glyph alone, named for VoiceOver and its tooltip, in the theme's ink.
+@MainActor
+final class AutomationButton: NSButton {
+    var ink: ThemeInk = .secondary { didSet { applyTheme() } }
+
+    init(title: String, symbol: String, target: AnyObject, action: Selector) {
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.title = ""
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryChange)
+        imagePosition = .imageOnly
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        setAccessibilityLabel(title)
+        toolTip = title
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 22), heightAnchor.constraint(equalToConstant: 22)])
+        setContentHuggingPriority(.required, for: .horizontal)
+        applyTheme()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTheme()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme()
+    }
+
+    private func applyTheme() {
+        performWithTheme {
+            contentTintColor = switch ink {
+            case .primary: Palette.textPrimary
+            case .secondary: Palette.textSecondary
+            case .tertiary: Palette.textTertiary
+            case .danger: Palette.danger
+            }
         }
     }
 }

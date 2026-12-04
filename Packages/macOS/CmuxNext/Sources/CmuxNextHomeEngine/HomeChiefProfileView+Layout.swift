@@ -7,7 +7,7 @@ import CmuxNextHome
 extension HomeChiefProfileView {
     func buildColumn() {
         avatar.isEnabled = settings != nil  // the popover's avatar is the card's: a click changes the picture
-        nameLabel.font = Typography.system(size: TypeScale.title, weight: TypeScale.regular)
+        nameLabel.font = Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
         placeLabel.font = Typography.body
@@ -142,10 +142,11 @@ extension HomeChiefProfileView {
         gateLabel.preferredMaxLayoutWidth = (settings == nil ? Self.expandedNoteWidth : Self.columnWidth) - 32
     }
 
-    /// The page's note stands in for the screen on the screen's fill; the popover's has none.
+    /// The page's note stands in for the screen on the screen's fill; the popover's has none but Coming Soon's.
     func applyGateFill() {
         performWithTheme {
-            gateBox.layer?.backgroundColor = settings == nil ? Palette.hoverFill.cgColor : nil
+            // Coming Soon in the popover sits on a group's fill, as the other tabs' rows do.
+            gateBox.layer?.backgroundColor = settings == nil ? Palette.hoverFill.cgColor : computerComingSoon ? Palette.groupFill.cgColor : nil
             gateGlyph.contentTintColor = Palette.textSecondary
         }
     }
