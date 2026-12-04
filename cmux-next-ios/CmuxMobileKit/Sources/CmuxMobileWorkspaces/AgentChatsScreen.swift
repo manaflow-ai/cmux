@@ -468,13 +468,25 @@ struct AgentChatsList: View {
     let openHere: (AgentChatListing) async -> String?
     let openNew: (AgentChatListing) async -> String?
 
+    /// The line over the kept rows: "Reconnecting to your Mac…" past the quiet bound and "Can't
+    /// reach your Mac. Showing chats from earlier." past the give-up bound (both kept, Aziz I37);
+    /// nothing for a plain reread of the first page, which only said "Updating…" over rows that
+    /// were already right.
+    static func statusRow(refreshing: Bool, reconnecting: Bool, stale: Bool) -> ListStatusRow.State? {
+        guard refreshing || reconnecting else { return nil }
+        if stale { return .stale }
+        return reconnecting ? .reconnecting : nil
+    }
+
     var body: some View {
         let rows = model.visible
         List {
-            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own).
-            if model.refreshing || model.reconnecting {
-                ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
-                    .accessibilityIdentifier(model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
+            // The kept rows show while the Mac's newest page loads, with no line over them: a reread
+            // is transient and the Mac's list shows none (redundant-UI audit shell-06; a pull to
+            // refresh has its own wheel). A lasting outage still says so in place.
+            if let status = Self.statusRow(refreshing: model.refreshing, reconnecting: model.reconnecting, stale: model.stale) {
+                ListStatusRow(status)
+                    .accessibilityIdentifier(status == .stale ? "agentChats.stale" : "agentChats.reconnecting")
             }
             ForEach(rows) { chat in
                 row(chat)

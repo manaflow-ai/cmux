@@ -30,20 +30,21 @@ struct ChatEmptyStateFitTests {
     }
 
     /// I51 (Aziz, 2026-12-03, of the circled terminal mark): "remove this terminal icon from agent
-    /// gui as it doesn't fit here". The prompt is its title and subtitle and nothing above them,
-    /// whatever the agent: as tall as the two lines alone.
+    /// gui as it doesn't fit here". Redundant-UI audit chat-09: no "<workspace> on <Mac>" line either,
+    /// as the top bar already names the agent and the workspace. The prompt is its question alone,
+    /// whatever the agent: as tall as that one line, with no glyph above and no line under it.
     @MainActor
-    @Test func thePromptIsItsTitleAndSubtitleWithNoGlyphAbove() {
+    @Test func thePromptIsItsQuestionAlone() {
         let store = AgentChatStore(source: NewChat())
         #expect(store.isNewChat)
+        #expect(AgentChatEmptyState.prompt("Agent") == "What should Agent do?")
         let width = CGSize(width: 362, height: CGFloat.greatestFiniteMagnitude)
         let prompt = UIHostingController(rootView: AgentChatEmptyState(store: store)).sizeThatFits(in: width)
-        let words = UIHostingController(rootView: VStack(spacing: 12) {
-            Text(verbatim: "What should Agent do?").font(.title3.weight(.semibold))
-            Text(verbatim: "Browser Dogfood on MacBook Pro").font(.subheadline)
-        }.multilineTextAlignment(.center)).sizeThatFits(in: width)
-        #expect(words.height > 0)
-        #expect(prompt.height == words.height, "the title and subtitle alone (\(words.height) pt), not \(prompt.height) pt with a glyph above")
+        let question = UIHostingController(rootView: Text(verbatim: "What should Agent do?")
+            .font(.title3.weight(.semibold)).multilineTextAlignment(.center)).sizeThatFits(in: width)
+        #expect(question.height > 0)
+        #expect(prompt.height == question.height,
+                "the question alone (\(question.height) pt), not \(prompt.height) pt with a workspace line or a glyph")
     }
 }
 #endif
