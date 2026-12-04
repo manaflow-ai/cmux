@@ -2,6 +2,7 @@
 // over a single WebSocket (no inbound port, no tunnel to set up before the first byte), hosts
 // agent harnesses with a warm pool, PTYs and exec, and streams everything back on that socket.
 
+import { installGithubWiring } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -47,6 +48,15 @@ function parseWarm(s: string) {
   );
 }
 const warmTargets = parseWarm(process.env.CLOUD_TS_WARM ?? "");
+
+// git and gh's wiring goes into this process's environment before any harness starts: a warm harness keeps the
+// environment it was started with, and one started first (every harness of a baked image) ran git with no
+// credential helper and gh with no wrapper.
+try {
+  installGithubWiring(home);
+} catch (e) {
+  process.stderr.write(`[machine] github wiring failed: ${(e as Error).message}\n`);
+}
 
 // One host per harness in the registry (agents/registry.ts), plus the built-in echo.
 const acpHosts = Object.fromEntries(
