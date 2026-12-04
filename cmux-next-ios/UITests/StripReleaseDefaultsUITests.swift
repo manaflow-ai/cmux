@@ -1,0 +1,81 @@
+import XCTest
+
+/// The paged strip with the values a Release build (TestFlight, App Store) takes: the quick slide
+/// off (`CmuxMobilePreferences.defaultQuickSlide` is "off" without DEBUG, and Release removes every
+/// stored developer switch), against the DEV default (the dock). A drag past half a chip pages to
+/// the next tab, a fling pages one, and a drag back returns.
+final class StripReleaseDefaultsUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    @MainActor func testDragPagesQuickSlideOff() throws { try run(quickSlide: "off") }
+    @MainActor func testDragPagesQuickSlideDock() throws { try run(quickSlide: "dock") }
+
+    @MainActor
+    private func run(quickSlide: String) throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", "dark",
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                "-devswitch.tabs.quickSlide", quickSlide]
+        app.launch()
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        row.tap()
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "\(quickSlide)-00-rest")
+        XCTAssertEqual(activeID(app), "t-strip-wellbeing", "starts on the first tab")
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+
+        // A drag past the middle of a chip: the next tab.
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.3)
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) drag \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-01-drag")
+        XCTAssertEqual(activeID(app), "t-strip-ho", "\(quickSlide): a drag past half a chip pages")
+
+        // A fling: one more.
+        center.press(forDuration: 0.02, thenDragTo: center.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) fling \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-02-fling")
+        XCTAssertEqual(activeID(app), "t-strip-greeting", "\(quickSlide): a fling pages one chip")
+
+        // Back.
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 150, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.2)
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) back \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-03-back")
+        XCTAssertEqual(activeID(app), "t-strip-ho", "\(quickSlide): a drag right pages back")
+
+        // A quick swipe as a thumb does it (short press, fast move, lifted at once).
+        center.press(forDuration: 0.01, thenDragTo: center.withOffset(CGVector(dx: -90, dy: 0)), withVelocity: 1500, thenHoldForDuration: 0)
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) swipe \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-04-swipe")
+        XCTAssertEqual(activeID(app), "t-strip-greeting", "\(quickSlide): a quick thumb swipe pages")
+    }
+
+    private func activeID(_ app: XCUIApplication) -> String? {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+            .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = "strip-release-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
