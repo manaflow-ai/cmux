@@ -37,5 +37,6 @@ extension DevSwitches {
         .uiSpinnerThinking,
         .uiSpinnerConnecting,
         .browserKeybar,
+        .settingsAppearanceCards,
     ]
 }
