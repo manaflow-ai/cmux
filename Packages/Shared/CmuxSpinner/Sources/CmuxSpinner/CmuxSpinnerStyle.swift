@@ -20,9 +20,15 @@ public enum CmuxSpinnerStyle: String, CaseIterable, Sendable, Hashable {
     /// The spinner before this switch: a 72% arc of one length turning once per period.
     case classic
 
-    /// The style a spinner draws when nothing (or an unknown value) is stored, picked from the
-    /// candidates (Aziz: "prototype better spinners we can use consistently across our app").
+    /// The style a spinner draws when nothing (or an unknown value) is stored. On the phone, picked
+    /// from the candidates (Aziz: "prototype better spinners we can use consistently across our
+    /// app"). On the Mac it stays the classic arc, which CmuxNextDesign's StatusIndicatorLayer draws
+    /// for every other Mac spinner; the switch is the phone's.
+    #if os(macOS)
+    public static let standard: CmuxSpinnerStyle = .classic
+    #else
     public static let standard: CmuxSpinnerStyle = .arc
+    #endif
 
     /// The DEV switch's name in the iPhone app's catalog (`DevSwitches.all`).
     public static let switchName = "ui.spinner"
