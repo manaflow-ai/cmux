@@ -182,7 +182,7 @@ struct WorkspaceSwitchSessionTests {
             await session.settle()
             services.windows.captureGeometry() // as a save does: the window's frame into the registry
             let saved = saver.currentRecords(), whole = WindowRecordSaver(manager: services.windows).currentRecords()
-            return saved != before && saved == whole && (try encoder.encode(saved)) == (try encoder.encode(whole))
+            return try saved != before && saved == whole && encoder.encode(saved) == encoder.encode(whole)
         }
         let frame = try #require(controller.window?.frame, "fixture: the session has no window")
         round.inputsKept.append(try await kept { controller.state.sidebarWidth = (controller.state.sidebarWidth ?? 240) + 24 })
