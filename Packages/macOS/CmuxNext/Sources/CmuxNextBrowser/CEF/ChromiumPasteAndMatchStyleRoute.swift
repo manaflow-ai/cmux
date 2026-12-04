@@ -26,6 +26,21 @@ public struct ChromiumPasteAndMatchStyleRoute {
         return ChromiumPasteAndMatchStyleForwarder(responder: responder)
     }
 
+    /// ⇧⌘V or ⌥⇧⌘V that Chromium is about to give a cmux page: the page takes it here, before Chromium, as it takes
+    /// Cmd-V (`CEFRuntime.routeKey`). Given to Chromium, the key reached the page but never the Edit item with the
+    /// keyboard on the agent chat's transcript (measured on macOS 27), so it pasted nothing there.
+    public func takesKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard Self.isKey(event), let responder = window?.firstResponder, let page = Self.cmuxPage(holding: responder) else { return false }
+        page.chromiumPasteAndMatchStyle()
+        return true
+    }
+
+    /// ⇧⌘V and ⌥⇧⌘V, by the V key's position too (a non-Latin layout types another letter there).
+    static func isKey(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && event.modifierFlags.intersection([.command, .shift, .control]) == [.command, .shift]
+            && (event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v")
+    }
+
     /// The cmux page (the agent chat, Home, New Tab) whose Chromium view holds `responder`: it takes the paste with the
     /// keyboard anywhere in it, as it takes Cmd-V (paste-anywhere), where Chromium's own command is off.
     static func cmuxPage(holding responder: NSResponder) -> PageWebView? {

@@ -30,6 +30,7 @@ extension CEFRuntime {
             }) { return true }
         }
         if Self.isPaste(event) { tab.pagePasted?() }
+        if ChromiumPasteAndMatchStyleRoute().takesKey(event, in: event.window) { return true }
         if !event.modifierFlags.isDisjoint(with: [.command, .control]), let router = tab.keyRouter,
            router.browserTab(tab, keyEquivalent: event) == .handledByHost {
             return true
