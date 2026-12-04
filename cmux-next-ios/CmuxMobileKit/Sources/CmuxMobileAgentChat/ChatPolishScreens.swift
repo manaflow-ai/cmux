@@ -78,7 +78,7 @@ struct SessionInfoScreen: View {
         Section("Environment") {
             switch details {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             case .loaded(let details):
