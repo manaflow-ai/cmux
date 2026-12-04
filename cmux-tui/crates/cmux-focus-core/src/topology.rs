@@ -89,7 +89,7 @@ pub struct Topology {
     /// others, it closes none. A hidden pane is in no column and not in
     /// `panes`, and it is never a focus target. The focus history keeps it,
     /// and a close on a zoomed screen picks on that screen
-    /// (plans/cmux-next/close-focus.md, "Zoom"). The C topology sends
+    /// (plans/cmux-next/close-focus.md, Rules, "Zoom:"). The C topology sends
     /// a screen's hidden panes as a column flagged `reserved = 1`. Canonical
     /// (`hiding`): each screen's ids sorted, no trailing empty screen, so the
     /// order the app sends does not change the value.

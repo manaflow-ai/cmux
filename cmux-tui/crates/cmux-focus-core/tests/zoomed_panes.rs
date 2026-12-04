@@ -1,4 +1,4 @@
-//! A zoom is a view state (plans/cmux-next/close-focus.md, "Zoom"): Toggle Pane Zoom
+//! A zoom is a view state (plans/cmux-next/close-focus.md, Rules, "Zoom:"): Toggle Pane Zoom
 //! shows one pane of a screen alone and hides the others; it closes none of them. The topology
 //! lists the shown panes in `panes` and the columns, and per screen the panes that exist and are
 //! not shown in `hidden`. The focus history keeps a hidden pane, a close on a zoomed screen picks

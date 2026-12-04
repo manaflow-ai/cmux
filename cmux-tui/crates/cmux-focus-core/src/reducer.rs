@@ -346,7 +346,7 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
 /// the close-focus rule over the columns of the screen that showed it, so a
 /// successor on another (hidden) screen is chosen only when that screen has
 /// no pane left. On a zoomed screen the panes the zoom hid count as the rest
-/// of that screen (close-focus.md, C2/C3). Then the newest
+/// of that screen (close-focus.md, Rules, "Zoom:"). Then the newest
 /// surviving pane in the history, else the first pane.
 pub fn successor(
     pane: &str,

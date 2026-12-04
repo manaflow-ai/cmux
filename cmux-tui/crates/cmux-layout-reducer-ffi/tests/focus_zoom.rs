@@ -319,7 +319,7 @@ fn a_hidden_pane_that_closes_leaves_the_history() {
 }
 
 /// Two screens: S1 holds A B C D, S2 holds X. The keys visit A B D X C, C is zoomed, then Cmd-W
-/// closes C. The successor is on C's own screen while it has a pane left (C2/C3):
+/// closes C. The successor is on C's own screen while it has a pane left (close-focus.md, Zoom):
 /// D, the pane of S1 used last, not X.
 #[test]
 fn a_zoomed_pane_closes_to_a_pane_of_its_own_screen() {
