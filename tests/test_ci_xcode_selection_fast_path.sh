@@ -254,7 +254,11 @@ run_select "$log" CMUX_TEST_MACOS_VERSION=15.7.4 || fail "a macOS 15 runner shou
 expect_env "$fifteen_developer" "$log"
 
 # 11. An explicit pin NEWER than the pool's is allowed but warned about (an older one fails: case 1b).
-newer_developer="$(make_xcode Xcode_26.3.app 26.3 26.3)"
+# Kept outside apps_dir so the later scan cases never see it.
+newer_developer="$tmp_dir/newer/Xcode_26.3.app/Contents/Developer"
+mkdir -p "$newer_developer"
+printf '%s\n' 26.3 > "$newer_developer/xcode-version"
+printf '%s\n' 26.3 > "$newer_developer/sdk-version"
 log="$tmp_dir/pin-disagrees.log"
 run_select "$log" CMUX_CI_DEVELOPER_DIR="$newer_developer" || fail "a newer pin should still select" "$log"
 grep -Fq "::warning::This job pins Xcode 26.3, but scripts/ci/xcode-pins.txt pins Xcode 26.2 for macOS 26 runners" "$log" \
