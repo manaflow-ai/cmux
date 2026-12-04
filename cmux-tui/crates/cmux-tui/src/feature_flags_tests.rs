@@ -177,9 +177,14 @@ fn a_settings_file_with_auto_cloud_true_turns_the_hybrid_start_on() {
         hybrid_chat_start_flag(&none, &kept, &|| auto_cloud_from_config_file(&path))
     };
     assert_eq!(
-        flag(Some("{\n  // AutoCloud\n  \"cloud\": {\"autoCloud\": true,},\n}")),
+        flag(Some(concat!(
+            "{\n  // AutoCloud\n  \"labs\": {\"autoCloud\": true},\n",
+            "  \"cloud\": {\"autoCloud\": true,},\n}"
+        ))),
         Some(true)
     );
+    // The labs.autoCloud flag off (the default): cloud.autoCloud alone leaves it to the plan.
+    assert_eq!(flag(Some(r#"{"cloud": {"autoCloud": true}}"#)), None);
     assert_eq!(flag(Some(r#"{"cloud": {"autoCloud": false}}"#)), None);
     assert_eq!(flag(Some("{}")), None);
     assert_eq!(flag(None), None);

@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -100,7 +100,7 @@ struct DemoDriver {
                 store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
             }
         case "retry-feed":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             // A failed real refresh is the fixture; no private connection is used.
             FeedStore.shared.actions = nil
             FeedStore.shared.setRefreshErrorForDemo()
@@ -108,13 +108,13 @@ struct DemoDriver {
         // without reaching them live): nothing yet, nothing for the filter, waiting for the Mac,
         // and the phone offline with the events it kept.
         case "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             FeedStore.shared.actions = nil
             FeedStore.shared.replaceAll([])
             if name == "retry-feed-filtered-empty" { FeedStore.shared.filter = .errors }
             FeedStore.shared.syncState = name == "retry-feed-connecting" ? .connecting : .live
         case "retry-feed-offline":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             FeedStore.shared.actions = nil
             shell.store.isOffline = true
         case "retry-home-offline":
@@ -384,7 +384,7 @@ struct DemoDriver {
                 shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
             }
         case "kbd-feed":
-            shell.tab = .feed
+            shell.showFeedForDemo()
         // Voice mode (with CMUX_MOBILE_VOICE_MODE_DEMO=1, the scripted Realtime link): an idle
         // chat with history, or a terminal with its composer open, for VoiceModeUITests to tap
         // the composer's voice button; its scripted prompt goes to the agent for real.
@@ -409,6 +409,7 @@ struct DemoDriver {
             shell.workspacesPath = [ws]
             await pause(1.2)
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
+        case "tab-chip-menu": await tabChipMenu()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         default: break
         }
@@ -763,7 +764,7 @@ struct DemoDriver {
     /// forget it).
     private func approve() async {
         step("start")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("no link") }
         guard await until(180, { shell.live?.pairingState == .paired }) else {
             return step("not paired: \(String(describing: shell.live?.pairingState))")
@@ -875,7 +876,7 @@ struct DemoDriver {
         shell.workspacesPath = []
         await pause(1)
         step("feed")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         await pause(3)
         let feed = FeedStore.shared
         await until(10) { feed.items.contains { if case .permission = $0.kind { return $0.needsYou }; return false } }
@@ -1263,7 +1264,7 @@ struct DemoDriver {
             await pause(seconds)
         }
         mark("feed")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         await pause(2.4)
         await post(.feedScroll(toEvent: "f-long"), "scroll", then: 1.6)
         await post(.feedExpand(event: "f-long"), "show more", then: 2.2)

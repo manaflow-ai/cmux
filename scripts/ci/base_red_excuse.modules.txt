@@ -13,6 +13,7 @@ deadline_http.py
 failed_steps_log.py
 fleet_compile_result.py
 gh_pages.py
+infra_failure.py
 git_tree.py
 github_release_download.py
 glaeda_log.py

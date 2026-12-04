@@ -97,6 +97,9 @@ BASELINE: set[str] = {
     # artifact, the matrix job's verdict), so neither needs nor a download can carry it. One read a minute; a spent
     # bucket is waited out to the wait's deadline (read_failure), and the publish wait fails closed.
     "scripts/ci/macos_matrix_gate.py",
+    # Added 2026-12-04: place-nightly-next-hedge waits for nightly-next-one's runner while that job runs, so no needs
+    # output carries it. About 2 reads a run (one per 15 s, 10 min at most); a failed read is no hedge, never red.
+    "scripts/ci/nightly_next_hedge_place.py",
 }
 
 
