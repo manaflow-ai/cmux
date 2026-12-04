@@ -5,6 +5,9 @@ import SwiftUI
 /// Its owner fills in `transcript`; nil shows the current engine.
 enum EngineCEntry {
     @MainActor
-    static func transcript(_ context: ChatEngineContext) -> AnyView? { nil }
+    static func transcript(_ context: ChatEngineContext) -> AnyView? {
+        // One transcript per store: a tab whose session is replaced shows the new chat from its own model.
+        AnyView(EngineCTranscript(context: context).id(ObjectIdentifier(context.store)))
+    }
 }
 #endif
