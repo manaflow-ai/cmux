@@ -66,7 +66,10 @@ final class KeyBarCustomizeUITests: XCTestCase {
             return XCTFail("\(look): the sheet did not open\n\(app.debugDescription)")
         }
         Thread.sleep(forTimeInterval: 0.8)
-        XCTAssertFalse(app.buttons["keyBar.customize.reset"].isEnabled, "\(look): the default row has nothing to reset")
+        // Reset is the list's last row (below the fold on a 6.3-inch phone): scrolled to, then
+        // back up to the keys.
+        XCTAssertFalse(scrollTo(app, app.buttons["keyBar.customize.reset"]).isEnabled, "\(look): the default row has nothing to reset")
+        _ = scrollTo(app, app.descendants(matching: .any)["keyBar.customize.row.paste"], upFirst: false)
         shoot(app, "\(look)-02-sheet")
 
         // Remove Paste.
