@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580";
+pub const ir_sha256 = "cc2e150719a481f80f0df636a1c629c5f014ac6055977df0d994c467d75018fe";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -11364,6 +11364,8 @@ pub fn updateBrowserProfile(client: anytype, request: UpdateBrowserProfileReques
 }
 
 pub const UpdateFrontendBrowserTabRequest = struct {
+    /// frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character.
+    agent: wire.Field([]const u8) = .absent,
     /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
     engine: wire.Field([]const u8) = .absent,
     favicon_url: wire.Field([]const u8) = .absent,

@@ -44433,6 +44433,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "proxy", true, "{\"value\":true}")
 	})
+	t.Run("UpdateFrontendBrowserTabRequest.Agent", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Agent.IsAbsent() {
+			t.Fatal("Agent did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "agent", false, "")
+		var nullValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"agent\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Agent.IsNull() {
+			t.Fatal("Agent did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "agent", true, "null")
+		var presentValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"agent\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Agent.Get(); !ok {
+			t.Fatal("Agent did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "agent", true, "\"value\"")
+	})
 	t.Run("UpdateFrontendBrowserTabRequest.Engine", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabRequest
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
@@ -44588,6 +44614,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("URL did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "url", true, "\"value\"")
+	})
+	t.Run("UpdateFrontendBrowserTabOptions.Agent", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Agent.IsAbsent() {
+			t.Fatal("Agent did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "agent", false, "")
+		var nullValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"agent\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Agent.IsNull() {
+			t.Fatal("Agent did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "agent", true, "null")
+		var presentValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"agent\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Agent.Get(); !ok {
+			t.Fatal("Agent did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "agent", true, "\"value\"")
 	})
 	t.Run("UpdateFrontendBrowserTabOptions.Engine", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabOptions
@@ -70691,8 +70743,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1987
-	generatedOptionalNullableFieldCount    = 1373
+	generatedFieldShapeCount               = 1989
+	generatedOptionalNullableFieldCount    = 1375
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 433
 	generatedRequiredFieldCount            = 1685

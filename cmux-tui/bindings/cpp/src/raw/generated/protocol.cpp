@@ -39888,6 +39888,11 @@ Result<UpdateBrowserProfileRequest> Codec<UpdateBrowserProfileRequest>::decode(c
 Result<Json> Codec<UpdateFrontendBrowserTabRequest>::encode(const UpdateFrontendBrowserTabRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.agent.is_absent()) {
+        auto encoded = encode_value(value.agent);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("agent", std::move(encoded).value());
+    }
     if (!value.engine.is_absent()) {
         auto encoded = encode_value(value.engine);
         if (!encoded) return std::move(encoded).error();
@@ -39928,6 +39933,16 @@ Result<UpdateFrontendBrowserTabRequest> Codec<UpdateFrontendBrowserTabRequest>::
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     UpdateFrontendBrowserTabRequest result{};
+    const Json* field_agent = value.find("agent");
+    if (field_agent) {
+        if (field_agent->is_null()) {
+            result.agent = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_agent);
+            if (!decoded) return std::move(decoded).error();
+            result.agent = Field<std::string>(std::move(decoded).value());
+        }
+    }
     const Json* field_engine = value.find("engine");
     if (field_engine) {
         if (field_engine->is_null()) {

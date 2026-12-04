@@ -36480,6 +36480,8 @@ func (value *UpdateBrowserProfileOptions) UnmarshalJSON(data []byte) error {
 
 // UpdateFrontendBrowserTabRequest is the exact update-frontend-browser-tab wire payload.
 type UpdateFrontendBrowserTabRequest struct {
+	// frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character.
+	Agent Presence[string] `json:"-"`
 	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
 	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
@@ -36500,6 +36502,18 @@ func (value UpdateFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Agent.IsAbsent() {
+		delete(object, "agent")
+	} else if value.Agent.IsNull() {
+		object["agent"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Agent.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.Agent: %w", err)
+		}
+		object["agent"] = encodedField
 	}
 	if value.Engine.IsAbsent() {
 		delete(object, "engine")
@@ -36581,6 +36595,7 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabRequest: expected object")
 	}
 	var fields struct {
+		Agent      Presence[string] `json:"agent"`
 		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
 		Owner      Presence[string] `json:"owner"`
@@ -36594,6 +36609,7 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabRequest
 	var decoded wire
+	decoded.Agent = fields.Agent
 	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.Owner = fields.Owner
@@ -36611,6 +36627,8 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 type UpdateFrontendBrowserTabResult = JSONValue
 
 type UpdateFrontendBrowserTabOptions struct {
+	// frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character.
+	Agent Presence[string] `json:"-"`
 	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
 	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
@@ -36630,6 +36648,18 @@ func (value UpdateFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Agent.IsAbsent() {
+		delete(object, "agent")
+	} else if value.Agent.IsNull() {
+		object["agent"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Agent.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.Agent: %w", err)
+		}
+		object["agent"] = encodedField
 	}
 	if value.Engine.IsAbsent() {
 		delete(object, "engine")
@@ -36711,6 +36741,7 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabOptions: expected object")
 	}
 	var fields struct {
+		Agent      Presence[string] `json:"agent"`
 		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
 		Owner      Presence[string] `json:"owner"`
@@ -36723,6 +36754,7 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabOptions
 	var decoded wire
+	decoded.Agent = fields.Agent
 	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.Owner = fields.Owner

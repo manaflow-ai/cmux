@@ -12,6 +12,8 @@ import java.util.Objects;
 
 /** Immutable update-frontend-browser-tab request. Protocol v12; authority: control. */
 public final class UpdateFrontendBrowserTabRequest implements WireValue {
+    /** frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character. */
+    private final Field<String> agent;
     /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
     private final Field<String> engine;
     private final Field<String> faviconUrl;
@@ -23,6 +25,7 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     private final Field<String> url;
 
     private UpdateFrontendBrowserTabRequest(Builder builder) {
+        this.agent = builder.agent;
         this.engine = builder.engine;
         this.faviconUrl = builder.faviconUrl;
         this.owner = builder.owner;
@@ -35,6 +38,7 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
 
     public static Builder builder() { return new Builder(); }
 
+    public Field<String> agent() { return agent; }
     public Field<String> engine() { return engine; }
     public Field<String> faviconUrl() { return faviconUrl; }
     public Field<String> owner() { return owner; }
@@ -46,6 +50,10 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     public static UpdateFrontendBrowserTabRequest fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "UpdateFrontendBrowserTabRequest");
         Builder builder = builder();
+        Object rawAgent = Wire.optional(object, "agent");
+        if (!Wire.isMissing(rawAgent)) {
+            builder.agent(rawAgent == null ? null : Wire.string(rawAgent, "UpdateFrontendBrowserTabRequest.agent"));
+        }
         Object rawEngine = Wire.optional(object, "engine");
         if (!Wire.isMissing(rawEngine)) {
             builder.engine(rawEngine == null ? null : Wire.string(rawEngine, "UpdateFrontendBrowserTabRequest.engine"));
@@ -78,6 +86,7 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     @Override
     public Map<String, Object> toWire() {
         LinkedHashMap<String, Object> object = new LinkedHashMap<>();
+        Wire.put(object, "agent", agent);
         Wire.put(object, "engine", engine);
         Wire.put(object, "favicon_url", faviconUrl);
         Wire.put(object, "owner", owner);
@@ -91,16 +100,17 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof UpdateFrontendBrowserTabRequest that)) return false;
-        return Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(surface, that.surface) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
+        return Objects.equals(agent, that.agent) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(surface, that.surface) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(engine, faviconUrl, owner, profileId, surface, title, url); }
+    public int hashCode() { return Objects.hash(agent, engine, faviconUrl, owner, profileId, surface, title, url); }
 
     @Override
     public String toString() { return "UpdateFrontendBrowserTabRequest" + toWire(); }
 
     public static final class Builder {
+        private Field<String> agent = Field.omitted();
         private Field<String> engine = Field.omitted();
         private Field<String> faviconUrl = Field.omitted();
         private Field<String> owner = Field.omitted();
@@ -110,6 +120,10 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
         private Field<String> title = Field.omitted();
         private Field<String> url = Field.omitted();
 
+        public Builder agent(String value) {
+            this.agent = Field.ofNullable(value);
+            return this;
+        }
         public Builder engine(String value) {
             this.engine = Field.ofNullable(value);
             return this;
