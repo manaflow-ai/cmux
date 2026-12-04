@@ -309,6 +309,7 @@ mod bind_pull {
         assert!(reply["age_ms"].as_u64().is_some(), "{reply}");
         assert!(took < Duration::from_millis(250), "the start waited {took:?} for a pull");
         // The pull running already is the one behind this start: no second one.
+        let _ = pulls.wait(Duration::from_secs(5));
         assert_eq!(RUNS.load(Ordering::SeqCst), 1);
     }
 

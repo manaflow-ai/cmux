@@ -22,7 +22,7 @@ fn a_keyed_start_that_asks_no_restart_sends_the_word_and_answers_the_holds_its_e
     );
     let seen = seen.lock().unwrap();
     assert_eq!(seen[0].body, bytes);
-    assert_eq!(seen[0].header(crate::owner::RESTART_HEADER).as_deref(), Some("never"));
+    assert_eq!(seen[0].header(owner::RESTART_HEADER).as_deref(), Some("never"));
     // Anything but `never` sends nothing.
     let (origin, seen) = fake(|_| ok("{}"));
     let other = request(
@@ -63,7 +63,7 @@ fn a_keyed_start_refused_for_a_restart_keeps_its_code_but_no_service_text() {
         json!({ "machine": VM, "key_length": 3 }),
     );
     assert_eq!(go_with(&plain, b"abc".to_vec()).unwrap(), json!({ "personInstance": "r" }));
-    assert_eq!(plain_seen.lock().unwrap()[0].header(crate::owner::RESTART_HEADER), None);
+    assert_eq!(plain_seen.lock().unwrap()[0].header(owner::RESTART_HEADER), None);
 }
 
 #[test]

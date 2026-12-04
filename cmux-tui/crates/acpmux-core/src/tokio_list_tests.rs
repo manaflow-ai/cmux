@@ -195,15 +195,15 @@ async fn the_list_futures_hold_no_read_buffer_of_their_own() {
     rows.apply(row("live-0001", "idle", 1_000)).unwrap();
     let (reader, writer) = daemon(Arc::new(hub), true);
     let opening = tokio_list::open(reader, writer);
-    let open_bytes = std::mem::size_of_val(&opening);
+    let open_bytes = size_of_val(&opening);
     let Opened::List(mut connection) = tokio::time::timeout(WAIT, opening).await.unwrap().unwrap()
     else {
         panic!("the daemon upgraded");
     };
     let asking = connection.read(Read::Walk { view: ListView::Live, filter: None });
-    let read_bytes = std::mem::size_of_val(&asking);
+    let read_bytes = size_of_val(&asking);
     let mut reading = tokio::time::timeout(WAIT, asking).await.unwrap().unwrap();
-    let next_bytes = std::mem::size_of_val(&reading.next());
+    let next_bytes = size_of_val(&reading.next());
     let page = tokio::time::timeout(WAIT, reading.next()).await.unwrap().unwrap();
     assert_eq!(page.map(|page| page.rows.len()), Some(1));
     assert!(
