@@ -10374,8 +10374,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cards: toolCards,
   });
   // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
-  // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
-  // instead of a stale "Waiting on the model" timer.
+  // awaiting attach or a dropped Cloud link), show "Reconnecting to <machine>… <why>" past
+  // LINK_DOWN_SAID_MS (10 s) instead of a stale "Waiting on the model" timer; a chat on this Mac only
+  // when its acpmux is really down.
   const liveReconnecting = useLiveReconnectingLabel(
     {
       cloudAsleep,
@@ -10387,6 +10388,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       tailMidTurn: clientSnapshot.tailMidTurn,
       daemonWaitingSince: clientSnapshot.daemonWaitingSince,
       machineLink: paneMachineLink,
+      // A chat on this Mac reconnects only when its acpmux connect failed (reconnectingLine.ts).
+      onThisMac: !onOtherMachine,
       machineName,
     },
     t,
