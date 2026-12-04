@@ -343,6 +343,7 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     /// Taps chip `id` where it shows, its visible part (it may sit partly under the strip's fade).
+    @MainActor
     private func tapChip(_ app: XCUIApplication, _ id: String) {
         let element = chip(app, id)
         guard element.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
@@ -358,6 +359,7 @@ final class PagedTabStripUITests: XCTestCase {
 
     /// The chips drawn now are a run of the row in order (the row draws the chips near the
     /// screen only), starting at `first`.
+    @MainActor
     private func assertRun(_ app: XCUIApplication, first: String, _ message: String) {
         let ids = chipIDs(app)
         XCTAssertEqual(ids.first, first, "\(message): \(ids)")
@@ -365,6 +367,7 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     /// `ids`, in this order with nothing between, are among the chips drawn now.
+    @MainActor
     private func assertRun(_ app: XCUIApplication, containing ids: [String], _ message: String) {
         let drawn = chipIDs(app)
         XCTAssertTrue(isRun(ids, of: drawn), "\(message): \(ids) in \(drawn)")
@@ -395,12 +398,14 @@ final class PagedTabStripUITests: XCTestCase {
         return app
     }
 
+    @MainActor
     private func chipIDs(_ app: XCUIApplication) -> [String] {
         chips(app, "tabs.strip.chip.").map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
     }
 
     /// Chip `id`, whatever its element type: the active chip carries its tab's menu, and iOS 27.2
     /// can type it a pop-up button where a query for buttons fails its snapshot.
+    @MainActor
     private func chip(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: "tabs.strip.chip.\(id)").firstMatch
     }
@@ -409,6 +414,7 @@ final class PagedTabStripUITests: XCTestCase {
     /// from one snapshot of the strip: elements bound by index resolve again on every property read,
     /// and a chip drawn in or out between two reads failed the test ("Failed to get matching
     /// snapshot", iOS 27.2).
+    @MainActor
     private func chips(_ app: XCUIApplication, _ prefix: String) -> [XCUIElementSnapshot] {
         guard let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() else { return [] }
         var found: [XCUIElementSnapshot] = []
@@ -428,10 +434,12 @@ final class PagedTabStripUITests: XCTestCase {
         return Int(value[range].dropFirst(4))
     }
 
+    @MainActor
     private func activeID(_ app: XCUIApplication) -> String? {
         chips(app, "tabs.strip.chip.").first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
     }
 
+    @MainActor
     private func assertActive(_ app: XCUIApplication, _ id: String, _ message: String) {
         XCTAssertEqual(activeID(app), id, message)
     }
@@ -439,6 +447,7 @@ final class PagedTabStripUITests: XCTestCase {
     /// The active chip is in the middle of the screen: by the strip's own report that it rests
     /// centered on that chip, and at the first rest by its frame too (within a point). iOS 27.2 can
     /// leave the chips' accessibility frames where the row rested before (`liveFrame`).
+    @MainActor
     private func assertCentered(_ app: XCUIApplication, _ id: String) {
         let element = chip(app, id)
         guard element.exists else { return XCTFail("chip \(id) missing") }
@@ -459,6 +468,7 @@ final class PagedTabStripUITests: XCTestCase {
     /// Where chip `id` is on screen now, the row resting with its active chip in the middle. iOS
     /// 27.2 can leave the chips' accessibility frames where the row rested before, all of them by
     /// the same amount: a chip is as far from the middle as its frame is from the active chip's.
+    @MainActor
     private func liveFrame(_ app: XCUIApplication, _ id: String) -> CGRect? {
         let strip = app.descendants(matching: .any)["tabs.strip"]
         let deadline = Date().addingTimeInterval(2)
@@ -474,6 +484,7 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     /// Every chip's frame, for the report's measurements.
+    @MainActor
     private func report(_ app: XCUIApplication, _ label: String) {
         let frames = chips(app, "tabs.strip.").map { "\($0.identifier)=\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width))x\(Int($0.frame.height))\($0.isSelected ? "*" : "")" }
         let back = app.buttons["Back"].firstMatch

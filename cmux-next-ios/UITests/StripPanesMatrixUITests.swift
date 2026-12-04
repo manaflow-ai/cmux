@@ -118,6 +118,7 @@ final class StripPanesMatrixUITests: XCTestCase {
     }
 
     /// The active chip is `id`, and the strip says its tab is in the pane the layout puts it in.
+    @MainActor
     private func assertActive(_ app: XCUIApplication, _ strip: XCUIElement, _ id: String, panes: Int, _ message: String) {
         let active = chips(app).first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
         XCTAssertEqual(active, id, message)
@@ -133,6 +134,7 @@ final class StripPanesMatrixUITests: XCTestCase {
     }
 
     /// Taps chip `id` where it shows, its visible part (it may sit partly under the strip's fade).
+    @MainActor
     private func tapChip(_ app: XCUIApplication, _ id: String) {
         let element = app.descendants(matching: .any).matching(identifier: "tabs.strip.chip.\(id)").firstMatch
         guard element.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
@@ -145,6 +147,7 @@ final class StripPanesMatrixUITests: XCTestCase {
     /// Where chip `id` is on screen now, the row resting with its active chip in the middle. iOS
     /// 27.2 can leave the chips' accessibility frames where the row rested before, all of them by
     /// the same amount: a chip is as far from the middle as its frame is from the active chip's.
+    @MainActor
     private func liveFrame(_ app: XCUIApplication, _ id: String) -> CGRect? {
         let strip = app.descendants(matching: .any)["tabs.strip"]
         let deadline = Date().addingTimeInterval(2)
@@ -162,6 +165,7 @@ final class StripPanesMatrixUITests: XCTestCase {
     /// The chips drawn now, whatever their element type (the active chip carries its tab's menu, and
     /// iOS 27.2 can type it a pop-up button where a query for buttons fails its snapshot), read from
     /// one snapshot of the strip so a chip drawn in or out between two reads cannot fail the test.
+    @MainActor
     private func chips(_ app: XCUIApplication) -> [XCUIElementSnapshot] {
         guard let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() else { return [] }
         var found: [XCUIElementSnapshot] = []
@@ -173,6 +177,7 @@ final class StripPanesMatrixUITests: XCTestCase {
         return found
     }
 
+    @MainActor
     private func chipIDs(_ app: XCUIApplication) -> [String] {
         chips(app).map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
     }
