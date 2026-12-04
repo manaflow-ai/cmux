@@ -895,8 +895,9 @@ When the agent requests permission (ACP `session/request_permission`):
 inside the composer's `GlassEffectContainer` with a shared `glassEffectID` namespace so it
 emerges from the composer. Visible when distance from bottom > 80 pt; appear/disappear: scale
 0.85 ↔ 1 + opacity with `snap`. Tap: scroll to bottom with `.smooth(duration: 0.35)` and
-re-enable follow. While streaming and not following, the circle shows a 2 pt `label` ring
-pulsing (new content below).
+re-enable follow. The circle is its arrow alone, also while the agent works: no ring, badge or
+spinner (the transcript's working row already shows a running turn; Aziz, 2026-12-04: "Jump to
+bottom buttons should never have these spinners as they're redundant").
 
 ### 6.10 Comparison checklist (agent chat)
 
