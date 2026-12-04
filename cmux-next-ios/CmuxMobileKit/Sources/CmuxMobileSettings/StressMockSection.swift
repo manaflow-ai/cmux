@@ -55,8 +55,13 @@ struct StressMockSection: View {
                      ? "\(fleet.seeded) stress workspaces of Codex chats, \(fleet.ticks) changes so far."
                      : "Recorded Codex turns replayed on this phone: no model, no network, no usage.")
                     .accessibilityIdentifier("settings.stress.status")
-                Text(verbatim: "Paired with a DEV Mac: run `cmux dev stress-mock seed --tag TAG` there instead.")
-                    .foregroundStyle(theme.colors.label3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "Paired with a DEV Mac? Run this there instead:")
+                    Text(verbatim: "cmux dev stress-mock seed --tag TAG")
+                        .font(theme.type.meta.monospaced())
+                        .textSelection(.enabled)
+                }
+                .foregroundStyle(theme.colors.label3)
             }
         }
     }

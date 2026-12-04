@@ -114,6 +114,18 @@ final class StressMockAgentsUITests: XCTestCase {
             tries += 1
         }
         XCTAssertTrue(seed.exists, "the Stress section\n\(app.debugDescription)")
+        // The swipes stop once Seed shows, often with the section's first rows under the bar: pull
+        // the list down until its header clears the bar, so each capture shows the whole section.
+        let first = app.descendants(matching: .any)["settings.stress.count"].firstMatch
+        let clear = app.windows.firstMatch.frame.height * 0.22
+        tries = 0
+        while first.exists, first.frame.minY < clear, tries < 8 {
+            // The left margin, clear of the rate slider, which a drag across would move.
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.4))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: min(clear - first.frame.minY, 300))),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            tries += 1
+        }
         edgeShot(app, "STRESS-\(appearance)-settings-empty")
         seed.tap()
         let status = app.descendants(matching: .any)["settings.stress.status"].firstMatch
