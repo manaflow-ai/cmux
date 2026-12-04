@@ -156,11 +156,21 @@ public final class CloudPlaceFlows {
 
     // MARK: Modes
 
+    /// Whether Auto (AutoCloud) may be picked and run. AutoCloud is gated behind `labs.autoCloud` until launch: the app
+    /// answers from that flag (CloudHandlers+Move.swift); off, a kept Auto pick reads as where its chat runs and no new
+    /// one is recorded. A store with no app (tests) allows it.
+    @ObservationIgnored public var autoAllowed: @MainActor () -> Bool = { true }
+
     /// The mode the person picked; a chat with none runs where it is (a chat on Cloud reads Cloud, never Local).
-    public func mode(of session: String, onCloud: Bool = false) -> String { modes[session] ?? (onCloud ? "cloud" : "local") }
+    public func mode(of session: String, onCloud: Bool = false) -> String {
+        let here = onCloud ? "cloud" : "local"
+        guard let picked = modes[session] else { return here }
+        // AutoCloud is gated behind labs.autoCloud until launch: a kept Auto pick reads as where the chat runs.
+        return picked == "auto" && !autoAllowed() ? here : picked
+    }
 
     public func setMode(_ mode: String, of session: String) {
-        guard ["local", "cloud", "auto"].contains(mode), modes[session] != mode else { return }
+        guard ["local", "cloud", "auto"].contains(mode), mode != "auto" || autoAllowed(), modes[session] != mode else { return }
         modes[session] = mode
         // main-actor-ok: on the person's pick; one session id and one short word per chat the person picked a mode for.
         if let data = try? JSONEncoder().encode(modes) { defaults.set(data, forKey: modesKey) }

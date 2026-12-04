@@ -2825,6 +2825,10 @@ export type SettingsOps = {
    * error envelope (`code`, `message`, `details`). install, remove, on, off, order run only on the
    * person's click or key. */
   "cmux.settings.looks": [LooksRun, unknown];
+  /** Settings > Accounts > Delete Account: deletes the signed-in cmux account (cmux.com's `DELETE /api/account`)
+   * after this Mac's own dialog, then signs out. `confirmation` is the word the person typed; the app refuses
+   * any other, and any call the person did not approve on the dialog. */
+  "cmux.settings.account.delete": [{ confirmation: string }, { deleted: boolean }];
   /** Native: read-only Customize cmux checklist via the bundled CLI (`cmux --json customize checklist
    * --has NAME...`; Settings > General). */
   "cmux.settings.customize.checklist": [

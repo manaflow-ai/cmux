@@ -34,14 +34,16 @@ on:
           label that started no job; any other value is ignored
         default: ''
 
-# Base-mode callers reuse the same tested commit across many PRs. Keep one run
-# active and one newest run waiting for each exact check. The command, setup,
-# and directory stay in the key so unrelated checks never replace one another.
-# A running check is allowed to finish. GitHub replaces only an older pending
-# duplicate, preserving one verdict for the tested tree.
-concurrency:
-  group: ${{ format('fast-checks-{0}-{1}-{2}-{3}', inputs.tested_sha || inputs.source_sha, inputs.command, inputs.directory, inputs.setup) }}
-  cancel-in-progress: false
+# No concurrency group: each dispatch is its own run. #54801 keyed one on the
+# tested commit and the raw command text, and GitHub refuses a group name of 400
+# characters or more before any job exists ("Concurrency group name must be less
+# than 400 characters"): every dispatch with a command over about 330 characters
+# ended in 3 s with 0 jobs (runs 46959013140, 46961030335, 46966629389 and
+# 46967501084 on 2026-12-02, groups of 457-536 characters). Expressions have no
+# hash or substring, so the exact check cannot be keyed in a bounded name, and a
+# key without the command would let a newer dispatch of another command at the
+# same commit replace an older pending one. Coalescing duplicates needs a bounded
+# key sent by the dispatcher.
 
 # Same read-only checkout scope as the existing Linux test jobs. No secrets,
 # environment, provider credentials or write token is passed to test commands.

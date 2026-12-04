@@ -21,6 +21,7 @@ import Testing
 
     @Test func aRelayoutForOneChangedListAsksRustOnlyForThatList() {
         let model = SidebarModel(sections: Self.sections(650))
+        model.foldsDone = true // a Done row moves into its list's fold, so marking one changes that list's rule
         let options = model.listOptions()
         let first = SidebarLayout.make(sections: model.sections, metrics: .standard, options: options)
         let asked = model.listRules.calls

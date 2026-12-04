@@ -113,6 +113,201 @@ class LateCompiles(unittest.TestCase):
         self.assertEqual(mbc.late_compiles(runs, MERGED), {})
 
 
+# cmux#71827 (2026-12-01): merged at 10:49:30Z. The fast gate's Swift test-target compile only hands off (its check run
+# went green at 10:49:38Z); the controller posts the real verdict as the commit status cmux-next/test-compile: queued
+# 10:49:31Z, failed 11:49:10Z ("A test target this change reaches does not compile"). CmuxNextAgentPaneTests stopped
+# compiling and no CmuxNext suite ran on any head; the check runs alone said green, so nothing paged.
+MERGED_71827 = "2026-12-01T10:49:30Z"
+PR_71827 = dict(PR, number=71827, merged_at=MERGED_71827, head={"sha": "9adc27c27cd", "ref": "cloud-spare-warm"})
+HANDOFF = [run("compile (Swift test targets, build fleet)", "completed", "success", "2026-12-01T10:49:21Z",
+               "2026-12-01T10:49:38Z", 142583064952)]
+
+
+def status(state, created, id_, url="https://gh-events.cmux.com/compile-checks/v1/9adc27c"):
+    return {"context": "cmux-next/test-compile", "state": state, "created_at": created, "updated_at": created,
+            "id": id_, "target_url": url}
+
+
+QUEUED = [status("pending", "2026-12-01T10:49:31Z", 1)]
+TEST_RED = [status("failure", "2026-12-01T11:49:10Z", 3), status("pending", "2026-12-01T11:39:18Z", 2)] + QUEUED
+TEST_GREEN = [status("success", "2026-12-01T11:49:10Z", 3)] + QUEUED
+
+
+class StatusGitHub(FakeGitHub):
+    """FakeGitHub whose commit statuses advance per read too (cmux-next/test-compile is a status, not a run)."""
+
+    def __init__(self, runs_seq, statuses_seq, **kw):
+        super().__init__(runs_seq, **kw)
+        self.statuses_seq, self.status_reads = list(statuses_seq), 0
+
+    def statuses(self, sha):
+        self.status_reads += 1
+        return self.statuses_seq[min(self.status_reads, len(self.statuses_seq)) - 1]
+
+
+class TestCompileStatus(unittest.TestCase):
+    def drive(self, gh, **kw):
+        clock = Clock()
+        gh.clock = clock
+        return mbc.act(PR_71827, gh, wait_s=90 * 60, poll_s=60, now=clock.now, sleep=clock.sleep,
+                       log=lambda _: None, **kw), clock
+
+    def test_cmux_71827_a_red_test_compile_status_after_a_handed_off_run_is_paged(self):
+        # 60 reads of the queued status (an hour), then the failure
+        gh = StatusGitHub([HANDOFF], [QUEUED] * 60 + [TEST_RED], ack_after=0)
+        what, clock = self.drive(gh)
+        self.assertEqual(what, "acked")
+        self.assertEqual(len(gh.posted), 1)
+        self.assertIn("`cmux-next/test-compile` (still running at the merge)", gh.posted[0])
+        self.assertIn("https://gh-events.cmux.com/compile-checks/v1/9adc27c", gh.posted[0])
+        self.assertGreaterEqual(clock.t, 59 * 60)  # waited for the late verdict, past the old 45 min
+
+    def test_a_green_test_compile_status_pages_nobody(self):
+        gh = StatusGitHub([HANDOFF], [QUEUED, TEST_GREEN])
+        what, _ = self.drive(gh)
+        self.assertEqual(what, "late-green")
+        self.assertEqual((gh.posted, gh.reverts), ([], []))
+
+    def test_a_test_compile_green_before_the_merge_needs_no_wait(self):
+        early = [status("success", "2026-12-01T10:40:00Z", 9)]
+        ok = [run("compile (Swift test targets, build fleet)", "completed", "success", "2026-12-01T10:30:00Z",
+                  "2026-12-01T10:31:00Z")]
+        gh = StatusGitHub([ok], [early])
+        self.assertEqual(self.drive(gh)[0], "green")
+
+    def test_the_gate_reads_a_queued_test_compile_status_as_late(self):
+        ok = [run("compile (Swift test targets, build fleet)", "completed", "success", "2026-12-01T10:30:00Z",
+                  "2026-12-01T10:31:00Z")]
+        import tempfile
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
+            mbc.gate(PR_71827, StatusGitHub([ok], [QUEUED]), output=out.name)
+            self.assertEqual(out.read(), "need=true\n")
+
+    def test_the_workflow_may_read_statuses_and_outwaits_the_test_compile(self):
+        text = WORKFLOW.read_text()
+        for job in text.split("\n  check:\n", 1):
+            self.assertIn("statuses: read", job)
+        wait = int(text.split("MERGED_COMPILE_WAIT_S: '", 1)[1].split("'", 1)[0])
+        self.assertGreaterEqual(wait, 75 * 60)  # #71827's verdict came 60 min after its merge
+        check = text.split("\n  check:\n", 1)[1]
+        timeout = int(check.split("timeout-minutes: ", 1)[1].split("\n", 1)[0])
+        self.assertGreater(timeout * 60, wait + 900)  # the wait plus the 15 min ack window fit the job
+
+
+# cmux#73303 (2026-12-03): merged at 03:33:36Z while its head's commit status `compile (changed Swift and Rust)` was
+# still pending: "No compile passed at this head yet (cheap tier)". Its compile check runs were skipped (only
+# `compile preflight / web bundle build` ran), so act read "green" and posted nothing. #73209 had merged beside it, and
+# the merge left CloudMoveCore with two `pick` parameters: feat-cmux-next stopped compiling until #73355. The pull
+# request now gets one warning comment that it merged with that compile status pending.
+MERGED_73303 = "2026-12-03T03:33:36Z"
+PR_73303 = dict(PR, number=73303, merged_at=MERGED_73303, merge_commit_sha="5777c33fef968beb96a600b754bdc869508e6a8f",
+                head={"sha": "259c573e342e604c814ffcd814c22349abb75e05", "ref": "austin/cloud-size-matrix"})
+CHEAP_TIER = ("No compile passed at this head yet (cheap tier); this check runs when ready-to-land (or full-ci) is "
+              "added at this head")
+PREFLIGHT_73303 = [run("compile preflight / web bundle build", "completed", "success", "2026-12-03T02:57:34Z",
+                       "2026-12-03T02:59:46Z", 143988456867)]
+
+
+def compile_status(state, created, id_, description=CHEAP_TIER):
+    return {"context": "compile (changed Swift and Rust)", "state": state, "created_at": created,
+            "updated_at": created, "id": id_, "description": description, "target_url": ""}
+
+
+PENDING_73303 = [compile_status("pending", "2026-12-03T02:54:46Z", 60512517063)]
+
+
+class PendingCompileStatusWarns(unittest.TestCase):
+    def drive(self, gh, pr=PR_73303):
+        clock = Clock()
+        gh.clock = clock
+        return mbc.act(pr, gh, wait_s=90 * 60, poll_s=60, now=clock.now, sleep=clock.sleep, log=lambda _: None)
+
+    def test_cmux_73303_a_compile_status_pending_at_the_merge_posts_one_warning(self):
+        gh = StatusGitHub([PREFLIGHT_73303], [PENDING_73303])
+        self.assertEqual(self.drive(gh), "warned")
+        self.assertEqual(len(gh.posted), 1)
+        warning = gh.posted[0]
+        self.assertIn(mbc.WARN_MARKER, warning)
+        self.assertIn("#73303", warning)
+        self.assertIn(MERGED_73303, warning)
+        self.assertIn("`compile (changed Swift and Rust)`", warning)
+        self.assertIn("still pending", warning)
+        self.assertIn("No compile passed at this head yet (cheap tier)", warning)
+        self.assertIn("@austinywang", warning)
+        self.assertEqual(gh.reverts, [])
+
+    def test_the_warning_is_posted_once(self):
+        gh = StatusGitHub([PREFLIGHT_73303], [PENDING_73303],
+                          comments=[{"user": {"login": BOT}, "body": f"{mbc.WARN_MARKER}\nwarned before"}])
+        self.assertEqual(self.drive(gh), "warned")
+        self.assertEqual(gh.posted, [])
+
+    def test_a_compile_status_green_before_the_merge_warns_nobody(self):
+        green = [compile_status("success", "2026-12-03T03:20:00Z", 2, "compiled")] + PENDING_73303
+        gh = StatusGitHub([PREFLIGHT_73303], [green])
+        self.assertEqual(self.drive(gh), "green")
+        self.assertEqual(gh.posted, [])
+
+    def test_a_status_first_posted_after_the_merge_is_not_pending_at_it(self):
+        later = [compile_status("pending", "2026-12-03T03:40:00Z", 3)]
+        gh = StatusGitHub([PREFLIGHT_73303], [later])
+        self.assertEqual(self.drive(gh), "green")
+        self.assertEqual(gh.posted, [])
+
+    def test_a_late_compile_still_pages_after_the_warning(self):
+        gh = StatusGitHub([RUNNING, FAILED], [PENDING_73303], ack_after=0)
+        pr = dict(PR_73303, merged_at=MERGED)
+        pending = [compile_status("pending", "2026-11-30T05:40:00Z", 4)]
+        gh.statuses_seq = [pending]
+        self.assertEqual(self.drive(gh, pr), "acked")
+        self.assertEqual(len(gh.posted), 2)
+        self.assertIn(mbc.WARN_MARKER, gh.posted[0])
+        self.assertIn(mbc.PAGE_MARKER, gh.posted[1])
+
+    def test_the_gate_starts_the_check_job_for_the_warning(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
+            mbc.gate(PR_73303, StatusGitHub([PREFLIGHT_73303], [PENDING_73303]), output=out.name)
+            self.assertEqual(out.read(), "need=true\n")
+
+    def test_main_exits_0_on_a_warning(self):
+        self.assertEqual(mbc.exit_code("warned"), 0)
+        self.assertEqual(mbc.exit_code("reverted"), 1)
+
+
+# cmux#74123 (2026-12-04): merged 03:22:20Z with `cmux-next/compile` pending; it failed at 03:22:50Z (the NIGHTLY
+# Release compile broke). The pending-status warning alone followed nothing, so no page and no revert came.
+MERGED_74123 = "2026-12-04T03:22:20Z"
+PR_74123 = dict(PR, number=74123, merged_at=MERGED_74123, head={"sha": "b2d20accaf9", "ref": "cu-preview"})
+
+
+def swift_status(state, created, id_):
+    return {"context": "cmux-next/compile", "state": state, "created_at": created, "updated_at": created, "id": id_,
+            "target_url": "https://gh-events.cmux.com/compile-checks/v1/b2d20ac"}
+
+
+class SwiftReleaseCompileStatus(unittest.TestCase):
+    PENDING = swift_status("pending", "2026-12-04T03:16:44Z", 1)
+    RED = swift_status("failure", "2026-12-04T03:22:50Z", 2)
+
+    def drive(self, gh):
+        clock = Clock()
+        gh.clock = clock
+        return mbc.act(PR_74123, gh, wait_s=90 * 60, poll_s=60, now=clock.now, sleep=clock.sleep,
+                       log=lambda _: None)
+
+    def test_cmux_74123_a_swift_compile_red_30s_after_the_merge_is_paged(self):
+        gh = StatusGitHub([[]], [[self.PENDING], [self.PENDING, self.RED]], ack_after=0)
+        self.assertEqual(self.drive(gh), "acked")
+        self.assertIn("`cmux-next/compile`", gh.posted[0])
+
+    def test_a_swift_compile_green_after_the_merge_pages_nobody(self):
+        ok = swift_status("success", "2026-12-04T03:22:50Z", 2)
+        gh = StatusGitHub([[]], [[self.PENDING], [self.PENDING, ok]])
+        self.assertEqual(self.drive(gh), "late-green")
+        self.assertEqual((gh.posted, gh.reverts), ([], []))
+
+
 class Lane(unittest.TestCase):
     def test_owner_claim_and_branch(self):
         lane = mbc.lane_of("lane/capy-antigravity", [{"body": OWNER}])

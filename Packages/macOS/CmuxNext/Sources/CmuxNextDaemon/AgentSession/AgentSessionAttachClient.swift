@@ -67,7 +67,7 @@ public actor AgentSessionAttachClient {
         env.count == 1 && env["CMUX_CHATGPT_ACCESS_TOKEN"] != nil
     }
 
-    private static func needsSubscriptionCapability(_ credentials: [String: String]?) -> Bool {
+    static func needsSubscriptionCapability(_ credentials: [String: String]?) -> Bool {
         credentials?["CMUX_GROK_PLAN_ACCESS_TOKEN"] != nil || credentials?["CMUX_COPILOT_GITHUB_TOKEN"] != nil
     }
 
@@ -96,7 +96,7 @@ public actor AgentSessionAttachClient {
         }
     }
 
-    private static func needsKeyWithdrawal(_ endpoint: LaunchEndpoint?, _ credentials: [String: String]?) -> Bool {
+    static func needsKeyWithdrawal(_ endpoint: LaunchEndpoint?, _ credentials: [String: String]?) -> Bool {
         endpoint != nil || credentials?["ANTHROPIC_API_KEY"] != nil || credentials?["OPENAI_API_KEY"] != nil
             || hasNativeCloudKey(credentials)
     }
@@ -124,11 +124,11 @@ public actor AgentSessionAttachClient {
     /// the machine's link came back, and the connection is tried once more.
     public typealias Reconnect = @Sendable () async -> Bool
 
-    private let surface: UInt64
-    private let mode: Mode
+    let surface: UInt64
+    let mode: Mode
     private let endpoint: EndpointProvider
     private let reconnect: Reconnect?
-    private let requestTimeout: Duration
+    let requestTimeout: Duration
     /// The person's display name for a Cloud team member's connection (`agent-session-member-v1`).
     private let personName: String?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-attach")
@@ -174,7 +174,7 @@ public actor AgentSessionAttachClient {
     }
 
     static let credentialReattachCapability = "agent-session-credential-reattach-v1"
-    private typealias Served = AgentSessionAttachServed
+    typealias Served = AgentSessionAttachServed
 
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
     /// is the acpmux run the app holds a key for, nil when it holds none.
@@ -329,66 +329,6 @@ public actor AgentSessionAttachClient {
     /// The machine-side phases of this client's last start (``machinePhases(_:)``), for the run that started it
     /// (`cloud start-session`'s `stages_ms`); nil when its daemon sent none.
     public private(set) var startPhases: [String: Int]?
-
-    /// `agent-session-prewarm` (cmux-tui `agent_session_prewarm.rs`, cmux#45953): served only on the owner's own Cloud
-    /// VM, so it is no ``DaemonCapability`` case, as ``startCredentialsCapability``.
-    public static let prewarmCapability = "agent-session-prewarm-v1"
-
-    /// ``prewarm(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:)`` with no folder: the daemon makes the
-    /// chat's own `~/chats/<id>` (the folder a no-folder start of the tab runs in) and warms the agent there. An older
-    /// daemon refuses a prewarm without a folder, so none is sent to it.
-    public static let prewarmChatFolderCapability = "agent-session-prewarm-chat-folder-v1"
-
-    /// ``prewarm(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:claudeAuth:)`` with the start's Claude auth
-    /// choice, which the machine's acpmux keys the warmed agent by: every Claude Cloud start names one, so a prewarm without it warmed
-    /// an agent that start never took. An older daemon would warm the plain agent instead, so none is sent to it.
-    public static let prewarmClaudeAuthCapability = "agent-session-prewarm-claude-auth-v1"
-
-    /// ``prewarmAnswer(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:credentialConnection:claudeAuth:trustCopied:)``
-    /// with `trustCopied`: the daemon records the copied folder's trust (what ``trust(cwd:level:homeConfirmed:ownerLink:)`` sends
-    /// for it) and warms behind it over the one call. An older daemon ignores the field and refuses the untrusted folder, so it is
-    /// sent only where this is served.
-    public static let prewarmTrustCapability = "agent-session-prewarm-trust-v1"
-
-    /// Warms the agent a coming ``start(...)`` will run on the owner's own Cloud VM, keyed by the same ``startParams`` (a different start runs cold).
-    /// Saved API keys and Claude tokens prewarm only with a connection binding for withdrawal; never sent to a teammate's machine.
-    public func prewarm(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
-                        startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
-                        credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil) async throws -> Bool {
-        try await prewarmAnswer(cwd: cwd, harness: harness, ownerLink: ownerLink, model: model, permissionMode: permissionMode, startMode: startMode,
-                                credentials: credentials, launchEndpoint: launchEndpoint, credentialConnection: credentialConnection, claudeAuth: claudeAuth).accepted
-    }
-
-    /// ``prewarm(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:credentialConnection:claudeAuth:)``, answering
-    /// also whether the daemon recorded the copied folder's trust (`trustCopied`, ``prewarmTrustCapability``): `trusted` is false for any
-    /// prewarm that was not sent, was refused or did not carry it, and the caller then records the trust itself.
-    public func prewarmAnswer(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
-                              startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
-                              credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil, trustCopied: Bool = false) async throws -> (accepted: Bool, trusted: Bool) {
-        let needsBinding = Self.needsKeyWithdrawal(launchEndpoint, credentials) || credentials?["ANTHROPIC_AUTH_TOKEN"] != nil || credentials?["CLAUDE_CODE_OAUTH_TOKEN"] != nil
-        guard mode == .attach, launchEndpoint == nil, !needsBinding || credentialConnection?.contains(":") == true, !trustCopied || cwd != nil else { return (false, false) }
-        let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { served in
-            guard served.start, model == nil || served.model else {
-                throw AgentSessionAttachError(code: Self.startUnsupported, message: "the daemon does not serve this start")
-            }
-        }
-        guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
-              !needsBinding || (served.boundCredentials && served.credentialReattach),
-              claudeAuth == nil || (credentials == nil && served.vmKind) else { return (false, false) }
-        let connection = credentialConnection.map { served.boundCredentials ? $0 : String($0.prefix(while: { $0 != ":" })) }
-        var params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,
-                                      servesKeyedReason: served.keyedReason, callerOwnsVM: callerOwnsVM, servesVMKind: served.vmKind,
-                                      model: model, servesModel: served.model, servesPermissionMode: served.permissionMode, permissionMode: permissionMode,
-                                      startMode: startMode, servesStartMode: served.startMode,
-                                      servesCredentials: served.credentials, credentials: credentials, servesBoundCredentials: served.boundCredentials,
-                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint,
-                                      credentialConnection: served.credentialReattach ? connection : nil, claudeAuth: claudeAuth)
-        let sendsTrust = trustCopied && served.prewarmTrust
-        if sendsTrust { params["trust_copied"] = true }
-        let data = try await call("agent-session-prewarm", params, timeout: requestTimeout, on: transport)
-        let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        return (answer?["accepted"] as? Bool == true, sendsTrust && answer?["trusted"] as? Bool == true)
-    }
 
     /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` and
     /// `session_new_warm` (the agent came warm from acpmux's pool; absent when the machine does not say) as 0 or 1.
@@ -571,7 +511,7 @@ public actor AgentSessionAttachClient {
     /// live link, at most ``ownerAnswerReads`` times, with no wait between. A client with an
     /// attachment keeps its connection and is refused instead. A link that never gives one owner
     /// answer twice in a row (no link, a team machine, a link that keeps restarting) is refused.
-    private func ownedConnection(_ ownerLink: OwnerLink?, check: (Served) throws -> Void) async throws
+    func ownedConnection(_ ownerLink: OwnerLink?, check: (Served) throws -> Void) async throws
         -> (LineTransport, Served, callerOwnsVM: Bool) {
         guard let ownerLink else {
             let (transport, served) = try await liveConnection()
@@ -1043,8 +983,8 @@ public actor AgentSessionAttachClient {
     /// One verb on the tab; the result's `data` as JSON, or the daemon's refusal. Each of `json`
     /// (a question's answers and annotations, as JSON) goes in the request as it is.
     /// `on`: that connection only (no reconnect), else the live one.
-    private func call(_ cmd: String, _ params: [String: any Sendable], json: [String: Data?] = [:],
-                      timeout: Duration? = nil, on pinned: LineTransport? = nil) async throws -> Data {
+    func call(_ cmd: String, _ params: [String: any Sendable], json: [String: Data?] = [:],
+              timeout: Duration? = nil, on pinned: LineTransport? = nil, includeSurface: Bool = true) async throws -> Data {
         let transport: LineTransport
         if let pinned { transport = pinned } else { transport = try await liveTransport() }
         var object: [String: Any] = params
@@ -1052,7 +992,7 @@ public actor AgentSessionAttachClient {
             object[key] = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         }
         object["cmd"] = cmd
-        object["surface"] = surface
+        if includeSurface { object["surface"] = surface }
         // Integers stay integers (the daemon reads u64 seqs and surface ids).
         let fields = try JSONSerialization.data(withJSONObject: object)
         let response: LineTransport.Response

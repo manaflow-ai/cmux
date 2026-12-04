@@ -79,6 +79,15 @@ public enum JSONValue: Sendable, Hashable, Codable {
 
     public var isNull: Bool { self == .null }
 
+    /// The value, or nil for JSON `null`: a read that treats an explicit `null` as absent. Write this, never
+    /// `flatMap { $0.isNull ? nil : $0 }`: `JSONValue` is `ExpressibleByNilLiteral`, so that `nil` can type as
+    /// `.null` and the closure hands the `null` straight back (#72495: a density action's unset of
+    /// `appearance.customDensity` reached the schema check as `null` and was refused).
+    public var nonNull: JSONValue? {
+        if case .null = self { return Optional.none }
+        return self
+    }
+
     /// The value at a key path, or nil when any step is missing.
     public func value(at path: [String]) -> JSONValue? {
         var current = self
@@ -135,6 +144,15 @@ public enum JSONValue: Sendable, Hashable, Codable {
         default:
             return nil
         }
+    }
+
+    /// `values` as an array, each value encoded on its own: one `encoder` refuses (a non-finite number, say) becomes
+    /// `failed(value, error)` in its place instead of failing the whole array, so a list can still be read past it.
+    public static func array<Value: Encodable>(encodingEach values: [Value], with encoder: JSONEncoder,
+                                               failed: (Value, any Error) -> JSONValue) -> JSONValue {
+        .array(values.map { value in
+            do { return try parse(encoder.encode(value)) } catch { return failed(value, error) }
+        })
     }
 
     /// The `JSONSerialization`-compatible object graph.

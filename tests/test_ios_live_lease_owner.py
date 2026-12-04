@@ -16,10 +16,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "scripts" / "ios-live"
 SESSION_VARS = ("IOS_LIVE_REPO_URL", "IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID",
-                "CODEX_SESSION_ID", "IOS_LIVE_HOST", "IOS_LIVE_AT")
+                "CODEX_SESSION_ID", "IOS_LIVE_HOST", "IOS_LIVE_AT", "IOS_LIVE_MIN_FREE_GIB")
 
 
 class IosLiveLeaseOwner(unittest.TestCase):
@@ -35,6 +43,12 @@ class IosLiveLeaseOwner(unittest.TestCase):
         reach.write_text('#!/usr/bin/env bash\nshift\n'
                          'HOME="$FAKE_HOST_HOME" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
         reach.chmod(0o755)
+        # df -g as macOS prints it, FAKE_DF_FREE GiB free (default 400): the Data floor reads it, never this Mac's disk.
+        (bin_dir / "df").write_text(
+            '#!/usr/bin/env bash\n[[ "$1" == -g ]] || exit 1\nfree="${FAKE_DF_FREE:-400}"\n'
+            'echo "Filesystem 1G-blocks Used Available Capacity Mounted on"\n'
+            'echo "/dev/disk3s5 500 $((500 - free)) $free 90% /System/Volumes/Data"\n')
+        (bin_dir / "df").chmod(0o755)
         # This checkout's ios-live and host.sh, committed in a scratch repo and in the host's fleet mirror.
         repo = self.tmp / "repo"
         shutil.copytree(SRC, repo / "scripts" / "ios-live")
@@ -42,16 +56,20 @@ class IosLiveLeaseOwner(unittest.TestCase):
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
         mirror = self.tmp / "fleet-git" / "cmux.git"
         for cmd in (["init", "-q", "-b", "feat-cmux-next", str(repo)], ["-C", str(repo), "add", "-A"],
-                    ["-C", str(repo), "commit", "-q", "-m", "ios-live"],
-                    ["clone", "-q", "--mirror", str(repo), str(mirror)],
-                    ["-C", str(repo), "remote", "add", "origin", str(mirror)], ["-C", str(repo), "fetch", "-q", "origin"]):
+                    ["-C", str(repo), "commit", "-q", "-m", "ios-live"]):
+            subprocess.run(["git", *cmd], check=True, capture_output=True, env=genv)
+        git_fixture_env.clone_repo(repo, mirror, "--mirror", env=genv)
+        for cmd in (["-C", str(repo), "remote", "add", "origin", str(mirror)],
+                    ["-C", str(repo), "fetch", "-q", "origin"]):
             subprocess.run(["git", *cmd], check=True, capture_output=True, env=genv)
         self.client = repo / "scripts" / "ios-live" / "ios-live"
         self.env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(mirror.parent), IOS_LIVE_REPO_URL="file:///nonexistent",
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_HOSTS="fakehost",
-                        IOS_LIVE_SLOTS_PER_HOST="3")
+                        IOS_LIVE_SLOTS_PER_HOST="3",
+                        # No launchd supervisor: on a Mac, slot-take would load one for the scratch host's HOME.
+                        IOS_LIVE_SUPERVISE="0")
         self.checkouts = {}
         for name in ("a", "b"):
             d = self.tmp / f"checkout-{name}"
@@ -107,14 +125,54 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("bad IOS_LIVE_SLOTS_PER_HOST", bad.stderr)
 
+    def test_data_floor_sends_a_take_to_the_next_host(self) -> None:
+        # aws-m4pro-7, 2026-12-04: its slots filled its Data volume. Two hosts, each its own HOME and its own `df -g`:
+        # under IOS_LIVE_MIN_FREE_GIB (default 40) a host takes no new slot, so the take goes on to the next host and
+        # says why; the holder there still renews hers, and her `ios-live test` stops with the reason, exit 3.
+        # Here the fake reach gives each host its own FAKE_DF_FREE, from FAKE_HOSTS/HOST.free.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        bin_dir = self.tmp / "bin"
+        (bin_dir / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" FAKE_DF_FREE="$(cat "$FAKE_HOSTS/$h.free" 2>/dev/null || echo 400)" '
+            'CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="full,roomy")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "full/1")
+        (hosts / "full.free").write_text("12\n")
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/1")
+        self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
+        self.assertNotIn("every slot is held", r.stderr)
+        # The holder on the full host renews her slot there, and her test run is refused with the reason.
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "full/1")
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"{r.stdout}\n{r.stderr}")
+        self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no test run here", r.stderr)
+        self.assertFalse((hosts / "full" / "ios-live" / "slots" / "1" / "tests").exists())
+        # The client passes IOS_LIVE_MIN_FREE_GIB to the host, which keeps it in host.conf for its supervisor.
+        r = self.call("b", "lease", "take", IOS_LIVE_OWNER="c/x", IOS_LIVE_MIN_FREE_GIB="10", **env)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "full/2", r.stderr)
+        self.assertIn("min_free_gib=10", (hosts / "full" / "ios-live" / "host.conf").read_text().split())
+        # That caller's lower floor does not carry over: the holder's next test run, with no floor of its own, is still
+        # held to the default 40 (one host command, so no take rewrites host.conf first)...
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"another caller's floor in host.conf decided this run:\n{r.stdout}\n{r.stderr}")
+        self.assertFalse((hosts / "full" / "ios-live" / "slots" / "1" / "tests").exists())
+        # ...and so is the next new take.
+        r = self.call("b", "lease", "take", IOS_LIVE_OWNER="d/x", **env)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
+        self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
+
     def test_preview_host_gets_warm_counts(self) -> None:
         # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.
         env = dict(IOS_LIVE_HOSTS="cmux10s-mac-mini", IOS_LIVE_SLOTS_PER_HOST="")
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
         conf = (self.host_home / "ios-live" / "host.conf").read_text().split()
-        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600"])
+        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600", "min_free_gib=40"])
         self.ok("b", "lease", "take", IOS_LIVE_PREVIEW_HOSTS="0", **env)
-        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3"])
+        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3", "min_free_gib=40"])
 
 
 if __name__ == "__main__":

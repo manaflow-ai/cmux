@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, noteKeptPrefix, PrefixFilter } from "./prefixFlatMap";
+import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -30,17 +30,17 @@ import { QUESTION_RECORD } from "../question/record";
 import {
   answerOf,
   chosenAnswer,
-  decisionIds,
-  decisionOf,
   nextStepAsk,
   pickedAnswer,
   type NextStepAsk,
+  decisionIds,
+  decisionOf,
 } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
-import { scriptNoun, commandLine, commandSaid } from "./commandActions";
+import { commandLine, commandSaid, scriptNoun } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
 import { toolRunPhrases } from "./toolRunSummary";
 import { acpmuxMcpSends } from "./acpmuxMcpSends";
@@ -90,8 +90,8 @@ import {
   backgroundRunFoldFor,
   backgroundRunRowId,
   foldBackgroundRuns,
-  harnessWork,
   openBackgroundRuns,
+  harnessWork,
 } from "./backgroundRuns";
 import { turnFoldStyle, type TurnFoldStyle, CLAUDE_IN_PLACE } from "./turnFoldStyle";
 import { resendsAttachments } from "../inlinePrompt";
@@ -2517,8 +2517,9 @@ function shapeTurn(
   // later prompt picks one of its answers or the person moves on past a later card
   // (`settleNextSteps`), whatever turns come between. Read once per ended turn, never while the turn
   // runs. A turn that stopped or failed keeps the ask in its prose.
-  // The agent's wrap-up call goes before a tagged ask in its prose, and stays as the turn's recap
-  // once a prompt follows. A recap alone needs no reply to wait for.
+  // The agent's wrap-up question goes before a tagged ask in its prose. A wrap-up with no question
+  // is still the turn's card, drawn as nothing (NextStepCard.tsx): it takes back an earlier question
+  // and settles older cards, but the agent's recap is its answer's own prose.
   // Another agent's message that opens the next turn answers nothing: the question was the person's
   // to answer, and it stays theirs (Leo, 2026-11-06, on a question the next agent's message took
   // back: "we want to keep these things rendered, and perhaps persistent at the bottom").
@@ -2959,7 +2960,9 @@ function shapeTurn(
   const noticeStarted = user.incoming?.kind === "notice" || user.incoming?.kind === "inbox";
   // acpmux's next attempt of a failed prompt is `P~resume-n` (hub/auto_resume.rs SUFFIX); one that
   // failed too says so on its card (cmux#34369).
-  const failedAgain = isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? "");
+  // A chat.rows turn end carries it from the daemon (rows/adapter.ts `turnSummary`); only a turn end
+  // folded from v1 records on the page is still worked out here.
+  const failedAgain = summary.failedAgain === true || (isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? ""));
   const continuable =
     offers && lastSummary < 0 && isFailed(summary) && (noticeStarted || body.some((row) => row.kind !== "user"));
   // The hint renders only for a settled retry target; skip scanning the body per live token.
@@ -3510,6 +3513,8 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "permission" ||
   // A move to the fallback harness changes who answers; folded, nobody would see it.
   row.kind === "failover" ||
+  // A machine / Cloud handoff divider marks where execution moved; never fold it into a turn.
+  row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
   // So is where the person left off (SinceDivider.tsx).
@@ -4583,21 +4588,35 @@ function goingAt(item: NonNullable<AcpmuxRow["items"]>[number], sentAt: number):
 /// it, as Find reads the split).
 export { AFTER_SEND };
 
-/// A running turn's rows with what was still going at a person's prompt drawn after that prompt: the
-/// transcript only appends, nothing above a drawn prompt moves (Leo, 2026-11-09: "i hate the way when i
-/// send off a message it seems to move up and under your current running tool call or whatever"; "these
-/// animations all slosh around ... i previously sent the claude code one, just look at how they do it").
-/// A call running at the send leaves its run for its own run (`AFTER_SEND`) right under the prompt, so
-/// it lands below the prompt when it ends. One pass per prompt sent into the turn; a turn with none is
-/// returned as is.
+/// A running turn's drawn rows with what was still going when the person sent a prompt drawn after
+/// that prompt: the transcript only appends, and nothing above the prompt moves once it is drawn
+/// (Leo, 2026-11-09: "i hate the way when i send off a message it seems to move up and under your
+/// current running tool call or whatever"; "these animations all slosh around ... i previously sent
+/// the claude code one, just look at how they do it"). A call that ran at the send leaves its run
+/// for a run of its own right under the prompt (`AFTER_SEND`), so it lands below the prompt when it
+/// ends instead of in its run above it. One pass over the turn's rows per prompt the person sent
+/// into it (a few); a turn with none is returned as it is.
+///
+/// A background task's end noted mid-call (`bgtask-`, direct.ts) is drawn the same way: the command
+/// the live line named when the note came (the newest foreground shell still going then) lands under
+/// the note, never back in its run above it. In Leo's chat (coord-tool-burst, +48 s) a `task-wait`
+/// that Claude Code moved to the background left the line for its run above an earlier task's note,
+/// and the run grew a line: every row above the note moved 22 px (Leo, 2026-11-22: "the content
+/// within neeeds to be fucking settling fucking night instantly without extraneous movement").
+/// Only that one command moves: every other call going then is drawn in its run already, and taking
+/// it out would move the rows above as much.
 export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
   let out: AcpmuxRow[] | undefined;
   const emptied = new Set<AcpmuxRow>();
   for (let at = 1; at < (out ?? rows).length; at += 1) {
     const list = out ?? rows;
     const sent = list[at]!;
-    if (!sentByPerson(sent) || sent.failed) continue;
+    const note = sent.kind === "backgroundTask";
+    if (!note && (!sentByPerson(sent) || sent.failed)) continue;
     const sentAt = sentTime(sent, clockOffset);
+    const lined = note ? linedAt(list, at, sentAt) : undefined;
+    if (note && !lined) continue;
+    const goes = (item: NonNullable<AcpmuxRow["items"]>[number]) => (lined ? item === lined : goingAt(item, sentAt));
     const moved: NonNullable<AcpmuxRow["items"]> = [];
     let source: AcpmuxRow | undefined;
     // Every row an item came from: Find and a count's reveal name them (`joined`, chatFind.ts
@@ -4606,10 +4625,10 @@ export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
     let version = 0;
     for (let before = 0; before < at; before += 1) {
       const row = list[before]!;
-      if (row.kind !== "activity" || !row.items?.some((item) => goingAt(item, sentAt))) continue;
+      if (row.kind !== "activity" || !row.items?.some(goes)) continue;
       out ??= [...rows];
-      const stays = row.items.filter((item) => !goingAt(item, sentAt));
-      moved.push(...row.items.filter((item) => goingAt(item, sentAt)));
+      const stays = row.items.filter((item) => !goes(item));
+      moved.push(...row.items.filter(goes));
       source ??= row;
       for (const id of row.joined ?? [row.id]) if (!members.includes(id)) members.push(id);
       version = mixVersion(version, row.version);
@@ -4636,10 +4655,38 @@ export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
   return out ? (emptied.size ? out.filter((row) => !emptied.has(row)) : out) : rows;
 }
 
-/// When a live turn's current thinking stretch began and when the turn last heard anything, on this
-/// computer's clock. Every dated moment of the rows is a sign of life. The stretch begins at the
-/// latest non-thought sign (call end, reply, prompt), or at the first thought after a SILENT_MS
-/// silence, which the line drew as "Waiting" (Thinking.tsx), so a wait never counts as thought.
+/// The command the live line named when the row at `at` came (`lineCall`'s fallback then): the newest
+/// shell before it that ran in the foreground at `sentAt` and is going still or ended after it.
+function linedAt(
+  rows: readonly AcpmuxRow[],
+  at: number,
+  sentAt: number,
+): NonNullable<AcpmuxRow["items"]>[number] | undefined {
+  for (let before = at - 1; before >= 0; before -= 1) {
+    const row = rows[before]!;
+    if (row.kind === "user" && !row.incoming) return undefined;
+    if (row.kind !== "activity") continue;
+    const items = row.items ?? [];
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index]!;
+      const tool = item.tool;
+      if (!tool || tool.kind !== "execute" || isDraftCall(tool) || awaitsPermission(tool) || keepsOwnRow(tool))
+        continue;
+      if (!goingAt(item, sentAt)) continue;
+      // A shell already in the background at the note was drawn in its run, not on the line: Claude
+      // Code answers a backgrounded call at once, so it ended before the note.
+      return item;
+    }
+  }
+  return undefined;
+}
+
+/// When a live turn's current stretch of thinking began and when the turn last heard anything, on
+/// this computer's clock. Every dated moment of the turn's rows is a sign of life: a row's start, a
+/// thought's first and latest chunk, a call's start and end. The stretch begins at the latest sign
+/// that is no thought (a call that ended, a reply, the prompt), or later at the first thought after
+/// a silence of SILENT_MS, which the line drew as "Waiting" (Thinking.tsx), so the time beside
+/// "Thinking" never counts a wait as thought.
 export function liveClock(
   rows: readonly AcpmuxRow[],
   start: number,

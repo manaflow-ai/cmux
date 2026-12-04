@@ -9,9 +9,25 @@ import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { MOVES } from "../place/fixtures";
 import { isRawMachineId, machineDisplayName } from "../machineCardText";
 import { machineMenuEntries } from "../machine/sessionMachineMoves";
-import { machinePlaceOpen } from "./machinePlace";
+import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
+import { setChatDisplay } from "../chatDisplay";
+
+// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+setChatDisplay({ "labs.autoCloud": true });
+
+test("with AutoCloud's feature flag off, the machine row offers Local and Cloud only", () => {
+  setChatDisplay({});
+  try {
+    expect(machinePlaceModes(["local", "auto", "cloud"])).toEqual(["local", "cloud"]);
+    // Only Local left: nothing to pick.
+    expect(machinePlaceModes(["local", "auto"])).toEqual([]);
+  } finally {
+    setChatDisplay({ "labs.autoCloud": true });
+  }
+  expect(machinePlaceModes(["cloud", "auto", "local"])).toEqual(["local", "auto", "cloud"]);
+});
 
 function runsOn(pin: HybridPin): HTMLElement {
   const html = renderToStaticMarkup(
@@ -215,4 +231,71 @@ test("the native row's menu is the chip's: Move to Cloud, then the place choices
   expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual(["place:auto", "place:cloud"]);
   entries[0]?.run();
   expect(ran).toEqual(["move"]);
+});
+
+test("the native row's menu names a move's destination and says why the last move failed above Retry", () => {
+  const actions = { move: () => undefined, moveTo: () => undefined, cancel: () => undefined, retry: () => undefined };
+  const base = {
+    session: "s",
+    direction: "toCloud" as const,
+    trigger: "person" as const,
+    from: "Studio",
+    to: "chat-9e1847ba4db343bc",
+    state: "moving" as const,
+    step: "preflight" as const,
+    stepIndex: 0,
+    stepCount: 8,
+    startedMs: 0,
+    elapsedMs: 0,
+    budgetMs: 10_000,
+    overBudget: false,
+    canCancel: true,
+    finishing: false,
+    runsAt: "local" as const,
+    carries: [],
+    interruptsTurn: false,
+    canRetry: false,
+  };
+  const moving = machineMenuEntries(
+    {
+      onCloud: false,
+      place: { mode: "local", at: "local", move: base },
+      offloads: ["move"],
+      offloadReasons: {},
+      actions,
+    },
+    translate,
+  );
+  expect(moving.map((entry) => entry.label)).toEqual([
+    translate("machineChip.cancelMove", { to: translate("place.cloud") }),
+  ]);
+  const back = machineMenuEntries(
+    {
+      onCloud: true,
+      place: { mode: "local", at: "cloud", move: { ...base, direction: "toLocal", to: "", runsAt: "cloud" } },
+      offloads: [],
+      offloadReasons: {},
+      actions,
+      localName: "Studio Mac",
+    },
+    translate,
+  );
+  expect(back[0]?.label).toBe(translate("machineChip.cancelMove", { to: "Studio Mac" }));
+  const failed = machineMenuEntries(
+    {
+      onCloud: false,
+      place: {
+        mode: "local",
+        at: "local",
+        move: { ...base, state: "failed", canCancel: false, canRetry: true, reason: "the folder did not copy" },
+      },
+      offloads: ["move"],
+      offloadReasons: {},
+      actions,
+    },
+    translate,
+  );
+  expect(failed.map((entry) => entry.id)).toEqual(["failed", "retry"]);
+  expect(failed[0]?.label).toBe(translate("machineChip.lastFailed", { reason: "the folder did not copy" }));
+  expect(failed[0]?.disabled).toBe(true);
 });

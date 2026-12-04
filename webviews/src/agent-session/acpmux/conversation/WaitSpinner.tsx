@@ -13,14 +13,17 @@ type WaitSpinnerProps = {
   /// What shows until the wait passes the delay: the control's own icon where the spinner takes its
   /// place (a fork button keeps its fork glyph), else an empty box the spinner's size, so nothing moves.
   until?: ReactNode;
+  /// The wait before the spinner draws, in place of the `wait-spinner-delay` experiment's (a mark that
+  /// must never flash, whatever the arm: the transcript's loading mark on a chat switch).
+  delayMs?: number;
 };
 
 /// The spinner for a wait (resuming, connecting, an action in flight), as opposed to one that marks
 /// work running. On the `wait-spinner-delay` experiment's `delayed` arm it draws only once the wait
 /// passes 300 ms, so a short wait never flashes one (waitSpinnerDelay.experiment.ts). waitSpinners.test.ts
 /// keeps every new pane spinner on this unless it marks running work.
-export function WaitSpinner({ size = 16, className, style, look, until }: WaitSpinnerProps) {
-  const visible = useDelayedVisible(waitSpinnerDelayMs());
+export function WaitSpinner({ size = 16, className, style, look, until, delayMs }: WaitSpinnerProps) {
+  const visible = useDelayedVisible(delayMs ?? waitSpinnerDelayMs());
   if (!visible)
     return until !== undefined ? (
       <>{until}</>

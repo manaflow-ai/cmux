@@ -37541,106 +37541,6 @@
           "name" : "text",
           "suggestions" : null,
           "title" : "Text"
-        }
-      ],
-      "category" : "window",
-      "cliName" : "action home-send-selection-to-chief",
-      "computed" : {
-        "canonical_action_id" : "home.sendSelectionToChief",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : false,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "HomeMessageActionCatalog",
-      "hint" : null,
-      "id" : "home.sendSelectionToChief",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "home",
-        "send",
-        "chief",
-        "selection",
-        "quote",
-        "message",
-        "chat",
-        "text"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "familyMember"
-        },
-        "contextMenuExemption" : null,
-        "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 10,
-            "style" : "item"
-          },
-          {
-            "context" : "browserSelection",
-            "folder" : null,
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 10,
-            "style" : "item"
-          }
-        ],
-        "mcpExemption" : null,
-        "palette" : {
-          "exempt" : "liveInput"
-        }
-      },
-      "surfaces" : [
-        "contextMenu"
-      ],
-      "symbol" : "paperplane",
-      "targets" : [
-
-      ],
-      "title" : "Send to Chief",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-        {
-          "isAskedInPalette" : false,
-          "isRequired" : false,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : "string",
-          "name" : "text",
-          "suggestions" : null,
-          "title" : "Text"
         },
         {
           "isAskedInPalette" : false,
@@ -68912,7 +68812,7 @@
       "targets" : [
 
       ],
-      "title" : "Allow and Go to Next Waiting Agent",
+      "title" : "Allow and Go to Next Agent",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -79041,6 +78941,85 @@
         "pane"
       ],
       "title" : "Mark Chat Unread",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+
+      ],
+      "category" : "agents",
+      "cliName" : "agent toggle-session-recap",
+      "computed" : {
+        "canonical_action_id" : "agentPane.toggleSessionRecap",
+        "cli" : true,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : "Turns this chat's session recap on or off: the short summary a Claude chat shows when you come back to it after 5+ minutes away. A chat with no choice of its own follows Settings > Chats > Session Recap.",
+      "focuses" : false,
+      "group" : "AgentChatMenuActionCatalog",
+      "hint" : null,
+      "id" : "agentPane.toggleSessionRecap",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "agent",
+        "chat",
+        "recap",
+        "session recap",
+        "summary",
+        "away",
+        "disable",
+        "turn off"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+        "agentPaneFocused"
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : "offered",
+        "contextMenuExemption" : null,
+        "contextMenus" : [
+          {
+            "context" : "agentChat",
+            "folder" : null,
+            "group" : "identity",
+            "label" : null,
+            "parent" : null,
+            "rank" : 1,
+            "style" : "item"
+          }
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette"
+      ],
+      "symbol" : "text.append",
+      "targets" : [
+        "pane",
+        "tab",
+        "agent-chat"
+      ],
+      "title" : "Session Recap",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -89762,6 +89741,85 @@
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "name",
+          "suggestions" : null,
+          "title" : "Name"
+        }
+      ],
+      "category" : "cloud",
+      "cliName" : "accounts create-team",
+      "computed" : {
+        "canonical_action_id" : "accounts.createTeam",
+        "cli" : true,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : "Makes a new team the signed-in person owns and makes it the active team, as Settings > Accounts > Create Team does. With --name it creates the team at once and returns team (its id) and name; without, it opens Settings > Accounts at the new team's name field. Refused signed out.",
+      "focuses" : false,
+      "group" : "AccountActionCatalog",
+      "hint" : null,
+      "id" : "accounts.createTeam",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "team",
+        "new",
+        "add",
+        "organization",
+        "org",
+        "members",
+        "shared",
+        "cloud"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+        "signedIn"
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : "offered",
+        "contextMenuExemption" : "noObject",
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette"
+      ],
+      "symbol" : "person.3",
+      "targets" : [
+
+      ],
+      "title" : "Create Team…",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : true
     },
     {
       "arguments" : [
@@ -112681,17 +112739,6 @@
           {
             "keys" : [
               {
-                "key" : "[",
-                "modifiers" : [
-                  "cmd"
-                ]
-              }
-            ],
-            "when" : "surfaceKind != page && !codeEditorFocused"
-          },
-          {
-            "keys" : [
-              {
                 "key" : "-",
                 "modifiers" : [
                   "ctrl"
@@ -112776,17 +112823,6 @@
         "canonical_action_id" : "focusHistoryForward",
         "cli" : false,
         "default_aliases" : [
-          {
-            "keys" : [
-              {
-                "key" : "]",
-                "modifiers" : [
-                  "cmd"
-                ]
-              }
-            ],
-            "when" : "surfaceKind != page && !codeEditorFocused"
-          },
           {
             "keys" : [
               {
@@ -129444,74 +129480,6 @@
   ],
   "key_binding_defaults" : {
     "focus_history_aliases" : [
-      {
-        "argument" : null,
-        "arguments" : {
-
-        },
-        "command" : "focusHistoryBack",
-        "keys" : [
-          {
-            "key" : "[",
-            "modifiers" : [
-              "cmd"
-            ]
-          }
-        ],
-        "source" : "default",
-        "when" : {
-          "and" : [
-            {
-              "notEquals" : [
-                "surfaceKind",
-                {
-                  "string" : "page"
-                }
-              ]
-            },
-            {
-              "not" : {
-                "has" : "codeEditorFocused"
-              }
-            }
-          ]
-        },
-        "when_text" : "surfaceKind != page && !codeEditorFocused"
-      },
-      {
-        "argument" : null,
-        "arguments" : {
-
-        },
-        "command" : "focusHistoryForward",
-        "keys" : [
-          {
-            "key" : "]",
-            "modifiers" : [
-              "cmd"
-            ]
-          }
-        ],
-        "source" : "default",
-        "when" : {
-          "and" : [
-            {
-              "notEquals" : [
-                "surfaceKind",
-                {
-                  "string" : "page"
-                }
-              ]
-            },
-            {
-              "not" : {
-                "has" : "codeEditorFocused"
-              }
-            }
-          ]
-        },
-        "when_text" : "surfaceKind != page && !codeEditorFocused"
-      },
       {
         "argument" : null,
         "arguments" : {

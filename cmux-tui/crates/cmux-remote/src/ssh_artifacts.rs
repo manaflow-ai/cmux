@@ -215,6 +215,7 @@ fn client_architecture(
 
 /// A pinned executable that the native app downloads instead of bundling.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct PublishedPayload {
     url: String,
     sha256: String,

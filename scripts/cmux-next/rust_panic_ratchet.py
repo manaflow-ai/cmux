@@ -395,7 +395,11 @@ def merges_adding(root, since, locations):
     for loc in locations:
         name, _, rest = loc.partition(":")
         line = rest.split(":", 1)[0]
-        rel = "cmux-tui/" + name.split("cmux-tui/", 1)[-1]
+        # The span's file is relative to the cmux-tui workspace (or a runner's absolute path): normalise it, so a
+        # crate whose sources sit in a sibling folder (cmux-tui-lib's `crates/cmux-tui-lib/../cmux-tui/src/...`)
+        # is blamed on the file it names. Splitting at the first "cmux-tui/" left every cmux-tui-lib hit unplaced,
+        # so that crate's base red named no merge.
+        rel = os.path.normpath("cmux-tui/" + (name.split("/cmux-tui/", 1)[-1] if os.path.isabs(name) else name))
         if not line.isdigit():
             unplaced.append(loc)
             continue

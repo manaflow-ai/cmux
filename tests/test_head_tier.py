@@ -1353,8 +1353,9 @@ class GatedWorkflowTests(unittest.TestCase):
         for base in ("feat-cmux-next", "main"):
             for action, label in (("synchronize", ""), ("labeled", "full-ci"), ("labeled", "other")):
                 for switch in ("1", "0"):
-                    env = {"PATH": os.environ["PATH"], "PR_BASE_REF": base, "EVENT_ACTION": action,
-                           "EVENT_LABEL": label, "CI_FULL_CI_ONE_SHOT": switch}
+                    env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "PR_BASE_REF": base,
+                                                       "EVENT_ACTION": action, "EVENT_LABEL": label,
+                                                       "CI_FULL_CI_ONE_SHOT": switch})
                     out = subprocess.run(["bash", "-euo", "pipefail", "-c",
                                           'labels="other,full-ci,ready-to-land"\n' + block + 'echo "$labels"'],
                                          env=env, capture_output=True, text=True, check=True).stdout.strip()

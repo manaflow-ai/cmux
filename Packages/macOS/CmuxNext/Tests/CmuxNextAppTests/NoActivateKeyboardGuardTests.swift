@@ -10,10 +10,14 @@ struct NoActivateKeyboardGuardTests {
         var isAppActive = true
         var now: ContinuousClock.Instant = .now
         var handedBackTo: NSRunningApplication?
+        /// The last hand-back's check, as the AppKit host reads it when the hand-back runs.
+        var handBackApplies: (@MainActor @Sendable () -> Bool)?
         var scheduled: [(delay: Duration, body: @MainActor @Sendable () -> Void)] = []
 
-        func giveActivationBack(to app: NSRunningApplication?) {
+        func giveActivationBack(to app: NSRunningApplication?,
+                                while applies: @escaping @MainActor @Sendable () -> Bool) {
             handedBackTo = app
+            handBackApplies = applies
         }
 
         func schedule(after delay: Duration, _ body: @escaping @MainActor @Sendable () -> Void) {
@@ -286,5 +290,91 @@ struct NoActivateKeyboardGuardTests {
         host.isAppActive = true
         launching.appDidBecomeActive()
         #expect(launching.giveBacks.count == 1, "the launch's activation still goes back at once")
+    }
+
+    /// The app in front before cmux was an agent with no window on screen (UniversalControl, 2026-11-30): handing the
+    /// keyboard back to it left no key window anywhere, and the system gave the front straight back to cmux. It goes to
+    /// the frontmost app that has a window, else Finder. A regular app, or an agent with a window on screen, keeps
+    /// getting it back.
+    @Test func anAgentWithNoWindowOnScreenGivesWayToTheFrontmostAppWithAWindowElseFinder() {
+        let me: pid_t = 100, finder: pid_t = 3, universalControl: pid_t = 1448
+        let target = NoActivateGiveBackTarget(me: me)
+        // Owners of the on-screen normal windows, front to back: cmux, Safari (9), Terminal (7).
+        let windows: [pid_t] = [me, 9, 7]
+        #expect(target.choose(previous: 7, previousIsRegular: true, windowOwners: windows, finder: finder) == 7,
+                "a regular app with a window gets the keyboard back")
+        #expect(target.choose(previous: universalControl, previousIsRegular: false, windowOwners: windows,
+                              finder: finder) == 9,
+                "an agent with no window on screen gives way to the frontmost app with a window that is not cmux")
+        #expect(target.choose(previous: universalControl, previousIsRegular: false, windowOwners: [me],
+                              finder: finder) == finder, "only cmux has a window: Finder")
+        #expect(target.choose(previous: universalControl, previousIsRegular: false, windowOwners: [],
+                              finder: finder) == finder)
+        #expect(target.choose(previous: 50, previousIsRegular: false, windowOwners: [me, 50, 9], finder: finder) == 50,
+                "an agent with a window on screen gets the keyboard back")
+        // Review at f061534e: a regular app whose windows are on another Space, in full screen or minimized has
+        // none on cmux's Space, and still gets the keyboard back (it keeps the front with its menu bar).
+        #expect(target.choose(previous: 7, previousIsRegular: true, windowOwners: [me, 9], finder: finder) == 7,
+                "a regular app with no window here gave the keyboard to the app in front here")
+        // Review at 56c2935b: an agent's window that is ordered out, minimized or on another Space is not on
+        // screen, so it does not keep the agent (it would leave no key window).
+        #expect(target.choose(previous: universalControl, previousIsRegular: false, windowOwners: [me, 9],
+                              finder: finder) == 9)
+    }
+
+    /// Review at 9f037de7: a transparent or sliver window at the app layer (an agent's helper) is no window to give
+    /// the keyboard to, and neither is a window above the app layer.
+    @Test func onlyADrawnAppLayerWindowLargerThanASliverIsAnAppsWindow() {
+        let target = NoActivateGiveBackTarget(me: 100)
+        func window(_ pid: pid_t, layer: Int = 0, alpha: Double = 1, side: CGFloat = 400) -> [String: Any] {
+            let bounds = CGRect(x: 0, y: 0, width: side, height: side).dictionaryRepresentation as NSDictionary
+            return [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer),
+                    kCGWindowAlpha as String: NSNumber(value: alpha), kCGWindowBounds as String: bounds]
+        }
+        let owners = target.windowOwners(in: [window(50, alpha: 0), window(60, side: 1), window(70, layer: 25),
+                                              window(9), window(7)])
+        #expect(owners == [9, 7], "front to back, only the drawn app-layer windows larger than a sliver")
+        #expect(target.choose(previous: 50, previousIsRegular: false, windowOwners: owners, finder: 3) == 9,
+                "an agent whose only window is transparent gives way to the frontmost app with a real window")
+    }
+
+    /// Review at 56c2935b: the hand-back is dropped only when the person chose an app while its target was looked
+    /// up. A click, or a Command-Tab that ended (Command released), is a choice. Shift or another modifier while
+    /// typing is not, and neither is a Command-Tab still on its way (its pick activates when it ends).
+    @Test func onlyAClickOrAnEndedCommandTabDuringTheLookupDropsTheHandBack() {
+        let target = NoActivateGiveBackTarget(me: 100)
+        #expect(!target.personChose(clicked: false, commandHeldAtStart: false, commandHeldAtEnd: false),
+                "Shift (or Option, Caps Lock, Fn) while typing chooses no app")
+        #expect(target.personChose(clicked: true, commandHeldAtStart: false, commandHeldAtEnd: false),
+                "a click activates what it lands on")
+        #expect(target.personChose(clicked: false, commandHeldAtStart: true, commandHeldAtEnd: false),
+                "a Command-Tab that ended activated its pick")
+        #expect(!target.personChose(clicked: false, commandHeldAtStart: false, commandHeldAtEnd: true),
+                "a Command-Tab that began activates its pick after the hand-back")
+        #expect(!target.personChose(clicked: false, commandHeldAtStart: true, commandHeldAtEnd: true))
+    }
+
+    /// Review at f061534e: the hand-back resolves its target off the main actor, so a click on cmux can land
+    /// before it runs. A hand-back resolved across the person's choice of the app does nothing, and so does one
+    /// resolved after the guard stopped.
+    @Test func aHandBackStillOnItsWayDoesNothingOnceThePersonChoseTheApp() throws {
+        let host = Host()
+        let guardian = NoActivateKeyboardGuard(host: host, frontmost: NSRunningApplication.current, frontmostPID: 7)
+        guardian.start() // the launch's activation goes back at once
+        let applies = try #require(host.handBackApplies)
+        #expect(applies(), "a hand-back with nothing after it was dropped")
+
+        guardian.appDidResignActive()
+        host.mouseButtonDown = true // a click on cmux while the hand-back's lookup runs
+        host.now = host.now + .seconds(3)
+        guardian.appDidBecomeActive()
+        #expect(!applies(), "the hand-back resolved after the click took the app away from the person")
+
+        let stopping = Host()
+        let stopped = NoActivateKeyboardGuard(host: stopping, frontmost: NSRunningApplication.current, frontmostPID: 7)
+        stopped.start()
+        let late = try #require(stopping.handBackApplies)
+        stopped.isEnabled = false
+        #expect(!late(), "a hand-back resolved after the guard stopped still ran")
     }
 }

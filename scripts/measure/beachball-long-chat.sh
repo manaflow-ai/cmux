@@ -119,7 +119,7 @@ cmux_signing_runtime_guard || exit 3
 
 # Each arm's DMG once (a path is used as it is).
 arms=()
-[[ -n "$builds" ]] && IFS=',' read -r -a arms <<<"$builds"
+[[ -n "$builds" ]] && IFS=',' read -r -a arms < <(printf '%s\n' "$builds")
 sources=()
 for arm in ${arms[@]+"${arms[@]}"}; do
   case "$arm" in
@@ -153,7 +153,7 @@ fi
 # arm-env= crosses every source with each environment.
 envs=()
 arm_names=() arm_sources=() arm_envs=()
-[[ -n "$arm_env" ]] && IFS=',' read -r -a envs <<<"$arm_env"
+[[ -n "$arm_env" ]] && IFS=',' read -r -a envs < <(printf '%s\n' "$arm_env")
 (( ${#envs[@]} )) || envs=("-")
 for (( i = 0; i < ${#arms[@]}; i++ )); do
   for e in ${envs[@]+"${envs[@]}"}; do

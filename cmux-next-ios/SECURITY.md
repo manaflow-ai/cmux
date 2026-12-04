@@ -745,6 +745,11 @@ the Mac.
 
   Tests: `a_phone_binds_only_an_unbound_agent_tab` (policy).
 
+  Since 2026-11-28 the phone app no longer sends this command: the unbound tab shows its "hasn't
+  started in this tab" notice again and the chat starts from the Mac (#47551's phone start was
+  undone). The policy stays as written so hostd keeps matching the Mac lane's list
+  (`mirrors_the_swift_allowlist`).
+
 ## `daemon`: terminal agents in the Feed
 
 The Feed shows events of agents that run in terminal tabs (Codex, Claude Code)
@@ -975,6 +980,35 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
   home folder (or above) gets "Agent chats start in a project folder" instead of
   acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
 
+### A workspace with no folder: its own private folder (I17, 2026-12-03)
+
+A workspace with no terminal tab (or only one in the home folder) gave the phone no folder, and
+the phone told the person to open a terminal tab first. The Mac's own New Agent Chat starts such
+a chat in the workspace's private agent-home folder, `<data folder>/cmux-next/agent-home/<workspace
+key>`, which it makes (owner-only, marked made by cmux). The phone now does what the Mac does:
+
+- It asks the Mac's daemon where the chat starts: `workspace.agent_start.get {workspace}`, the
+  one rule the Mac reads (`state/agent_start.rs`: the chosen folder, a terminal's project folder,
+  else the agent-home folder; never home). Both phone lanes allow it as a read with only a
+  workspace id (cmux-mobile-host `policy.rs`, `DaemonLanePolicy`). Never a `cwd` seed: the daemon
+  checks a seed on disk, so a phone's would tell it which folders exist on the Mac.
+- acpmux's remote guard admits a Web `session/new` whose `cwd` is exactly such a folder (a direct
+  child of the agent-home base named by a workspace key, `[A-Za-z0-9_-]`, 1 to 128) and makes it
+  as the app does: every folder at or under the base a real folder, never a symlink; the missing
+  ones made 0700; the folder this user's; the made-by-cmux marker written
+  (`server/remote_guard/agent_home_folder.rs`). It is admitted outside the Web roots.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | An agent starts in an empty private folder cmux made for that workspace's chats, under every Web rule above (asking policy, no MCP servers, an asking mode, each tool approval answered by the person). |
+| Mutates or destroys objects the session does not own? | It can make an empty owner-only folder under the agent-home base, named by a workspace key. It replaces or follows nothing (a symlink anywhere refuses it). |
+| Reads local state the remote should not see? | The folder holds only what that workspace's chats wrote there. The answer names a folder the phone's own tree already shows, or the agent-home path. The base, a folder deeper in it and every other folder outside the roots stay refused. |
+| Whose objects? | The person's own workspaces. A phone that names another workspace key gets that workspace's folder, which the same phone could already chat in. |
+
+- **Tests:** acpmux `tests/remote_guard_agent_home.rs` and `agent_home_folder.rs`'s unit tests;
+  cmux-mobile-host `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`;
+  `DaemonLanePolicyResourceTests`; CmuxMobileLive `NoFolderAgentStartTests`.
+
 ## Parity with the Mac app's tab and workspace actions (`feat-cnx-ios-parity`)
 
 `verify/parity-mac.md` lists every Mac action and the phone's state. The
@@ -1069,7 +1103,7 @@ params):
 | New entry | What the phone sends | Why |
 | --- | --- | --- |
 | `workspace_group.create` | `params {machine: current, session: current, name, color, room}`, an idempotency key. `name`: 1-256 characters, not blank, no control characters. `color`: one of the Mac's nine group colors. `room`: 1-64 of `[A-Za-z0-9_.:-]` | Move Workspace to New Group (the Mac's `workspace.moveToNewGroup`), in the room of the Mac window that shows the workspace. |
-| `workspace_group.update` | `params {…, workspace_group, name?, color?, collapsed?}` (at least one), and hostd forwards it only when the Mac's own `list-personal` has that group and every row in it is a workspace of this session (`registry_id` from `list-workspaces`) | Rename Group…, Set Workspace Group Color…, Collapse / Expand Workspace Group. |
+| `workspace_group.update` | `params {…, workspace_group, name?, color?, collapsed?}` (at least one), and hostd forwards it only when the Mac's own `list-personal` has that group and every row in it is a workspace of this session (`registry_id` from `list-workspaces`) | Rename Group…, Set Workspace Group Color…, and `collapsed: true` for Close Workspaces in Group on a pinned group (the Mac's `closeGroup` keeps it, folded and empty). Collapse / Expand Workspace Group on the phone is the phone's own view since 2026-12-04 and sends nothing. |
 | `workspace_group.delete` | `params {…, workspace_group}`, same ownership check | Ungroup Workspaces and Delete Group (both keep the workspaces open; the Mac records the group in its closed history, so Reopen Closed brings it back). |
 | `workspace.place` | `params {…, workspace: "ws_…", group: "<id>" or null}`, and hostd forwards it only when `list-workspaces` lists that `resource_id`, and, for a group, that group passes the same check | Move Workspace to Group… and Remove Workspace from Group (and the second step of Move Workspace to New Group). |
 
@@ -1302,12 +1336,6 @@ person's devices that this Mac already paired can now answer it (`src/pair_reque
   waiting prompt with the same keys, only while the answering device is still on its paired list,
   through the same path as the person's Allow or Don't Allow (`IPhoneHostService.answerFromPairedDevice`).
   The answer is recorded in Activity.
-- **On the phone** (`MacPairRequests`, decisions in cmux-mobile-link-ffi `pair_requests.rs`): a
-  linked Mac whose hostd lists `pair-requests-v1` is listed on link open, on foreground, every 3 s
-  while an "Allow on this phone" card shows and every 10 s for 5 minutes after, then not until
-  the next foreground. The card shows the asking device's name and the 16-hex fingerprint in groups
-  of four; Allow and Don't Allow send `answer` with that fingerprint. The phone's channel args are
-  strings, so hostd takes `allow` as `true`/`false` or `"true"`/`"false"` and nothing else.
 - Not changed: the first device of an account still needs the Mac's Allow (or a pairing code),
   and nothing approves with account credentials alone.
 

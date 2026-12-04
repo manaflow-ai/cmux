@@ -73,6 +73,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). arch-layers.py is a report for the refactor lane, not a gate; run python3 tests/test_cmux_next_arch_layers.py yourself after changing it or architecture-layers.json (under 1 s, no build)."
 
 [[test]]
+path = "tests/test_cmux_next_autofix_cli_requests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_base_autofix_finishes.py"
 lane = "linux-guard"
 
@@ -181,6 +185,10 @@ path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fast_tier_seed_timeout.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
 lane = "linux-guard"
 
@@ -196,6 +204,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_gate_plan_suite_steps.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks gate-plan.py's CmuxNext suite steps against the cmux-ci controller's ci-step limits; run python3 tests/test_cmux_next_gate_plan_suite_steps.py yourself after changing scripts/cmux-next/gate-plan.py or gate-run.sh (about 1 s, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_gate_plan_webviews_bun.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_generated_catch_up.py"
@@ -249,7 +261,8 @@ reason = "Unit test of a fleet bench's arm logic (no app): its owner runs it wit
 
 [[test]]
 path = "tests/test_cmux_next_ios_test_notes_retry.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_ios_test_notes_retry.py"
 
 [[test]]
 path = "tests/test_cmux_next_kill_switches.py"
@@ -525,6 +538,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_lane_daemon_tests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_linux_retry_plan.py"
 lane = "linux-guard"
 
 [[test]]

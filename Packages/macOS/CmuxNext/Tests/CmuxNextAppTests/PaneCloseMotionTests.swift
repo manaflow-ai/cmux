@@ -11,7 +11,7 @@ import Testing
 /// the key (`PaneLayoutCommitTests`); the daemon's echoes change nothing on screen. A window fades
 /// out as a whole, then closes once. Frames step at a fixed 120 Hz dt.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct PaneCloseMotionTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }

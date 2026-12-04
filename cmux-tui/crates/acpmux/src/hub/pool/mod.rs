@@ -65,7 +65,7 @@ pub use reserved::parse_shapes as parse_home_shapes;
 pub use spare::person_spare_shapes;
 #[cfg(test)]
 pub(super) use start::held_reports_full_access;
-use start::{end_pooled, end_pooled_host};
+pub(super) use start::{end_pooled, end_pooled_host};
 
 /// How often a pooled start reports that it is still waiting. This is a
 /// progress signal, not a deadline for a live harness.
@@ -90,6 +90,7 @@ const RSS_TICK: Duration = Duration::from_secs(60);
 // beyond the old 90-second pooled-start cutoff.
 pub(crate) const SESSION_NEW_BUDGET: Duration = Duration::from_secs(9 * 60);
 /// How long an ended entry's host gets before it is ended by nonce proof.
+// timeout: a grace for an entry already ended; past it the host is ended by nonce proof.
 const END_GRACE: Duration = Duration::from_secs(2);
 
 /// Measures a pooled host's process tree RSS in bytes.
@@ -144,6 +145,7 @@ pub(crate) struct PoolState {
     spare_guard: StdMutex<spare_guard::SpareGuard>,
     /// The one budget every background start spends (`breaker.rs`).
     breaker: StdMutex<breaker::StartBreaker>,
+    reserved_claude_auth: StdMutex<std::collections::BTreeMap<String, String>>,
 }
 
 type Spec = (String, Option<String>);
@@ -174,6 +176,7 @@ impl PoolState {
             breaker: StdMutex::new(breaker::StartBreaker::default()),
             spare_presence_retry_at: StdMutex::new(None),
             spare_guard: StdMutex::new(Default::default()),
+            reserved_claude_auth: StdMutex::new(Default::default()),
         }
     }
 }
@@ -438,7 +441,7 @@ pub(super) fn key_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeMap<&str, &str> {
     env.iter()
-        .filter(|(k, _)| k.as_str() != crate::sr2_priority::PERSON_ENV)
+        .filter(|(k, _)| !crate::session_env::POOL_KEY_IGNORES.contains(&k.as_str()))
         // The session manifest's markers are the session's, not its launch's (`session_manifest.rs`).
         .filter(|(k, _)| {
             k.as_str() != crate::session_manifest::RECORDED_ENV
@@ -671,12 +674,10 @@ impl Hub {
             draft.cmux_context = Some(crate::context_inventory::snapshot_session(&draft, &cfg));
         }
         draft.workspace_id = shape.workspace_id.clone();
-        draft.session_env = shape.claude_auth.clone();
-        // The pool is the person's (an agent's create warms nothing, `lifecycle.rs`; a pooled
-        // Claude Code starts for the person, `start.rs`): an entry starts as a person's chat
-        // would, so its agent asks sr2 for the person's reserve (`sr2_priority::mark`) like the
-        // chat that takes it. Drafted with no creator, it ran without, and its key (which hashed
-        // the mark, `key_env`) never matched a person's chat.
+        if r.profile.kind == crate::config::HarnessKind::ClaudeStdio || family == "claude" {
+            draft.session_env = shape.claude_auth.clone();
+        }
+        // Pooled entries start as a person's chat (`sr2_priority::mark`, `key_env`).
         draft.created_by = Some(crate::store::CreatedBy {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
@@ -765,7 +766,7 @@ impl Hub {
             }
             let key = spec.key.clone();
             let epoch = epochs.get(&key.harness).copied().unwrap_or(0);
-            if !hub.pool_want_checked(Role::Hinted, spec, Some(epoch)).await {
+            if !hub.pool_want_checked(Role::Hinted, spec, Some(epoch), false).await {
                 return Ok(None);
             }
             Ok::<_, RpcError>(Some(key))
@@ -810,16 +811,25 @@ impl Hub {
 
     /// Point `role` at `spec` and start it when nothing holds it.
     async fn pool_want(self: &Arc<Self>, role: Role, spec: PoolSpec) {
-        self.pool_want_checked(role, spec, None).await;
+        self.pool_want_checked(role, spec, None, false).await;
+    }
+
+    /// [`pool_want`] for a spare a person's own new session wants again (`spare.rs`,
+    /// `Start::Used`): paced one for one by those sessions, so it spends no breaker budget
+    /// (`breaker.rs` `admit_paced`).
+    async fn pool_want_paced(self: &Arc<Self>, role: Role, spec: PoolSpec) {
+        self.pool_want_checked(role, spec, None, true).await;
     }
 
     /// [`pool_want`], aborting without inserting if `spec.key.harness` was evicted after
-    /// `expected_epoch`. Returns whether the want was accepted.
-    pub(super) async fn pool_want_checked(
+    /// `expected_epoch`. Returns whether the want was accepted. `paced`: a person's own new
+    /// session wants it, so the breaker admits it without spending budget (`admit_paced`).
+    async fn pool_want_checked(
         self: &Arc<Self>,
         role: Role,
         spec: PoolSpec,
         expected_epoch: Option<u64>,
+        paced: bool,
     ) -> bool {
         let harness_epoch =
             expected_epoch.unwrap_or_else(|| self.pool_harness_gen(&spec.key.harness));
@@ -857,7 +867,15 @@ impl Hub {
         let Some(generation) = wanted.start else { return true };
         // Every background start spends the breaker's budget (`breaker.rs`); over it, or while
         // it is tripped, the key stays wanted with nothing started.
-        if !lock(&self.pool.breaker).admit(&spec.key.harness, now) {
+        let admitted = {
+            let mut breaker = lock(&self.pool.breaker);
+            if paced {
+                breaker.admit_paced(&spec.key.harness, now)
+            } else {
+                breaker.admit(&spec.key.harness, now)
+            }
+        };
+        if !admitted {
             lock(&self.pool.pool).failed(&spec.key, generation);
             return true;
         }
@@ -1100,7 +1118,7 @@ impl Hub {
             // A credentialed start (cmux#45953) never ends another key's entry: only one
             // warmed with its own credential is its, and the folder's spare stays.
             // A Claude auth choice is the same: its entry is the hint's, never the plain spare.
-            let plain = credential.is_none() && meta.session_env.is_empty();
+            let plain = credential.is_none() && crate::session_env::bare(&meta.session_env);
             let (took, harness_epoch) = self.pool_take_with_epoch(&spec.key, plain);
             match took {
                 Take::Ready(mut p) => {
@@ -1411,7 +1429,7 @@ impl Hub {
         tokio::spawn(async move {
             match hub.pool_spec(Some(harness), preset, cwd).await {
                 Ok(spec) => {
-                    hub.pool_want_checked(Role::LastUsed, spec, Some(epoch)).await;
+                    hub.pool_want_checked(Role::LastUsed, spec, Some(epoch), false).await;
                 }
                 Err(e) => tracing::debug!("last-used harness not poolable: {}", e.message),
             }

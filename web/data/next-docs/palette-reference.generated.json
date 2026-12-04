@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1536,
+    "entries": 1538,
     "shortcuts": 210
   },
   "sections": [
@@ -6347,7 +6347,7 @@
       "entries": [
         {
           "id": "agent.triage.answer",
-          "title": "Allow and Go to Next Waiting Agent",
+          "title": "Allow and Go to Next Agent",
           "shortcut": "⌃⌘Y",
           "command": null
         },
@@ -7192,6 +7192,12 @@
           "command": null
         },
         {
+          "id": "agentPane.toggleSessionRecap",
+          "title": "Session Recap",
+          "shortcut": null,
+          "command": "cmux agent toggle-session-recap"
+        },
+        {
           "id": "agentPane.setEffort",
           "title": "Set Agent Chat Effort…",
           "shortcut": null,
@@ -7544,6 +7550,12 @@
           "title": "Create Cloud Firewall Rule",
           "shortcut": null,
           "command": "cmux cloud firewall-create"
+        },
+        {
+          "id": "accounts.createTeam",
+          "title": "Create Team…",
+          "shortcut": null,
+          "command": "cmux accounts create-team"
         },
         {
           "id": "cloudFirewallDelete",

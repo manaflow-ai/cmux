@@ -92,6 +92,40 @@ def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, d
     return done.returncode, value if isinstance(value, dict) else {"value": value}, (text or done.stderr.strip())[-2000:]
 
 
+def error_of(answer: dict, text: str = "") -> dict:
+    """The error a failed `--json` CLI step answered, with its code, message and details, or {}.
+
+    The CLI's one `--json` error shape (wire.rs json_error_envelope, docs/cli-conventions) is the flat
+    `{"code", "message", "details", "retryable"}`, written to stderr, so `call` finds stdout empty and its `answer` is
+    {}; `text` then holds stderr, whose last JSON line is that envelope. An app verb's `{"error": {...}}` is read too.
+    A reader that looks only at `answer["error"]` records every start failure as code None and message ''.
+    """
+    def shaped(value) -> dict:
+        if not isinstance(value, dict):
+            return {}
+        if isinstance(value.get("error"), dict):
+            return shaped(value["error"])
+        return value if value.get("code") or value.get("message") else {}
+
+    found = shaped(answer)
+    if not found:
+        for line in reversed((text or "").splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                found = shaped(json.loads(line))
+            except ValueError:
+                continue
+            if found:
+                break
+    if not found:
+        return {}
+    details = found.get("details") if isinstance(found.get("details"), dict) else {}
+    return {"code": found.get("code"), "message": str(found.get("message") or ""), "details": details,
+            "retryable": found.get("retryable")}
+
+
 def payload(answer: dict) -> dict:
     """The answer itself, under a `result`/`data` envelope or not."""
     for key in ("result", "data"):
@@ -129,10 +163,17 @@ def attempt_line(receipt: dict) -> str:
     return ", ".join(f"attempt {a['attempt']} {a['ms']} ms exit {a['exit']}" for a in tries) or "no attempt"
 
 
+# The refusal acpmux gives a CLI start only the person may make (hub/start_gate.rs mode_person_required).
+PERSON_ONLY = "so only the person starts a session in it"
+
+
 def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
+    # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
+    # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
+    # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
+             "--prompt", "Reply with only the word ready."]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
     last = first_text = ""
@@ -155,6 +196,9 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
         if code == 0 and answer.get("action") == "chat.new":
             # A chat started and its answer names no id: another try only starts another chat.
             raise NoChat(f"chat.new answered with no chat id: {text[-500:]}")
+        if PERSON_ONLY in text:
+            # Only the person may start it: another try is refused the same way (run 47037385976, 97 tries, 10 min).
+            raise NoChat(f"the copy refused the start as the person's alone: {text[-500:]}")
         if "is taken" in text:
             # An earlier attempt timed out on our side while the copy went on to make the chat.
             sid = session_named(cli, env, CHAT_NAME, out)
@@ -167,10 +211,44 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
             # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
             words += ["--harness", "chief"]
             print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+        if "or start without --mode" in text and "--mode" in words:
+            # The app lets only the person start a session in a mode that acts without asking (run 47229558704,
+            # 96 tries refused): start in the person's own start mode instead.
+            i = words.index("--mode")
+            del words[i:i + 2]
+            print("CMV start: the copy refuses an agent-started bypassPermissions session; starting without --mode")
         first_text = first_text or text
         last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
+    diagnose(cli, env, out)
     raise NoChat(last[-600:])
+
+
+# The names whose values decide which acpmux socket the CLI and the copy reach (never a token's value).
+SOCKET_ENV = ("HOME", "TMPDIR", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_BIN", "CMUX_BUNDLE_ID", "CMUX_TAG",
+              "CMUX_NEXT_SOCKET_PATH", "CMUX_SOCKET_PATH", "CMUX_AGENTS_DISABLED", "ACPMUX_AGENT_LAUNCH")
+
+
+def diagnose(cli: str, env: dict, out: Path) -> None:
+    """Why no chat started: the socket each side names, what listens, and the copy's own words (diagnose.txt)."""
+    lines = ["# CLI env (socket-deciding names)"]
+    lines += [f"{k}={env[k]!r}" for k in SOCKET_ENV if k in env]
+    lines += [f"inherited {k} (not in LSEnvironment)" for k in sorted(os.environ) if k.startswith("ACPMUX_")]
+    for words in (["app", "health", "--json"], ["acp", "--json", "daemon", "status"]):
+        code, _, text = call(cli, env, words, timeout=60)
+        lines += [f"# cmux {' '.join(words)} -> exit {code}", text[-3000:]]
+    uid = os.getuid()
+    for folder in (Path(f"/tmp/acpmux-{uid}"), Path.home() / ".acpmux" / "builds"):
+        try:
+            lines += [f"# ls {folder}"] + sorted(p.name for p in folder.iterdir())
+        except OSError as error:
+            lines += [f"# ls {folder}: {error}"]
+    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    lines += ["# acpmux processes"] + [l for l in ps.splitlines() if "acpmux" in l or "acp daemon" in l]
+    for log in sorted((Path.home() / ".acpmux" / "builds").glob("*side-chatmove*/daemon.log")):
+        lines += [f"# tail {log}"] + log.read_text(errors="replace").splitlines()[-60:]
+    (out / "diagnose.txt").write_text("\n".join(lines) + "\n")
+    print("CMV diagnose: " + " | ".join(l for l in lines if l.startswith("# cmux") or "=" in l)[:1500])
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
@@ -357,6 +435,8 @@ def main() -> int:
     parser.add_argument("--dmg", default="")
     parser.add_argument("--out", required=True)
     parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
+    parser.add_argument("--local-only", action="store_true",
+                        help="stop once the chat started and reads local (the rig's own check, signed out)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -416,6 +496,10 @@ def main() -> int:
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")
         return finish(receipt, out, 3)
+    if args.local_only:
+        receipt["local_only"] = True
+        print("CMV PASS local-only: the chat started on the copy and reads local (no move was asked)")
+        return finish(receipt, out, 0)
     failed, paused = False, False
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
