@@ -335,9 +335,14 @@ try:
                     timeout=3, interval=0.1, reads=6, raise_on_timeout=False)
         after_windows = onscreen(app.pid)
         count = lambda samples: len(samples[0]["windows"]) if samples else None  # noqa: E731
-        row("1271 action-popup-closes", bool(opened) and bool(closed) and (count(after_windows) == count(before_windows) if opts.onscreen else True),
+        shown = lambda samples: [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 2))  # noqa: E731
+                                 for x in samples[:1] for w in x["windows"]]
+        # Closed: the app's popup state says so, and no window is left on screen that was not there before the popup.
+        row("1271 action-popup-closes", bool(opened) and bool(closed)
+            and (count(after_windows) is not None and count(after_windows) <= count(before_windows) if opts.onscreen else True),
             opened=opened, closed=bool(closed), windows_before=count(before_windows), windows_with_popup=count(with_popup),
-            windows_after=count(after_windows))
+            windows_after=count(after_windows), shown_before=shown(before_windows), shown_with_popup=shown(with_popup),
+            shown_after=shown(after_windows))
         rpc("debug.extensions.popup", {"hide": True})
     guarded('1271 action-popup-closes', row_1271)
 
@@ -363,37 +368,44 @@ try:
         # not two copies of it).
         shown = [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 2)) for x in onscreen(app.pid)[:1]
                  for w in x["windows"] if w["n"] not in BASELINE and w["alpha"] > 0.05]
-        row("1272 one-popout", len(panels()) == 1 and len(created) == 1 and (len(shown) == 1 if opts.onscreen else True),
+        # A popout is its panel plus the page's child window inside it: count windows not inside another shown one.
+        inside = lambda a, b: a is not b and b[1] <= a[1] and b[2] <= a[2] and a[1] + a[3] <= b[1] + b[3] and a[2] + a[4] <= b[2] + b[4]  # noqa: E731
+        outer = [a for a in shown if not any(inside(a, b) for b in shown)]
+        row("1272 one-popout", len(panels()) == 1 and len(created) == 1 and (len(outer) == 1 if opts.onscreen else True),
+            outer_windows=len(outer),
             on_screen=shown, panel_frames=[x.get("frame") for x in panels()], panels=len(panels()), popouts_created=len(created),
             gets=len(gets), clicks=js("window.__clicks"), probe=probe[-8:], cef_popup_windows=(rpc("debug.cef") or {}).get("popup_windows"))
         rpc("debug.popups", {"action": "close"})
     guarded('1272 one-popout', row_1272)
 
-    # 1255 (Cmd-N) and 1256 (a press behind another window): a new cmux window takes the keys; then a press in the page
+    # 1255 (Cmd-Shift-N) and 1256 (a press behind another window): a new cmux window takes the keys; then a press in the page
     # of the window behind it brings that window forward and gives its page the keyboard, as Chrome's activation does.
     def row_window():
         record("window")
-        # From the page with the keyboard (the app active, the page pressed), Cmd-N as the person types it.
+        # From the page with the keyboard (the app active, the page pressed), Cmd-Shift-N as the person types it.
         subprocess.run(["/usr/bin/open", APP], check=False)
         wait(lambda: (rpc("debug.focus") or {}).get("app_active"), 10)
         p = page_point(at=(60, 420))
         step("press the page first", point=p, reply=press(p), focus=focus())
         wait(lambda: js("document.hasFocus()", tab=TAB) is True, 5)
-        step("Cmd-N", page_had_focus=js("document.hasFocus()", tab=TAB),
-             reply=rpc("debug.key", {"key": "n", "modifiers": ["command"]}))
-        wait(lambda: len((rpc("debug.focus") or {}).get("windows") or []) >= 2, 15)
+        known = {w.get("id") for w in (rpc("debug.focus") or {}).get("windows") or []}
+        # cmux NEXT's new window is Cmd-Shift-N (Cmd-N is a new tab).
+        step("Cmd-Shift-N", page_had_focus=js("document.hasFocus()", tab=TAB), windows_before=sorted(known),
+             reply=rpc("debug.key", {"key": "n", "modifiers": ["command", "shift"]}))
+        wait(lambda: any(w.get("id") not in known for w in (rpc("debug.focus") or {}).get("windows") or []), 15)
         # Which window holds the key, read every 100 ms for 2 s: whether the new window never took it, or took it and
         # lost it again.
         keys = []
         for _ in range(20):
             r = rpc("debug.focus") or {}
-            keys.append([("new" if w.get("id") != MAIN["id"] else "first") for w in r.get("windows") or [] if w.get("is_key")]
+            keys.append([("new" if w.get("id") not in known else "first" if w.get("id") == MAIN["id"] else "other")
+                         for w in r.get("windows") or [] if w.get("is_key")]
                         or [r.get("key_window")])
             time.sleep(0.1)  # test harness: a fixed read cadence, not app synchronization
         wait_stable(lambda: json.dumps([(w.get("id"), w.get("is_key")) for w in (rpc("debug.focus") or {}).get("windows") or []]),
                     "the new window's key", timeout=6, interval=0.1, reads=8, raise_on_timeout=False)
         report = rpc("debug.focus") or {}
-        new = [w for w in report.get("windows") or [] if w.get("id") != MAIN["id"]]
+        new = [w for w in report.get("windows") or [] if w.get("id") not in known]
         row("1255 cmd-n-key", bool(new) and new[0].get("is_key") is True, key_window=report.get("key_window"),
             app_active=report.get("app_active"), windows=len(report.get("windows") or []), key_series=keys,
             given_back=report.get("keyboard_given_back"), invariants=report.get("window_invariants"),
