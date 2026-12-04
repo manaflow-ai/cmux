@@ -481,7 +481,9 @@ jobs:
       pull-requests: read
     outputs:
       darwin_builder: ${{ steps.darwin-builder.outputs.builder }}
-      nightly_build_runner: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-owned-build-x64-64vcpu' || '' }}
+      # The 64-vCPU class while it has an idle runner, else the 24G owned build slots with one idle
+      # (scripts/ci/tui_tree_compiler_runner.py): a queued leg never moves off its label.
+      nightly_build_runner: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && (steps.compiler-runner.outputs.runner || 'cmux-owned-build-x64-64vcpu') || '' }}
       # What each build call builds (lto, target_set, artifact_prefix, the
       # Windows legs), from scripts/cmux-next/cmux-tui-build-profiles.json, a
       # tree-key input: a change to what gets built moves the key, and a
@@ -560,6 +562,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/select_package_tests.py
             scripts/ci/gh_expressions.py
+            scripts/ci/tui_tree_compiler_runner.py
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
           keep-git: true
@@ -594,6 +597,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/select_package_tests.py
             scripts/ci/gh_expressions.py
+            scripts/ci/tui_tree_compiler_runner.py
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
           sparse-checkout-cone-mode: false
@@ -638,6 +642,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/select_package_tests.py
             scripts/ci/gh_expressions.py
+            scripts/ci/tui_tree_compiler_runner.py
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
           sparse-checkout-cone-mode: false
@@ -785,6 +790,14 @@ jobs:
           profiles="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' scripts/cmux-next/cmux-tui-build-profiles.json)"
           echo "build_profiles=$profiles" >> "$GITHUB_OUTPUT"
           echo "build profiles: $profiles"
+
+      - name: Pick the nightly tree's compiler runner
+        id: compiler-runner
+        if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') }}
+        continue-on-error: true
+        env:
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+        run: python3 -I scripts/ci/tui_tree_compiler_runner.py
 
       # A trusted publication build seeds a pass that a hot-verify dispatch on a
       # lane branch can reuse. The key follows the cmux-tui tree inputs and the
