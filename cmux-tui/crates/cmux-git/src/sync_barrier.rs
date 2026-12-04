@@ -395,7 +395,10 @@ impl Sync {
     pub fn projected(&mut self) -> io::Result<()> {
         let mut note = open(&self.projected, true)?;
         note.set_len(0)?;
-        note.write_all(b"1")
+        note.write_all(b"1")?;
+        // Durable before the head is in place: a machine that stops uncleanly must not keep the
+        // marker short of ready and lose this note, which is the permanent refusal again.
+        note.sync_data()
     }
 
     /// A failed durability step leaves the barrier incomplete.
