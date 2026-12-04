@@ -31,15 +31,16 @@ struct TabSearchTitlesIncrementalTests {
         let cache = ControlWorkspaceInfoCache()
         final class Counter { var resolved = 0 }
         let counter = Counter()
-        var resolver = TabTitleResolver()
-        resolver.chatTitle = { [counter] tab in
-            counter.resolved += 1
-            return AgentChatTabTitle.untitled(tab.agentSession)
-        }
+        let resolver = TabTitleResolver()
         func resolved(_ body: () -> Void = {}) -> (Int, [String: String]) {
             body()
             let before = counter.resolved
-            let titles = cache.tabTitles.titles({ store.workspaces }) { TabSearchFactsBuilder.titles([$0], resolver) }
+            // Each workspace holds one chat, and its build names every chat it holds: a build is one chat named. (A
+            // titled chat's strip name no longer asks `chatTitle`: the untitled fallback is read only when shown.)
+            let titles = cache.tabTitles.titles({ store.workspaces }) { workspace in
+                counter.resolved += 1
+                return TabSearchFactsBuilder.titles([workspace], resolver)
+            }
             return (counter.resolved - before, titles)
         }
         let (first, built) = resolved()
