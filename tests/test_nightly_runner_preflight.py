@@ -210,9 +210,28 @@ class VmPoolRoute(unittest.TestCase):
         state, routes = self.route(set())
         self.assertEqual((state, routes), ("offline", {}))
 
-    def test_an_unknown_census_queues_no_leg_on_an_unproven_label(self) -> None:
-        state, routes = self.route(None)
+    def vm_live(self, census_state, live):
+        pool = json.loads((ROOT / ".github/macos-vm-pool.json").read_text())
+        state, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=census_state), NOW, pool, IMAGES,
+                                                   live=lambda _env: live)
+        return state, {r["major"]: r for r in routes}, lines
+
+    def test_a_stale_census_with_live_runners_routes_to_the_labels_that_have_one(self) -> None:
+        old = census(at=NOW - dt.timedelta(minutes=11))
+        live = [runner("vm2", "online", "cmux-macos-vm-2"), runner("vm3", "offline", "cmux-macos-vm-3")]
+        state, routes, lines = self.vm_live(old, live)
+        self.assertEqual(state, "online")
+        self.assertEqual({r["host"] for r in routes.values()}, {"cmux-macos-vm-2"})
+        self.assertTrue(any("live runner list" in line for line in lines))
+
+    def test_a_stale_census_with_no_live_runner_is_an_infra_skip(self) -> None:
+        state, routes, lines = self.vm_live(census(at=NOW - dt.timedelta(minutes=30)), [])
         self.assertEqual((state, routes), ("offline", {}))
+
+    def test_no_census_and_no_live_read_queues_no_leg(self) -> None:
+        state, routes, lines = self.vm_live("", None)
+        self.assertEqual((state, routes), ("offline", {}))
+        self.assertTrue(any("live runner list could not be read" in line for line in lines))
 
     def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
         extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
@@ -242,7 +261,7 @@ class VmPoolRoute(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
                            capture_output=True, text=True)
             lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
-        self.assertEqual(lines["vm_host"], "offline")
+        self.assertEqual(lines["vm_host"], "offline")  # no token here, so no live read either
         self.assertEqual(json.loads(lines["vm_route"]), [])
 
     def test_images_json_fits_the_legs_nightly_yml_can_place(self) -> None:
