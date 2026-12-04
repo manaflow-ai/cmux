@@ -178,6 +178,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
+    'ci-guards.yml': ('Python-only guard jobs on the owned lane-host pool label (cmux#71832, twin of #70563): required guards no variable may move',
+     {'guard-status', 'workflow-guard-history', 'workflow-guard-source-lints', 'workflow-guard-submodule-forward-only'}),
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared slot, so the gates take the one-job high-memory JIT label (cmux#73949)',
+     {'gates'}),
 }
 
 
