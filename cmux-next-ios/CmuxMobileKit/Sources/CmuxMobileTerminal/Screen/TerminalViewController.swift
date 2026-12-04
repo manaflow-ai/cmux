@@ -96,6 +96,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private let tuiAreaClip = UIView()
     private let bottomStack = UIView()
     private let bottomBacking = UIView()
+    /// The page's rows until the Mac's are drawn (``TerminalPageCover``): over the
+    /// surface, under the dock.
+    private let coverLayout = TerminalCoverLayout()
+    private var coverBottom: NSLayoutConstraint!
+    /// The cover's view (tests: where it lies in the page).
+    private(set) var coverView: UIView?
+    /// The key row, the composer and the Jump to bottom row (tests).
+    var dockView: UIView { bottomStack }
     /// 24 pt fade above the composer card, shown only while rows are scrolled
     /// under it, so the row the card's edge cuts reads as "more below" (R2-6).
     private let bottomFade = GradientView()
@@ -560,6 +568,27 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // composer card's top to the page's bottom: rows scrolled under it are
         // not legible between and below the toolbar pills or at the
         // composer's corners (R1-2). Above the card the soft edge fades.
+        // What the page shows of its terminal until the Mac's rows are drawn (its last frame,
+        // or the skeleton): over the rows it stands in for and under the dock, so the key row
+        // and the composer are whole from the first frame whatever the link does. Over the
+        // page (a SwiftUI overlay of the page), a kept frame hid them until the attach.
+        let cover = UIHostingController(rootView: TerminalPageCover(model: model, layout: coverLayout))
+        cover.safeAreaRegions = []
+        cover.sizingOptions = []
+        cover.view.backgroundColor = .clear
+        cover.view.isUserInteractionEnabled = false
+        cover.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(cover)
+        view.addSubview(cover.view)
+        cover.didMove(toParent: self)
+        coverView = cover.view
+        coverBottom = cover.view.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -embeddedInsets.bottom)
+        NSLayoutConstraint.activate([
+            cover.view.topAnchor.constraint(equalTo: view.topAnchor),
+            cover.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            cover.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            coverBottom,
+        ])
         bottomBacking.backgroundColor = terminalBackground
         bottomBacking.isUserInteractionEnabled = false
         bottomBacking.translatesAutoresizingMaskIntoConstraints = false
@@ -1022,6 +1051,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
+        // The cover ends where the page's chrome begins, as the page's overlay did.
+        coverBottom?.constant = -insets.bottom
         view.setNeedsLayout()
     }
 
@@ -1358,8 +1389,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         stopBlankWatch()
         stopFollowFallback()
-        // A blank frame (its surface drew nothing yet) never replaces a card that shows something.
-        if chrome == .embedded, let image = snapshot(), model.snapshot == nil || !TerminalFrameKeep.isBlank(image) { model.snapshot = image }
+        // The card as the page leaves: the frame copied here, composed off the main thread
+        // (`takeCard`); a blank frame never replaces a card that shows something.
+        #if DEBUG
+        let leaveStart = CACurrentMediaTime()
+        #endif
+        if chrome == .embedded, !model.cardIsFresh, let still = self.capture(hidingCursor: false) { model.takeCard(still) }
+        #if DEBUG
+        TerminalLeaveTiming.note(ms: (CACurrentMediaTime() - leaveStart) * 1000)
+        #endif
     }
 
     /// The terminal or the composer gained or lost focus.
@@ -1411,6 +1449,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if coverLayout.topInset != chromeTop { coverLayout.topInset = chromeTop }
         keyboardDock.refresh()
         measured("layout-terminal") { layoutTerminal() }
         if !started, surface.surface != nil, cell.height > 0 {
@@ -3729,7 +3768,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd hide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
-        view.window?.endEditing(true)
+        // Only this page's own fields (the surface, the composer). A terminal page beside the one
+        // shown (live neighbours) sees every keyboard: one an agent chat raised made it hide "its"
+        // keyboard from inside a SwiftUI update, which ended the chat's editing and hung the app
+        // (I36, 2026-12-04).
+        view.endEditing(true)
     }
 
     @objc private func keyboardWillShow(_ note: Notification) {
@@ -3871,6 +3914,27 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         model.keyboardVisible = visible
     }
 }
+
+#if DEBUG
+/// DEBUG: how long a terminal page's leave held the main thread for its card
+/// (`viewWillDisappear`), appended as `{"t":SECONDS,"leave_ms":MS}` to `CMUX_MOBILE_PING_LOG`
+/// when set (TerminalLeaveHangUITests reads it beside the main-queue pings).
+enum TerminalLeaveTiming {
+    private static let path = ProcessInfo.processInfo.environment["CMUX_MOBILE_PING_LOG"]
+
+    static func note(ms: Double) {
+        guard let path else { return }
+        let line = String(format: "{\"t\":%.3f,\"leave_ms\":%.1f}\n", Date().timeIntervalSince1970, ms)
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            FileManager.default.createFile(atPath: path, contents: Data(line.utf8))
+        }
+    }
+}
+#endif
 
 /// The row shift's state, owned by the surface's output queue: every
 /// `filter` call runs there, in feed order.
