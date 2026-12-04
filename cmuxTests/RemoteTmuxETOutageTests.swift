@@ -113,6 +113,72 @@ import Testing
         #expect(host.connection.processGeneration == generation)
     }
 
+    /// Closing a mirrored pane first asks tmux whether something is running in it, and decides on
+    /// the cached answer when the link is down. When the stream was torn down on the first
+    /// unanswered timeout, that teardown answered the question. An et stream is now kept through
+    /// the outage, so the question needs its own answer: once the stream stops answering, a
+    /// pending one falls back to the cache, a new one falls back at once, and the late reply is
+    /// consumed in its place in line without reaching anyone.
+    @Test func etPaneActivityQueryFallsBackToCacheWhenTheStreamStopsAnswering() async {
+        let host = OutageViewHost(transport: .et)
+        defer { host.close() }
+        await host.connect()
+        let generation = host.connection.processGeneration
+        host.goSilent()
+
+        // A pane close is waiting on its activity query when the network drops.
+        let inFlight = ActivityBox()
+        host.connection.queryPaneActivity(paneId: 5) { inFlight.record($0) }
+
+        // A query that asks to reconnect on timeout goes unanswered: the stream has stopped
+        // answering.
+        let probe = OutcomeBox()
+        Task { @MainActor in
+            probe.outcome = await host.connection.queryOutcomeWithTimeout(
+                "display-message -p probe", timeout: 30, reconnectOnTimeout: true)
+        }
+        await host.clock.waitForSleepers(1)
+        host.clock.advance(by: 30)
+        #expect(await probe.waitForOutcome())
+        #expect(host.connection.connectionState == .connected)
+        #expect(host.connection.processGeneration == generation)
+
+        #expect(
+            await inFlight.waitForResult(),
+            "a pane close waited on its activity query after the stream stopped answering"
+        )
+        #expect(inFlight.fellBackToCache, "got \(inFlight.results)")
+
+        // A pane closed while the stream is still silent decides on the cache without waiting.
+        let duringOutage = ActivityBox()
+        host.connection.queryPaneActivity(paneId: 5) { duringOutage.record($0) }
+        #expect(
+            await duringOutage.waitForResult(),
+            "a pane close during the outage waited on a stream that is not answering"
+        )
+        #expect(duringOutage.fellBackToCache, "got \(duringOutage.results)")
+
+        // et reconnects and everything sent is answered, in order. The late reply to the first
+        // activity query is consumed in that query's place, so the query after it gets its own.
+        host.resume()
+        let after = OutcomeBox()
+        Task { @MainActor in
+            after.outcome = await host.connection.queryOutcomeWithTimeout(
+                "display-message -p after", timeout: 30)
+        }
+        await host.settle(until: { after.outcome != nil })
+        #expect(after.outcome?.lines == ["reply to display-message -p after"])
+        #expect(inFlight.results.count == 1, "the late reply reached a query that had already fallen back")
+
+        // With the stream answering again, a pane close asks tmux.
+        let live = ActivityBox()
+        host.connection.queryPaneActivity(paneId: 5) { live.record($0) }
+        await host.settle(until: { !live.results.isEmpty })
+        #expect(live.results == [[5: RemoteTmuxPaneForegroundState(rawValue: "0|vim")]])
+        #expect(host.connection.connectionState == .connected)
+        #expect(host.connection.processGeneration == generation)
+    }
+
     /// ssh cannot resume a dropped connection, so a reconcile that goes unanswered still replaces
     /// the stream.
     @Test func sshStreamIsStillReplacedWhenItStopsAnswering() async {
@@ -451,6 +517,11 @@ private final class OutageViewHost {
 
     private func reply(to command: String) -> [String] {
         let viewName = view.view.sessionName
+        if command.hasPrefix("display-message -p -t %") {
+            // A pane activity query: every pane is running vim on the primary screen.
+            let target = command.split(separator: " ")[3]
+            return ["\(target)|0|vim"]
+        }
         if command.hasPrefix("display-message -p ") {
             return ["reply to \(command)"]
         }
