@@ -248,6 +248,9 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: agent, model: model, folder: folder)
                 // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
                 pick.forCloud = params?["place"] as? String == "cloud"
+                // A started chat's pick (`scope: "harness"`): that harness's own last choice only, never the
+                // next New Tab's agent (cmux#74125).
+                pick.harnessOnly = !pick.forCloud && params?["scope"] as? String == "harness"
                 if pick.forCloud {
                     pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
                 }

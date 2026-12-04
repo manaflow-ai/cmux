@@ -9,11 +9,11 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 318,
+        "commands": 319,
         "events": 102
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:7dd69953a1a8d111",
+      "digest": "fnv1a64:0666699313f58abe",
       "gap": "identify {\"revisions\": true} reports the revision range and capability names, not schemas",
       "id": "mux",
       "lists": {

@@ -34,12 +34,26 @@ macos-matrix-nightly job, and the signing job's wait for that job), in one place
       ran; a failure, a cancelled or skipped job, a job that is not in the run, no answer within N minutes,
       or an unreadable API exit 1. It fails closed: a build is published only on a pass. With --daily: a job
       this run skipped because the matrix already ran today (`due` says not due) is not a hold either.
+      A job not listed yet is waited for while a job feeding it (a name that starts with "NAME ": the VM legs
+      and the retry route of the pool) is listed and not finished, and for the grace after the last one finished.
   macos_matrix_gate.py due --job macos-matrix-nightly [--github-output FILE]
       Print `due WHY` or `not-due WHY`: the matrix runs once a day (Leo, 2026-12-04: "we can just put those like
       in daily or so instead of e ery nightly run"), on the first nightly-next publish run of each UTC day. Not
       due when another nightly.yml run since 00:00Z has a JOB that is running or finished with success or
       failure. vars.MACOS_MATRIX_EVERY_RUN (any value) makes every run due; an unreadable API is due (the check
       runs, it never holds a publish while vars.MACOS_MATRIX_BLOCKS is unset).
+  macos_matrix_gate.py retry-route --route JSON --legs DIR
+      Print the compact JSON list of {i, major, host, slots, leg} to run again on another host: each routed major whose
+      primary leg (DIR/**/leg.json) reported noroom or cannot-run, or reported nothing, and has a fallback host.
+      A fail is never run elsewhere. With --github-output FILE: append retry=<that list> and host_<i>=<host>
+      (macos-matrix-vm-fallback's runs-on reads host_<i> by its leg's index).
+  macos_matrix_gate.py aggregate --images images.json --legs DIR [--summary FILE] [--github-output FILE]
+      Print "VERDICT CHECKED" for the whole matrix from the legs: a fallback leg's verdict replaces its
+      primary's noroom or cannot-run; pass only when every images.json major passed, fail when one failed, none
+      when the rest checked nothing because nobody waited, else cannot-run. CHECKED is the build every passing leg
+      checked ("-" when none, cannot-run when legs checked different builds). FILE gets a Markdown table.
+      With --github-output (the aggregator job): append verdict= and checked= to it, and exit 1 unless the
+      verdict is pass or none.
 
 The GitHub reads use GH_TOKEN, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
 """
@@ -192,8 +206,11 @@ def await_job(fetch: Callable[[], list], job_name: str, marker: str, hold_s: flo
     Only a finished job with conclusion success whose `marker` step succeeded is a pass. Everything else
     holds the build: a failure; a cancelled, skipped or timed-out job; a job missing from the run; no
     answer within hold_s; max_errors failed reads in a row (a spent rate-limit bucket is waited out instead).
+    The aggregating job is listed only once the jobs it needs finished, so a missing job is waited for while a job
+    feeding it ("JOB_NAME ...", the pool's VM legs) runs, and for grace_s after the last one was seen running.
     """
     start = clock()
+    missing_since = start
     errors = 0
     why = "never looked"
     while True:
@@ -210,8 +227,13 @@ def await_job(fetch: Callable[[], list], job_name: str, marker: str, hold_s: flo
             continue
         elapsed = clock() - start
         job = newest(jobs, job_name)
-        if job is None:
-            if elapsed >= min(grace_s, hold_s):
+        feeders = [j for j in jobs if str(j.get("name") or "").startswith(f"{job_name} ")
+                   and j.get("status") != "completed"]
+        if job is None and feeders:
+            missing_since = clock()
+            why = f"{job_name} waits for {len(feeders)} of its legs ({int(elapsed // 60)} min)"
+        elif job is None:
+            if clock() - missing_since >= min(grace_s, hold_s):
                 return False, f"{job_name} is not in this run attempt"
             why = f"{job_name} is not listed yet"
         elif job.get("status") == "completed":
@@ -229,6 +251,83 @@ def await_job(fetch: Callable[[], list], job_name: str, marker: str, hold_s: flo
         if elapsed >= hold_s:
             return False, f"no verdict within {int(hold_s // 60)} min: {why}"
         sleep(max(1.0, min(interval_s, hold_s - elapsed)))
+
+
+# A leg that could not check on its host (no room under the floor, no VM slot, no image, a VM that did not boot, a
+# runner that died): another host may take it. A fail is the build's, and a none means nobody waited.
+RETRYABLE = ("noroom", "cannot-run")
+
+
+def read_legs(directory: Path) -> list[dict]:
+    """Every leg.json under directory (one per downloaded leg artifact)."""
+    legs = []
+    for path in sorted(directory.glob("**/leg.json")):
+        try:
+            leg = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(leg, dict) and leg.get("major"):
+            legs.append(leg)
+    return legs
+
+
+def leg_of(legs: list[dict], major: str, kind: str) -> dict | None:
+    found = [leg for leg in legs if str(leg.get("major")) == major and leg.get("leg", "primary") == kind]
+    return found[-1] if found else None
+
+
+def retry_route(route: list[dict], legs: list[dict]) -> list[dict]:
+    """[{i, major, host, slots, leg: fallback}] for each routed major whose primary leg could not check on its host
+    (or never reported) and that has a fallback label: the matrix of nightly.yml macos-matrix-vm-fallback, which
+    runs the primary legs' steps."""
+    out = []
+    for entry in route:
+        major, fallback = str(entry.get("major")), str(entry.get("fallback") or "")
+        primary = leg_of(legs, major, "primary")
+        if fallback and (primary is None or primary.get("verdict") in RETRYABLE):
+            out.append({"i": len(out), "major": major, "host": fallback,
+                        "slots": int(entry.get("fallback_slots") or 1), "leg": "fallback"})
+    return out
+
+
+def aggregate(majors_wanted: list[str], legs: list[dict]) -> tuple[str, str, list[dict]]:
+    """(verdict, checked, rows): one row per wanted major, the leg that decides it."""
+    rows = []
+    for major in majors_wanted:
+        primary, fallback = leg_of(legs, major, "primary"), leg_of(legs, major, "fallback")
+        if fallback is not None and (primary is None or primary.get("verdict") in RETRYABLE):
+            row = {**fallback, "after": f"{(primary or {}).get('host') or 'no leg'}: "
+                                        f"{(primary or {}).get('verdict') or 'no report'}"}
+        elif primary is not None:
+            row = dict(primary)
+        else:
+            row = {"verdict": "cannot-run", "reason": "no leg reported a verdict"}
+        rows.append({"major": major, **{k: v for k, v in row.items() if k != "major"}})
+    verdicts = [r.get("verdict") for r in rows]
+    checked = sorted({str(r.get("checked") or "") for r in rows if r.get("verdict") == "pass"} - {""})
+    if "fail" in verdicts:
+        return "fail", ",".join(checked) or "-", rows
+    if rows and all(v == "pass" for v in verdicts):
+        if len(checked) != 1:
+            for r in rows:
+                r["reason"] = f"the legs checked different builds ({', '.join(checked) or 'none named'})"
+            return "cannot-run", "-", rows
+        return "pass", checked[0], rows
+    if rows and all(v in ("pass", "none") for v in verdicts) and "none" in verdicts:
+        return "none", "-", rows
+    return "cannot-run", "-", rows
+
+
+def aggregate_summary(verdict_: str, rows: list[dict]) -> str:
+    lines = [f"### macOS matrix: {verdict_}", "", "| macOS | host | leg | verdict | seconds | reason |",
+             "| --- | --- | --- | --- | --- | --- |"]
+    for r in rows:
+        reason = str(r.get("reason") or "-").replace("|", "/")
+        if r.get("after"):
+            reason = f"{reason} (after {r['after']})"
+        lines.append(f"| {r['major']} | {r.get('host') or '-'} | {r.get('leg') or '-'} | {r.get('verdict')} "
+                     f"| {r.get('seconds', '-')} | {reason} |")
+    return "\n".join(lines) + "\n"
 
 
 def producers_done(jobs: Iterable[Mapping[str, Any]], producers: list[str]) -> bool:
@@ -390,6 +489,15 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("need-gb")
     p.add_argument("--images", type=Path, required=True)
     p.add_argument("--major", required=True)
+    p = sub.add_parser("retry-route")
+    p.add_argument("--route", required=True)
+    p.add_argument("--legs", type=Path, required=True)
+    p.add_argument("--github-output", type=Path)
+    p = sub.add_parser("aggregate")
+    p.add_argument("--images", type=Path, required=True)
+    p.add_argument("--legs", type=Path, required=True)
+    p.add_argument("--summary", type=Path)
+    p.add_argument("--github-output", type=Path)
     for command in ("await-artifact", "download-artifact", "job-done", "await-job", "due"):
         p = sub.add_parser(command)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
@@ -428,6 +536,27 @@ def main(argv: list[str]) -> int:
         print(",".join(failed(args.matrix)) or "-")
     elif args.command == "need-gb":
         print(need_gb(args.images, args.major))
+    elif args.command == "retry-route":
+        retry = retry_route(json.loads(args.route or "[]"), read_legs(args.legs))
+        print(json.dumps(retry, separators=(",", ":")))
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as out:
+                out.write(f"retry={json.dumps(retry, separators=(',', ':'))}\n"
+                          + "".join(f"host_{r['i']}={r['host']}\n" for r in retry))
+    elif args.command == "aggregate":
+        wanted = [str(i["major"]) for i in json.loads(args.images.read_text())["images"]]
+        verdict_, checked, rows = aggregate(wanted, read_legs(args.legs))
+        if args.summary:
+            with args.summary.open("a", encoding="utf-8") as out:
+                out.write(aggregate_summary(verdict_, rows))
+        print(verdict_, checked)
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as out:
+                out.write(f"verdict={verdict_}\n" + (f"checked={checked}\n" if checked != "-" else ""))
+            if verdict_ not in ("pass", "none"):
+                print(f"::error title=nightly-next macOS matrix::the macOS matrix is {verdict_} (the job summary's "
+                      "table); the build is not published")
+                return 1
     elif args.command == "await-artifact":
         state, value = await_artifact(run_artifacts(args.repo, token, args.run_id),
                                       run_jobs(args.repo, token, args.run_id, args.attempt), args.name,
