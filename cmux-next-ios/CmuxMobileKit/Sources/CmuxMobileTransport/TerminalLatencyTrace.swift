@@ -1,6 +1,9 @@
 // DEBUG and Demo builds only: the terminal latency bench's timestamps are never compiled into Production.
 #if DEBUG
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 
 /// Timestamps along one terminal's keystroke and output path, for the terminal latency bench
 /// (`TerminalLatencyBench`, `-cmux-mobile-demo terminal-bench`; pair-e2e's `terminal_bench_leg`).
@@ -60,9 +63,16 @@ public final class TerminalLatencyTrace: @unchecked Sendable {
     private var watched: ObjectIdentifier?
     private var tracedSession: ObjectIdentifier?
 
-    /// The clock every stage and the bench use: `mach_absolute_time` in seconds (as `CACurrentMediaTime`).
+    /// The clock every stage and the bench use: `mach_absolute_time` in seconds (as `CACurrentMediaTime`);
+    /// the monotonic clock where the kit's portable tests run (Linux).
     @inline(__always) public static func now() -> Double {
-        Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        #if canImport(Darwin)
+        return Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        #else
+        var time = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000
+        #endif
     }
 
     /// Starts a recording (events since the last are dropped).

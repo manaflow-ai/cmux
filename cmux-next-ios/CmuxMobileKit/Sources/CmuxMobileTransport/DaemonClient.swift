@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 
 /// Request/response and event client for the cmux-tui daemon protocol (v12,
 /// JSON lines) carried on a link's `daemon` channel.
@@ -13,6 +16,11 @@ public actor DaemonClient {
     /// Set once the channel ended; later waits fail with it.
     private var ended: (any Error)?
     private var buffer = Data()
+    /// How many bytes at the start of `buffer` hold no newline: a line that arrives in many chunks
+    /// is searched once, not again from its start at every chunk.
+    private var searched = 0
+    /// Bytes searched for a newline since the channel opened (the read loop's tests).
+    private(set) var newlineSearchBytes = 0
     /// When the channel last delivered bytes: progress for ``requestReceiving`` (a large reply
     /// arrives as many chunks before its line ends).
     private var lastReceivedAt: ContinuousClock.Instant?
@@ -317,11 +325,20 @@ public actor DaemonClient {
                 #endif
                 if !chunk.isEmpty { lastReceivedAt = .now }
                 buffer.append(chunk)
-                while let newline = buffer.firstIndex(of: 0x0A) {
-                    let line = buffer[buffer.startIndex..<newline]
-                    buffer.removeSubrange(buffer.startIndex...newline)
-                    await route(Data(line))
+                // Only the new bytes are searched, and the lines that ended go in one removal. A
+                // replay line of several MB (a `resized` replay holds the whole history) came in
+                // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
+                // 15 s for 16 MB on an M4 Pro (terminal-speed micro-benchmark, 2026-12-04).
+                var lineStart = 0
+                while let newline = nextNewline(from: max(lineStart, searched)) {
+                    let base = buffer.startIndex
+                    let line = buffer.subdata(in: (base + lineStart)..<(base + newline))
+                    lineStart = newline + 1
+                    searched = lineStart
+                    await route(line)
                 }
+                if lineStart > 0 { buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + lineStart)) }
+                searched = buffer.count
             }
             await finish(LinkError(code: "closed", message: "daemon channel closed"))
         } catch {
@@ -329,11 +346,41 @@ public actor DaemonClient {
         }
     }
 
+    /// The offset (from `buffer`'s start) of its first newline at or after `offset`.
+    private func nextNewline(from offset: Int) -> Int? {
+        guard offset < buffer.count else { return nil }
+        newlineSearchBytes += buffer.count - offset
+        return buffer.withUnsafeBytes { raw -> Int? in
+            guard let base = raw.baseAddress, let hit = memchr(base + offset, 0x0A, raw.count - offset) else { return nil }
+            return base.distance(to: UnsafeRawPointer(hit))
+        }
+    }
+
+    /// Whether `line` may be a reply: it holds the bytes `"id"`, or a string escape (with which a key
+    /// could spell `id` otherwise). A line with neither has no `id` key and is an event, routed
+    /// without a JSON parse: terminal output is base64 (neither quotes nor backslashes in it), and its
+    /// lines were parsed here only to find no `id`, then again by the event's reader.
+    static func mayBeReply(_ line: Data) -> Bool {
+        line.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            let count = raw.count
+            if memchr(base, 0x5C, count) != nil { return true }
+            var at = 0
+            while at < count, let hit = memchr(base + at, 0x22, count - at) {
+                let quote = base.distance(to: UnsafeRawPointer(hit))
+                if quote + 3 < count, raw[quote + 1] == 0x69, raw[quote + 2] == 0x64, raw[quote + 3] == 0x22 { return true }
+                at = quote + 1
+            }
+            return false
+        }
+    }
+
     private func route(_ line: Data) async {
         guard !line.isEmpty else { return }
         sequence += 1
         let received = ReceivedLine(data: line, sequence: sequence)
-        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+        guard Self.mayBeReply(line),
+              let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = object["id"] as? String else {
             await yieldEvent(received)
             return
