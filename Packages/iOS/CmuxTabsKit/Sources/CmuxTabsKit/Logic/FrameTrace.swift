@@ -29,6 +29,33 @@ struct FrameTrace: Codable, Equatable, Sendable {
     var mainBusyMs: Double = 0
     /// Named moments (the pick, the tab active, the backend's tab binding), ms from the start.
     var events: [String: Double] = [:]
+
+    /// One frame's marks from every marked view sampled in it (name, mark). Content markers
+    /// (`terminal.`) are named by the page whose rect holds most of them (`terminal.surface@page.X`)
+    /// before two views of one name are told apart, so two tabs' terminals on screen at once (the
+    /// tab left and the tab arriving) are both kept. Two views under one final name: the one drawn
+    /// more strongly is the one seen.
+    static func marks(_ sampled: [(name: String, mark: Mark)]) -> [String: Mark] {
+        var marks: [String: Mark] = [:]
+        func keep(_ name: String, _ mark: Mark) {
+            if let other = marks[name], other.alpha >= mark.alpha { return }
+            marks[name] = mark
+        }
+        for (name, mark) in sampled where !name.hasPrefix("terminal.") { keep(name, mark) }
+        let pages = marks.filter { $0.key.hasPrefix("page.") }
+        for (name, mark) in sampled where name.hasPrefix("terminal.") {
+            let page = pages.max { overlap($0.value, mark) < overlap($1.value, mark) }
+            let owner = page.map { overlap($0.value, mark) > 0 ? $0.key : "none" } ?? "none"
+            keep("\(name)@\(owner)", mark)
+        }
+        return marks
+    }
+
+    static func overlap(_ a: Mark, _ b: Mark) -> Double {
+        let w = min(a.x + a.w, b.x + b.w) - max(a.x, b.x)
+        let h = min(a.y + a.h, b.y + b.h) - max(a.y, b.y)
+        return w > 0 && h > 0 ? w * h : 0
+    }
 }
 
 /// What a trace shows, per marker family: every frame where a view moved a way it must not.
@@ -79,7 +106,9 @@ struct FrameTraceReport: Codable, Equatable, Sendable {
                 let mark = f.marks[name]
                 defer { previous = mark }
                 guard let mark else {
-                    if let previous, previous.alpha > 0.05 {
+                    // Vanishing where it was seen: a page-wide view whose rect still overlapped the
+                    // screen (a page beside the screen, one page width or more away, is not seen).
+                    if let previous, previous.alpha > 0.05, abs(previous.x) < previous.w - 0.5 {
                         problems.append(Problem(frame: i, t: f.t, marker: name, kind: "pop", amount: previous.alpha))
                     }
                     continue

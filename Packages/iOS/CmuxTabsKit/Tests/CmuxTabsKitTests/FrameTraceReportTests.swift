@@ -49,6 +49,27 @@ struct FrameTraceReportTests {
         #expect(r.problems.contains { $0.kind == "empty" && $0.frame == 3 })
     }
 
+    /// The tab left and the tab arriving each draw a `terminal.surface`: both are kept, each named by
+    /// its own page (a probe that told same-named views apart first kept one and called the other
+    /// page empty, I24 2026-12-03).
+    @Test func twoPagesTerminalsAreBothKept() {
+        let left = Mark(x: 0, y: 0, w: 400, h: 800, alpha: 1, instance: 1)
+        let arriving = Mark(x: 400, y: 0, w: 400, h: 800, alpha: 1, instance: 2)
+        let marks = FrameTrace.marks([("page.a", left), ("page.b", arriving),
+                                      ("terminal.surface", arriving), ("terminal.surface", left)])
+        #expect(marks["terminal.surface@page.a"] == left)
+        #expect(marks["terminal.surface@page.b"] == arriving)
+        #expect(marks["terminal.surface"] == nil)
+    }
+
+    /// A page beside the screen (one page width away) that leaves the row is not seen to go.
+    @Test func offScreenVanishIsNoPop() {
+        let pages: [Mark?] = [mark(x: -400), nil, nil]
+        #expect(FrameTraceReport.make(trace(pages)).problems.isEmpty)
+        let seen: [Mark?] = [mark(x: -120), nil, nil]
+        #expect(FrameTraceReport.make(trace(seen)).problems.contains { $0.kind == "pop" && $0.frame == 1 })
+    }
+
     @Test func longFramesAreHitches() {
         let r = FrameTraceReport.make(trace(Array(repeating: mark(x: 0), count: 4), dt: [8.33, 8.33, 41.6, 8.33]))
         #expect(r.hitches == 1)
