@@ -274,6 +274,12 @@ export class Control {
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || this.links.has(m.id) || !(m.state === "ready" || m.state === "booting" || m.state === "busy")) continue;
       const since = Math.max(this.unlinkedSince.get(m.id) ?? this.startedAt, m.createdAt);
+      if (m.pooled && now - since > 5 * 60_000) {
+        // A spare nobody uses that has not dialed in for minutes will not: make a new one.
+        this.log(`pool machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: replacing it`);
+        await this.deleteMachine(m.id).catch((e) => this.log(`machine ${m.id}: not deleted: ${(e as Error).message}`));
+        continue;
+      }
       if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
       this.nudgedAt.set(m.id, now);
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);

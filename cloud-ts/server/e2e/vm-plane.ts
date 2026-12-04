@@ -1,26 +1,34 @@
 #!/usr/bin/env bun
 // A long-running control plane on this computer whose machines are real VMs, kept reachable
-// from them. It runs the plane (bun server/control/src/main.ts) and a quick tunnel in front of
-// it, and keeps both up:
-//
-//   - every 15 s it asks the plane's health through the tunnel's public origin; after 4 misses
-//     in a row, or when the tunnel process exits, it starts a new tunnel. A new tunnel has a new
-//     name: it is written to <data>/public-ws, which the plane reads (CLOUD_TS_PUBLIC_WS_FILE)
-//     and passes on to its running machines, which then dial the new name;
-//   - a plane that exits is started again on the same data.
+// from them. It runs the plane (bun server/control/src/main.ts) and the link its VMs reach it
+// by, and keeps both up. A plane that exits is started again on the same data.
 //
 //   FREESTYLE_ENV_FILE=~/.secrets/… bun server/e2e/vm-plane.ts --port 4791 --data /tmp/x/data \
-//     --image sh-… --tunnel /path/cloudflared --model-token-file /path/to/claude-token [--pool sm:1] [--warm claude:1]
+//     --image sh-… --wireproxy /path/wireproxy --model-token-file /path/to/claude-token [--pool sm:1] [--warm claude:1]
 //
-// The plane is on a public address, so it requires a bearer token: the one in <data>/api-token
-// (made on first start, mode 600). Its VMs have slugs under cts2-plane-<port>-; after a stop,
-// `bun server/e2e/real-vm.ts --sweep cts2-plane-<port>-` deletes them.
+// The link, --wireproxy (the default to use): a private network every VM joins and a WireGuard
+// tunnel into it, dialed from here (server/bench/private-link.ts). Its address never changes;
+// the network and tunnel are named cts2-plane-<port>-vpc / -tun and kept across restarts.
+//
+// Or --tunnel <cloudflared>: a public quick tunnel. Every 15 s the plane's health is asked
+// through it; after 4 misses in a row, or when the tunnel process exits, a new one starts.
+// A new tunnel has a new name: it is written to <data>/public-ws, which the plane reads
+// (CLOUD_TS_PUBLIC_WS_FILE) and passes on to its running machines. New quick tunnels are
+// rate-limited (refused for many minutes at a time), which is why this is not the default.
+//
+// The plane requires a bearer token: the one in <data>/api-token (made on first start, mode
+// 600). Its VMs have slugs under cts2-plane-<port>-. To stop and clean up: kill the PID, then
+// `bun server/e2e/real-vm.ts --sweep cts2-plane-<port>-` deletes the VMs, and
+// `bun server/e2e/vm-plane.ts --port <port> --data <data> --remove-link` the network and tunnel.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { openPrivateLink } from "../bench/private-link.ts";
 import { openTunnel, type Tunnel } from "../bench/tunnel.ts";
+import { FreestyleApi } from "../control/src/drivers/freestyle-api.ts";
+import { apiKeyFromEnv } from "../control/src/drivers/freestyle.ts";
 
 const { values: a } = parseArgs({
   options: {
@@ -28,12 +36,14 @@ const { values: a } = parseArgs({
     data: { type: "string" },
     image: { type: "string" },
     tunnel: { type: "string" },
+    wireproxy: { type: "string" },
+    "remove-link": { type: "boolean", default: false },
     "model-token-file": { type: "string" },
     pool: { type: "string", default: "sm:1" },
     warm: { type: "string", default: "claude:1" },
   },
 });
-if (!a.data || !a.image || !a.tunnel) throw new Error("--data, --image and --tunnel are required");
+if (!a.data) throw new Error("--data is required");
 const port = Number(a.port);
 const data = resolve(a.data);
 mkdirSync(data, { recursive: true });
@@ -43,6 +53,15 @@ const tokenFile = join(data, "api-token");
 if (!existsSync(tokenFile)) writeFileSync(tokenFile, `cts_${randomBytes(24).toString("base64url")}\n`, { mode: 0o600 });
 chmodSync(tokenFile, 0o600);
 const say = (line: string) => console.log(`${new Date().toISOString()} [vm-plane] ${line}`);
+
+const linkSlug = `cts2-plane-${port}`;
+if (a["remove-link"]) {
+  const api = new FreestyleApi({ apiKey: apiKeyFromEnv() });
+  for (const [what, del] of [["tunnel", () => api.deleteTunnel(`${linkSlug}-tun`)], ["network", () => api.deleteVpc(`${linkSlug}-vpc`)]] as const)
+    say(`${what}: ${(await del().catch((e) => `not deleted: ${(e as Error).message}`)) === false ? "already gone" : "deleted"}`);
+  process.exit(0);
+}
+if (!a.image || !(a.wireproxy || a.tunnel)) throw new Error("--image and one of --wireproxy or --tunnel are required");
 
 let tunnel: Tunnel | null = null;
 let stopping = false;
@@ -69,7 +88,15 @@ async function newTunnel() {
   }
 }
 
-await newTunnel();
+const linkEnv: Record<string, string> = {};
+let stopLink = () => {};
+if (a.wireproxy) {
+  const api = new FreestyleApi({ apiKey: apiKeyFromEnv() });
+  const link = await openPrivateLink({ api, slug: linkSlug, ports: [port], dir: data, bin: a.wireproxy, log: say });
+  writeFileSync(wsFile, `ws://${link.address}:${port}/v1/machine\n`);
+  Object.assign(linkEnv, { CLOUD_TS_VM_VPC: link.vpc, CLOUD_TS_VM_TUNNEL: link.tunnelId });
+  stopLink = link.stop;
+} else await newTunnel();
 
 const env: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^ANTHROPIC_|^CLOUD_TS_/.test(k)) env[k] = v;
@@ -88,6 +115,7 @@ Object.assign(env, {
   CLOUD_TS_POOL: a.pool!,
   CLOUD_TS_WARM: a.warm!,
   CLOUD_TS_MODEL_ROUTE: a["model-token-file"] ? "on" : "off",
+  ...linkEnv,
 });
 // The platform model credential lives only in the plane's memory, never on a VM or in a log.
 if (a["model-token-file"]) env.CLOUD_TS_ANTHROPIC_AUTH_TOKEN = readFileSync(a["model-token-file"], "utf8").trim();
@@ -138,5 +166,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
     await Promise.race([plane?.exited, Bun.sleep(5000)]);
     plane?.kill("SIGKILL");
     tunnel?.stop();
+    stopLink();
     process.exit(0);
   });

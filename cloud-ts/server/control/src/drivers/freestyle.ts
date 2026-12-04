@@ -36,6 +36,12 @@ export type FreestyleDriverOptions = {
   displayName?: string;
   /** Tell the agent to close its link before a pause, so the control plane never holds a dead one. Default true. */
   parkBeforePause?: boolean;
+  /**
+   * Put every VM on this private network, and let it reach the far side of this tunnel: the
+   * control plane's computer, dialed by a WireGuard client there (server/e2e/private-link.ts).
+   * The VMs then reach the plane at a private address, with no public relay in between.
+   */
+  network?: { vpc: string; tunnelId: string };
   /** Base delay between retries of a call the provider failed with a server fault (tests shorten it). */
   retryDelayMs?: number;
 };
@@ -96,7 +102,8 @@ export class FreestyleDriver implements MachineDriver {
         metadata,
         snapshotId: opts.snapshot ?? this.imageFor(opts.size),
         ...(this.o.ttlSeconds ? { ttlSeconds: this.o.ttlSeconds } : {}),
-        firewall: { rules: [PUBLIC_EGRESS] },
+        firewall: { rules: this.o.network ? [PUBLIC_EGRESS, { action: "allow", source: {}, destination: { tunnelId: this.o.network.tunnelId } }] : [PUBLIC_EGRESS] },
+        ...(this.o.network ? { networks: [{ vpc: this.o.network.vpc }] } : {}),
       });
     } catch (e) {
       // A repeat of a create that already happened (409: the slug is taken), or a create whose

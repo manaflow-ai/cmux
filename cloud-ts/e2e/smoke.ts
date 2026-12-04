@@ -432,7 +432,9 @@ step(
         CLOUD_TS_MODEL_ROUTE: "on",
       });
       stops.push(() => S.main!.stop());
-      await until(() => fetch(`${PUBLIC[0]!.origin}/v1/health`).then((r) => r.ok, () => false), "the plane's public origin to answer", 60_000);
+      // A private address (a private link to the VMs' network) is reachable from the VMs only, not from here.
+      if (!/^https?:\/\/10\./.test(PUBLIC[0]!.origin))
+        await until(() => fetch(`${PUBLIC[0]!.origin}/v1/health`).then((r) => r.ok, () => false), "the plane's public origin to answer", 60_000);
       return;
     }
     const bare = join(TMP, "github");

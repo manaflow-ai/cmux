@@ -9,7 +9,9 @@ import type { MachineDriver } from "./types.ts";
  * VMs: `CLOUD_TS_VM_IMAGE` is the image snapshot id (server/image/build.ts prints it), or a
  * JSON object of size to id; the key comes from FREESTYLE_API_KEY or FREESTYLE_ENV_FILE;
  * `CLOUD_TS_VM_TTL` (seconds) gives every VM a deletion deadline, for tests. Machines must be
- * able to reach the control plane, so set CLOUD_TS_PUBLIC_WS too. Anything else: local processes.
+ * able to reach the control plane, so set CLOUD_TS_PUBLIC_WS too: a public address, or a private
+ * one with CLOUD_TS_VM_VPC (a private network every VM joins) and CLOUD_TS_VM_TUNNEL (the tunnel id
+ * whose far side, the plane's computer, the VMs may reach). Anything else: local processes.
  */
 export function driverFromEnv(env: Record<string, string | undefined>, dataDir: string): MachineDriver {
   if (env.CLOUD_TS_DRIVER !== "freestyle") return new LocalDriver(join(dataDir, "machines"));
@@ -22,5 +24,6 @@ export function driverFromEnv(env: Record<string, string | undefined>, dataDir: 
     image,
     ...(env.CLOUD_TS_VM_SLUG_PREFIX ? { slugPrefix: env.CLOUD_TS_VM_SLUG_PREFIX } : {}),
     ...(ttl > 0 ? { ttlSeconds: ttl, snapshotTtlSeconds: ttl } : {}),
+    ...(env.CLOUD_TS_VM_VPC && env.CLOUD_TS_VM_TUNNEL ? { network: { vpc: env.CLOUD_TS_VM_VPC, tunnelId: env.CLOUD_TS_VM_TUNNEL } } : {}),
   });
 }
