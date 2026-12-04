@@ -81,6 +81,10 @@ public struct DaemonTree: Sendable {
     public var registryID: String?
     /// Workspaces the daemon flags pinned (the legacy `pinned` flag).
     public var legacyPinned: Set<String> = []
+    /// The groups of this Mac's sidebar section in its order, each with its place, a group with
+    /// no workspace too (``SidebarArrangement/apply(to:registryID:legacyPinned:)``); empty until
+    /// the Mac's sidebar document is read, or when it has none.
+    public var groups: [MacWorkspaceGroup] = []
 
     public struct TabPlace: Hashable, Sendable {
         public var pane: Int
@@ -112,7 +116,7 @@ public struct DaemonTree: Sendable {
     /// Pins and sidebar places from the Mac's arrangement (nil: the daemon's
     /// order and pin flags).
     public mutating func apply(_ arrangement: SidebarArrangement?) {
-        (arrangement ?? SidebarArrangement()).apply(to: &workspaces, registryID: registryID, legacyPinned: legacyPinned)
+        groups = (arrangement ?? SidebarArrangement()).apply(to: &workspaces, registryID: registryID, legacyPinned: legacyPinned)
     }
 
     /// Pins and sidebar places from the Mac's arrangement; until the phone has read it on this
