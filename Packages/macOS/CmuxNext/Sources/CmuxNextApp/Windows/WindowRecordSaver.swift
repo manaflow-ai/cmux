@@ -62,7 +62,21 @@ final class WindowRecordSaver {
     private var selectedTabsCache: [String: TabSelectionRecord] = [:]
     /// Each window's last built record and what it was built from: a save after a switch builds again only the window
     /// whose inputs changed, never a pass over every workspace each window lists (equal inputs, equal record).
-    private var builtRecords: [String: (inputs: WindowRecordInputs, record: WindowRecord?)] = [:]
+    private var builtRecords: [String: (inputs: Inputs, record: WindowRecord?)] = [:]
+    /// What `WindowRegistry.record` reads for one window: equal inputs build an equal record.
+    private struct Inputs: Equatable {
+        /// The window state's fields the record reads.
+        struct State: Equatable {
+            var workspaceID: String?, machineID: String, activeScreenID: String?, sidebarWidth: Double?, sidebarHidden: Bool, profileID: ProfileID
+            var profileWorkspaces: [ProfileID: String], page: TopPageRoute?, viewSet: WorkspaceViewSet?, chiefPanel: ChiefPanel, docks: WindowDocks, stage: String?
+            init(_ state: WindowState) {
+                (workspaceID, machineID, activeScreenID, sidebarWidth, sidebarHidden, profileID) = (state.workspaceID, state.machineID, state.activeScreenID, state.sidebarWidth, state.sidebarHidden, state.profileID)
+                (profileWorkspaces, page, viewSet, chiefPanel, docks, stage) = (state.profileWorkspaces, state.page, state.viewSet, state.chiefPanel, state.docks, state.stageWorkspaceID)
+            }
+        }
+        var window: WindowRegistry.Window, incognito: Bool, state: State?, order: Int, isFullScreen: Bool
+        var selectedTabs: [String: String], machines: [String: String], docks: Bool
+    }
     /// Each window's listed workspaces as a set, for its focused panes (the same list reuses it).
     private var listedSets: [String: (ids: [String], set: Set<String>)] = [:]
     /// Records built since launch (tests: a switch builds the one window it changed).
@@ -230,11 +244,11 @@ final class WindowRecordSaver {
         let value = manager.registry.value
         let states = manager.states
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
-        var built: [String: (inputs: WindowRecordInputs, record: WindowRecord?)] = [:]
+        var built: [String: (inputs: Inputs, record: WindowRecord?)] = [:]
         defer { builtRecords = built }
         return value.windows.compactMap { window in
             let controller = manager.controller(for: window.id), state = states[window.id]
-            let inputs = WindowRecordInputs(window: window, incognito: value.isIncognito(window.id), state: state.map(WindowRecordInputs.State.init),
+            let inputs = Inputs(window: window, incognito: value.isIncognito(window.id), state: state.map(Inputs.State.init),
                                             order: order[window.id] ?? order.count,
                                             isFullScreen: (controller?.window?.styleMask.contains(.fullScreen) == true
                                                 // full screen only for a page's fullscreen is not the window's own
@@ -273,7 +287,7 @@ final class WindowRecordSaver {
     /// A switch changed only the window's shown workspace (and its active screen and its space's last shown workspace): the
     /// last record with the fields that name them set again as `WindowRegistry.record` sets them, from the window's list
     /// as a set; nil when anything else changed (the record is built whole).
-    private func switched(_ last: (inputs: WindowRecordInputs, record: WindowRecord?), to inputs: WindowRecordInputs) -> WindowRecord? {
+    private func switched(_ last: (inputs: Inputs, record: WindowRecord?), to inputs: Inputs) -> WindowRecord? {
         guard var record = last.record, let state = inputs.state, var before = last.inputs.state else { return nil }
         (before.workspaceID, before.activeScreenID, before.profileWorkspaces) = (state.workspaceID, state.activeScreenID, state.profileWorkspaces)
         var expected = last.inputs
@@ -301,21 +315,6 @@ final class WindowRecordSaver {
             // The registry names the first window that lists a workspace: this one's list only for another's.
             lists: { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) })
     }
-}
-
-/// What `WindowRegistry.record` reads for one window: equal inputs build an equal record.
-struct WindowRecordInputs: Equatable {
-    /// The window state's fields the record reads.
-    struct State: Equatable {
-        var workspaceID: String?, machineID: String, activeScreenID: String?, sidebarWidth: Double?, sidebarHidden: Bool, profileID: ProfileID
-        var profileWorkspaces: [ProfileID: String], page: TopPageRoute?, viewSet: WorkspaceViewSet?, chiefPanel: ChiefPanel, docks: WindowDocks, stage: String?
-        init(_ state: WindowState) {
-            (workspaceID, machineID, activeScreenID, sidebarWidth, sidebarHidden, profileID) = (state.workspaceID, state.machineID, state.activeScreenID, state.sidebarWidth, state.sidebarHidden, state.profileID)
-            (profileWorkspaces, page, viewSet, chiefPanel, docks, stage) = (state.profileWorkspaces, state.page, state.viewSet, state.chiefPanel, state.docks, state.stageWorkspaceID)
-        }
-    }
-    var window: WindowRegistry.Window, incognito: Bool, state: State?, order: Int, isFullScreen: Bool
-    var selectedTabs: [String: String], machines: [String: String], docks: Bool
 }
 
 @MainActor

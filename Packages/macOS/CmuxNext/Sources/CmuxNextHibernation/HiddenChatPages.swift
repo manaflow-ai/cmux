@@ -581,12 +581,3 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         let control: Host.FreezeControl
     }
 }
-
-extension HiddenChatPagesHost {
-    package func hasHibernationPages() -> Bool { hibernationPages() != nil }
-}
-
-extension Duration {
-    /// The duration in seconds, fractions included (the planners' clocks).
-    package var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
-}

@@ -10,6 +10,9 @@ import CmuxNextBrowser
 /// with the token of the effect that started them and are dropped when it is no longer current. That is what keeps a
 /// late completion from hiding, showing or reparenting the view of a newer selection.
 extension TabContentCache {
+    /// ``BrowserHibernation/batch(_:)`` when hibernation runs, else `body` as it is.
+    func hibernationBatch(_ body: () -> Void) { if let hibernation { hibernation.batch(body) } else { body() } }
+
     // MARK: Presentation
 
     /// `presenter` shows `key` (its view is, or is about to be, in the

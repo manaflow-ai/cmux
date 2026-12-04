@@ -327,8 +327,7 @@ final class BrowserHibernation {
         refreshNeighbors()
     }
 
-    /// Runs `body` (a workspace switch) with one neighbor refresh and one replan at its end, on the state as it is then:
-    /// each pane's report inside it only records the pane's tabs (each one refreshed the neighbors and replanned).
+    /// Runs `body` (a workspace switch: each pane reports its tabs) with one neighbor refresh and one replan at its end.
     func batch(_ body: () -> Void) {
         replans.open()
         body()
@@ -404,8 +403,7 @@ final class BrowserHibernation {
     /// Recomputes the awake neighbors; a new neighbor wakes now (thaws, or
     /// restores in the background), and one that stops being a neighbor
     /// starts its hidden clock again, so it sleeps `freezeSeconds` later. Returns whether the neighbors changed.
-    @discardableResult
-    private func refreshNeighbors(replans: Bool = true) -> Bool {
+    @discardableResult private func refreshNeighbors(replans: Bool = true) -> Bool {
         guard !self.replans.isOpen else { self.replans.neighbors = true; return false }
         guard let cache else { return false }
         let next = neighbors.awake(radius: neighborRadius).filter { cache.browsers[$0] != nil }
@@ -465,7 +463,6 @@ final class BrowserHibernation {
 
     /// Hibernates every due page and arms one deadline for the next. `freezeOnly` plans the
     /// freezes alone (a probe that kept a page: planning its discard again would ask it at once).
-    /// Reads the pages with a hidden clock, not every tab's content: the same pages, as only those can be candidates.
     func replan(freezeOnly: Bool = false) {
         guard !replans.isOpen else { if freezeOnly { replans.freezeOnly = true } else { replans.replan = true }; return }
         guard let cache else { return }
@@ -847,4 +844,28 @@ final class BrowserHibernation {
         if asks { askedBeforeUnload.insert(key) }
         return asks
     }
+
+    // MARK: Probe
+
+    /// Asks hidden page `tab` what it does (`PageProbe`). Runs no page code: whether a `beforeunload`
+    /// handler would ask is learned only right before a discard (`asksBeforeUnload`).
+    static func probe(_ tab: any BrowserTab, within limit: Duration = .seconds(2)) async -> PageProbe {
+        do {
+            let (value, busy) = try await ControlDeadline.shared.run(method: "hibernation.probe", deadline: .now + limit) { @MainActor in
+                (try await tab.evaluate(BrowserPageBusy.fieldProbeScript, world: .isolated, gesture: .cmux), try await tab.pageBusy())
+            }
+            guard case .string(let json) = value, let data = json.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Bool] else { return unanswered(tab) }
+            // The recorder knows the person's edits (`BrowserPageBusy`); a page loaded before it compares every field.
+            return PageProbe(playingMedia: PageProbe.tabPlays(tab.state.media, muted: tab.state.isAudioMuted) || (object["media"] ?? true), mediaSession: PageProbe.resumable(tab.state.media), editedForm: busy.editedForm ?? object["form"] ?? true,
+                             mediaPlays: PageProbe.plays(tab.state.media) || (object["plays"] ?? false), capturing: busy.capturing, webAudio: busy.audio, beforeUnload: busy.beforeUnload,
+                             unloadHandler: busy.unloadHandler, webRTC: busy.webRTC,
+                             connectedDevice: busy.connectedDevice, unreadableFrame: busy.unreadableFrame)
+        } catch {
+            return unanswered(tab)
+        }
+    }
+
+    /// A page that did not answer (`PageProbe.unanswered`).
+    static func unanswered(_ tab: any BrowserTab) -> PageProbe { .unanswered(media: tab.state.media, muted: tab.state.isAudioMuted) }
 }
