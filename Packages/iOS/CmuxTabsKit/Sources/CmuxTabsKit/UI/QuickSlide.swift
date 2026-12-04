@@ -948,19 +948,13 @@ private nonisolated struct DockPreviewPage: View, Equatable {
             // the preview and the grown page (fleet run f5525c1e, 2026-12-03).
             Color(uiColor: .systemBackground)
             colors.pageBackground
-            // The tab's live card stays mounted under its still, as it was before stills: the
-            // release only takes the still away, and the card grows into the page with nothing to
-            // mount. Swapping the still for a card mounted at the release put a 25 ms main-thread
-            // frame on every slow slide's lift (fleet runs e6e498e0, 1af9d7cd: 3 and 4 hitches to
-            // the base's 2 and 2).
-            if let page = preview(entry) {
-                page
-            } else {
-                Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
-            }
             if let still {
                 // The page at its full size, drawn ahead into exactly this card's size.
                 Image(uiImage: still).resizable().interpolation(.high)
+            } else if let page = preview(entry) {
+                page
+            } else {
+                Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
             }
         }
         // One live page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring.

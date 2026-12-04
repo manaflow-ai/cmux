@@ -1086,11 +1086,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let entries = stripEntries
         guard entries.indices.contains(index), case .tab(let tab) = entries[index] else { return nil }
         let size = size
-        // Drawn as the dock's frozen still is (`tabsKitFrozenPreview`: a terminal's own last frame,
-        // text at the page's size), so the card it grows into the page from matches the still.
-        return AnyView(ScaledContent(pageSize: size) {
-            source.card(for: tab).environment(\.tabsKitCardPageSize, size).environment(\.tabsKitFrozenPreview, true)
-        })
+        return AnyView(ScaledContent(pageSize: size) { source.card(for: tab).environment(\.tabsKitCardPageSize, size) })
     }
 
     /// The quick slide picked `entries[index]`: that tab at once (the slide already showed where
