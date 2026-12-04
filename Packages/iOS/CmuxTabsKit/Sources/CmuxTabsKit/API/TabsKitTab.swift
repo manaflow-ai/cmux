@@ -38,6 +38,9 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
     /// made it shows at once under a local id; when the backend's tab arrives with its own id it
     /// keeps the local one here, so the page on screen stays the same view and nothing moves.
     public var viewID: ID
+    /// The group the paged strip lists the tab in (its pane): a divider stands between two
+    /// neighboring chips of different groups. Nil: no group.
+    public var stripGroup: String? = nil
 
     public init(id: ID, kind: TabsKitTabKind, title: String, subtitle: String = "", systemImage: String = "globe",
                 address: TabsKitAddress, navigation: TabsKitNavigationState = TabsKitNavigationState(),

@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 /// One page of the paged strip: a tab, or the trailing New Tab chip.
 enum StripEntry: Hashable, Identifiable {
@@ -16,22 +17,41 @@ enum StripEntry: Hashable, Identifiable {
     var isNewTab: Bool { if case .newTab = self { true } else { false } }
 
     /// The chip's view identity (`TabsKitTab.viewID`): a tab that took over another's views keeps
-    /// its chip, and its measured width.
+    /// its chip, and its place.
     var viewID: String {
         switch self {
         case .tab(let tab): tab.viewID
         case .newTab: PagedTabStrip.newTabID
         }
     }
+
+    /// The pane the chip's tab is in (`TabsKitTab.stripGroup`); nil for the New Tab chip.
+    var group: String? {
+        if case .tab(let tab) = self { tab.stripGroup } else { nil }
+    }
 }
 
-/// Conductor's horizontal tabs (`TabsKitToolbarStyle.pagedTabs`): the active tab's pane's tabs as
-/// glass chips in one row, the active chip centered on the screen. The row tracks the finger 1:1
+/// A chip the strip draws, at its place in the row (identified by the chip's view identity).
+struct StripSlot: Identifiable {
+    var index: Int
+    var entry: StripEntry
+    var id: String { entry.viewID }
+}
+
+/// Conductor's horizontal tabs (`TabsKitToolbarStyle.pagedTabs`): every tab of the workspace as
+/// glass chips in one row, pane by pane with a thin divider between two panes, the active chip
+/// centered on the screen. The row tracks the finger 1:1
 /// (rubber-banding past either end), and a release pages it one chip at most (`StripPaging`) on
 /// the toolbar's swipe spring. Its position, a fractional page, drives the page under it 1:1
 /// while the finger is down (`onMove`); a release or a tapped chip hands the page it goes to to
 /// the parent (`onRelease`), which runs the page on the same spring, so strip and page land
 /// together. Its ends fade out before Back and Tabs (the soft scroll edge effect).
+///
+/// A 40+ tab workspace stays cheap: a chip's width comes from its title's text metrics (no
+/// measuring pass), every chip's place is worked out once per change (`StripPaging`), and only
+/// the chips in view and a screen's width either side are views at all. A tab the Mac opens,
+/// closes or moves slides into its new place on the swipe spring (the row keeps the active chip
+/// centered); a drag in progress keeps the chip under the finger where it is.
 struct PagedTabStrip: View {
     static let newTabID = "tabs.strip.new"
 
@@ -61,7 +81,9 @@ struct PagedTabStrip: View {
     var onNewTabMenuDismiss: () -> Void = {}
 
     @Environment(\.tabsKitTheme) private var theme
-    @State private var widths: [String: CGFloat] = [:]
+    /// The entries on screen: `entries`, taken over on the swipe spring when the Mac's list
+    /// changes, so a chip slides into its place instead of jumping.
+    @State private var shown: [StripEntry]
     /// The row's scroll offset: page `i` is `paging.offset(i)`.
     @State private var x: CGFloat = 0
     /// The offset the finger's drag started from (nil: no drag).
@@ -74,27 +96,68 @@ struct PagedTabStrip: View {
     /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
 
-    private var activeIndex: Int { entries.firstIndex { $0.id == activeID } ?? 0 }
+    init(entries: [StripEntry], activeID: String?, restToken: Int = 0, frame: CGRect, screenWidth: CGFloat,
+         onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping () -> Void,
+         newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
+         onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {}) {
+        self.entries = entries
+        self.activeID = activeID
+        self.restToken = restToken
+        self.frame = frame
+        self.screenWidth = screenWidth
+        self.onMove = onMove
+        self.onRelease = onRelease
+        self.onActiveTap = onActiveTap
+        self.newTabIsPage = newTabIsPage
+        self.newTabMenu = newTabMenu
+        self.onNewTabPick = onNewTabPick
+        self.onNewTabMenuDismiss = onNewTabMenuDismiss
+        _shown = State(initialValue: entries)
+    }
+
+    /// The extra room between the last chip of a pane and the first of the next (the divider
+    /// stands in its middle).
+    static let paneGap: CGFloat = 12
+
+    /// The active chip's place in `shown` (nil while the active tab is not on screen yet).
+    private var activeSlot: Int? { shown.firstIndex { $0.id == activeID } }
+    private var activeIndex: Int { activeSlot ?? 0 }
 
     private var paging: StripPaging {
         let m = theme.metrics
-        return StripPaging(widths: entries.map { widths[$0.viewID] ?? estimate($0) }, gap: m.stripChipGap,
-                           anchor: screenWidth / 2 - frame.minX, viewport: frame.width)
+        var breaks = Set<Int>()
+        for i in shown.indices.dropFirst() {
+            if let a = shown[i - 1].group, let b = shown[i].group, a != b { breaks.insert(i) }
+        }
+        return StripPaging(widths: shown.map { width($0) }, gap: m.stripChipGap, anchor: screenWidth / 2 - frame.minX,
+                           viewport: frame.width, groupGap: Self.paneGap, breaks: breaks)
     }
 
     var body: some View {
         let p = paging
         let at = p.position(offset: x)
-        HStack(spacing: theme.metrics.stripChipGap) {
-            ForEach(Array(entries.enumerated()), id: \.element.viewID) { index, entry in
-                chip(entry, index: index, emphasis: max(0, 1 - abs(CGFloat(index) - at)))
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { w in
-                        if widths[entry.viewID] != w { widths[entry.viewID] = w }
-                    }
+        // The chips in view, and a screen's width either side: a page turn or a live change
+        // never brings in a chip that was not already laid out.
+        let drawn = p.chips(from: x - frame.width, to: x + 2 * frame.width)
+        ZStack(alignment: .leading) {
+            // A thin divider between two panes, in the middle of the wider gap.
+            ForEach(drawn.filter { p.breaks.contains($0) }.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
+                Capsule()
+                    .fill(theme.colors.label.opacity(0.22))
+                    .frame(width: 1, height: theme.metrics.stripChipHeight * 0.45)
+                    .offset(x: p.gapCenter(before: slot.index) - 0.5)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+            ForEach(drawn.map { StripSlot(index: $0, entry: shown[$0]) }) { slot in
+                chip(slot.entry, index: slot.index, width: p.widths[slot.index],
+                     emphasis: max(0, 1 - abs(CGFloat(slot.index) - at)))
+                    .offset(x: p.starts[slot.index])
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
             }
         }
-        .fixedSize()
-        .offset(x: p.leadingPad - x)
+        .frame(width: max(frame.width, p.contentWidth), height: frame.height, alignment: .leading)
+        .offset(x: -x)
         .frame(width: frame.width, height: frame.height, alignment: .leading)
         // One glass capsule held at the anchor: the chips slide under it and it takes the width of
         // the chip in the middle, so only that chip is lit while the row moves (Aziz, 2026-11-28:
@@ -112,8 +175,10 @@ struct PagedTabStrip: View {
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
         .highPriorityGesture(drag)
+        .onChange(of: entries) { _, next in take(next) }
         .onChange(of: activeID) { old, _ in
-            guard dragBase == nil else { return }
+            // The active tab and the list changed together: `take` moves the row.
+            guard dragBase == nil, shown.map(\.viewID) == entries.map(\.viewID) else { return }
             // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
             // the swipe spring rather than jump.
             if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } } else { rest() }
@@ -131,16 +196,56 @@ struct PagedTabStrip: View {
                 go(to: activeIndex)
             }
         }
-        .onAppear { rest() }
+        .onAppear {
+            if shown != entries { shown = entries }
+            rest()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabs.strip")
         // The last drag or tap, and where the row rests: `centered` when its offset puts the active
         // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2).
-        .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex)")
+        .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex) of \(shown.count)")
     }
 
-    /// Puts the active chip in the middle (no animation unless the caller animates).
-    private func rest() { x = paging.offset(activeIndex) }
+    /// Puts the active chip in the middle (no animation unless the caller animates). Nothing moves
+    /// while the active tab is not on screen yet.
+    private func rest() {
+        guard let i = activeSlot else { return }
+        x = paging.offset(i)
+    }
+
+    /// Takes the parent's entries. A tab that came, went or moved (the Mac's list changed):
+    /// every chip slides to its new place on the swipe spring, a new chip grows in, a closed one
+    /// fades, and the active chip stays centered. During a drag the chip under the finger keeps
+    /// its place instead. Only a chip's title or kind changed: taken as it is.
+    private func take(_ next: [StripEntry]) {
+        guard shown != next else { return }
+        let reordered = shown.map(\.viewID) != next.map(\.viewID)
+        if let base = dragBase {
+            // The chip nearest the finger stays put: the row shifts by as much as it moved.
+            let before = paging
+            let heldIndex = shown.isEmpty ? nil : min(shown.count - 1, max(0, Int(before.position(offset: x).rounded())))
+            let held = heldIndex.map { shown[$0].viewID }
+            shown = next
+            if let heldIndex, let i = next.firstIndex(where: { $0.viewID == held }) {
+                let moved = paging.offset(i) - before.offset(heldIndex)
+                x += moved
+                dragBase = base + moved
+            }
+            return
+        }
+        // Parked on the New Tab chip (a pick in its menu is making the tab): the chip stays,
+        // and the parent rolls the row to the new tab when it opens.
+        if reordered, activeID != Self.newTabID {
+            withAnimation(theme.motion.resolve(theme.motion.swipe)) {
+                shown = next
+                rest()
+            }
+        } else {
+            shown = next
+            rest()
+        }
+    }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
@@ -169,7 +274,9 @@ struct PagedTabStrip: View {
         withAnimation(theme.motion.resolve(theme.motion.swipe)) {
             x = paging.offset(index)
         }
-        onRelease(index)
+        // The parent's index of that chip (the same one, unless the Mac's list just changed).
+        let id = shown.indices.contains(index) ? shown[index].viewID : nil
+        onRelease(entries.firstIndex { $0.viewID == id } ?? index)
     }
 
     /// VoiceOver's value for the chip at `index`: "Current tab", or how far left or right of it.
@@ -182,8 +289,8 @@ struct PagedTabStrip: View {
     /// The last page a drag reaches: the New Tab chip after the last tab (`newTabIsPage`; Aziz,
     /// 2026-12-01: "the new tab functionality comes up after the last tab"), else the last tab.
     private var lastDragPage: Int {
-        let last = entries.count - 1
-        if !newTabIsPage, last > 0, case .newTab = entries[last] { return last - 1 }
+        let last = shown.count - 1
+        if !newTabIsPage, last > 0, case .newTab = shown[last] { return last - 1 }
         return max(0, last)
     }
 
@@ -191,16 +298,23 @@ struct PagedTabStrip: View {
         StripPaging.chipMaxWidth(viewport: frame.width, gap: theme.metrics.stripChipGap, cap: theme.metrics.stripChipMaxWidth)
     }
 
-    private func estimate(_ entry: StripEntry) -> CGFloat {
+    /// A chip's width, from its title's and its symbol's own metrics (no measuring pass: a chip
+    /// off screen has its place before it is drawn, so nothing moves when it comes into view).
+    /// A title too long for `chipMaxWidth` truncates.
+    private func width(_ entry: StripEntry) -> CGFloat {
         let m = theme.metrics
-        let title: String = if case .tab(let tab) = entry { tab.title } else { "New Tab" }
-        let text = CGFloat(title.count) * m.stripChipFont * 0.55
-        return min(chipMaxWidth, 2 * m.stripChipPadding + 16 + m.stripChipIconGap + text)
+        let (title, symbol, symbolSize, weight): (String, String, CGFloat, UIFont.Weight) = switch entry {
+        case .tab(let tab): (tab.title.isEmpty ? "Untitled" : tab.title, tab.systemImage, m.stripChipFont - 1, .medium)
+        case .newTab: ("New Tab", "plus", m.stripChipFont + 2, .regular)
+        }
+        let natural = 2 * m.stripChipPadding + ChipMetrics.symbolWidth(symbol, size: symbolSize, weight: weight)
+            + m.stripChipIconGap + ChipMetrics.textWidth(title, size: m.stripChipFont) + ChipMetrics.slack
+        return min(chipMaxWidth, natural.rounded(.up))
     }
 
     // MARK: Chips
 
-    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, emphasis: CGFloat) -> some View {
+    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat) -> some View {
         let m = theme.metrics
         let isActive = entry.id == activeID
         Button {
@@ -233,16 +347,14 @@ struct PagedTabStrip: View {
             }
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, m.stripChipPadding)
-            .frame(height: m.stripChipHeight)
-            .frame(maxWidth: chipMaxWidth)
+            .frame(width: width, height: m.stripChipHeight)
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not.
         .opacity(0.38 + 0.62 * Double(emphasis))
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: chipMaxWidth)
+        .frame(width: width)
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
         // Where the chip sits from the current tab. It changes on every page, and that is what makes
@@ -259,6 +371,35 @@ struct PagedTabStrip: View {
         case .tab(let tab): tab.title.isEmpty ? "Untitled" : tab.title
         case .newTab: "New Tab"
         }
+    }
+}
+
+/// A chip's text and symbol widths, measured once per title (a 40+ tab row asks for every chip's
+/// width whenever the row changes).
+@MainActor
+enum ChipMetrics {
+    /// Room past the measured content, so SwiftUI's own text layout never truncates a title that fits.
+    static let slack: CGFloat = 4
+    private static var texts: [String: CGFloat] = [:]
+    private static var symbols: [String: CGFloat] = [:]
+
+    static func textWidth(_ text: String, size: CGFloat) -> CGFloat {
+        let key = "\(size)|\(text)"
+        if let width = texts[key] { return width }
+        if texts.count > 2000 { texts.removeAll() }
+        let width = (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .medium)]).width
+        texts[key] = width
+        return width
+    }
+
+    static func symbolWidth(_ name: String, size: CGFloat, weight: UIFont.Weight) -> CGFloat {
+        let key = "\(size)|\(weight.rawValue)|\(name)"
+        if let width = symbols[key] { return width }
+        let symbolWeight: UIImage.SymbolWeight = weight == .regular ? .regular : .medium
+        let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: symbolWeight))
+        let width = image?.size.width ?? size * 1.2
+        symbols[key] = width
+        return width
     }
 }
 

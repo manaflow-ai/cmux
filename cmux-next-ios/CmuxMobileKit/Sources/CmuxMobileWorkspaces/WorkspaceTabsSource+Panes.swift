@@ -38,25 +38,35 @@ extension WorkspaceTabsSource {
         }]
     }
 
-    /// The paged strip's tabs (Settings › Horizontal Tabs): the tabs of the pane that holds `id`,
-    /// in the pane's order. The overview's pane filter does not apply: it picks which panes the
-    /// grid shows, and a pane's strip always lists the whole pane (with browsers hidden from the
-    /// grid, a browser beside a terminal would otherwise come and go as the active tab changed).
-    /// A workspace its Mac has not laid out yet, or a tab no pane lists (screen sharing), shows the
-    /// grid's tabs.
+    /// The paged strip's tabs (Settings › Horizontal Tabs): every tab of the workspace, pane by
+    /// pane in the Mac's reading order (its layout's tree order), each pane's tabs in the pane's
+    /// order (Aziz, 2026-12-03: the whole workspace in one row is more intuitive than the active
+    /// tab's pane alone). Each tab names its pane (`stripGroup`), so the strip draws a divider
+    /// between two panes; a chip of another pane opens that tab, and with it that pane. The
+    /// overview's pane filter does not apply: it picks which panes the grid shows. A tab opened
+    /// here that the layout does not list yet is in the pane of the tab it was picked over
+    /// (+NewTabNow), after that pane's tabs, as the Mac puts a new tab. A workspace its Mac has
+    /// not laid out yet shows the grid's tabs; a tab no pane lists (screen sharing) comes last.
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
         let listed = tabs
-        // A tab opened here that the layout does not list yet is in the pane of the tab it was
-        // picked over (+NewTabNow), after that pane's tabs, as the Mac puts a new tab.
         let panes = layout?.panes ?? []
-        let anchor = panes.first(where: { $0.tabIDs.contains(id) })
-            ?? newTabPane(id).flatMap { from in panes.first { $0.tabIDs.contains(from) } }
-        guard let pane = anchor else { return tabs }
+        guard !panes.isEmpty else { return listed }
         let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let laidOut = Set(panes.flatMap(\.tabIDs))
-        let opened = newTabsOpened(over: pane.tabIDs).filter { !laidOut.contains($0) }
-        let inPane = (pane.tabIDs + opened).compactMap { byID[$0] }
-        return inPane.isEmpty ? tabs : inPane
+        var strip: [TabsKitTab] = []
+        strip.reserveCapacity(listed.count)
+        var seen = Set<String>()
+        for pane in panes {
+            let opened = newTabsOpened(over: pane.tabIDs).filter { !laidOut.contains($0) }
+            for tabID in pane.tabIDs + opened where seen.insert(tabID).inserted {
+                guard var tab = byID[tabID] else { continue }
+                tab.stripGroup = "pane-\(pane.id)"
+                strip.append(tab)
+            }
+        }
+        guard !strip.isEmpty else { return listed }
+        if !seen.contains(id), let tab = byID[id] { strip.append(tab) }
+        return strip
     }
 
 

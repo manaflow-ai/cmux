@@ -4,6 +4,11 @@ import CoreGraphics
 /// row, a page per chip. Page `i` is the scroll offset that puts chip `i`'s center on the anchor
 /// (the screen's center, in the strip's own coordinates). The row is padded at both ends so the
 /// first and the last chip can reach the anchor: page 0 is offset 0.
+///
+/// The row lists every pane's tabs (Aziz, 2026-12-03): a chip that starts another pane (`breaks`)
+/// sits `groupGap` further on, with a divider in the middle of its gap. Every chip's leading edge
+/// is worked out once (`starts`), so a page, the page under an offset and the chips in view cost
+/// O(1) or O(log n) on a 40+ tab row, once per drag frame.
 struct StripPaging: Equatable {
     var widths: [CGFloat]
     var gap: CGFloat
@@ -11,6 +16,29 @@ struct StripPaging: Equatable {
     var anchor: CGFloat
     /// The strip's visible width.
     var viewport: CGFloat
+    /// The extra gap before a chip that starts another pane.
+    var groupGap: CGFloat
+    /// The chips that start another pane (never the first).
+    var breaks: Set<Int>
+    /// Each chip's leading edge in the row's coordinates.
+    private(set) var starts: [CGFloat]
+
+    init(widths: [CGFloat], gap: CGFloat, anchor: CGFloat, viewport: CGFloat, groupGap: CGFloat = 0, breaks: Set<Int> = []) {
+        self.widths = widths
+        self.gap = gap
+        self.anchor = anchor
+        self.viewport = viewport
+        self.groupGap = groupGap
+        self.breaks = breaks.filter { $0 > 0 && $0 < widths.count }
+        var starts: [CGFloat] = []
+        starts.reserveCapacity(widths.count)
+        var x = max(0, anchor - (widths.first ?? 0) / 2)
+        for i in widths.indices {
+            if i > 0 { x += widths[i - 1] + gap + (self.breaks.contains(i) ? groupGap : 0) }
+            starts.append(x)
+        }
+        self.starts = starts
+    }
 
     var count: Int { widths.count }
 
@@ -23,27 +51,58 @@ struct StripPaging: Equatable {
     func center(_ i: Int) -> CGFloat {
         guard !widths.isEmpty else { return leadingPad }
         let i = min(max(0, i), count - 1)
-        var x = leadingPad
-        for j in 0..<i { x += widths[j] + gap }
-        return x + widths[i] / 2
+        return starts[i] + widths[i] / 2
     }
 
     /// The scroll offset of page `i`.
     func offset(_ i: Int) -> CGFloat { center(i) - anchor }
 
+    /// The middle of the gap before chip `i` (a pane's divider).
+    func gapCenter(before i: Int) -> CGFloat {
+        guard i > 0, i < count else { return leadingPad }
+        return (starts[i - 1] + widths[i - 1] + starts[i]) / 2
+    }
+
     /// The page a scroll offset shows, as a fraction between two pages (below 0 and past the
     /// last page while the strip rubber-bands at an end).
     func position(offset x: CGFloat) -> CGFloat {
         guard count > 1 else { return count == 1 ? (x - offset(0)) / max(1, (widths[0] + gap)) : 0 }
-        var previous = offset(0)
-        if x <= previous { return (x - previous) / max(1, offset(1) - previous) }
-        for i in 1..<count {
-            let next = offset(i)
-            if x <= next { return CGFloat(i - 1) + (x - previous) / max(1, next - previous) }
-            previous = next
+        let first = offset(0)
+        if x <= first { return (x - first) / max(1, offset(1) - first) }
+        let last = offset(count - 1)
+        if x > last {
+            let before = offset(count - 2)
+            return CGFloat(count - 1) + (x - last) / max(1, last - before)
         }
-        let last = offset(count - 1), before = offset(count - 2)
-        return CGFloat(count - 1) + (x - last) / max(1, last - before)
+        // The first page at or past `x` (offsets rise with the index).
+        var low = 1, high = count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if offset(mid) >= x { high = mid } else { low = mid + 1 }
+        }
+        let previous = offset(low - 1), next = offset(low)
+        return CGFloat(low - 1) + (x - previous) / max(1, next - previous)
+    }
+
+    /// The chips any part of which lies between `from` and `to` (row coordinates): the ones the
+    /// strip draws. Empty when none does.
+    func chips(from: CGFloat, to: CGFloat) -> Range<Int> {
+        guard count > 0, from <= to else { return 0..<0 }
+        // The first chip whose trailing edge reaches `from`.
+        var low = 0, high = count
+        while low < high {
+            let mid = (low + high) / 2
+            if starts[mid] + widths[mid] >= from { high = mid } else { low = mid + 1 }
+        }
+        let first = low
+        // The first chip that starts past `to`.
+        low = first
+        high = count
+        while low < high {
+            let mid = (low + high) / 2
+            if starts[mid] > to { high = mid } else { low = mid + 1 }
+        }
+        return first..<max(first, low)
     }
 
     /// The page a release settles on: one page at most from `start` (the page the drag began
@@ -89,6 +148,7 @@ struct StripPaging: Equatable {
 
     /// The row's full width.
     var contentWidth: CGFloat {
-        leadingPad + widths.reduce(0, +) + gap * CGFloat(max(0, count - 1)) + trailingPad
+        guard let start = starts.last, let width = widths.last else { return leadingPad + trailingPad }
+        return start + width + trailingPad
     }
 }

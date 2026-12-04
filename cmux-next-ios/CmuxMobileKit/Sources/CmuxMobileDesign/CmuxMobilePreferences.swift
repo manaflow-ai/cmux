@@ -31,7 +31,7 @@ public enum CmuxMobilePreferences {
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
         /// Settings → Horizontal Tabs (on by default in this dogfood lane): a workspace's top bar shows the
-        /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
+        /// workspace's tabs, pane by pane, as a paged strip of chips (Conductor's iPhone toolbar) in place of the
         /// title capsule. The tab grid stays.
         public static let horizontalTabs = "cmuxMobile.settings.horizontalTabs"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.

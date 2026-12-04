@@ -176,7 +176,7 @@ extension AppStore {
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
     /// pane of one terminal, and a pane of two.
-    static func mockStripWorkspace(now: Date) -> Workspace {
+    public static func mockStripWorkspace(now: Date) -> Workspace {
         let folder = "~/Development/cmux"
         var workspace = Workspace(
             id: "ws-strip", macID: "mac-studio", title: "strip", directory: folder, branch: "feat-paged-tabs",
