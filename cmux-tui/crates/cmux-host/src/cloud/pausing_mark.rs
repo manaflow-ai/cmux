@@ -58,17 +58,17 @@ static WATCH: Once = Once::new();
 pub fn watch_once(hook: fn()) {
     WATCH.call_once(|| {
         let path = PathBuf::from(PAUSING_FILE);
-        let spawned =
-            std::thread::Builder::new().name("cmux-host-pausing-mark".to_owned()).spawn(move || {
-                let mut watch = MarkWatch::new(&path);
-                loop {
-                    std::thread::sleep(LOOK_EVERY);
-                    if watch.fresh(mark_at(&path), SystemTime::now()) {
-                        eprintln!("cmux-host: cloud: pausing mark seen; Cloud links closed");
-                        hook();
-                    }
+        let run = move || {
+            let mut watch = MarkWatch::new(&path);
+            loop {
+                std::thread::sleep(LOOK_EVERY);
+                if watch.fresh(mark_at(&path), SystemTime::now()) {
+                    eprintln!("cmux-host: cloud: pausing mark seen; Cloud links closed");
+                    hook();
                 }
-            });
+            }
+        };
+        let spawned = std::thread::Builder::new().name("cmux-host-pausing-mark".to_owned()).spawn(run);
         if let Err(e) = spawned {
             eprintln!("cmux-host: cloud: pausing mark thread: {e}");
         }
