@@ -218,8 +218,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// `pending` was taken from the store's rows with no newer events on disk: its commit shows the
     /// Feed's top (an older `pending` committed after the store took its last newer page does not).
     private var pendingShowsNewest = true
-    /// The latest rows the store handed over (`update`), to tell whether the list shows what it holds.
-    private var latest: [FeedItem] = []
     /// A commit is applying its snapshot (``commit``).
     private var committing = false
     /// An edge request was skipped (the list behind the store): the next commit, or rest, asks again.
@@ -247,7 +245,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var lastWalk: (inputs: Int, width: Int, textSize: String, keys: [(String, FeedRowKey)], unchanged: Set<String>)?
     /// The walk whose missing layouts a background batch has since stored (all of them).
     private var walkLaidOut: Int?
-    /// The store's events as last given (before stacking): a fold line's tap stacks them again.
+    /// The store's events as last given (before stacking): a fold line's tap stacks them again, and the
+    /// edge requests compare their first and last with the store's to tell whether the list is behind it.
     private var latest: [FeedItem] = []
     /// The stacks among `latest` (`FeedStacks`): each fold line by its row id, and the stacks' newest events.
     private var folds: [String: FeedFold] = [:] { didSet { walkInputs &+= 1 } }
