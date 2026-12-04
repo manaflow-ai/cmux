@@ -333,8 +333,9 @@ def symbol_hash(symbol: str) -> bytes:
 
 
 def full_floor_list(floor: str, directory: Path = FLOOR_DIR) -> Path | None:
-    """The full list (exports-<version>.bin) of the newest release not above the floor, else None. A list of a
-    release above the floor would pass a symbol that release added, so it never stands in for the floor."""
+    """The full list (exports-<version>.bin) of the newest release of the floor's major not above the floor, else
+    None. A list of a release above the floor would pass a symbol that release added, and a list of an older major
+    would fail every symbol the floor's major added, so neither stands in for the floor."""
     want = parse_version(floor)
     lists = []
     for path in directory.glob("exports-*.bin"):
@@ -342,7 +343,7 @@ def full_floor_list(floor: str, directory: Path = FLOOR_DIR) -> Path | None:
             lists.append((parse_version(path.stem.split("-", 1)[1]), path))
         except MachOError:
             continue
-    usable = sorted((v, p) for v, p in lists if v <= want)
+    usable = sorted((v, p) for v, p in lists if v <= want and v[0] == want[0])
     return usable[-1][1] if usable else None
 
 
@@ -359,9 +360,12 @@ def load_full_floor(floor: str, directory: Path = FLOOR_DIR) -> tuple[set[bytes]
     path = full_floor_list(floor, directory)
     if path is None:
         return None
-    meta = json.loads(path.with_suffix(".json").read_text())
-    libraries = {lib: True for lib in meta["libraries_present"]}
-    libraries.update({lib: False for lib in meta["libraries_absent"]})
+    try:
+        meta = json.loads(path.with_suffix(".json").read_text())
+        libraries = {lib: True for lib in meta["libraries_present"]}
+        libraries.update({lib: False for lib in meta["libraries_absent"]})
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise MachOError(f"{path.with_suffix('.json')} is missing or not a full floor list's record: {error}") from error
     return load_hashes(path), libraries, path
 
 
@@ -541,7 +545,11 @@ def write_full_floor(dump: Path, out_dir: Path) -> int:
     text = (gzip.open(dump, "rt", errors="replace") if dump.suffix == ".gz" else dump.open(errors="replace")).read()
     sw, libs, opened = parse_dump(text)
     version = sw.get("ProductVersion", "")
-    parse_version(version)
+    try:
+        parse_version(version)
+    except MachOError:
+        print(f"error: {dump} has no sw_vers ProductVersion", file=sys.stderr)
+        return 2
     present = sorted(lib for lib in libs if lib in opened)
     hashes = {symbol_hash(s) for symbols in libs.values() for s in symbols}
     if not hashes:

@@ -174,8 +174,21 @@ class FullFloorListTest(unittest.TestCase):
         run = self.scan(macho("_OBJC_CLASS_$_NewerThing", library=NEW_FRAMEWORK), exports_dir=lists)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("never examined", run.stdout)
+        # A weak load passes: dyld skips a missing weak library, and ld64 makes every import from it weak (null when
+        # missing), as the Swift-only scan also assumed.
         self.assertEqual(self.scan(macho("_OBJC_CLASS_$_NewerThing", weak_library=True, library=NEW_FRAMEWORK),
                                    exports_dir=lists).returncode, 0)
+
+    def test_a_list_of_another_major_never_stands_in(self):
+        lists = self.tmpdir()
+        full_list(lists, "14.0", ["_kill"], [LIBSYSTEM])
+        self.assertIsNone(macho_minos.full_floor_list("15.0", lists))
+
+    def test_a_full_list_without_its_record_is_a_usage_error(self):
+        lists = self.tmpdir()
+        full_list(lists, "14.0", ["_kill"], [LIBSYSTEM])
+        (lists / "exports-14.0.json").unlink()
+        self.assertEqual(self.scan(macho("_kill", library=LIBSYSTEM), exports_dir=lists).returncode, 2)
 
     def test_every_checked_in_list_is_named_for_the_build_routing(self):
         on_disk = {f"macos-floor/{p.name}" for p in FULL_14_0.parent.iterdir() if p.suffix in (".bin", ".json")}

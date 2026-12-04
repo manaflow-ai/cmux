@@ -3,7 +3,7 @@
 # pulled, its suites run, and the image is deleted before the next one, so a host needs room for its lanes'
 # images only (about 25 GB each), never the whole matrix (about 900 GB). Run it ON a Tart host.
 #
-#   sweep.sh run --build NEW.zip [--from OLD.zip] [--versions 14.0,15.0-rc,...] [--lanes 2]
+#   sweep.sh run --build NEW.zip [--from OLD.zip] [--versions 14.0,15.0,...] [--lanes 2]
 #                [--suites basics,upgrade,fuzz,exports] [--libraries FILE] [--minutes 10] [--seed 1] [--work DIR]
 #                [--floor-gb 100]
 #   sweep.sh status [--work DIR]          one line per release: state, suites, verdicts, host
@@ -57,8 +57,13 @@ for name in os.listdir(os.path.join(s, "state")):
 for v in order + sorted(set(rows) - set(order)):
     st = rows.get(v)
     if not st:
-        claimed = os.path.isdir(os.path.join(s, "claims", v))
-        print("%-10s %-16s" % (v, "running" if claimed else "queued"))
+        claim = os.path.join(s, "claims", v)
+        try:
+            os.kill(int(open(os.path.join(claim, "pid")).read()), 0)
+            live = True
+        except (OSError, ValueError):
+            live = False
+        print("%-10s %-16s" % (v, "running" if live else "stale-claim" if os.path.isdir(claim) else "queued"))
         continue
     suites = " ".join("%s=%s" % (k, r.get("verdict", "?")) for k, r in st.get("suites", {}).items())
     print("%-10s %-16s os=%-8s build=%-9s host=%-14s %s %s" % (v, st.get("state", "?"), st.get("os", "?"), st.get("os_build", "?"),
@@ -82,7 +87,10 @@ import json, sys
 vj, only, host = sys.argv[1], sys.argv[2], sys.argv[3]
 key = lambda v: tuple(int(x) for x in v.split("-")[0].split(".")) + (0,) * (3 - len(v.split("-")[0].split(".")))
 want = set(only.split(",")) if only else None
-for r in json.load(open(vj))["releases"]:
+releases = json.load(open(vj))["releases"]
+for name in sorted((want or set()) - {r["version"] for r in releases}):
+    print("sweep: %s is not a release in versions.json (its `version` names it); skipped" % name, file=sys.stderr)
+for r in releases:
     if want is not None and r["version"] not in want:
         continue
     print("\t".join([r["version"], r["ref"], r["version"].split(".")[0], str(r.get("disk_gb", 25)),
@@ -110,15 +118,26 @@ run_release() {  # run_release LANE VERSION REF DISK_GB
   local lane=$1 v=$2 ref=$3 disk=$4
   export TART_HOME="$WORK/lanes/$lane/tart-home"; mkdir -p "$TART_HOME"
   local key=${v//[.-]/_} log="$S/logs/$v.log"
+  # One pull at a time on this host, the room check inside the same lock: two lanes that both read df before
+  # either pull would both pass the check and go under the floor together.
+  until mkdir "$S/pull.lock" 2>/dev/null; do
+    local holder; holder=$(cat "$S/pull.lock/pid" 2>/dev/null || true)
+    [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null && rm -rf "$S/pull.lock"   # its lane died
+    sleep 5
+  done
+  cp "$S/lanepids/$lane" "$S/pull.lock/pid" 2>/dev/null || true
   local free; free=$(free_gb)
   if (( free - disk - 8 < FLOOR_GB )); then
+    rm -rf "$S/pull.lock"
     state "$v" "{\"state\": \"noroom\", \"note\": \"$free GB free, image $disk GB, floor $FLOOR_GB GB\"}"; return 1
   fi
   state "$v" '{"state": "pulling"}'
   local t0=$SECONDS
   if ! "$TART_BIN" pull "$ref" --concurrency 8 >"$log" 2>&1; then
+    rm -rf "$S/pull.lock"
     state "$v" '{"state": "pull-failed"}'; "$TART_BIN" delete "$ref" >/dev/null 2>&1 || true; return 1
   fi
+  rm -rf "$S/pull.lock"
   state "$v" "{\"state\": \"running\", \"pull_s\": $((SECONDS - t0))}"
   local suite
   IFS=, read -r -a suites < <(printf '%s\n' "$SUITES")
@@ -144,7 +163,8 @@ try:
         names = t.getnames()
     out.update(verdict=m.get("verdict"), failed=m.get("failed_steps") or [], crashes=m.get("crashes", 0),
                hangs=m.get("hangs", m.get("hang_reports", 0)), deaths=m.get("relaunches", 0), faults=m.get("faults", 0),
-               steps={k: bool((st or {}).get("ok")) for k, st in (m.get("steps") or {}).items()}, os=m.get("os"), os_build=m.get("os_build"), failure=m.get("failure", ""),
+               steps=({k: bool((st or {}).get("ok")) for k, st in m["steps"].items()} if isinstance(m.get("steps"), dict)
+                      else m.get("steps")), os=m.get("os"), os_build=m.get("os_build"), failure=m.get("failure", ""),
                reports=[n for n in names if n.endswith((".ips", ".hang"))])
 except Exception as e:  # no results file: vm.sh stopped before its summary
     out["failure"] = "no results: %s" % e
@@ -167,12 +187,18 @@ lane() {
       continue
     fi
     mkdir "$S/claims/$v" 2>/dev/null || continue   # another lane has it
+    cp "$S/lanepids/$lane" "$S/claims/$v/pid" 2>/dev/null || true
     run_release "$lane" "$v" "$ref" "$disk" || true
+    rm -rf "$S/claims/$v"   # a later run of the same WORK runs it again
   done < <(plan)
 }
 
 echo "sweep on $HOST (macOS $HOST_OS): $LANES lanes, suites $SUITES, fuzz $MINUTES min seed $SEED; status: $0 status --work $WORK"
 pids=()
-for n in $(seq 1 "$LANES"); do lane "$n" >"$S/logs/lane-$n.log" 2>&1 & pids+=($!); done
+# Each lane's pid (bash 3.2 has no BASHPID): a claim and the pull lock name the lane that holds them.
+mkdir -p "$S/lanepids"
+for n in $(seq 1 "$LANES"); do
+  lane "$n" >"$S/logs/lane-$n.log" 2>&1 & pids+=($!); echo "$!" >"$S/lanepids/$n"
+done
 wait "${pids[@]}"
 "$0" status --work "$WORK"

@@ -334,7 +334,7 @@ class Basics:
         self.step("alive", ms is not None and ms < 10000, {"pid": g.pid(), "ping_answered": ms is not None and ms < 10000})
 
     def hook(self, term: str | None) -> None:
-        """One journal hook delivery: the session daemon runs /usr/bin/true in a UnixProcessScope and drops
+        """One journal hook delivery: the session daemon runs /usr/bin/touch HOOK_MARK in a UnixProcessScope and drops
         the scope, which stops and signals the scope's root (the code that aborted the daemon on macOS 14.0,
         where libsystem_kernel lacks proc_signal_with_audittoken)."""
         stamp = str(int(time.time() * 1000))

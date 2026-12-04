@@ -143,6 +143,13 @@ class Upgrade(Basics):
         g, app = self.g, shlex.quote(self.g.app)
         bits = {"exit_status": self.exit_status(), "pid": g.pid()}
         cmds = {
+            # /tmp emptied and no process left (15.2, 15.3.2, 2026-12-04): did the guest restart or log out?
+            "boot": "sysctl -n kern.boottime; date; who -b; who; last -10 | head -12",
+            "panics": "ls -lt /Library/Logs/DiagnosticReports ~/Library/Logs/DiagnosticReports 2>&1 | head -20",
+            "shutdown_log": "log show --last 10m --style compact --predicate '(process == \"loginwindow\" OR "
+                            "process == \"launchd\" OR process == \"kernel\") AND (eventMessage CONTAINS[c] \"logout\" "
+                            "OR eventMessage CONTAINS[c] \"shutdown\" OR eventMessage CONTAINS[c] \"restart\" OR "
+                            "eventMessage CONTAINS[c] \"panic\")' 2>/dev/null | tail -40",
             "processes": "ps -axo pid,stat,etime,command | grep -i '[c]mux' | cut -c1-220 | head -20",
             "sockets": "ls -la /tmp/cmux-*.sock 2>&1 | head",
             "app_log_tail": "tail -c 3000 /tmp/cmux-fuzz-app.log",
