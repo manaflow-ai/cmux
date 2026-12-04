@@ -592,7 +592,7 @@ struct TaskComposerScreen: View {
             phase = .loaded(catalog)
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed(UserFacingError.message(error))
+            phase = .failed((error as? LocalizedError)?.errorDescription ?? String(describing: error))
         }
     }
 
