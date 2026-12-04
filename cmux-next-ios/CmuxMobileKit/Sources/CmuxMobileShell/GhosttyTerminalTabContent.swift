@@ -241,6 +241,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
     var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
+    #if DEBUG
+    /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
+    var demoLastFrame: UIImage?
+    /// DEBUG (`ws-terminal-states`): the link state every new host holds from its first frame.
+    var demoConnection: TerminalConnectionState?
+    #endif
     /// DEBUG mock mode (Settings → Developer → Mock): tabs with no live
     /// session run the scripted mock. Ignored outside DEBUG builds.
     var mockDataEnabled = false
@@ -302,6 +308,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             title: tab.title
         )
         model.hostMacID = workspace.macID
+        #if DEBUG
+        if let demoConnection { model.demoConnection(demoConnection) }
+        #endif
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
             (session as? DaemonTerminalSession)?.reconnect()
@@ -329,6 +338,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // still of its never-attached surface is a blank page (`TerminalFrameKeep`).
         var frame = key.flatMap { lastFrames.removeValue(forKey: $0) ?? framesBeingWritten[$0] } ?? previous?.model.frameToKeep()
         if frame == nil, let key, let data = frameStore?.load(key) { frame = UIImage(data: data) }
+        #if DEBUG
+        // The terminal state demos (`ws-terminal-states`): the page as a cold launch keeps it.
+        if frame == nil { frame = demoLastFrame }
+        #endif
         model.restoreLastFrame(frame)
         if live != nil, let frameStore, let key {
             // The next cold launch shows what was on screen last (R2-5), not
