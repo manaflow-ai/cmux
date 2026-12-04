@@ -18,6 +18,8 @@
 //! Every OAuth URL comes from [`Endpoints`], so tests run the whole flow against a local server.
 
 pub mod codex_login;
+#[cfg(all(test, acpmux_tests_rest))]
+mod codex_login_tests;
 mod device;
 mod import;
 mod jwt;

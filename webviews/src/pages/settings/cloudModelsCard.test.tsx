@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test, beforeEach } from "bun:test";
 import { act } from "react";
 import modelsGallery from "./models.gallery";
 import type { ModelsState } from "./ops";
@@ -13,6 +13,16 @@ const { createRoot } = await import("react-dom/client");
 const { CloudSetupCard } = await import("../../agent-session/acpmux/conversation/CloudSetupCard");
 const { waitForCloudSetUp } = await import("../../agent-session/acpmux/cloudSetup");
 const { mockModels, runMockModels } = await import("./mockModels");
+const { chatgptSignIn } = await import("./providerCatalog");
+
+// ChatGPT's device code form (off for now, `chatgptSignIn.device`) stays covered here;
+// chatgptBrowserSignIn.test.tsx covers the browser sign-in, the default.
+beforeEach(() => {
+  chatgptSignIn.device = true;
+});
+afterEach(() => {
+  chatgptSignIn.device = false;
+});
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -1030,13 +1040,16 @@ test("a named Cloud connection link opens its provider dialog", async () => {
   expect(rendered.container.querySelector(".link-missing")).toBeNull();
 });
 
-test("a signed-out Cloud ChatGPT plan opens Sign in with ChatGPT for that plan", async () => {
+test("a signed-out Cloud ChatGPT plan opens device sign-in for that plan", async () => {
   const rendered = await render(mockModels.chatgptSignedOut);
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
-  expect(panel()!.querySelector('[data-models-action="connectChatGPTDevice"]')).toBeNull();
-  await click(panel()!.querySelector('[data-models-action="connectChatGPT"]')!);
-  expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "connectChatGPT", id: "chatgpt" });
+  await click(panel()!.querySelector('[data-models-action="connectChatGPTDevice"]')!);
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({
+    action: "connectChatGPTDevice",
+    id: "chatgpt",
+    openBrowser: true,
+  });
 });
 
 test("the Cloud key row confirms Disconnect against the saved instance", async () => {

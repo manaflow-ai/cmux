@@ -39,9 +39,13 @@ const pick = async (id: string) => {
   await click(add());
   await click(document.querySelector<HTMLElement>(`[data-models-catalog] [data-models-choice="${id}"]`)!);
 };
-const chooseAction = async (rendered: Rendered, connection: string, value: string) => {
+/** A row's sign-in again: its menu's Sign in again, or (Cloud rows that edit in one dialog) Edit, then Reconnect. */
+const reconnect = async (rendered: Rendered, connection: string) => {
   await click(card(rendered).querySelector<HTMLElement>(`[data-menu="connection-${connection}"]`)!);
-  await click(document.querySelector<HTMLElement>(`[role="menuitem"][data-value="${value}"]`)!);
+  const again = document.querySelector<HTMLElement>('[role="menuitem"][data-value="signInAgain"]');
+  if (again) return click(again);
+  await click(document.querySelector<HTMLElement>('[role="menuitem"][data-value="edit"]')!);
+  await click(panel()!.querySelector<HTMLElement>('[data-models-action="reconnect"]')!);
 };
 const press = (node: Element, key: string) =>
   act(async () => node.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key })));
@@ -100,7 +104,7 @@ test("an earlier browser failure says why and offers Try again", async () => {
 test("Sign in again on a ChatGPT row signs that account in in the browser, and Escape cancels it", async () => {
   const rendered = await render(mockModels.chatgptSignedOut, "/settings/cloud");
   const plan = mockModels.chatgptSignedOut.personal.connections.find((c) => c.kind === "chatgpt-plan")!;
-  await chooseAction(rendered, plan.id, "signInAgain");
+  await reconnect(rendered, plan.id);
   await click(action(panel()!, "connectChatGPT")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
   expect(panel()?.querySelector('[data-chatgpt="pending"]')).not.toBeNull();
@@ -115,7 +119,7 @@ test.each([false, true])(
     const plan = models.personal.connections.find((c) => c.kind === "chatgpt-plan")!;
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
-    await chooseAction(rendered, plan.id, "signInAgain");
+    await reconnect(rendered, plan.id);
     await click(action(panel()!, "connectChatGPT")!);
     expect(rendered.provider.modelRuns).toEqual([
       { action: "connectChatGPT", id: plan.id, ...(cloud && { servesCloud: true }) },
