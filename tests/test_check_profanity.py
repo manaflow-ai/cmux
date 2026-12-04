@@ -289,8 +289,11 @@ class InstalledHookTests(PushRepoTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        if "check-profanity" not in (self.HOOK.read_text(encoding="utf-8") if self.HOOK.exists() else ""):
-            self.skipTest("this branch's pre-push hook runs the check through its checks copy")
+        hook = self.HOOK.read_text(encoding="utf-8") if self.HOOK.exists() else ""
+        if 'CHECKER="$HOOK_DIR/check-profanity.py"' not in hook:
+            # feat-cmux-next's hook runs the check from its checks copy, among other phases;
+            # tests/test_cmux_next_prepush_gate.py pushes through that hook.
+            self.skipTest("this branch's pre-push hook is not the standalone profanity hook")
         hooks = Path(self._tmp.name) / "hooks"
         (hooks / "profanity").mkdir(parents=True)
         for source, target in ((self.HOOK, "pre-push"), (SCRIPT, "check-profanity.py"),
