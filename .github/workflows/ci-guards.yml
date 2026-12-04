@@ -829,6 +829,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_dev_sign_identity.sh
 
+      - name: Validate reload skips /tmp markers another account owns without noise
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_tmp_marker_quiet.sh
+
       - name: Validate docs deployment authentication guard
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_docs_deploy_auth_guard.py

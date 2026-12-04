@@ -356,6 +356,14 @@ reload_cleanup_tag_state_with_lock() {
   ' "$socket_path" "$lock_path" "$slug" "$marker_path" "$legacy_marker_path" "$tmp_marker" "$pointer_path" "$publish_socket_path" "$publish_cli_path" >/dev/null 2>&1
 }
 
+# The /tmp markers (/tmp/cmux-last-*) are one file per Mac, owned by whichever account wrote one first. A build as
+# another account (a CI step user) cannot replace it, and its `>` printed "Permission denied" on every such build
+# (2026-12-03/04). The marker is a convenience for that Mac's own launches, so a write this account may not make is
+# skipped without a word.
+write_tmp_marker() {
+  { printf '%s\n' "$2" > "$1"; } 2>/dev/null || true
+}
+
 derive_socket_marker_names() {
   local bundle_id="${1:-}"
   local tag_slug="${2:-}"
@@ -2313,7 +2321,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       CMUX_DEBUG_LOG="/tmp/cmux-debug-${TAG_SLUG}.log"
       CMUX_AUTH_CALLBACK_SCHEME_VALUE="cmux-dev-${TAG_SLUG}"
       if [[ "$BUILD_ONLY" -ne 1 ]]; then
-        echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path || true
+        write_tmp_marker /tmp/cmux-last-debug-log-path "$CMUX_DEBUG_LOG"
       fi
       /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
@@ -2734,8 +2742,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       exit 1
     fi
   else
-    echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path || true
-    echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path || true
+    write_tmp_marker /tmp/cmux-last-socket-path /tmp/cmux-debug.sock
+    write_tmp_marker /tmp/cmux-last-debug-log-path /tmp/cmux-debug.log
     if [[ -n "${CMUX_SOCKET_PATH_VALUE:-}" ]]; then
       # Ensure explicit socket paths win even if the caller has CMUX_* overrides.
       LAUNCH_CMD=("${OPEN_CLEAN_ENV[@]}" "${TAG_LAUNCH_ENV[@]}" CMUX_SOCKET_PATH="$CMUX_SOCKET_PATH_VALUE" CMUXD_UNIX_PATH="$CMUXD_SOCKET" open -g "$APP_PATH")
