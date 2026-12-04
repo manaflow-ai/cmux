@@ -377,7 +377,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         let newPage = selectNew != nil && selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) } == true
         switch PaneIntentRules.afterApply(selectedNew: selectNew != nil, selected: selectedID?.rawValue, current: currentTabKey, selectedIsNewTabPage: newPage, selectedContentAlive: newPage && selectedContentIsAlive) {
         case .present: presentSelection()
-        case .showNow: services.presentation.showNow(self)
+        case .showNow: if !services.presentation.showNow(self) { view.stripView.holdUntilContentShows() } // a surface was made this frame: the new tab's cell waits for its content's frame
         case .nextFrame: services.presentation.setNeedsShowSelected(self)
         }
         view.dropClosedParked { snapshot.items.compactMap { existingContent(for: $0.id.rawValue) } }
@@ -492,7 +492,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
-        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } } // strip + content: one transaction (L4)
+        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: true) } } // strip + content: one transaction (L4); ends the strip's hold for this content
         DebugTabSwitch.mark(self, "stripSync")
         // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
         // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,

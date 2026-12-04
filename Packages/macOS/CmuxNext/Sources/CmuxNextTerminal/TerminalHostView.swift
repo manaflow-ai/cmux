@@ -442,9 +442,9 @@ public final class TerminalHostView: NSView {
     /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``): the surface it shows follows.
     var followsResizeGesture = false
     /// How many split, close, zoom or unzoom motions move this host's pane now (``PaneCommitMotionRiding``; two when one
-    /// screen's motion begins it before another's ends): while any does, the surface's grid goes with the size asked of
-    /// Ghostty, and it keeps its last whole picture over a frame of its new size only (``ridesCommitMotion``).
-    var commitMotionRides = 0
+    /// screen's motion begins it before another's ends; its grid goes with the size asked of Ghostty), and whether the
+    /// last act keeps its last whole picture over a frame of its new size only (a zoom, an unzoom: ``ridesCommitMotion``).
+    var commitMotionRides = 0, commitMotionKeepsPicture = false
 
     /// Keeps the surface at `size`, the size it will have when its pane's layout spring lands (a split or a
     /// close, Lawrence 2026-10-23): the terminal draws its final grid on every frame of the spring and reflows
