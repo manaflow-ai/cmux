@@ -42,16 +42,18 @@ final class NewChatRefusedUITests: XCTestCase {
             field.tap()
             keyboardFirst = app.keyboards.firstMatch.waitForExistence(timeout: 2)
         }
+        // The composer has focus (a simulator with a hardware keyboard shows no software one).
+        let focusFirst = focused(field)
         shot(app, "\(tag)-0-new-chat-keyboard-up")
         let failure = app.descendants(matching: .any)["newTabNow.failure"]
-        XCTAssertTrue(keyboardFirst && !failure.exists, "the keyboard is up before the Mac answers")
+        XCTAssertTrue(focusFirst && !failure.exists, "the composer has focus before the Mac answers")
         let failed = failure.waitForExistence(timeout: 10)
         XCTAssertTrue(failed, "the refusal card shows\n\(app.debugDescription)")
-        // The refusal puts the keyboard down, with no swipe.
+        // The refusal puts the keyboard down (the composer lets go of focus), with no swipe.
         var keyboardDown = false
         let waited = Date()
         while !keyboardDown, Date().timeIntervalSince(waited) < 3 {
-            keyboardDown = app.keyboards.count == 0
+            keyboardDown = app.keyboards.count == 0 && !focused(field)
             if !keyboardDown { pause(0.1) }
         }
         pause(0.6)
@@ -60,7 +62,7 @@ final class NewChatRefusedUITests: XCTestCase {
         let close = app.buttons["newTabNow.close"]
         let reason = app.staticTexts["newTabNow.reason"]
         let composerTop = field.exists ? field.frame.minY : app.frame.maxY
-        record("CMUX_REFUSED_CHAT \(tag) keyboardFirst=\(keyboardFirst) keyboardDown=\(keyboardDown) "
+        record("CMUX_REFUSED_CHAT \(tag) keyboardFirst=\(keyboardFirst) focusFirst=\(focusFirst) keyboardDown=\(keyboardDown) "
             + "reason=\(reason.frame) retry=\(retry.frame) close=\(close.frame) composerTop=\(composerTop) "
             + "retryHittable=\(retry.isHittable) closeHittable=\(close.isHittable)")
         XCTAssertTrue(keyboardDown, "the refusal put the keyboard down")
@@ -113,6 +115,11 @@ final class NewChatRefusedUITests: XCTestCase {
             tries += 1
         }
         return menu.exists
+    }
+
+    /// Whether the element holds keyboard focus (XCUIElement's `hasKeyboardFocus`).
+    private func focused(_ element: XCUIElement) -> Bool {
+        element.exists && ((element.value(forKey: "hasKeyboardFocus") as? Bool) ?? false)
     }
 
     private func activeID(_ app: XCUIApplication) -> String? {
