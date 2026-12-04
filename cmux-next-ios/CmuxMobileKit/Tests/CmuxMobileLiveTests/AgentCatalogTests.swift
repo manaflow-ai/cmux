@@ -187,6 +187,22 @@ import Testing
         #expect(catalog.resolve(AgentChatStart(harness: "codex", model: "gpt-6-astra"))?.model == "gpt-6-astra")
     }
 
+    /// cmux#74125: an agent picked on the phone starts on the model last picked on it on the Mac, also
+    /// after another agent was picked there since (the Mac's `lastPicks.harnesses`).
+    @Test func aNamedAgentStartsOnTheModelLastPickedOnIt() throws {
+        let reply = try json(#"""
+        {"harnesses": {"claude": {"argv": ["claude"], "family": "claude", "remote": {"startable": true, "modes": ["default"]}},
+                       "agy": {"argv": ["agy"], "family": "antigravity", "remote": {"startable": true, "modes": ["default"]}}},
+         "lastPicks": {"global": {"harness": "agy", "model": "gemini-4-pro"}, "folders": [],
+                       "harnesses": [{"harness": "claude", "model": "claude-opus-5-5"},
+                                     {"harness": "agy", "model": "gemini-4-pro"}]}}
+        """#)
+        let catalog = AgentCatalog(harnesses: reply)
+        #expect(catalog.lastPicks?.harnesses["claude"] == "claude-opus-5-5")
+        #expect(catalog.resolve(AgentChatStart(harness: "claude"))?.model == "claude-opus-5-5")
+        #expect(catalog.resolve(AgentChatStart(harness: "agy"))?.model == "gemini-4-pro")
+    }
+
     @Test func aDefaultTheAccountDoesNotListIsNotNamed() {
         let listed = AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
                                         models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5")], defaultModel: "gpt-5.5")

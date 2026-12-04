@@ -18,7 +18,9 @@ struct TaskComposerOptionsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var draft: TaskDraft { sent ?? creator.taskDraft }
-    private var mac: MacDevice? { creator.taskMac(for: draft) }
+    /// The task's Mac; with no agent set up on any Mac, the Mac it would run on (named, not
+    /// "No Mac online", beside the note that says to set up an agent there).
+    private var mac: MacDevice? { creator.taskMac(for: draft) ?? creator.targetMac }
     private var folders: [String] { mac.map { creator.taskFolders(on: $0.id) } ?? [] }
     private var folder: String? { mac.flatMap { creator.taskFolder(for: draft, on: $0.id) } }
 
@@ -29,7 +31,7 @@ struct TaskComposerOptionsSheet: View {
                     nameCard
                     launchCard
                     routeCard
-                    if let blocker, blocker == .noFolder || blocker == .noMac {
+                    if let blocker, [.noFolder, .noMac, .noAgentSetUp].contains(blocker) {
                         Text(blocker.message)
                             .font(theme.type.meta)
                             .foregroundStyle(theme.colors.warning.color)
@@ -257,7 +259,6 @@ struct TaskComposerDraftsSheet: View {
     private var loading: some View {
         CmuxSpinner(label: Text("Loading drafts…"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .placeholderBound("drafts.loading", .milliseconds(2000))
     }
 
     private func rows(_ model: PagedListModel<SavedTaskDraft>) -> some View {

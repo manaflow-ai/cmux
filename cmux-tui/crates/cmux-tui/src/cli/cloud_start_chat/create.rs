@@ -3,8 +3,11 @@
 
 use super::*;
 
-/// The pause between reads of the app's machine list while a new machine is being made.
+/// The pause between reads of the app's machine list while a new machine is being made: the first comes after
+/// [`CREATE_POLL_FIRST`], then each doubles up to this. A create can answer in about 4 s, so a flat 3 s poll
+/// could add most of another 3 s to it.
 const CREATE_POLL_PAUSE: Duration = Duration::from_secs(3);
+const CREATE_POLL_FIRST: Duration = Duration::from_millis(500);
 
 /// The machine a `cloud new-machine` answered `pending` for (`creation_id`), once the app lists it: its
 /// create row leaves `creating` and a machine of the run's `name`, or else the one machine the first list
@@ -30,11 +33,13 @@ pub(super) fn await_created(
     };
     let before = ids(listed);
     let creation = at(created, "creation_id").as_str();
+    let mut every = CREATE_POLL_FIRST;
     loop {
         if !deadline.is_bounded() || deadline.passed(runner) {
             return Err(pending());
         }
-        let pause = deadline.bound(runner, CREATE_POLL_PAUSE);
+        let pause = deadline.bound(runner, every);
+        every = (every * 2).min(CREATE_POLL_PAUSE);
         runner.pause(pause);
         if deadline.passed(runner) {
             return Err(pending());

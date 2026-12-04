@@ -86,7 +86,7 @@ fn pull(socket: &Path, local: &Path, remote: &str, base: Base) -> Back {
     // A projected folder (RFD 0007) comes back from its upper layer: the edits only, applied
     // against the manifest the chat started from (`sync_cli::project_back`).
     if matches!(base, Base::RecordOrCopy)
-        && let Some(found) = sync_cli::project_back::recorded(local, remote)
+        && let Some(found) = sync_cli::project_back::recorded(socket, local, remote)
     {
         return sync_cli::project_back::bring_back(socket, &found, false);
     }

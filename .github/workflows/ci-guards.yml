@@ -160,6 +160,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
+      # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
+      - name: No language-model call in CI/CD
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/check_no_llm_in_ci.py
+
       # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
       # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until
       # #67967. Source text only, no build: seconds.
@@ -183,9 +189,25 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_gateway_jobs_on_linux.py
 
+      - name: Validate artifact compile and Linux retry wiring
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_tui_linux_retry_plan.py
+
+      - name: Validate head compile verdicts (a refused or lost step is never a compile red)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_head_compile.py
+
       - name: Validate scripts keep full clones full
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
+
+      - name: A local clone of the step checkout keeps its promisor, and a full checkout passes through
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
+
+      - name: The page-live probe's popup step shows the popup's own tab, by id
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_tab_popup_shown.py
 
       - name: Validate that every git fetch skips submodule pins
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -229,6 +251,12 @@ jobs:
       - name: Validate no guessable shared-temp names
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_noclobber_sweep.py
+
+      # No here-string (<<<) in scripts/: bash 5.1+ writes one into a pipe it reads itself, and a 513-byte one blocks
+      # for good on macOS 27, where a pipe can hold 512 bytes (check-no-godfiles.sh hung gates on 2026-12-02).
+      - name: Validate no here-strings in scripts
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_shell_no_here_strings.py
 
       - name: Validate the local and fast guard runner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -776,6 +804,10 @@ jobs:
       - name: Validate build-only reload keeps the tagged app bundle
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_build_only_keeps_tagged_app.sh
+
+      - name: Validate reload's /tmp compat link never fails a built reload
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_tmp_compat_link_best_effort.sh
 
       - name: Validate reload refuses DEV tags a shipped build owns
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1902,6 +1934,18 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_web_bundles_gate.py
 
+      - name: The NIGHTLY gate list names each refusal the promotion script prints, once
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_next_gates.py
+
+      - name: The NIGHTLY floor check fails a strong Swift import the floor macOS does not export
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macho_minos_floor_symbols.py
+
+      - name: The NIGHTLY macOS VM matrix gate holds a build that fails on a supported macOS
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macos_matrix_gate.py
+
       - name: Validate registered nightly release downloads
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
@@ -2126,6 +2170,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_staging_journey_builds_bounded.py
 
+      - name: Validate registered ci stable next ui journey viewers
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_stable_next_ui_journey_viewers.py
+
       - name: Validate registered ci tui clippy seed marker rerun
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
@@ -2183,10 +2231,13 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+          python3 tests/test_ci_post_merge_tooling_gap.py
+          python3 tests/test_ci_pr_context_shadow.py
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
@@ -2194,6 +2245,7 @@ jobs:
           python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+          python3 tests/test_clippy_base_seed_due.py
           python3 tests/test_cmux_linux_archive.py
           python3 tests/test_cmux_machine_channel_roll_request.py
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
@@ -2323,6 +2375,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
+      - name: Validate macOS tailnet joins give the runner back its own DNS
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macos_tailnet_keeps_dns.py
+
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_triage_radar.py
@@ -2338,6 +2394,10 @@ jobs:
       - name: Validate feat-cmux-next merges before a green compile are named
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merged_before_compile.py
+
+      - name: Validate landers compile the merge commit before a feat-cmux-next merge
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_merged_compile_gate.py
 
       - name: Validate cmux-tui focused filter routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2539,7 +2599,7 @@ jobs:
         run: python3 tests/test_ci_pr_media_privacy.py
 
       - name: Validate the warn-only PR media lint
-        if: ${{ matrix.group == 'ci' }}
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_media_lint.py
 
       - name: Validate nightly prune Python compatibility
@@ -2595,6 +2655,8 @@ jobs:
         run: |
           python3 tests/test_swift_test_execution.py
           python3 tests/test_swift_package_execution.py
+          python3 tests/test_swift_static_suites.py
+          python3 tests/test_cmux_next_gate_plan_webviews_bun.py
 
       - name: Validate xcodebuild noninteractive crash prompt guard
         if: ${{ !cancelled() && matrix.group == 'app-host-watchdog' }}
@@ -2702,6 +2764,10 @@ jobs:
       - name: Validate the iOS workflows' package path filters match the app's manifests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_app_package_paths.py
+
+      - name: iOS link FFI on Linux reuses a green result only for the same inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_link_ffi_inputs_key.py
 
       - name: Validate CmuxMobileLinkFFI.xcframework reuse by input key
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -3368,6 +3434,10 @@ jobs:
       - name: Validate nightly notarization behavior
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_notarize_nightly_dmg.sh
+
+      - name: Validate that every timestamped signature survives Apple's timestamp service failing for a moment
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: bash ./tests/test_codesign_timestamp_retry.sh
 
       - name: Validate the nightly-next notarization handoff
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

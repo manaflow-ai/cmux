@@ -22,9 +22,21 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs. Exactly four; there is no Search tab.
+/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
+/// while ``FeedGate`` allows it (a DEV build's `features.feed` switch); otherwise the other three.
 enum RootTab: String, Hashable, CaseIterable {
     case home, workspaces, feed, settings
+
+    /// The tabs the bar shows, in order.
+    static func shown(feedEnabled: Bool) -> [RootTab] {
+        feedEnabled ? allCases : allCases.filter { $0 != .feed }
+    }
+
+    /// `tab`, or Home (the first tab) where the bar has no such tab: a saved or requested Feed
+    /// while it is hidden.
+    static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
+        tab == .feed && !feedEnabled ? .home : tab
+    }
 }
 
 /// Shell-level state and actions shared by the tabs and the sidebar.
@@ -48,50 +60,37 @@ final class ShellModel {
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
 
+    /// Whether the Feed tab shows (``FeedGate``; `ShellTabs` follows the DEV switch live, a test
+    /// names it). Turned off while on the Feed: Home, and no chat is kept on the Feed's stack.
+    var feedEnabled: Bool {
+        didSet {
+            guard !feedEnabled else { return }
+            feedPath.removeAll()
+            if tab == .feed { tab = .home }
+        }
+    }
+
     var tab: RootTab = .home {
         didSet {
+            // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
+            // a saved or launch tab): Home instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .home; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
     }
-    var homePath = NavigationPath() {
-        didSet {
-            holdRootTransition(.home, wasEmpty: oldValue.isEmpty, isEmpty: homePath.isEmpty)
-            updateInteractiveOpen()
-        }
-    }
+    var homePath = NavigationPath() { didSet { updateInteractiveOpen() } }
     /// Typed: a workspace page must not nest a SwiftUI NavigationStack (the
     /// terminal tab hosts its own page), or SwiftUI traps with
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
-            holdRootTransition(.workspaces, wasEmpty: oldValue.isEmpty, isEmpty: workspacesPath.isEmpty)
-            if let workspace = workspacesPath.last {
-                let id = store.resolvedWorkspaceID(workspace.id)
-                lastWorkspace.save(id)
-                if lastWorkspaceID != id { lastWorkspaceID = id }
-            }
             updateInteractiveOpen()
             updateShownMacs()
         }
     }
-    var feedPath: [AgentChatDestination] = [] {
-        didSet {
-            holdRootTransition(.feed, wasEmpty: oldValue.isEmpty, isEmpty: feedPath.isEmpty)
-            updateInteractiveOpen()
-        }
-    }
-    var settingsPath: [SettingsRoute] = [] {
-        didSet {
-            holdRootTransition(.settings, wasEmpty: oldValue.isEmpty, isEmpty: settingsPath.isEmpty)
-            updateInteractiveOpen()
-        }
-    }
-    /// Tabs whose navigation stack is mid-transition (a swipe back, held or let go, or Back).
-    /// SwiftUI empties a path as a swipe back starts, so a tab's root chrome drawn outside its
-    /// stack (the tab bar, New Task) waits for the page to finish leaving instead of showing
-    /// over it (Leo, 2026-11-25: "tons of bullshit overlap ... esp near composer bar").
-    var stackMoving: Set<RootTab> = []
+    var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
+    var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
     var toast: CmuxMobileToast?
     var editingTeam: Team?
@@ -115,8 +114,6 @@ final class ShellModel {
     private(set) var deviceDirectory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (Settings and Connected Devices).
     var sizingService: (any TerminalSizingService)? { live }
-    /// The Macs that install a pull request's cmux Dev on this phone (Settings → Developer).
-    var tryPullRequestService: (any TryPullRequestService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
     /// DEBUG mock mode (Settings → Developer → Mock): sample content only.
@@ -124,12 +121,6 @@ final class ShellModel {
     /// The App Review demo account (server-flagged, any build): demo terminals
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
-    /// Send Message… on a workspace or a tab: the message to the Chief being written.
-    var messagingChief: ChiefMessageAbout?
-    /// Message Chief (an App Intent, the Mac's Message the Chief from Any App): its draft.
-    var messagingChiefText: ChiefTextDraft?
-    /// That message is on its way (the sheet's Send waits, disabled).
-    var sendingToChief = false
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team?
     var isFetchingInvite = false
@@ -145,24 +136,10 @@ final class ShellModel {
         let id = UUID()
         let attention: CloudChatAttention?
     }
-    /// A Mac screen link being opened: Screen Sharing as a sheet, that device's share asked for.
-    var macScreenLink: MacScreenLinkPresentation?
-    /// The ``macScreenLink`` Screen Sharing already opened: the sheet's page appears again when
-    /// the viewer's full-screen cover closes, and that must not ask the Mac again.
-    @ObservationIgnored var macScreenLinkOpened: UUID?
-
-    struct MacScreenLinkPresentation: Identifiable {
-        let id = UUID()
-        let link: CmuxLink.MacScreenLink
-    }
     /// Debug-driven scroll target for the Settings list.
     var settingsScrollTarget: String?
     /// Where the user was, kept across launches (design/terminal P10).
     @ObservationIgnored let lastOpen: LastOpenMemory
-    /// The workspace last visited, kept when the user backs out to the list.
-    @ObservationIgnored let lastWorkspace: LastWorkspaceMemory
-    /// The same id, observed: the computer dot in the team drawer and the Workspaces header follows it.
-    private(set) var lastWorkspaceID: String?
     /// A launch restore still waiting for its workspace to be listed.
     @ObservationIgnored private var pendingRestore: LastOpenLocation?
     /// One launch restore per model.
@@ -183,11 +160,10 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel,
-         lastOpen: LastOpenMemory = .standard, lastWorkspace: LastWorkspaceMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard,
+         feedEnabled: Bool = FeedGate.isEnabled()) {
+        self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
-        self.lastWorkspace = lastWorkspace
-        self.lastWorkspaceID = lastWorkspace.load()
         self.store = store
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
@@ -206,6 +182,8 @@ final class ShellModel {
         // the list's pending row can be seen (verify/record-wsdesign.sh).
         let delay = UserDefaults.standard.double(forKey: "cmux-mobile-mock-create-delay")
         let mock = delay > 0 ? MockWorkspaceCreationBackend(latency: .seconds(delay)) : MockWorkspaceCreationBackend()
+        // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
+        mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
@@ -239,8 +217,6 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
-        // `-cmux-mobile-refuse-next-tab`: the next tab request is refused like the live report's
-        // (the Mac's cwd policy), for the new-tab captures.
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode
@@ -275,9 +251,6 @@ final class ShellModel {
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
-        }
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-tab") {
-            mock.failNext = "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder"
         }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
@@ -497,10 +470,6 @@ final class ShellModel {
             terminalTabs.macLinkUp = { [weak store] macID in store?.macConnection[macID].map { $0 == .connected } ?? true }
             terminalTabs.artifactSourceProvider = { [weak live] tab, macID in live?.terminalArtifactSource(tabID: tab.id, macID: macID) }
             terminalTabs.uploaderProvider = { [weak live] tab, macID in live?.terminalUploader(tabID: tab.id, macID: macID) }
-            terminalTabs.attachmentSenderProvider = { [weak live] tab, macID in
-                EngineAttachmentSender { [weak live] in live?.terminalAttachmentDestination(tabID: tab.id, macID: macID) }
-            }
-            terminalTabs.uploaderDirectoryProvider = { [weak live] tab, macID in live?.terminalDirectory(tabID: tab.id, macID: macID) }
             terminalTabs.screenTextProvider = { [weak live] tab, macID in await live?.terminalScreenText(tabID: tab.id, macID: macID) }
             // Grid cards and the close prompt's programs follow the Mac's output, not a timer.
             live.onTerminalOutput = { [weak terminalTabs] tab, macID in terminalTabs?.macOutput(tabID: tab, macID: macID) }
@@ -544,31 +513,14 @@ final class ShellModel {
             }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
-            // An agent on the Mac drives a tab shown on this iPhone (`tab_…@phone`, RFD 0089).
-            PhonePageChannel.answer = { method, params, macID in
-                await NativeBrowserTabs.shared.answerPageVerb(method: method, params: params, macID: macID)
-                    .mapError { PhonePageChannel.PageError(code: $0.code, message: $0.message) }
-            }
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
-            }
-            NativeBrowserTabs.shared.macForwardsPrivateHost = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.privateHostForwardCapability) ?? false
-            }
-            // Open on iPhone's sign-in hand-off, when the Mac's person turned it on.
-            NativeBrowserTabs.shared.siteData = { macID, tab, url in
-                await StreamedBrowserDirectory.shared.siteData(macID: macID, tab: tab, url: url)
-            }
-            NativeBrowserTabs.shared.macHandsSiteData = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataCapability) ?? false
             }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
-            PhonePageChannel.answer = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
             NativeBrowserTabs.shared.readMacHTML = nil
-            NativeBrowserTabs.shared.macForwardsPrivateHost = { _ in false }
             ChiefComputer.shared.source = nil
             FeedRouting.shared.clearAllNotifications = nil
             FeedRouting.shared.markAllNotificationsRead = nil
@@ -580,8 +532,6 @@ final class ShellModel {
             terminalTabs.macLinkUp = nil
             terminalTabs.artifactSourceProvider = nil
             terminalTabs.uploaderProvider = nil
-            terminalTabs.attachmentSenderProvider = nil
-            terminalTabs.uploaderDirectoryProvider = nil
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
         }
@@ -763,14 +713,17 @@ final class ShellModel {
         lastOpen.save(location)
     }
 
-    /// Hold the root before SwiftUI renders an emptied path. UIKit may begin the pop later;
-    /// the tab-bar enforcer releases this only when its transition or nonanimated pop settles.
-    private func holdRootTransition(_ tab: RootTab, wasEmpty: Bool, isEmpty: Bool) {
-        if !SwipeBackWholePage.legacy, !wasEmpty, isEmpty { stackMoving.insert(tab) }
+    #if DEBUG
+    /// A DEBUG demo, rig or launch that drives the Feed (`-CmuxMobileDemo chat-feed`, the list
+    /// stress rig's Feed screen) shows it for this process, as the `features.feed` switch does.
+    func showFeedForDemo() {
+        feedEnabled = true
+        tab = .feed
     }
+    #endif
 
     /// How many screens are pushed on `tab`'s stack.
-    func depth(of tab: RootTab) -> Int {
+    private func depth(of tab: RootTab) -> Int {
         switch tab {
         case .home: homePath.count
         case .workspaces: workspacesPath.count
@@ -792,20 +745,12 @@ final class ShellModel {
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
     func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || (depth(of: tab) == 0 && !stackMoving.contains(tab))
-    }
-
-    /// Whether a tab's root shows on its own: its stack empty and no page still leaving it.
-    func atRoot(_ tab: RootTab) -> Bool {
-        depth(of: tab) == 0 && !stackMoving.contains(tab)
+        tab == .settings || depth(of: tab) == 0
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).
     private func updateInteractiveOpen() {
         sidebar.allowsInteractiveOpen = depth(of: tab) == 0
-        // A path change pushes or pops (Back, a link, a tab re-tap): panes follow the
-        // transition it starts, which no appearance callback reaches them for.
-        NotificationCenter.default.post(name: PaneLayerNotes.navigationWillChange, object: nil)
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
@@ -923,54 +868,30 @@ final class ShellModel {
         openChiefCallSettings()
     }
 
-    /// Sends Send Message…'s message to the Chief of the workspace's Mac (Chief follows the
-    /// focused Mac, as a Chief notification moves it), then shows that conversation on Home.
-    func sendToChief(_ text: String, about subject: ChiefMessageAbout) {
-        sendToChief(text, macID: subject.macID)
+    /// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
+    /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
+    /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
+    /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
+    func messageChief(about subject: ChiefMessageAbout) {
+        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID {
+            live.select(macID: subject.macID)
+        }
+        openChiefComposer(with: subject.mention)
     }
 
-    /// Message Chief's Send: to the Chief of the Mac this phone shows (Chief follows it).
-    func sendToChief(_ text: String) {
-        guard live != nil else {
-            ChiefSources.shared.mac.sendKeepingDraft(text: text)
-            messagingChiefText = nil
-            return
-        }
-        // No Mac shown yet: the sheet stays with the text, and says why.
-        guard let mac = live?.focusedMacID else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Choose a Mac first. Nothing was sent.")
-            theme.haptics.error()
-            return
-        }
-        sendToChief(text, macID: mac)
+    /// Message Chief (an App Intent, the Mac's Message the Chief from Any App): the Chief of the
+    /// Mac this phone shows opens with `text` in its message box, ready to send. Nothing is
+    /// sent until the person sends it there.
+    func messageChief(text: String) {
+        openChiefComposer(with: text)
     }
 
-    private func sendToChief(_ text: String, macID: String) {
-        // One send at a time: Send waits while the phone switches to the subject's Mac.
-        guard !sendingToChief else { return }
-        guard let live else {
-            ChiefSources.shared.mac.sendKeepingDraft(text: text)
-            messagingChief = nil
-            messagingChiefText = nil
-            return
-        }
-        // task-owner: one send to the subject Mac's Chief, then Home shows it (or the toast says why not)
-        sendingToChief = true
-        Task { @MainActor [weak self] in
-            let sent = await live.sendToChief(text, on: macID)
-            guard let self else { return }
-            self.sendingToChief = false
-            guard sent else {
-                let mac = self.macName(macID) ?? "the Mac"
-                self.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't reach Chief on \(mac). Nothing was sent.")
-                theme.haptics.error()
-                return
-            }
-            self.messagingChief = nil
-            self.messagingChiefText = nil
-            self.tab = .home
-            self.homePath = NavigationPath(chiefConversation: nil)
-        }
+    /// Home's Chief conversation, its message box holding `text` (the screen takes it as it
+    /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
+    private func openChiefComposer(with text: String) {
+        ChiefSources.shared.mac.carryComposerText(text, focused: true)
+        tab = .home
+        homePath = NavigationPath(chiefConversation: nil)
     }
 
     func openChiefCallSettings() {
@@ -1089,15 +1010,6 @@ extension ShellModel {
             buildSpace: hubSpace
         )
         let service = ScreenSharingService(configuration: configuration)
-        // Mac Screen over Link: the Macs this phone holds a link to, by name, with what their hosts
-        // list in `version` (a Mac listing `mac-display-v1` can show its screen on the link).
-        service.linkedMacs = { [weak self] in
-            guard let self, let live = self.live else { return [] }
-            let names = Dictionary(self.store.teams.flatMap(\.macs).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            return live.linkedMacIDs.compactMap { macID in
-                names[macID].map { ScreenSharingLinkedMac(macID: macID, name: $0, capabilities: self.store.macCapabilities[macID]) }
-            }
-        }
         #if DEBUG
         if let demo = ScreenSharingService.demoMode() { service.useDemo(demo) }
         #endif

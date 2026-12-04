@@ -51,9 +51,9 @@ if [ "${CMUX_WEB_TEST_SKIP_BASE:-}" = 1 ]; then
     echo "::error title=Webview test run broke::the run exited $status naming no red the base job can judge;" \
       "no head results are published, so react-apps-base-check fails"
   elif [ -n "$reds" ]; then
-    count="$(grep -c . <<< "$reds")"
+    count="$(grep -c . < <(printf '%s\n' "$reds"))"
     echo "::warning title=Webview test reds on this head::$count file$([ "$count" -eq 1 ] || echo s) red here," \
-      "judged by react-apps-base-check: $(head -n 10 <<< "$reds" | paste -sd, - | sed 's/,/, /g')"
+      "judged by react-apps-base-check: $(head -n 10 < <(printf '%s\n' "$reds") | paste -sd, - | sed 's/,/, /g')"
   fi
   exit "$status"
 fi

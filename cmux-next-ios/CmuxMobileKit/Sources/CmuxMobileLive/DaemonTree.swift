@@ -115,6 +115,37 @@ public struct DaemonTree: Sendable {
         (arrangement ?? SidebarArrangement()).apply(to: &workspaces, registryID: registryID, legacyPinned: legacyPinned)
     }
 
+    /// Pins and sidebar places from the Mac's arrangement; until the phone has read it on this
+    /// line (`arrangement` nil), each workspace keeps the place, pin and group `previous` showed it
+    /// in (the list before a reconnect, or the cache at launch), and a workspace `previous` lacks
+    /// goes after them in the daemon's order.
+    ///
+    /// Without this the first list of every bind drew flat: no groups, the daemon's order (the
+    /// arrangement is read one round trip after the list), then jumped into groups about a second
+    /// later (Aziz's TestFlight build, 2026-12-03, IMG_9152 then IMG_9153).
+    /// True when it kept `previous`'s places.
+    @discardableResult
+    public mutating func apply(_ arrangement: SidebarArrangement?, keeping previous: [Workspace]) -> Bool {
+        apply(arrangement)
+        guard arrangement == nil, !previous.isEmpty else { return false }
+        let known = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard workspaces.contains(where: { known[$0.id]?.sidebarIndex != nil }) else { return false }
+        let lastPlace = previous.compactMap(\.sidebarIndex).max() ?? -1
+        for i in workspaces.indices {
+            guard let old = known[workspaces[i].id] else {
+                workspaces[i].sidebarIndex = lastPlace + 1 + i
+                workspaces[i].group = nil
+                continue
+            }
+            workspaces[i].sidebarIndex = old.sidebarIndex ?? lastPlace + 1 + i
+            workspaces[i].group = old.group
+            workspaces[i].isPinned = old.isPinned
+            workspaces[i].pinIndex = old.pinIndex
+            workspaces[i].pinItemID = old.pinItemID
+        }
+        return true
+    }
+
     /// Parses a `list-workspaces` reply (`{"ok":true,"data":{...}}` or the bare data object).
     /// `previous` keeps activity times for workspaces it already knew.
     /// `activity` is when the phone last saw an event (agent state, title)
@@ -289,9 +320,7 @@ public struct DaemonTree: Sendable {
             workspace.isHome = isHome
             workspace.hasCustomTitle = (ws["title"] as? String).map { !$0.isEmpty && $0 != ws["name"] as? String } ?? false
             workspace.isPinned = legacyPinned.contains(key)
-            // An empty layout is still a successful Mac list. Keeping the empty value lets a
-            // relaunch distinguish "the Mac has no panes" from "the Mac has never answered".
-            workspace.layout = WorkspaceLayout(screens: layoutScreens)
+            workspace.layout = layoutScreens.isEmpty ? nil : WorkspaceLayout(screens: layoutScreens)
             workspace.screens = screens
             if isHome { home.append(workspace) } else { result.append(workspace) }
         }

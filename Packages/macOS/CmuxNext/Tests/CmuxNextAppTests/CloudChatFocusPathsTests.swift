@@ -114,8 +114,11 @@ struct CloudChatFocusPathsTests {
     /// opening a browser from a Cloud VM remote terminal or Cloud-bound browser tab targets that same VM.
     @Test func cloudBrowserTabUsesCloudIconOnlyAndRoutesFromVmTabs() throws {
         let f = try Fixture()
+        // Tab bindings are kept in the standard defaults (RemoteLocalhostService.boundDefaultsKey), which outlive the test
+        // process: a fixed "br-child" was still bound by an earlier run on the same host, so the inherit was refused.
+        let run = UUID().uuidString.prefix(8), cloudTab = "br-cloud-\(run)", childTab = "br-child-\(run)"
         f.session.daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.loopbackForward.rawValue], registryID: "vm-sess-1", generation: "vm-gen"))
-        let browserTab = TabSnapshot(surface: SurfaceID(rawValue: 2), tabResourceID: "br-cloud", kind: .browser,
+        let browserTab = TabSnapshot(surface: SurfaceID(rawValue: 2), tabResourceID: .init(rawValue: cloudTab), kind: .browser,
                                      url: "http://localhost:9900", browserEngine: "cef")
         var remoteTerm = TabSnapshot(surface: SurfaceID(rawValue: 3), tabResourceID: "rt-cloud", kind: .remoteTerminal)
         remoteTerm.remote = RemoteTerminalRef(sessionID: "vm-sess-1", terminalID: TerminalID(rawValue: "00000000000000000000000000000001"), sessionName: "vm")
@@ -123,18 +126,18 @@ struct CloudChatFocusPathsTests {
         f.services.machines.local.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-mac", name: "Mac", screens: [screen])]))
         let pageMarker = NSObject()
         f.services.remoteLocalhost.expectPage(pageMarker, machine: f.session.machineID)
-        f.services.remoteLocalhost.adoptPage(pageMarker, key: "br-cloud")
+        f.services.remoteLocalhost.adoptPage(pageMarker, key: cloudTab)
 
         // Tab strip gets the cloud icon (not the VM lease name) and omnibar gets no chip.
-        let model = try #require(f.services.machines.local.store.tab(id: "br-cloud"))
-        var item = TabItem(id: StripTabID("br-cloud"), title: "Directory listing")
+        let model = try #require(f.services.machines.local.store.tab(id: cloudTab))
+        var item = TabItem(id: StripTabID(cloudTab), title: "Directory listing")
         CloudFrontedChats.applyBrowserBadge(for: model, daemon: f.services.machines.local, workspace: "ws-mac", engine: .cef, to: &item, services: f.services)
         #expect(item.machineBadgeIcon == .cloud)
-        #expect(f.services.browserMachineBadge(key: "br-cloud", url: URL(string: "http://localhost:9900")) == nil)
+        #expect(f.services.browserMachineBadge(key: cloudTab, url: URL(string: "http://localhost:9900")) == nil)
 
         // Child tabs opened from a Cloud-bound browser inherit the VM binding.
-        #expect(f.services.remoteLocalhost.inheritBinding(from: "br-cloud", to: "br-child"))
-        #expect(f.services.remoteLocalhost.boundMachine(ofTab: "br-child") == f.session.machineID)
+        #expect(f.services.remoteLocalhost.inheritBinding(from: cloudTab, to: childTab))
+        #expect(f.services.remoteLocalhost.boundMachine(ofTab: childTab) == f.session.machineID)
 
         // Both a Cloud-bound browser tab and a Cloud VM remote terminal resolve to that VM.
         let termModel = try #require(f.services.machines.local.store.tab(id: "rt-cloud"))
