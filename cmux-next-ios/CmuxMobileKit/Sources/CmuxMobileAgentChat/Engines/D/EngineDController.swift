@@ -689,7 +689,7 @@ final class EngineDScrollAnimator {
     private let target: @MainActor () -> CGFloat
     private let completion: @MainActor () -> Void
     private var link: CADisplayLink?
-    private var start: CFTimeInterval = 0
+    private var startTime: CFTimeInterval = 0
     private var from: CGFloat = 0
     static let duration: CFTimeInterval = 0.4
 
@@ -702,7 +702,7 @@ final class EngineDScrollAnimator {
     func start() {
         guard let scrollView else { return }
         from = scrollView.contentOffset.y
-        start = CACurrentMediaTime()
+        startTime = CACurrentMediaTime()
         let link = CADisplayLink(target: EngineDLinkTarget { [weak self] link in self?.tick(link) }, selector: #selector(EngineDLinkTarget.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -716,7 +716,7 @@ final class EngineDScrollAnimator {
 
     private func tick(_ link: CADisplayLink) {
         guard let scrollView else { return stop() }
-        let t = link.targetTimestamp - start
+        let t = link.targetTimestamp - startTime
         // A critically damped spring that settles in `duration` (SwiftUI's bounce 0).
         let omega = 2 * Double.pi / Self.duration
         let progress = t >= Self.duration ? 1 : 1 - (1 + omega * t) * exp(-omega * t)
