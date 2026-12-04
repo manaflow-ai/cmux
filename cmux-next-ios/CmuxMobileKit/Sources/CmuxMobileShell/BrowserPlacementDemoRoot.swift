@@ -245,8 +245,10 @@ private final class BrowserPlacementDemoFixture {
         return background
     }
 
+    /// The stream views: by class, as SwiftUI can set the representable's accessibility identifier
+    /// (`browser.stream`) over the view's own (`browser.page`) once the tree is read.
     private func pages(in view: UIView) -> [UIView] {
-        if view.accessibilityIdentifier == "browser.page" { return [view] }
+        if String(describing: type(of: view)) == "StreamView" || view.accessibilityIdentifier == "browser.page" { return [view] }
         return view.subviews.flatMap { pages(in: $0) }
     }
 
