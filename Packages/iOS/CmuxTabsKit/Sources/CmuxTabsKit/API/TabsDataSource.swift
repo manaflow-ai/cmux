@@ -126,6 +126,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// content needs (a terminal's attach) so it is ready when the tab shows.
     /// Called again for the same tab; keep it cheap and bounded. Default: nothing.
     func warmAhead(_ id: TabsKitTab.ID)
+    /// `id` stopped being the tab on screen while its page may still be drawn beside it (a live
+    /// neighbour of the paged strip): retake what its card shows, so the quick slide's frozen
+    /// preview of it (`QuickSlidePreviewStore`) is the page as it was left. Cheap; off the main
+    /// thread where it can be. Default: nothing.
+    func refreshCardStill(for id: TabsKitTab.ID)
     /// The touch that warmed a card became a scroll of the overview: let go of
     /// what ``warmAhead(_:)`` started. Default: nothing.
     func letGoWarmAhead()
@@ -197,6 +202,7 @@ extension TabsDataSource {
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
+    public func refreshCardStill(for id: TabsKitTab.ID) {}
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
@@ -216,6 +222,9 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
+    /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
+    /// page's own last frame where there is one, as the page looked, rather than a stand-in.
+    @Entry public var tabsKitFrozenPreview: Bool = false
 }
 
 /// Where and how a tab's live page is shown.
