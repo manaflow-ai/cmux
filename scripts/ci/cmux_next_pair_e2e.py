@@ -932,8 +932,12 @@ def main():
                           shot=phone_shot, note=note)
             cloud_ok = True
     finally:
-        if app and app.poll() is None and a.hold:
-            app.terminate()  # a held pair keeps its session: the next hold signs in with it again
+        if app and app.poll() is None and (a.hold or os.environ.get("CMUX_CI_SIGNIN_SHARED") == "1"):
+            # A held pair keeps its session: the next hold signs in with it again. So does a run on an
+            # ios-live slot (CMUX_CI_SIGNIN_SHARED, host.sh): its session is the host's one agent session,
+            # which every slot's phone and the host's pairs use, and signing out revokes it for all of them
+            # (2026-12-04: a terminal bench run's teardown left cmux11s with REFRESH_TOKEN_NOT_FOUND).
+            app.terminate()
             try:
                 app.wait(15)
             except subprocess.TimeoutExpired:
@@ -1427,8 +1431,11 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
                 time.sleep(2)  # recordVideo's first frame
             since = time.monotonic()
             try:
-                subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo",
-                                         "terminal-bench", "-CmuxMobileLatencyTrace"] + terminal_bench_args(profile),
+                # -cmuxMobile.setupComplete YES: the signed-in account's own setup flag (AccountPreferences) is
+                # unset in a fresh rig, so the app opened on setup's intro and the demo never reached a terminal.
+                subprocess.run(simctl + ["launch", udid, bundle_id, "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
+                                         "-cmux-mobile-demo", "terminal-bench", "-CmuxMobileLatencyTrace"]
+                               + terminal_bench_args(profile),
                                env=phone_env, check=True, capture_output=True)
                 hit = phone_log.wait_at(TERMBENCH_END, TERMBENCH_BOUND, since=since)
             finally:
