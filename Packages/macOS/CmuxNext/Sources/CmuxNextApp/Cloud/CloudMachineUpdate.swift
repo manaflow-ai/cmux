@@ -35,7 +35,7 @@ enum CloudMachineUpdate {
         if let toastID { CloudMove.toast(services, toastID, CloudMachineUpdateStrings.updating(name), duration: CloudMoveCLI.machineUpdateTimeout, working: true) }
         let answer: CloudMoveCLI.Answer
         do {
-            answer = try await cli.machineUpdate(socket: socket)
+            answer = try await cli.machineUpdate(socket: socket, toBundled: true, ifOlder: true) // any older build (a changed rule refuses too), never back
         } catch {
             throw CloudMove.Failure(message: CloudMachineUpdateStrings.failed(name, CloudStrings.errorText(error)), retry: retry)
         }

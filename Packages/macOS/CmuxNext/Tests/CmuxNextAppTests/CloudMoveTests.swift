@@ -456,7 +456,7 @@ struct CloudMoveTests {
             #expect(move.services.registry.perform(CloudMove.action, invocation: update))
             let moved = try await move.read()
             let calls = Array(moved.calls.dropFirst(before))
-            #expect(calls.first == ["link", "machine", "update", "--socket", move.vmSocket], "\(calls)")
+            #expect(calls.first == ["link", "machine", "update", "--socket", move.vmSocket, "--to-bundled", "--if-older"], "\(calls)")
             #expect(calls.dropFirst().map { Array($0.prefix(3)) } == [["link", "seed", "push"], ["link", "agent", "move"]], "\(calls)")
             #expect(moved.machineTab?.agentSession?.session == "chat-on-vm", "the chat did not move after the update")
             #expect(!moved.macStillHasTab)
@@ -493,7 +493,7 @@ struct CloudMoveTests {
             while move.services.cloud.moveRetries[move.key] != nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
             #expect(move.services.cloud.moveRetries[move.key] == nil, "a machine too old to update offers a retry")
             let calls = move.calls()
-            #expect(calls.last == ["link", "machine", "update", "--socket", move.vmSocket], "the move ran after a refused update: \(calls)")
+            #expect(calls.last == ["link", "machine", "update", "--socket", move.vmSocket, "--to-bundled", "--if-older"], "the move ran after a refused update: \(calls)")
             #expect(move.services.locateTab(move.tabID, onMachine: move.services.machines.local.machineID) != nil, "this Mac's tab closed though its chat did not move")
         }
     }

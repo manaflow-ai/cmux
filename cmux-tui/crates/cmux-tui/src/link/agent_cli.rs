@@ -167,6 +167,10 @@ enum Way {
 
 /// What acpmux's refusal of a bundle file a guarded move does not take says.
 const UNTAKEN_FILE: &str = "is not a file a guarded move takes";
+/// The receive refusals of a rule a newer acpmux changed: an older target that gives one may take
+/// the chat once it runs this client's build (`transfer.harness`: a chat on a custom profile lands
+/// on the target's profile for the same agent since cmux#73327).
+const RULE_REFUSALS: [&str; 2] = ["transfer.harness:", "transfer.schema:"];
 
 /// A move that failed, as its JSON line reports it.
 struct Failed {
@@ -217,6 +221,28 @@ impl Failed {
             super::machine_gate::OUTDATED,
             format!(
                 "the machine runs an older cmux-tui that refused a file of this chat ({message}); update the machine"
+            ),
+        );
+        failed.side = Some("target");
+        failed
+    }
+
+    /// A target's refusal of the chat by a rule a newer acpmux changed ([`RULE_REFUSALS`]), from a
+    /// target `older` than this client: the machine is outdated, so the app updates it to its own
+    /// build and moves again (`CloudMove.updatingFirst`) instead of showing the old rule. Leo
+    /// 2026-12-03, after cmux#73327 shipped: his chat on a custom Claude profile was still refused
+    /// (`transfer.harness`) by a new Cloud machine whose image baked a build from before it, and
+    /// whose updater's staged rollout had not reached it. `older` is asked only for such a refusal.
+    fn judged_by_age(self, older: impl FnOnce() -> bool) -> Self {
+        let ruled = RULE_REFUSALS.iter().any(|code| self.error.contains(code));
+        if self.code == super::machine_gate::OUTDATED || !ruled || !older() {
+            return self;
+        }
+        let mut failed = Self::new(
+            super::machine_gate::OUTDATED,
+            format!(
+                "the machine runs an older cmux-tui that refused this chat ({}); update it",
+                self.error
             ),
         );
         failed.side = Some("target");
@@ -1244,7 +1270,8 @@ fn up_to_finish(
     }
     let received = target.call("agent-transfer-receive", params, CALL_TIMEOUT);
     clock.lap("receive");
-    let received = received.map_err(target_failed)?;
+    let received = received
+        .map_err(|e| target_failed(e).judged_by_age(|| super::machine_gate::older(&args.to)))?;
     let receive_id = received["receive_id"]
         .as_str()
         .filter(|id| !id.is_empty())
