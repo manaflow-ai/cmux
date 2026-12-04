@@ -355,6 +355,29 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix) }}
     steps:
+      - name: Verify nightly compiler runner capacity
+        if: matrix.runner == 'cmux-owned-build-x64-64vcpu'
+        shell: bash
+        run: |
+          cpus=$(nproc)
+          printf 'Compiler CPU availability: %s\n' "$cpus"
+          if (( cpus < 64 )); then
+            echo '::error::The nightly compiler runner must expose at least 64 CPUs.'
+            exit 1
+          fi
+          cgroup=$(awk -F: '$1 == "0" {print $3; exit}' /proc/self/cgroup)
+          while [[ -n "$cgroup" ]]; do
+            scope="/sys/fs/cgroup${cgroup%/}"
+            if [[ -r "$scope/cpu.max" ]]; then
+              read -r quota period < "$scope/cpu.max"
+              printf 'Compiler CPU quota (%s): %s %s\n' "$cgroup" "$quota" "$period"
+              if [[ "$quota" != max ]] && (( quota < 64 * period )); then
+                echo '::error::The nightly compiler runner has a CPU quota below 64 CPUs.'
+                exit 1
+              fi
+            fi
+            cgroup=${cgroup%/*}
+          done
       - name: Checkout caller or requested ref
         id: checkout
         continue-on-error: true
