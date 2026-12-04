@@ -1357,7 +1357,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             status,
             peer_name,
             advertise,
+            apply,
         }) => {
+            if apply {
+                return crate::cli::cloud_join::apply_live(json_out).await;
+            }
             crate::cli::join_input::validate_arguments(
                 ticket.as_deref(),
                 hub.is_some(),
