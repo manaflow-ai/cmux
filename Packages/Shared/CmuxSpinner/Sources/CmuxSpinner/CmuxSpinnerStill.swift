@@ -27,12 +27,14 @@ struct CmuxSpinnerStill: View {
             case .dots:
                 let gap = g.dot * CmuxSpinnerLayer.dotGapRatio
                 HStack(spacing: gap) {
+                    // visible-only: three dots, fixed
                     ForEach(0..<3, id: \.self) { i in
                         Circle().fill(ink).frame(width: g.dot, height: g.dot)
                             .opacity(Double(rest.instanceOpacity + Float(i) * rest.alphaOffset))
                     }
                 }
             case .spokes:
+                // visible-only: eight spokes, fixed
                 ForEach(0..<CmuxSpinnerLayer.spokeCount, id: \.self) { i in
                     Capsule().fill(ink)
                         .frame(width: g.line, height: side * CmuxSpinnerLayer.spokeLength)

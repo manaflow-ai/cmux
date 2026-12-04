@@ -88,34 +88,3 @@ public enum CmuxSpinnerScale: Sendable, Hashable, CaseIterable {
         }
     }
 }
-
-extension Notification.Name {
-    /// Posted on the main thread when the `ui.spinner` switch's style changes (``CmuxSpinnerStyleCenter``).
-    public static let cmuxSpinnerStyleDidChange = Notification.Name("cmux.spinner.styleDidChange")
-}
-
-/// One watcher of the `ui.spinner` switch for the whole process: it reads the switch when defaults
-/// change and posts ``Foundation/Notification/Name/cmuxSpinnerStyleDidChange`` only when the style
-/// itself changed, so the UIKit and AppKit spinner views (feed rows hold many) each pay one cheap
-/// notification, not a defaults read per change.
-@MainActor public final class CmuxSpinnerStyleCenter {
-    public static let shared = CmuxSpinnerStyleCenter()
-
-    /// The style in effect.
-    public private(set) var style: CmuxSpinnerStyle
-    private var token: (any NSObjectProtocol)?
-
-    private init() {
-        style = .current()
-        token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { CmuxSpinnerStyleCenter.shared.reread() }
-        }
-    }
-
-    private func reread() {
-        let now = CmuxSpinnerStyle.current()
-        guard now != style else { return }
-        style = now
-        NotificationCenter.default.post(name: .cmuxSpinnerStyleDidChange, object: nil)
-    }
-}

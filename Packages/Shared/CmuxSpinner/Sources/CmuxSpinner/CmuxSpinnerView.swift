@@ -27,7 +27,8 @@ public final class CmuxSpinnerView: UIView {
         didSet { invalidateIntrinsicContentSize() }
     }
 
-    /// The style it draws; nil follows the `ui.spinner` switch (``CmuxSpinnerStyleCenter``), live.
+    /// The style it draws; nil follows the `ui.spinner` switch, read each time it starts (a SwiftUI
+    /// host sets it from the switch, so there a flip shows at once).
     public var style: CmuxSpinnerStyle? {
         didSet { if style != oldValue { applyStyle() } }
     }
@@ -39,8 +40,7 @@ public final class CmuxSpinnerView: UIView {
         super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
         isUserInteractionEnabled = false
         layer.addSublayer(spinnerLayer)
-        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
-        NotificationCenter.default.addObserver(self, selector: #selector(switchChanged), name: .cmuxSpinnerStyleDidChange, object: nil)
+        applyStyle()
         tintColor = .secondaryLabel
         isAccessibilityElement = true
         accessibilityLabel = String(localized: "spinner.loading", defaultValue: "Loading", bundle: .module)
@@ -64,6 +64,7 @@ public final class CmuxSpinnerView: UIView {
 
     /// Shows the spinner and turns it.
     public func startAnimating() {
+        applyStyle()
         isAnimating = true
         isHidden = false
         update()
@@ -99,10 +100,8 @@ public final class CmuxSpinnerView: UIView {
         spinnerLayer.tint = tintColor.resolvedColor(with: traitCollection).cgColor
     }
 
-    @objc private func switchChanged() { applyStyle() }
-
     private func applyStyle() {
-        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
+        spinnerLayer.spinnerStyle = style ?? .current()
     }
 
     private func update() {
@@ -146,7 +145,8 @@ public final class CmuxSpinnerView: NSView {
         didSet { invalidateIntrinsicContentSize() }
     }
 
-    /// The style it draws; nil follows the `ui.spinner` switch (``CmuxSpinnerStyleCenter``), live.
+    /// The style it draws; nil follows the `ui.spinner` switch, read each time it starts (a SwiftUI
+    /// host sets it from the switch, so there a flip shows at once).
     public var style: CmuxSpinnerStyle? {
         didSet { if style != oldValue { applyStyle() } }
     }
@@ -158,8 +158,7 @@ public final class CmuxSpinnerView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         wantsLayer = true
         layer?.addSublayer(spinnerLayer)
-        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
-        NotificationCenter.default.addObserver(self, selector: #selector(switchChanged), name: .cmuxSpinnerStyleDidChange, object: nil)
+        applyStyle()
         setAccessibilityElement(true)
         setAccessibilityRole(.busyIndicator)
         setAccessibilityLabel(String(localized: "spinner.loading", defaultValue: "Loading", bundle: .module))
@@ -173,6 +172,7 @@ public final class CmuxSpinnerView: NSView {
 
     /// Shows the spinner and turns it. `sender` is ignored, as `NSProgressIndicator`'s is.
     public func startAnimation(_ sender: Any? = nil) {
+        applyStyle()
         isAnimating = true
         isHidden = false
         update()
@@ -210,10 +210,8 @@ public final class CmuxSpinnerView: NSView {
         spinnerLayer.tint = color
     }
 
-    @objc private func switchChanged() { applyStyle() }
-
     private func applyStyle() {
-        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
+        spinnerLayer.spinnerStyle = style ?? .current()
     }
 
     private func update() {
