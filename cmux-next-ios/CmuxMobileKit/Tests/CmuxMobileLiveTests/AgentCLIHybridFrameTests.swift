@@ -22,6 +22,22 @@ import Testing
         return object
     }
 
+    /// cmux-tui's `vt::tests::a_wide_glyph_whose_right_cell_begins_the_next_span_stays`: "0 " then
+    /// "か" alone in a span, its empty right cell beginning the next span with "な", whose empty
+    /// right cell is a span of its own. Drawn span by span, each space landed on a wide glyph's right
+    /// half and erased it (the full-screen frames parity failure, 2026-12-03); the spans that
+    /// continue one another are drawn as one, each empty right cell first, as cmux-tui does.
+    @Test func aWideGlyphWhoseRightCellBeginsTheNextSpanIsDrawnAfterThatCell() throws {
+        let data = Data([0, 0, 0, 5, 0, 0, 5, 0, 0, 0, 48, 32, 0, 2, 3, 0, 0, 128, 2, 1, 3, 227, 129, 139, 0, 3, 5, 1,
+                         73, 0, 128, 2, 2, 1, 3, 227, 129, 170, 0, 5, 3, 0, 0, 128, 2, 2, 0, 6, 5, 0, 0, 0, 32, 112])
+        let frame = try #require(AgentCLIHybridFrame(event(frame: 1, base: nil, data: data, cursor: (0, 0, false))))
+        let bytes = try #require(frame.terminalBytes)
+        #expect(String(decoding: bytes, as: UTF8.self)
+            == "\u{1b}[?25l\u{1b}[0m\u{1b}[H\u{1b}[2J\u{1b}[1;1H\u{1b}[0m0 \u{1b}[1;4H\u{1b}[0;4;38;5;73m "
+            + "\u{1b}[1;3H\u{1b}[0;4m\u{304b}\u{1b}[1;6H \u{1b}[1;5H\u{1b}[0;4;38;5;73m\u{306a}\u{1b}[1;7H\u{1b}[0m p"
+            + "\u{1b}[0m\u{1b}[1;1H")
+    }
+
     @Test func aKeyframeDrawsTheBytesTheDaemonsTestExpects() throws {
         let frame = try #require(AgentCLIHybridFrame(event(frame: 1, base: nil, data: keyframeData)))
         let bytes = try #require(frame.terminalBytes)
