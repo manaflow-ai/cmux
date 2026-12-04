@@ -15,7 +15,7 @@ Rows (each `ok` true or false in result.json, and one PASS or FAIL line each):
   its page has the keyboard (document.hasFocus() in the popup, its autofocus field focused).
 - 1256 click-focus: with the popup key, a press in the opener's page content makes the cmux window key and gives its
   page the keyboard (document.hasFocus() in the page).
-- 1257 close-gone: closing the popup (window.close() from its opener) leaves no window of the app on screen where the
+- 1257 close-gone: closing the popup (its close button's path, then window.close() from its opener) leaves no window of the app on screen where the
   popup was, sampled by the window server every 16 ms for 1.5 s (`--onscreen`, tests/intree-windows/onscreen.swift).
 - 1271 action-popup-closes: an extension's action popup closes on a press in the page outside it.
 - 1272 one-popout: one press on "Verify" (the page's WebAuthn get, taken by the passkey probe) opens one popout.
@@ -211,6 +211,10 @@ try:
     wait(lambda: page_point("#open"), 20)
     step("in tree", status=main_window().get("in_tree"), page_views=len(main_window().get("page_views") or []))
 
+    # The app's windows on screen before any popup (1257 reads what lingers past it).
+    BASELINE = {w["n"] for s in onscreen(app.pid) for w in s["windows"]}
+    step("baseline windows", count=len(BASELINE))
+
     # 1255: the popup window takes the keys, and its page the keyboard.
     record("1255")
     p = page_point("#open")
@@ -235,27 +239,32 @@ try:
     row("1256 click-focus", after.get("is_key") and has is True, page_has_focus=has, after=after,
         log=(jsj("window.__log") or [])[-6:])
 
-    # 1257: the popup closes (window.close() from its opener) and nothing of it stays on screen.
+    # 1257: the popup closes and nothing of it stays on screen: once by its close button's path (`debug.popups
+    # {action: close}`, BrowserPopupWindow.close), once by window.close() from its opener. A window of the app that was
+    # not on screen before the popup opened and is still on screen after the close lingers.
     record("1257")
     frame = pop[0]["frame"] if pop else None
-    pid = app.pid
-    sampler = subprocess.Popen([opts.onscreen, str(pid), "16", "1500"], stdout=subprocess.PIPE, text=True) if opts.onscreen else None
-    time.sleep(0.05)  # test harness: the sampler's first line is before the close
-    js("window.__pop && window.__pop.close()")
-    samples = [json.loads(line) for line in (sampler.communicate(timeout=30)[0].splitlines() if sampler else []) if line.strip()]
-    # A window the size of the popup's page (or the popup) still on screen after the close.
-    primary_h = None
-    lingering = []
-    if frame and samples:
-        for s in samples:
-            near = [w for w in s["windows"] if abs(w["w"] - frame["width"]) <= 2 and abs(w["h"] - 320) <= 40
-                    or abs(w["w"] - frame["width"]) <= 2 and abs(w["h"] - frame["height"]) <= 2]
-            if near:
-                lingering.append({"t_ms": s["t_ms"], "windows": near})
-    gone = wait(lambda: not panels(), 5)
-    last_ms = lingering[-1]["t_ms"] if lingering else 0
-    row("1257 close-gone", gone and (last_ms <= 120 if opts.onscreen else True), popup_frame=frame,
-        lingering_until_ms=last_ms, lingering=lingering[-3:], samples=len(samples))
+    lingered = {}
+    for how in ("close-button", "window.close"):
+        if how == "window.close":
+            p = page_point("#open")
+            step("press Open popup again", reply=press(p))
+            wait(lambda: panels() and jsj("window.__pop && window.__pop.document.readyState === 'complete'"), 20)
+            wait_stable(lambda: json.dumps([(x.get("key"), x.get("visible")) for x in panels()]), "the popup again",
+                        timeout=5, interval=0.1, reads=6, raise_on_timeout=False)
+        sampler = subprocess.Popen([opts.onscreen, str(app.pid), "16", "1500"], stdout=subprocess.PIPE, text=True) if opts.onscreen else None
+        time.sleep(0.05)  # test harness: the sampler's first line is before the close
+        if how == "close-button":
+            rpc("debug.popups", {"action": "close"})
+        else:
+            js("window.__pop && window.__pop.close()")
+        samples = [json.loads(line) for line in (sampler.communicate(timeout=30)[0].splitlines() if sampler else []) if line.strip()]
+        gone = wait(lambda: not panels(), 5)
+        lingering = [{"t_ms": s["t_ms"], "windows": [w for w in s["windows"] if w["n"] not in BASELINE]}
+                     for s in samples[1:] if any(w["n"] not in BASELINE for w in s["windows"])]
+        lingered[how] = {"gone": bool(gone), "until_ms": lingering[-1]["t_ms"] if lingering else 0, "last": lingering[-1:],
+                         "samples": len(samples)}
+    row("1257 close-gone", all(v["gone"] and v["until_ms"] <= 120 for v in lingered.values()), popup_frame=frame, **lingered)
 
     # 1271: an extension's action popup closes on a press outside it.
     record("1271")
