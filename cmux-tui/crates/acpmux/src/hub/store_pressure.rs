@@ -146,9 +146,11 @@ impl PressureClock {
 /// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
 /// smaller after than before.
 pub(super) fn pass_freed(report: &Value) -> bool {
-    let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
-    let before = report["before"]["storeBytes"].as_u64();
-    let after = report["after"]["storeBytes"].as_u64();
+    let bytes =
+        |side: &str| report.get(side).and_then(|s| s.get("storeBytes")).and_then(Value::as_u64);
+    let archived = report.get("coldArchived").and_then(Value::as_u64).unwrap_or(0) > 0;
+    let before = bytes("before");
+    let after = bytes("after");
     let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
     archived || shrank
 }

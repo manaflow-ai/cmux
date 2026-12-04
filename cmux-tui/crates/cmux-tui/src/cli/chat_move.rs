@@ -184,9 +184,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     match result {
         // An ask says one line a person reads: where to approve it.
         Ok(value)
-            if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) =>
+            if value.get("status").and_then(serde_json::Value::as_str) == Some("asked")
+                && matches!(global.output, super::OutputMode::Human) =>
         {
-            println!("{}", value["message"].as_str().unwrap_or("asked; approve in cmux"));
+            let message = value.get("message").and_then(serde_json::Value::as_str);
+            println!("{}", message.unwrap_or("asked; approve in cmux"));
             Some(0)
         }
         Ok(value) => Some(wire::print_local_success(&value, global.output)),
