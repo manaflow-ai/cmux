@@ -117,8 +117,6 @@ OWN_REPOSITORY = {
     "scripts/ios-live/host.sh":
         "measure-start fetches only into $base_root/hostsh.git, the `git init --bare` scratch repository "
         "scripts/ios-live/ios-live's host_boot made for host.sh itself, never a person's clone",
-    "scripts/measure/base_red_no_push_red.py":
-        "runs no fetch itself (it only reads `git log`): line 19 is its docstring's usage example for a lane-gh fetch into a separate directory D",
 }
 
 
