@@ -165,8 +165,8 @@ How the bridge maps the two protocols (`apps/cmux-bridge/src/bridge.ts`):
 | prompt result | `turn_end` (`stopReason`, with the turn's token `usage`), or an error when the thread's start or turn failed. |
 
 Only the person's words go to the machine. cmux adds context blocks to each prompt that describe this computer and
-its own tool servers; the bridge leaves those out. The chat's folder on this computer is not sent as a working
-folder: when it is a GitHub checkout, the bridge names its repository and pushed branch as the thread's `repo`.
+its own tool servers; the bridge leaves those out. The chat's folder on this computer goes to the machine as the
+thread's working folder (Folders, below).
 
 ## Verified
 
@@ -239,7 +239,7 @@ start card's steps and the terminal button are covered by unit tests only.
 | AutoCloud moves at sleep and wake | partial | The bridge reports presence and acts on the answer; `cmux-cloud-v2 presence --state sleeping` is the app's call at sleep. The app does not make it yet (At merge). |
 | Use my GitHub login | works | Rides in the start and to a running thread, by `cloud.useMyGitHubLogin`. |
 | GitHub login card | partial | Its Connect opens Cloud v2's connect page for a v2 chat. The card does not appear by itself: a v2 machine's refusal does not read like the one the page looks for. No device sign-in (need 10). |
-| Folder on the machine | partial | A GitHub checkout is named as `repo`, and so is a repository picked with no folder here. A move carries uncommitted work; a start does not. |
+| Folder on the machine | works at the bridge; not seen in the app | A chat started in a folder here has that folder on the machine as its cwd (same name): a git folder with its branch, history, staged, unstaged and untracked work, `.gitignore` respected; any other folder as its files minus junk; over 268 MB or 100,000 files is refused in words before anything starts (Folders, below). The start card shows the `folder` stage. A repository picked with no folder here is cloned (`repo`). |
 | Environments, snapshots, variables of the Cloud options | works at the bridge; page route untested in the app | Sent as the bridge's `cloud_environment`, `cloud_snapshot`, `cloud_env` options (need 8). A variable that names a vault secret is left out. |
 | Hosted tool servers of the Cloud options | not yet | Not passed on. |
 | Host calls | one operation | `chat.read`, read-only (move-and-host-calls.md). |
@@ -282,7 +282,8 @@ covers each against the fake adapters in `test/`). The others are open.
 8. **Repo, folder and start options.** Done for a repository picked with no folder on this computer
    (`cloud_repo`), `environmentId` (`cloud_environment`), a snapshot (`cloud_snapshot`: the bridge creates a
    machine from it and starts the thread there) and variables (`cloud_env`, a JSON object;
-   `CreateThreadRequest.env`). Not done: tool servers, and a variable that names a vault secret.
+   `CreateThreadRequest.env`), and the chat's folder on this computer (`CreateThreadRequest.folder`, Folders
+   below). Not done: tool servers, and a variable that names a vault secret.
 9. **Moves.** Done, see Moves below.
 10. **GitHub.** Done for the carried login and the connect page (GitHub below). Still open: a device sign-in the
     bridge can relay: `POST /v1/github/device` → `{ userCode, verificationUri, expiresIn, pollId }`,
@@ -345,6 +346,7 @@ answers `connectUrl`, which the page opens.
 | `CMUX_CLOUD_V2_LOCAL_AGENTS` | `profile=agent,...`: which Cloud v2 agent a local harness profile moves to. |
 | `CMUX_CLOUD_V2_AUTO` | `off`: no presence loop. `CMUX_CLOUD_V2_AUTO_RENEW_MS`: its period. |
 | `CMUX_CLOUD_V2_HOST` | `off`: do not register this computer for host calls. `CMUX_CLOUD_V2_HOST_ID`: its id. |
+| `CMUX_CLOUD_V2_FOLDERS` | `off`: do not bring the chat's folder; a GitHub checkout names its repository to clone instead. |
 
 **Page** (`webviews/src/agent-session/acpmux/cloudV2Moves.ts`). With the `cloud-v2` harness in the catalog, the
 chat's Move to Cloud opens a `cloud-v2` chat in the same folder and sets `cloud_move_from`; Bring Back sets
@@ -366,6 +368,45 @@ Verified, 2026-12-02, local driver, no cmux app launched:
 - `e2e/smoke.ts`: the two `cmux bridge:` steps (a move both ways with the conflict refusal; the GitHub login).
 - Page: `cloudV2Moves.test.ts` (7 pass). The call sites in `App.tsx` and `pane/useTurnActions.ts` were not run in
   an app.
+
+## Folders
+
+A chat started in a folder on this computer gets that folder on the machine as its working folder, as v1's
+projected folders do, but as a copy: writes stay on the machine (Bring Back carries them home for a moved chat).
+
+- **Bridge** (`apps/cmux-bridge/src/folders.ts`): at the first prompt of a chat whose `cwd` is a project folder
+  (not `/`, the home folder or the temp folder, which a chat with no folder picked gets) it decides what goes
+  (`packages/client/src/folder.ts` `prepareFolder`) before asking for the thread, so a folder over the cap fails
+  the prompt with nothing started. The thread names the folder (`CreateThreadRequest.folder`), then the bridge
+  packs and streams it while the control plane places the machine. `CMUX_CLOUD_V2_FOLDERS=off` restores the old
+  behavior (a GitHub checkout names its repository to clone).
+- **What goes.** A repository's top: the branch's commits (all of them below 64 MB of objects, else the last one,
+  shallow, with `origin` kept so `git fetch --deepen` brings more), plus the staged index and the files on disk
+  as two more commits, exactly as a move takes them (`move-git.ts` `snapshot`): files `.gitignore` excludes never
+  leave, untracked files that look like secrets or exceed 50 MB stay and are named in the bridge's log. A folder
+  below a repository's top: that folder alone, re-rooted (its last commit's files, staged and on-disk states, by
+  `git fast-import`, reading only that folder's entries). Any other folder: a tar.gz of its files minus
+  dependencies, build output and caches (`node_modules`, `dist`, `target`, `.venv`, ...), secrets and what a
+  `.gitignore` in it excludes; a repository inside it brings its files by its own rules, not its history.
+- **Transfer.** The pack (`git pack-objects`, or `tar -cz`) is cut into 1 MiB content-addressed chunks and
+  uploaded six at a time as it is written, into the move feature's chunk store; then `POST /v1/folders/:id` hands
+  over the manifest (or the failure, which ends the start with the reason). The `folders` feature
+  (`server/control/src/features/folders.ts`) waits for it in `beforeSessionStart` (stage `folder`), and the
+  machine (`apps/machine/src/ext/folder.ts`) fetches the chunks over HTTP from the control plane with its link
+  token, six ahead, streaming them into `git index-pack --stdin` or `tar -xz`; then one `update-ref`, a parallel
+  checkout and the staged index. No shared disk: the same path serves a VM. The chunks are dropped once the
+  folder is there.
+- **Measured**, 2026-12-03, local driver on this Mac at load average 45-480 (every number is inflated by the
+  load; `bench/folder-start.ts`): the `cloud-ts` folder (294 files, 5.0 MB, 3.0 MB packed), echo agent, 3 runs
+  each. As its own repository with history and uncommitted work: prepare 4.7 s, pack and upload 0.8-2.8 s
+  (median 2.3 s), `folder` stage 16-24 s (median 17.5 s), first reply median 24 s. As a subfolder of this
+  checkout (a 120 GB object store): prepare 33 s, pack and upload median 1.0 s, `folder` stage median 13 s. With
+  memory as the chunk store the restore alone took 8-11 s, mostly the checkout of 294 files (parallel workers
+  halve it); the same steps are I/O on an idle Linux VM.
+
+Not done: files over 50 MB and secrets left behind are only logged, not shown in the chat; a sha256 repository's
+subfolder is refused; submodules travel as their commit, not their files; no incremental re-send (each start
+sends the whole pack).
 
 ## At merge
 
