@@ -828,7 +828,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         retryHeldCrashIfShown()
     }
 
-    /// An appearance in a window that the theme was not built in builds it (``applyThemeAfterMove()``); one that a
+    /// An appearance that the theme was not built in builds it (``applyThemeAfterMove()``); one that a
     /// move brings builds once with that move.
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
