@@ -92,26 +92,42 @@ final class ReviewerWalkUITests: XCTestCase {
                     finding("\(look): Chief's Send is missing or disabled with a draft")
                     shot(app, "chief-send-disabled")
                 }
-                // Chief's info page.
-                let info = first(app, ["conversation.header", "conversation.info", "chief.settings"])
-                if info.exists {
+                // The conversation's own Back (it has no navigation bar) goes home.
+                let back = app.buttons["Back"].firstMatch
+                if back.exists, back.isHittable {
+                    back.tap()
+                    if app.tabBars.firstMatch.waitForExistence(timeout: 5) {
+                        pause(1)
+                        shot(app, "home-after-chief")
+                    } else {
+                        finding("\(look): Chief's Back did not return to Home")
+                    }
+                } else {
+                    finding("\(look): Chief's conversation has no reachable Back")
+                }
+                // Chief's info page, from the name under the avatar.
+                if chief.waitForExistence(timeout: 5) { tap(chief, in: app) }
+                let info = first(app, ["conversation.header.name", "conversation.header", "chief.settings"])
+                if info.waitForExistence(timeout: 10) {
                     tap(info, in: app)
                     pause(1.5)
                     shot(app, "chief-info")
-                    back(app)
+                } else {
+                    finding("\(look): Chief's conversation has no way to its info page")
                 }
             } else {
                 finding("\(look): Chief opened no conversation")
                 shot(app, "chief-no-conversation")
             }
-            back(app)
-            back(app)
         } else {
             finding("\(look): Home lists no Chief")
         }
+        // Each part starts from a fresh launch, so one stuck screen cannot end the walk.
+        app.terminate()
 
         // New Message.
-        app.tabBars.buttons["Home"].firstMatch.tap()
+        app = launch(look: look, tab: "home")
+        _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
         let compose = app.buttons["home.compose"].firstMatch
         if compose.waitForExistence(timeout: 10) {
             compose.tap()
@@ -124,8 +140,10 @@ final class ReviewerWalkUITests: XCTestCase {
             finding("\(look): Home has no New Message button")
         }
 
+        app.terminate()
+
         // Workspaces, the demo Mac's workspaces, a terminal, its tabs, + menu and the browser tab.
-        app.tabBars.buttons["Workspaces"].firstMatch.tap()
+        app = launch(look: look, tab: "workspaces")
         let website = app.buttons["workspace.row.review-ws-web"]
         if website.waitForExistence(timeout: 20) {
             pause(1)
@@ -307,11 +325,6 @@ final class ReviewerWalkUITests: XCTestCase {
 
     @MainActor private func tap(_ element: XCUIElement, in app: XCUIApplication) {
         if element.isHittable { element.tap() } else { element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-    }
-
-    @MainActor private func back(_ app: XCUIApplication) {
-        let button = app.navigationBars.buttons.element(boundBy: 0)
-        if button.exists, button.isHittable { button.tap(); pause(1) }
     }
 
     @MainActor private func surface(_ app: XCUIApplication) -> XCUIElement {

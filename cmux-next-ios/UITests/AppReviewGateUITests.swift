@@ -481,8 +481,10 @@ final class AppReviewGateUITests: XCTestCase {
             // what the walk judges.
             if target.isSelected { continue }
             let before = signature(app)
-            target.tap()
-            let changed = waitForChange(from: before, in: app, timeout: 3)
+            tapLikeAPerson(target, type: control.type)
+            // A link that opens Safari can take several seconds on a cold
+            // simulator; only a control that stays dead pays the full wait.
+            let changed = waitForChange(from: before, in: app, timeout: 10)
             if !changed {
                 dead.append("\(screen): \(control.key)")
                 capture("walk-\(screen)-DEAD-\(control.key)", app)
@@ -501,6 +503,20 @@ final class AppReviewGateUITests: XCTestCase {
             add(note)
         }
         return dead
+    }
+
+    /// A person flips a switch by its knob. A SwiftUI toggle row's switch
+    /// element spans the row, and its centre is the label, which flips
+    /// nothing on iOS; so a switch is tapped at its knob.
+    @MainActor
+    private func tapLikeAPerson(_ target: XCUIElement, type: XCUIElement.ElementType) {
+        guard type == .switch else { return target.tap() }
+        let knob = target.switches.firstMatch
+        if knob.exists, knob.isHittable {
+            knob.tap()
+        } else {
+            target.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
     }
 
     private struct ControlKey: Hashable {
