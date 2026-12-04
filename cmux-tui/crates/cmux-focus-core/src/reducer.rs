@@ -262,7 +262,7 @@ fn is_settled_on(state: &FocusState, topology: &Topology) -> bool {
     settled_pane
         && !(matches!(state.target, Target::AddressBar {} | Target::FindBar {})
             && topology.selected_kind(state.pane.as_deref()) != Some(Kind::Browser))
-        && state.recent_panes().iter().all(|p| topology.contains_pane(p) || topology.hides_pane(p))
+        && state.full_history().iter().all(|p| topology.contains_pane(p) || topology.hides_pane(p))
         && state.browser_focus_mode.iter().all(|t| topology.contains_tab(t))
 }
 
@@ -289,7 +289,7 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
         && !topology.contains_pane(&pane)
     {
         state.pane =
-            successor(&pane, state.recent_panes(), &old, &state.topology, state.close_focus);
+            successor(&pane, state.full_history(), &old, &state.topology, state.close_focus);
         if state.target.is_pane_scoped() {
             state.target = Target::Content {};
         }

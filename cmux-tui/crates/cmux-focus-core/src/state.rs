@@ -383,8 +383,23 @@ impl Default for FocusState {
 }
 
 impl FocusState {
-    /// The shown workspace's focus history, newest first.
-    pub fn recent_panes(&self) -> &[String] {
+    /// The shown workspace's recently focused panes that it shows, newest
+    /// first: the history without the panes a zoom hides. The list the app
+    /// reads (`derived.recentPanes`, `cmux_focus_recent_panes`): a hidden pane
+    /// is never a target.
+    pub fn recent_panes(&self) -> Vec<&str> {
+        let topology = &self.topology;
+        self.full_history()
+            .iter()
+            .filter(|p| topology.contains_pane(p))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The shown workspace's whole focus history, newest first, with the
+    /// panes a zoom hides (`Topology::hidden`): the history retain, the
+    /// settled check and the close pick read it.
+    pub fn full_history(&self) -> &[String] {
         self.topology
             .workspace
             .as_ref()

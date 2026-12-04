@@ -10,7 +10,7 @@ use cmux_focus_core::topology::{Kind, Topology};
 use cmux_layout_reducer_ffi::focus::{
     CmuxFocusColumn, CmuxFocusEvent, CmuxFocusPane, CmuxFocusReply, CmuxFocusStr, CmuxFocusTab,
     CmuxFocusTopology, Focus, cmux_focus_free, cmux_focus_import_json, cmux_focus_new,
-    cmux_focus_send, cmux_focus_set_topology,
+    cmux_focus_recent_panes, cmux_focus_send, cmux_focus_set_topology,
 };
 use serde_json::Value;
 
@@ -196,6 +196,26 @@ impl Handle {
         unsafe { &*cmux_focus_send(self.0, &event, bytes.as_ptr(), bytes.len()) }
     }
 
+    /// `cmux_focus_recent_panes`: the shown workspace's list, or `workspace`'s.
+    fn recent(&self, workspace: Option<&str>) -> Vec<String> {
+        let name = workspace.unwrap_or("");
+        let list = unsafe {
+            &*cmux_focus_recent_panes(
+                self.0,
+                name.as_ptr(),
+                name.len(),
+                u8::from(workspace.is_some()),
+            )
+        };
+        let items = unsafe { std::slice::from_raw_parts(list.items, list.count as usize) };
+        let bytes = unsafe { std::slice::from_raw_parts(list.bytes, list.bytes_len as usize) };
+        let text = |s: &CmuxFocusStr| {
+            let range = s.offset as usize..(s.offset + s.len) as usize;
+            String::from_utf8(bytes[range].to_vec()).unwrap()
+        };
+        items.iter().map(text).collect()
+    }
+
     fn walked(walk: &[&str]) -> Handle {
         let handle = Handle::new();
         Wire::of(&shown(&["a", "b", "c", "d"])).send_to(handle.0);
@@ -215,12 +235,24 @@ fn a_zoomed_pane_closes_to_the_pane_used_last() {
     assert_eq!(zoomed("c", &["a", "b", "d"]).send_to(handle.0).ok, 1);
     assert_eq!(handle.focused(), Some("c"));
     assert_eq!(
-        handle.state().recent_panes(),
+        handle.state().full_history(),
         ["c", "d", "b", "a"],
         "the zoom dropped hidden panes"
     );
     Wire::of(&shown(&["a", "b", "d"])).send_to(handle.0);
     assert_eq!(handle.focused(), Some("d"));
+}
+
+/// What the app reads (`cmux_focus_recent_panes`, the shown workspace and by its name): during a
+/// zoom no hidden pane; after the unzoom the order the keys made, which the history kept.
+#[test]
+fn the_recent_list_names_no_hidden_pane_and_gets_its_order_back() {
+    let handle = Handle::walked(&WALK);
+    zoomed("c", &["a", "b", "d"]).send_to(handle.0);
+    assert_eq!(handle.recent(None), ["c"], "the app's list names a hidden pane");
+    assert_eq!(handle.recent(Some("w")), ["c"], "the list by name names a hidden pane");
+    Wire::of(&shown(&["a", "b", "c", "d"])).send_to(handle.0);
+    assert_eq!(handle.recent(None), ["c", "d", "b", "a"], "the unzoom lost the order");
 }
 
 /// b2: zoom, unzoom, close.
@@ -240,7 +272,7 @@ fn a_hidden_pane_that_closes_leaves_the_history() {
     zoomed("b", &["a", "c", "d"]).send_to(handle.0);
     zoomed("b", &["a", "d"]).send_to(handle.0);
     assert_eq!(handle.focused(), Some("b"));
-    assert_eq!(handle.state().recent_panes(), ["b", "a"]);
+    assert_eq!(handle.state().full_history(), ["b", "a"]);
 }
 
 /// A hidden pane is no focus target: FocusPane is ignored, SelectTab is remembered only.

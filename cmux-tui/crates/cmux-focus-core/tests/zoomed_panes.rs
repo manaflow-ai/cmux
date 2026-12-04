@@ -74,7 +74,8 @@ fn closing_a_zoomed_pane_focuses_the_pane_used_last() {
     let mut state = walked(&WALK);
     show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
     assert_eq!(focused(&state), Some("c"), "set-up: the zoom moved the focus");
-    assert_eq!(state.recent_panes(), ["c", "d", "b", "a"], "the zoom dropped hidden panes");
+    assert_eq!(state.full_history(), ["c", "d", "b", "a"], "the zoom dropped hidden panes");
+    assert_eq!(state.recent_panes(), ["c"], "the app's list names a hidden pane");
     show(&mut state, layout("w", &["a", "b", "d"], None));
     assert_eq!(focused(&state), Some("d"), "the pane used last before the zoomed pane");
 }
@@ -85,7 +86,7 @@ fn closing_a_pane_after_a_zoom_and_an_unzoom_focuses_the_pane_used_last() {
     let mut state = walked(&WALK);
     show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
     show(&mut state, layout("w", &["a", "b", "c", "d"], None));
-    assert_eq!(state.recent_panes(), ["c", "d", "b", "a"]);
+    assert_eq!(state.recent_panes(), ["c", "d", "b", "a"], "the unzoom lost the order");
     show(&mut state, layout("w", &["a", "b", "d"], None));
     assert_eq!(focused(&state), Some("d"));
 }
@@ -100,7 +101,7 @@ fn a_hidden_pane_that_closes_leaves_the_history_and_the_focus_stays() {
     let (_, effects) = show(&mut state, layout("w", &["a", "b"], Some("b")));
     assert_eq!(focused(&state), Some("b"));
     assert!(!effects.iter().any(|e| matches!(e, FocusEffect::RevealPane { .. })), "{effects:?}");
-    assert_eq!(state.recent_panes(), ["b", "a"]);
+    assert_eq!(state.full_history(), ["b", "a"]);
     show(&mut state, layout("w", &["a", "b"], None));
     assert_eq!(focused(&state), Some("b"));
 }
