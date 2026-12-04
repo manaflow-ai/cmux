@@ -263,7 +263,7 @@ public final class ReopenCoordinator {
         on daemon: DaemonService,
         label: String,
         expectRecord: Bool = true,
-        run: @escaping @Sendable (DaemonConnection) async throws -> Void
+        run: @escaping DaemonCommandBody
     ) -> ActionWork {
         let token = beginClose(on: daemon, expectRecord: expectRecord)
         // task-owner: caller tracks returned ActionWork in ActionRegistry
