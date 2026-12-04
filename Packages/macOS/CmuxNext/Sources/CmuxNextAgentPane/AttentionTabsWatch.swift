@@ -150,7 +150,9 @@ public final class AttentionTabsWatch {
                 let items = observed[key] ?? start(key, machine: machine.header.machine, store: machine.store)
                 let refresh = headers[key] != header
                 headers[key] = header
-                let all = items.items(for: machine.workspaces, id: { "\(ObjectIdentifier($0))" }, refresh: refresh)
+                // A workspace's own id (one per workspace of a store; the key holds the machine and store): no
+                // string is made per workspace on each pass, as an object identifier's text was.
+                let all = items.items(for: machine.workspaces, id: { $0.id }, refresh: refresh)
                 var marked = SortedPositions()
                 for position in all.indices where !all[position].items.isEmpty { marked.insert(position) }
                 held[key] = Held(all: all, marked: marked)

@@ -41,9 +41,14 @@ public final class AgentTurnStateFeed {
     /// and when it drops. The app offers a peer that connects later to the daemon update
     /// (`DaemonUpdates.peerSessionChanged`). Called once per such change: keep it O(1).
     private let peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)?
-    private var subscription: AgentActivityLineConnection?
+    var subscription: AgentActivityLineConnection?
     var directoryWatch: (any DispatchSourceFileSystemObject)?
     var watchedDirectory: String?
+    /// Where the socket checks run (the disk can block), one at a time: their answers reach the main
+    /// thread in the order they were asked (``AgentTurnStateFeed+Socket``).
+    let socketChecks = DispatchQueue(label: "com.cmuxterm.app.next.agent-turn-states.socket", qos: .utility)
+    /// Reads the socket's path; tests replace it.
+    let socketCheck: @Sendable (String) -> AgentSocketCheck
     private var reconnect: Task<Void, Never>?
     private var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
     /// This connection's usage read (``usageRequest(cursor:)``): its numbers until the watch's page
@@ -82,9 +87,12 @@ public final class AgentTurnStateFeed {
     ///   - mirroring: Nil for this Mac's own acpmux; else the host (`chief:<id>`) of another
     ///     acpmux on this Mac whose chats the store also mirrors.
     ///   - peerSessionChanged: each change of an acpmux peer's session on this Mac's own acpmux.
+    ///   - socketCheck: reads the socket's path, off the main thread (tests replace it).
     public init(socketPath: String, turns: AgentTurnStateStore = .shared, lanes: AgentLaneStore = .shared,
-                mirroring host: String? = nil, peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)? = nil) {
+                mirroring host: String? = nil, peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)? = nil,
+                socketCheck: @escaping @Sendable (String) -> AgentSocketCheck = AgentSocketCheck.read) {
         socket = socketPath
+        self.socketCheck = socketCheck
         self.turns = turns
         self.lanes = lanes
         self.peerSessionChanged = peerSessionChanged
@@ -123,9 +131,14 @@ public final class AgentTurnStateFeed {
 
     // MARK: Watch
 
+    /// Checks for the socket off the main thread; ``openWatch()`` runs when it is there.
     func connect() {
         reconnect = nil
-        guard FileManager.default.fileExists(atPath: socket) else { return watchForSocket() }
+        checkSocket()
+    }
+
+    /// Opens the watch on the socket a check found.
+    func openWatch() {
         directoryWatch?.cancel()
         directoryWatch = nil
         watchedDirectory = nil
