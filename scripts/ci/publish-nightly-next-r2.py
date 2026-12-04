@@ -334,14 +334,54 @@ def bind_feed_prefixes(xml: bytes) -> bytes:
     return xml[:root.start()] + opening + xml[root.end():]
 
 
+def _local_git_source_order(live_source: str, candidate_source: str) -> bool | None:
+    """Prove ancestry from local git before spending a GitHub compare API call.
+
+    In nightly-next-one, publish-prepare-release-notes.sh has already fetched both commits from
+    the host git mirror. Checking `git merge-base --is-ancestor` locally answers in ~5 ms with
+    zero GitHub API calls instead of stalling on gh_budget_wait.sh (125 s in run 47022131823;
+    rate-limit failure in run 46768234960). Returns None when local git cannot decide so the
+    caller falls back to GitHub's compare API.
+    """
+    if live_source == candidate_source:
+        return True
+    try:
+        for sha in (live_source, candidate_source):
+            if subprocess.run(
+                ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+                check=False, capture_output=True, text=True,
+            ).returncode != 0:
+                return None
+        anc = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", live_source, candidate_source],
+            check=False, capture_output=True, text=True,
+        )
+        if anc.returncode == 0:
+            return True
+        if anc.returncode == 1:
+            shallow = subprocess.run(
+                ["git", "rev-parse", "--is-shallow-repository"],
+                check=False, capture_output=True, text=True,
+            )
+            if shallow.returncode == 0 and shallow.stdout.strip() == "false":
+                return False
+    except OSError:
+        return None
+    return None
+
+
 def source_order(live_source: str, candidate_source: str) -> bool:
     """Whether candidate_source is live_source or a descendant of it.
 
-    The feed's build number is a run id, not a source ordering. GitHub's
-    compare status is authenticated by the workflow token and is checked on
-    every CAS read, so a late run of an older source cannot win by having a
-    larger run id.
+    The feed's build number is a run id, not a source ordering. Local git
+    ancestry is checked first (zero API calls when both commits are already
+    present); otherwise GitHub's compare status is authenticated by the
+    workflow token and checked on every CAS read, so a late run of an older
+    source cannot win by having a larger run id.
     """
+    local = _local_git_source_order(live_source, candidate_source)
+    if local is not None:
+        return local
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     if not repository or not os.environ.get("GH_TOKEN") and not os.environ.get("GITHUB_TOKEN"):
         raise RuntimeError("cannot compare nightly-next source commits without an authenticated GitHub token")
