@@ -18,6 +18,10 @@ struct SimulatedServiceExtension {
     /// simulator gets none), so the service records this phone's notification settings
     /// and the Mac learns which kinds it wants. Nothing is ever delivered to it.
     static let tokenVariable = "CMUX_MOBILE_DEV_PUSH_TOKEN"
+    /// `SIMCTL_CHILD_CMUX_MOBILE_DEV_SERVICE_PUSH_AFTER=<seconds>`: the push arrives that long after
+    /// launch instead of at once, so a demo has its screen up when it lands (the app in front decides
+    /// its banner, `willPresent`: PushQuietWhenOpenCaptureUITests).
+    static let afterVariable = "CMUX_MOBILE_DEV_SERVICE_PUSH_AFTER"
 
     @MainActor static func registerStandInTokenIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard environment[tokenVariable] == "1" else { return }
@@ -29,11 +33,12 @@ struct SimulatedServiceExtension {
     static func deliverIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let value = environment[variable], !value.isEmpty,
               let data = value.hasPrefix("{") ? Data(value.utf8) : FileManager.default.contents(atPath: value) else { return }
+        let after = environment[afterVariable].flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
         // A fresh simulator was never asked: ask first (a no-op once answered), so the push shows.
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in post(data) }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in post(data, after: after) }
     }
 
-    private static func post(_ data: Data) {
+    private static func post(_ data: Data, after: TimeInterval?) {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let content = UNMutableNotificationContent()
         let aps = body["aps"] as? [String: Any]
@@ -59,7 +64,8 @@ struct SimulatedServiceExtension {
             ?? service.inert(content, trust: keys?.trust()) ?? service.categorized(content) ?? content
         // The extension's last step too: a chat muted on this phone arrives quietly.
         let opened = PushChatMutes.live().quieted(served) ?? served
-        let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: nil)
+        let trigger = after.map { UNTimeIntervalNotificationTrigger(timeInterval: $0, repeats: false) }
+        let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: trigger)
         UNUserNotificationCenter.current().add(request) { error in
             if let error { Logger(subsystem: "dev.cmux.mobile", category: "push").error("simulated service push: \(String(describing: error), privacy: .public)") }
         }
