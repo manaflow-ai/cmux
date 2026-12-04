@@ -800,6 +800,21 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
 
     var benchScrollView: UIScrollView? { scrollView }
 
+    /// Engine A's own account: store reloads, snapshot applies (structure changes), rows weighed,
+    /// rows whose real height was made in a layout pass because they came into view before their
+    /// off-main layout landed (`settledNow`: the main-thread fallback), anchor corrections, and the
+    /// main thread's time in reloads.
+    var benchCounters: [String: Double] {
+        [
+            "reloads": Double(list.reloads),
+            "snapshotApplies": Double(list.snapshotApplies),
+            "rowsWeighed": Double(list.rowsWeighed),
+            "settledInLayout": Double(list.settledNow),
+            "anchorMoves": Double(list.anchorMoves),
+            "reloadMs": Double(list.reloadTime.components.attoseconds) / 1e15 + Double(list.reloadTime.components.seconds) * 1000,
+        ]
+    }
+
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
         scrollView.indexPathsForVisibleItems.sorted().compactMap { indexPath in
             guard let id = list.geometry.id(at: indexPath), let cell = scrollView.cellForItem(at: indexPath) else { return nil }
