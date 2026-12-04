@@ -105,7 +105,7 @@ read_gates() {
     number=0
     while IFS= read -r line || [[ -n $line ]]; do
       number=$((number + 1))
-      read -r group filter rest <<<"${line%%#*}"
+      read -r group filter rest < <(printf '%s\n' "${line%%#*}")
       [[ -n $group ]] || continue
       if [[ -z $filter || -n $rest || ! $filter =~ ^[A-Za-z0-9_]+$ ]]; then
         printf '%s:%d: a gate line is GROUP FILTER: %s\n' "$file" "$number" "$line" >&2
@@ -226,7 +226,7 @@ acpmux_lib_gates() {
     kept=()
     while IFS=$'\t' read -r filter shards; do
       [[ ,$shards, == *",$shard,"* ]] && kept+=("acpmux-lib $filter")
-    done <<<"$placed"
+    done < <(printf '%s\n' "$placed")
     ((${#kept[@]})) || continue
     gate_lines=("${kept[@]}")
     echo "v2 gates: acpmux-lib shard $shard:$(printf ' %s' "${kept[@]#acpmux-lib }")"
@@ -237,7 +237,7 @@ acpmux_lib_gates() {
   gate_lines=("${saved[@]}")
   while IFS=$'\t' read -r filter shards; do
     [[ $shards == none ]] && printf 'v2 gates: acpmux-lib filter %s names no test; it did not run\n' "$filter" >&2
-  done <<<"$placed"
+  done < <(printf '%s\n' "$placed")
   return 0
 }
 

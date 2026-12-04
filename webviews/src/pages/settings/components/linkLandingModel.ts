@@ -1,10 +1,15 @@
-// Where a settings deep link lands (settingsLinks.ts): LinkLanding.tsx draws the line a missed link shows.
-import { useEffect, useState } from "react";
+// Where a settings deep link or search jump lands (settingsLinks.ts): LinkLanding.tsx draws the
+// line a missed link shows. Landing illuminates the target row or card with a non-blocking
+// spotlight (surrounding groups and sibling rows softly dim while the target stays crisp and warm)
+// and dissolves cleanly on auto-timeout, outside click, wheel scroll, or Escape.
+import { useEffect, useRef, useState } from "react";
 
 /** How long the page waits for a target that draws after its reads arrive. */
 export const LINK_TARGET_WAIT_MS = 4_000;
-/** How long the highlight stays. */
-export const LINK_HIGHLIGHT_MS = 2_400;
+/** How long the spotlight highlight stays before fading out. */
+export const LINK_HIGHLIGHT_MS = 2_600;
+/** Smooth fade-out window (slightly longer than --cmux-motion-large 240ms) before attributes clear. */
+const SPOTLIGHT_FADE_MS = 280;
 
 /** The element a target selector names: a card slot is `display: contents`, so its first child. */
 export function linkTargetElement(root: ParentNode, selector: string): HTMLElement | null {
@@ -15,28 +20,99 @@ export function linkTargetElement(root: ParentNode, selector: string): HTMLEleme
 }
 
 /** Highlights `target` once it draws (and scrolls to it when `scroll`); true when a required one never draws. */
-export function useLinkLanding(target: string | null, required: boolean, scroll = required): boolean {
+export function useLinkLanding(
+  target: string | null,
+  required: boolean,
+  scroll = required,
+  landingKey?: string | number,
+): boolean {
   const [absent, setAbsent] = useState(false);
+  const lastTargetRef = useRef<string | null>(null);
   useEffect(() => {
     setAbsent(false);
+    const sameTargetRepeat = target !== null && target === lastTargetRef.current;
+    lastTargetRef.current = target;
     if (!target || typeof document === "undefined") return;
     // The category page, not the search results that stay mounted, hidden, beside it (SettingsApp).
-    const root = document.querySelector(".content [data-category-page]") ?? document.querySelector(".content") ?? document;
+    const root =
+      document.querySelector(".content [data-category-page]") ?? document.querySelector(".content") ?? document;
     let cleared: ReturnType<typeof setTimeout> | undefined;
+    let fadeOut: ReturnType<typeof setTimeout> | undefined;
     let landed: HTMLElement | null = null;
+    let spotlightHost: HTMLElement | null = null;
+    let dismissed = false;
+
+    const removeDismissListeners = () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("wheel", onWheel, true);
+    };
+
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(cleared);
+      removeDismissListeners();
+      landed?.removeAttribute("data-link-target");
+      if (spotlightHost) {
+        spotlightHost.setAttribute("data-spotlight", "fading");
+        const host = spotlightHost;
+        fadeOut = setTimeout(() => {
+          if (host.getAttribute("data-spotlight") === "fading") {
+            host.removeAttribute("data-spotlight");
+          }
+        }, SPOTLIGHT_FADE_MS);
+      }
+    };
+
+    const onPointerDown = (event: Event) => {
+      const node = event.target as Node | null;
+      if (!node || !landed) return;
+      if (landed.contains(node)) return;
+      // Keep the spotlight calm while interacting with a popup menu opened by the target row.
+      if (node instanceof Element && node.closest(".ui-popup")) return;
+      dismiss();
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismiss();
+    };
+
+    const onWheel = () => {
+      dismiss();
+    };
+
     const land = (): boolean => {
       const element = linkTargetElement(root, target);
       if (!element) return false;
       landed = element;
-      // A card scrolls itself to the top once its rows draw (its `reveal` prop) and a focused row
-      // centers itself (revealRow): both own their timing, so here only a connection's row, which
-      // nothing else reveals, scrolls; every target is highlighted.
-      if (scroll) element.scrollIntoView?.({ block: "start" });
+      spotlightHost = element.closest<HTMLElement>(".section");
+      // A card scrolls itself to the top once its rows draw (its `reveal` prop) and a newly focused
+      // SettingRow (.row[data-row-key]) centers itself via revealRow. Non-SettingRow targets (such
+      // as BackgroundShelf or ChiefPetCard) and repeat clicks on an already-focused row scroll here.
+      if (scroll) {
+        element.scrollIntoView?.({ block: "start" });
+      } else if (element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)) {
+        element.scrollIntoView?.({ block: "center" });
+      }
       element.setAttribute("data-link-target", "");
-      cleared = setTimeout(() => element.removeAttribute("data-link-target"), LINK_HIGHLIGHT_MS);
+      spotlightHost?.setAttribute("data-spotlight", "active");
+      document.addEventListener("pointerdown", onPointerDown, true);
+      document.addEventListener("keydown", onKeyDown, true);
+      document.addEventListener("wheel", onWheel, { capture: true, passive: true });
+      cleared = setTimeout(dismiss, LINK_HIGHLIGHT_MS);
       return true;
     };
-    if (land()) return () => clearTimeout(cleared);
+
+    const cleanup = () => {
+      clearTimeout(cleared);
+      clearTimeout(fadeOut);
+      removeDismissListeners();
+      landed?.removeAttribute("data-link-target");
+      spotlightHost?.removeAttribute("data-spotlight");
+    };
+
+    if (land()) return cleanup;
     const observer = new MutationObserver(() => {
       if (land()) {
         observer.disconnect();
@@ -51,9 +127,8 @@ export function useLinkLanding(target: string | null, required: boolean, scroll 
     return () => {
       observer.disconnect();
       clearTimeout(giveUp);
-      clearTimeout(cleared);
-      (landed as HTMLElement | null)?.removeAttribute("data-link-target");
+      cleanup();
     };
-  }, [target, required, scroll]);
+  }, [target, required, scroll, landingKey]);
   return absent;
 }

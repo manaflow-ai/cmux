@@ -32,7 +32,7 @@ extension CustomizeTryOnPage {
             if status == 0 { return .success([:]) }
             return .failure(ActionWorkFailure(errorMessage(stderr) ?? errorMessage(stdout) ?? "cmux customize revert: exit \(status)"))
         } catch {
-            return .failure(ActionWorkFailure(String(describing: error)))
+            return .failure(ActionWorkFailure(log: String(describing: error), reason: PlainErrorText.words(error)))
         }
     }
 

@@ -82,7 +82,12 @@
 @media (prefers-reduced-motion: no-preference) {
   /* pressed-state: allow a switch knob, not a button; the opt-in glass knob grows while held (Taste Board #164) */
   :root[data-settings-look="refined"]:not([data-reduce-motion], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .settings[data-glass-controls] .ui-switch:active:not([data-disabled]) .ui-switch-thumb {
+    transform-origin: left center;
     scale: var(--glass-knob-grow); /* pressed-state: allow a switch knob, not a button */
+  }
+
+  :root[data-settings-look="refined"]:not([data-reduce-motion], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .settings[data-glass-controls] .ui-switch[data-checked]:active:not([data-disabled]) .ui-switch-thumb {
+    transform-origin: right center;
   }
 
   /* pressed-state: allow a slider knob, not a button; the opt-in glass knob grows while dragged (Taste Board #164) */

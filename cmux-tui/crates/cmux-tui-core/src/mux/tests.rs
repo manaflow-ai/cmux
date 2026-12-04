@@ -76,6 +76,7 @@ mod lone_dock;
 mod matrix;
 mod new_terminal_folder_delta;
 mod notifications;
+mod output_read_window;
 mod pane_close;
 mod project_observe_at_rest;
 mod project_watch_burst;
@@ -87,6 +88,7 @@ mod resource_restore;
 mod resource_selectors;
 mod respawn_gate_jump;
 mod restart;
+mod restart_session_lock;
 mod rows;
 mod scoped_load_side_tables;
 mod session_lists;
@@ -111,7 +113,7 @@ mod view_close_replay;
 mod viewport_columns;
 mod window_record_put_cost;
 #[cfg(unix)]
-mod workspace_close_cost;
+pub(crate) mod workspace_close_cost;
 #[cfg(unix)]
 mod workspace_close_time;
 mod workspace_materialize;
@@ -152,6 +154,16 @@ fn open_persistent_test_mux(session: &str, state_root: &Path) -> Arc<Mux> {
         true,
     )
     .unwrap()
+}
+
+/// Stops a test daemon the way the real one stops (`shutdown`, then the
+/// owner frees the session, as `release_ownership` does), so a restart on
+/// its session folder finds the session free even while a worker of the
+/// stopped daemon still holds it (restart_session_lock.rs).
+fn stop_test_daemon(mux: Arc<Mux>) {
+    mux.shutdown();
+    mux.release_session();
+    drop(mux);
 }
 
 fn assert_terminal_view_detached(mux: &Mux, surface: SurfaceId) {

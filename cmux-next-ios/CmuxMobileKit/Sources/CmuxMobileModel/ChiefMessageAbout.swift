@@ -45,8 +45,8 @@ public struct ChiefMessageAbout: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Opens the message to the Chief for a workspace or a tab. The shell sets `compose`
-/// (it owns Home and the Chief); the menus offer Send Message… only while it is set.
+/// Opens the Chief with a message for a workspace or a tab in its message box. The shell sets
+/// `compose` (it owns Home and the Chief); the menus offer Send Message… only while it is set.
 @MainActor
 public final class ChiefMessenger {
     public static let shared = ChiefMessenger()
@@ -61,7 +61,7 @@ public final class ChiefMessenger {
         compose?(subject)
     }
 
-    /// Message Chief (the Mac's Message the Chief from Any App): the message box to the Chief
+    /// Message Chief (the Mac's Message the Chief from Any App): the Chief's message box
     /// with `text` in it, ready to send. Set by the shell while it is on screen; a request that
     /// comes before (an App Intent opening the app) waits for it, briefly.
     public var composeText: ((String) -> Void)? {
@@ -85,12 +85,4 @@ public final class ChiefMessenger {
         }
         composeText(text)
     }
-}
-
-/// Message Chief's draft (the message box with no link chip).
-public struct ChiefTextDraft: Identifiable, Hashable, Sendable {
-    public let id = UUID()
-    public var text: String
-
-    public init(text: String) { self.text = text }
 }
