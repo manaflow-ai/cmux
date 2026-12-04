@@ -66,6 +66,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// (`TerminalGridSizing.keyboardPlacement`): the surface's presented
     /// frame again, cropped to those rows. Not the surface: it draws nothing.
     let tuiHeader = UIView()
+    /// The header's rows: the presented frame cropped to the app's first
+    /// rows, at the band's bottom so they sit on the body's row pitch
+    /// (`TerminalGridSizing.headerBand`).
+    let tuiHeaderContent = CALayer()
     private let tuiHeaderRule = CALayer()
     /// Rows `tuiHeader` shows now (0: hidden).
     private(set) var tuiHeaderRows = 0
@@ -474,8 +478,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // own frame, over the area's top while the keyboard clips it.
         tuiHeader.isHidden = true
         tuiHeader.isUserInteractionEnabled = false
-        tuiHeader.layer.contentsGravity = .resize
         tuiHeader.layer.masksToBounds = true
+        tuiHeaderContent.contentsGravity = .resize
+        tuiHeader.layer.addSublayer(tuiHeaderContent)
         tuiHeaderRule.backgroundColor = UIColor.separator.cgColor
         tuiHeader.layer.addSublayer(tuiHeaderRule)
         view.insertSubview(tuiHeader, aboveSubview: tuiClip)
@@ -4059,33 +4064,42 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
     /// host's first rows over the top of the area, from the frame the surface
     /// presented last (its layer's IOSurface, cropped by `contentsRect`). A
     /// pointer swap per present, no extra draw. Hidden with no header rows.
+    /// The band ends on a row boundary of the body under it, never inside a
+    /// body row (`TerminalGridSizing.headerBand`): the strip above the
+    /// header's rows, under a row tall, is the terminal's background.
     func applyTUIHeader() {
         let rows = tuiHeaderRows
         guard rows > 0, !tuiClip.isHidden, cell.height > 0, surface.superview === tuiHost,
               let frameLayer = surface.layer.sublayers?.first, let contents = frameLayer.contents,
               frameLayer.bounds.width > 0, frameLayer.bounds.height > 0 else {
             if !tuiHeader.isHidden { tuiHeader.isHidden = true }
-            tuiHeader.layer.contents = nil
+            tuiHeaderContent.contents = nil
             return
         }
         let width = max(0, tuiClip.frame.width - 2 * Self.sidePadding)
-        let height = CGFloat(rows) * cell.height
-        let frame = CGRect(x: tuiClip.frame.minX + Self.sidePadding, y: tuiClip.frame.minY, width: width, height: height)
+        let rowsHeight = CGFloat(rows) * cell.height
+        // A body row's top, from the area's top: the host's row 0 where the
+        // clip shows it (the host is bottom-pinned and lifted by whole rows,
+        // so its rows rarely start a whole number of rows below the area's top).
+        let bodyRowTop = tuiHost.convert(CGPoint(x: 0, y: surface.frame.minY + frameLayer.frame.minY), to: view).y - tuiClip.frame.minY
+        let band = TerminalGridSizing(cellHeight: cell.height).headerBand(rows: rows, bodyRowTop: bodyRowTop)
+        let frame = CGRect(x: tuiClip.frame.minX + Self.sidePadding, y: tuiClip.frame.minY, width: width, height: band.height)
         // The host's first rows, where they would sit unclipped: host point
         // (x, y) is surface point (x, y) - surface.frame.origin, then the
         // presented layer's own point.
         let source = CGRect(x: -surface.frame.minX - frameLayer.frame.minX, y: -surface.frame.minY - frameLayer.frame.minY,
-                            width: width, height: height)
+                            width: width, height: rowsHeight)
         let unit = CGRect(x: source.minX / frameLayer.bounds.width, y: source.minY / frameLayer.bounds.height,
                           width: source.width / frameLayer.bounds.width, height: source.height / frameLayer.bounds.height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if tuiHeader.frame != frame { tuiHeader.frame = frame }
         tuiHeader.backgroundColor = surface.backgroundColor
-        tuiHeader.layer.contents = contents
-        tuiHeader.layer.contentsRect = unit
+        tuiHeaderContent.frame = CGRect(x: 0, y: band.rowsTop, width: width, height: rowsHeight)
+        tuiHeaderContent.contents = contents
+        tuiHeaderContent.contentsRect = unit
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
-        tuiHeaderRule.frame = CGRect(x: 0, y: height - hairline, width: width, height: hairline)
+        tuiHeaderRule.frame = CGRect(x: 0, y: band.height - hairline, width: width, height: hairline)
         CATransaction.commit()
         if tuiHeader.isHidden { tuiHeader.isHidden = false }
     }

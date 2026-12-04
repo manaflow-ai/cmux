@@ -152,6 +152,8 @@ final class TerminalDemoDriver {
         if selected.contains("kbinterrupt") { await keyboardInterrupt() }
         if selected.contains("kbtui") { await keyboardOverTUI() }
         if selected.contains("kbclaude") { await keyboardOverTUI(command: "claude") }
+        // The same with the agent's transcript streaming under its header (Aziz, 2026-12-04).
+        if selected.contains("kbclaudestream") { await keyboardOverTUI(command: "claude --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
         if selected.contains("historyfling") { await historyFling() }
         mark("end")
@@ -277,6 +279,7 @@ final class TerminalDemoDriver {
     /// `kbclaude` (opt-in): the same with the mock Claude Code screen (its
     /// header box on the first rows, the cursor in its input box at the
     /// bottom), whose header stays pinned above the keyboard.
+    /// `kbclaudestream` (opt-in): `kbclaude` with its transcript streaming.
     private func keyboardOverTUI(command: String? = nil) async {
         let program = command ?? (UserDefaults.standard.string(forKey: "CmuxMobileTerminalDemoTUI") == "htop" ? "htop" : "vim README.md")
         model.controller?.surface.sendText(program, pressReturn: true)

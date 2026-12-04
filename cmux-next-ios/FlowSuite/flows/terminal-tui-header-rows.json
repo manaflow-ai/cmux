@@ -1,0 +1,20 @@
+{
+  "id": "terminal-tui-header-rows",
+  "title": "With the keyboard up over a full-screen app (Claude Code), the pinned header ends on a row boundary of the transcript under it: no row is drawn half hidden under the header, also while the transcript streams",
+  "source": [
+    "regression:32"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalGridSizingTests",
+    "CmuxMobileTerminalTests/TerminalKeyboardNoResizeTests"
+  ],
+  "ui": [
+    "TerminalKeyboardNoResizeUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalGridSizing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/MockTerminalSession.swift",
+    "cmux-next-ios/UITests/TerminalKeyboardNoResizeUITests.swift"
+  ]
+}

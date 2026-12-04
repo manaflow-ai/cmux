@@ -109,6 +109,36 @@ import Testing
         #expect(sizing.keyboardPlacement(gridRows: 37, visibleHeight: 6 * 16, cursorRow: 36) == Placement(lift: 0, headerRows: 2))
     }
 
+    /// Aziz, 2026-12-04: Claude Code with the keyboard up showed a row half
+    /// hidden under the pinned header. The body is bottom-pinned, so its rows
+    /// start `visibleHeight mod cellHeight` below the area's top; a band of
+    /// exactly three rows ended inside a body row. The band ends on the
+    /// body's row boundary, its rows on the same pitch.
+    @Test func theHeaderBandEndsOnABodyRowBoundary() {
+        typealias Band = TerminalGridSizing.HeaderBand
+        let sizing = TerminalGridSizing(cellHeight: 16)
+        // Body rows at 7, 23, 39, 55...: the band covers rows down to 55.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 7) == Band(height: 55, rowsTop: 7))
+        // Any of the body's rows names the same pitch, above the area too.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 7 + 16 * 4) == Band(height: 55, rowsTop: 7))
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 7 - 16 * 9) == Band(height: 55, rowsTop: 7))
+        // On the pitch already: exactly the rows.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 32) == Band(height: 48, rowsTop: 0))
+        #expect(sizing.headerBand(rows: 2, bodyRowTop: -48) == Band(height: 32, rowsTop: 0))
+        // Layout rounding within half a point is on the boundary.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 16.3) == Band(height: 48, rowsTop: 0))
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 15.8) == Band(height: 48, rowsTop: 0))
+        // No rows, no band.
+        #expect(sizing.headerBand(rows: 0, bodyRowTop: 7) == Band(height: 0, rowsTop: 0))
+        // Every band ends on a body row boundary.
+        for offset in stride(from: 0.0, to: 16.0, by: 0.25) {
+            let band = sizing.headerBand(rows: 3, bodyRowTop: CGFloat(offset) + 160)
+            let past = (band.height - CGFloat(offset)).truncatingRemainder(dividingBy: 16)
+            #expect(min(past, 16 - past) < 0.5, "offset \(offset): band \(band)")
+            #expect(band.height - band.rowsTop == 48, "offset \(offset): band \(band)")
+        }
+    }
+
     @Test func aCursorUnderTheToolbarLiftsTheGridByWholeRows() {
         let sizing = TerminalGridSizing(cellHeight: 16)
         // vim on line 1 with the keyboard up: 17 rows clipped at the top.
