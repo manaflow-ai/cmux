@@ -197,12 +197,14 @@ pub(super) fn first_unshown(replayed: &[&str], shown: &[String]) -> Option<usize
         shown
             .iter()
             .rev()
-            .zip(replayed[..=at].iter().rev())
+            .zip(replayed.get(..=at).unwrap_or_default().iter().rev())
             .take_while(|(mine, theirs)| words(mine) == **theirs)
             .count()
     };
     let mut best: Option<(usize, usize)> = None;
-    for at in (0..replayed.len()).filter(|at| !newest.is_empty() && replayed[*at] == newest) {
+    let matches =
+        replayed.iter().enumerate().filter(|(_, prompt)| !newest.is_empty() && **prompt == newest);
+    for (at, _) in matches {
         let run = run(at);
         if best.is_none_or(|(_, most)| run > most) {
             best = Some((at, run));

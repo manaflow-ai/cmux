@@ -511,8 +511,10 @@ impl Hub {
             effort.as_deref(),
         ));
         let mut resume = json!({"argv": argv, "cwd": meta.cwd, "env": env});
-        if let Some(report) = resume_report(family, id, &meta.cwd) {
-            resume["report"] = report;
+        if let Some(report) = resume_report(family, id, &meta.cwd)
+            && let Some(fields) = resume.as_object_mut()
+        {
+            fields.insert("report".into(), report);
         }
         json!({"session": self.session_summary(session), "resume": resume})
     }

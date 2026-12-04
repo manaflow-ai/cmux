@@ -85,8 +85,8 @@ pub async fn run(
         json!({"sessionId": id, "terminalPid": std::process::id()})
     };
     // The person agreed that the agent's background work ends with it (`--stop-background`).
-    if stop_background {
-        params["stopsBackground"] = json!(true);
+    if stop_background && let Some(fields) = params.as_object_mut() {
+        fields.insert("stopsBackground".into(), json!(true));
     }
     if print {
         let answer = client.request(method::MUX_RELEASE_TO_WATCH, params).await?;
