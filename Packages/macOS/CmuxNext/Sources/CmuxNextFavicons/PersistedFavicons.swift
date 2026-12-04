@@ -37,6 +37,11 @@ nonisolated final class PersistedFavicons: Sendable {
         return data
     }
 
+    /// The write to `file` failed: its bytes are no longer known to be on disk.
+    func forget(_ file: URL) {
+        state.withLock { _ = $0.digests.removeValue(forKey: file.path) }
+    }
+
     /// `image` as PNG bytes; nil when it does not encode.
     static func png(_ image: CGImage) -> Data? {
         guard let data = CFDataCreateMutable(nil, 0),

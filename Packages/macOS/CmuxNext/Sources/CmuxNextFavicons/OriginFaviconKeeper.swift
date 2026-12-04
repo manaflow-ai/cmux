@@ -39,7 +39,7 @@ public final class OriginFaviconKeeper {
     /// Writes the icons: one serial queue, the newest icon per origin once per ``persistWindow``, an
     /// icon whose bytes are already on disk not again (``PersistedFavicons``).
     @ObservationIgnored private let writer: CoalescingFileWriter
-    @ObservationIgnored private let persisted = PersistedFavicons()
+    @ObservationIgnored private let persisted: PersistedFavicons
 
     /// How long a kept icon waits for a newer one of its origin before it is written. Two tabs of
     /// one site with different icons (GitHub's PR pages: open, merged, checks running) each keep
@@ -57,7 +57,12 @@ public final class OriginFaviconKeeper {
                 onLoaded: @escaping @MainActor () -> Void = {}) {
         self.directory = directory
         self.onLoaded = onLoaded
-        writer = CoalescingFileWriter(window: persistWindow)
+        let persisted = PersistedFavicons()
+        self.persisted = persisted
+        // A write that failed is tried again by the next keep of those bytes.
+        writer = CoalescingFileWriter(window: persistWindow) { url, error in
+            if !(error is PersistedFavicons.Unchanged) { persisted.forget(url) }
+        }
     }
 
     /// Icon files written so far (tests, measurement).

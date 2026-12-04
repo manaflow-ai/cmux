@@ -89,6 +89,19 @@ class AgentScanGuardTests(unittest.TestCase):
             result = subprocess.run([sys.executable, "-I", str(GUARD)], input=garbage, capture_output=True, text=True, env=env)
             self.assertEqual(result.returncode, 0, garbage)
 
+    def test_a_checkout_without_the_guard_never_blocks(self) -> None:
+        # Python exits 2 on a missing script, which Claude Code reads as "refuse": the hook command must
+        # let every command run in a checkout from before the guard existed.
+        for name, hooks in [("claude", ROOT / ".claude" / "settings.json"), ("codex", ROOT / ".codex" / "hooks.json")]:
+            config = json.loads(hooks.read_text())
+            command = next(hook["command"] for entry in config["hooks"]["PreToolUse"] for hook in entry["hooks"]
+                           if "agent_scan_guard.py" in hook["command"])
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "find ~ -name x"}})
+            env = {**os.environ, "CLAUDE_PROJECT_DIR": self.temp.name}
+            result = subprocess.run(["bash", "-c", command], input=payload, capture_output=True, text=True,
+                                    env=env, cwd=self.temp.name)
+            self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
+
     def test_claude_and_codex_hooks_run_it_before_every_shell_command(self) -> None:
         claude = json.loads((ROOT / ".claude" / "settings.json").read_text())
         commands = [hook["command"] for entry in claude["hooks"]["PreToolUse"] if entry.get("matcher") == "Bash"
