@@ -250,7 +250,8 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
     (1 to 2: two macOS guests per Mac), so legs on one host share its VM slots. vm_host is `offline` only on proof
     that no pool label is online (no routes then: nightly.yml skips the matrix and the build is not published),
     `online` when one is, `unknown` without a usable census: then every major routes by affinity, with the next ring
-    label as its fallback and one slot.
+    label as its fallback and one slot. A census that is complete but too old to judge `online` still drops the
+    labels no runner in it carries at all (a leg there would sit queued for 24 h); when that leaves none, `offline`.
     Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"""
     ring = [label for label in pool.get("ring") or [] if isinstance(label, str) and label]
     affinity = pool.get("affinity") or {}
@@ -261,7 +262,20 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
                    key=lambda name: int(VM_LABEL.match(name).group(1)))
     states = {label: label_state(env, now, label) for label in ring}
     known = any(state != "unknown" for state in states.values())
-    usable = [label for label in ring if states[label] == "online"] if known else list(ring)
+    # A census too old to say a runner is online still says which labels any runner carries at all: registration
+    # changes far slower than the 10 min freshness bound. Without that, a stale census routed legs to labels no
+    # runner had ever carried, and they sat queued for GitHub's 24 h bound while the run held the nightly-next
+    # promotion (run 47336874707, 2026-12-04: cmux-macos-vm-1..4 unregistered, cmux-lawrence-2 the only carrier).
+    registered = {name.lower() for r in census for name in r["labels"]}
+    if known:
+        usable = [label for label in ring if states[label] == "online"]
+    elif doc is not None:
+        usable = [label for label in ring if label.lower() in registered]
+        for label in ring:
+            if label.lower() not in registered:
+                states[label] = "not registered"
+    else:
+        usable = list(ring)
     lines = [f"the macOS VM pool: {', '.join(f'{label} {states[label]}' for label in ring)}"]
     if not usable:
         lines.append("no host of the macOS VM pool is online: the matrix is skipped and this run publishes nothing")
