@@ -582,12 +582,12 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, self.BILLING_GATE, "public enum BillingGate {\n    public static let billingEnabled = false\n}\n")
         version = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0"
         write(self.root, f"{version}/en-US.json", json.dumps({
-            "description": "A Cloud Chief answers. Read the Feed. Screen Sharing and Claude Teams. cmux Pro plans.",
+            "description": "A Cloud Chief answers. Read the Feed. Screen Sharing and Claude Teams. Call Chief over WebRTC. cmux Pro plans.",
             "supportUrl": "https://cmux.com/support"}))
         write(self.root, f"{version}/de-DE.json", json.dumps({"promotionalText": "Ein Cloud Chief", "keywords": "Feed,Mac"}))
         write(self.root, "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/03-feed.png", "png")
         messages = [f.message for f in self.hidden_feature_findings()]
-        for word in ("'Cloud'", "'Feed'", "'Screen Sharing'", "'Claude Teams'", "'cmux Pro'", "03-feed.png"):
+        for word in ("'Cloud'", "'Feed'", "'Screen Sharing'", "'Claude Teams'", "'Call Chief'", "'WebRTC'", "'cmux Pro'", "03-feed.png"):
             with self.subTest(word=word):
                 self.assertTrue(any(word in m for m in messages), messages)
         self.assertTrue(all(f.severity == "blocker" for f in self.hidden_feature_findings()))

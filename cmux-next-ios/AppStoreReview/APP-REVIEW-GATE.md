@@ -110,7 +110,7 @@ APP"):
 | `review-notes.sign-in` | 2.1 | a submission lane's notes give no demo account |
 | `metadata.keyword-trademark` | 2.3.7 | keywords that name another company or product |
 | `metadata.iap-claim` (warning) | 2.3.1 | a build that sells nothing whose en-US description says it sells in the app |
-| `metadata.hidden-feature` | 2.3.1, 2.3.3 | a listing field in any locale, or a screenshot file name, that names a feature whose release gate is off in the sources the app links: the Feed (`FeedGate.feedShipped`), cmux Cloud (`CloudGate.enabled`), Screen Sharing and Claude/Codex Teams (`UnfinishedFeature.releaseEnabled`), billing (`BillingGate.billingEnabled`) |
+| `metadata.hidden-feature` | 2.3.1, 2.3.3 | a listing field in any locale, or a screenshot file name, that names a feature whose release gate is off in the sources the app links: the Feed (`FeedGate.feedShipped`), cmux Cloud (`CloudGate.enabled`), Screen Sharing, Claude/Codex Teams, Chief calls, WebRTC transport, Match Mac theme and Long-Press Menus (`UnfinishedFeature.releaseEnabled`), billing (`BillingGate.billingEnabled`) |
 
 ## Standing rule: the store page is the app as it ships
 

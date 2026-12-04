@@ -225,9 +225,11 @@ HIDDEN_FEATURE_GATES = (
      re.compile(r"(?i)feed")),
     ("cmux Cloud", re.compile(r"\benum\s+CloudGate\b[\s\S]{0,4000}?\bstatic\s+var\s+enabled\s*=\s*false\b"),
      re.compile(r"\bCloud\b"), re.compile(r"(?i)cloud")),
-    ("Screen Sharing, Claude Teams and Codex Teams",
+    ("Screen Sharing, Claude and Codex Teams, Chief calls, WebRTC transport, Match Mac theme and Long-Press Menus",
      re.compile(r"\benum\s+UnfinishedFeature\b[\s\S]{0,4000}?\bvar\s+releaseEnabled\s*:\s*Bool\s*\{\s*false\s*\}"),
-     re.compile(r"(?i)\bscreen[ -]?shar\w*|\b(Claude|Codex) Teams\b"), re.compile(r"(?i)screen.?shar|teams")),
+     re.compile(r"(?i)\bscreen[ -]?shar\w*|\b(Claude|Codex) Teams\b|\bCall (my )?Chief\b|\bcalls?\b|\bWebRTC\b"
+                r"|\bMatch Mac theme\b|\bLong-Press Menus\b"),
+     re.compile(r"(?i)screen.?shar|teams|call|webrtc|long.?press")),
 )
 BILLING_LISTING_TERMS = (
     "billing (BillingGate.billingEnabled = false)",
