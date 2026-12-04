@@ -93,7 +93,7 @@ public final class CloudEnvironmentsSettings {
                 let answer = try await save(Self.saveArgs(request))
                 if let secrets = request.secrets, !secrets.isEmpty {
                     // A new environment's id is the save's answer; its secrets follow it there.
-                    guard let writeSecrets, let id = request.id ?? Self.savedID(answer) else {
+                    guard let writeSecrets, let id = request.id ?? (await Self.savedID(answer)) else {
                         try? await refresh()
                         return Result(error: strings.unavailable)
                     }
@@ -128,14 +128,14 @@ public final class CloudEnvironmentsSettings {
         (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }
 
-    private struct SavedAnswer: Decodable {
-        struct Environment: Decodable { var id: String }
+    private nonisolated struct SavedAnswer: Decodable, Sendable {
+        nonisolated struct Environment: Decodable, Sendable { var id: String }
         var environment: Environment?
         var id: String?
     }
 
     /// The environment a Save answered (`{environment: {id}}`, or a bare record).
-    static func savedID(_ answer: Data) -> String? {
+    @concurrent nonisolated static func savedID(_ answer: Data) async -> String? {
         guard let saved = try? JSONDecoder().decode(SavedAnswer.self, from: answer) else { return nil }
         return saved.environment?.id ?? saved.id
     }
