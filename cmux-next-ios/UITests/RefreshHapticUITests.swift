@@ -117,9 +117,10 @@ final class RefreshHapticUITests: XCTestCase {
 
     // MARK: The pull
 
-    /// One full pull, held, then let go: exactly one refresh, which ran at least the minimum; exactly
-    /// one arm haptic; the indicator still up a third of a second after the reload answered; the rows
-    /// back where they were (no jump) once it ends.
+    /// One full pull, held, then let go: exactly one refresh, which ran at least the minimum though the
+    /// reload answered at once; one arm haptic per pull; the rows back where they were (no jump) once it
+    /// ends. The `2-refreshing` frame is the first one after the finger lifts (XCUITest returns from the
+    /// drag only then); the video shows the wheel turning under the held finger.
     @MainActor
     private func pullAndCheck(_ app: XCUIApplication, row: XCUIElement, homes: [CGFloat], before: Ledger,
                               mode: String, screen: String, ownWheel: Bool) {
