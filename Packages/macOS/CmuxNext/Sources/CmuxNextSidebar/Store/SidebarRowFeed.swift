@@ -360,7 +360,7 @@ public final class SidebarRowFeed {
             let (id, entry) = picked[index]
             let generation = entry.generation
             let cancel = entry.cancel
-            withObservationTracking {
+            SingleArmedTracking().track(shape: []) {
                 _ = cancel.epoch
                 body()
             } onChange: { [weak self] in
