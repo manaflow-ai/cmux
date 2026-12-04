@@ -57,6 +57,13 @@ set -euo pipefail
 # KeepAlive) runs scripts/ci/cmux_next_pair_e2e.py --hold: it launches the Mac app signed in, pairs the phone,
 # writes pair.json and holds; when the Mac app exits it ends and launchd starts it again, so a crash or a reboot
 # heals with a fresh pairing. The supervisor keeps the phone's app running in between.
+#
+# Data floor (IOS_LIVE_MIN_FREE_GIB, default 40, 0 turns it off): a slot is 10-35 GiB each of src, test-src and
+# test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
+# IOS_LIVE_ROOT), `slot-take` takes no new slot (exit 3, as when every slot is held, so the client goes on to the next
+# host; a holder still renews hers), `test-start` starts no run (exit 3) and the warm keeper starts no build.
+# aws-m4pro-7, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
+# whose df says nothing readable (Linux df has no -g) keeps no floor.
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
@@ -94,6 +101,11 @@ elif [[ -n "$slot" ]]; then
   pooled=1
 fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
+# The client always sends IOS_LIVE_MIN_FREE_GIB, so a caller's floor never carries over to the next caller; host.conf
+# (the last take's) is for the launchd supervisor, which has no client env. Base 10: "040" is 40, not octal 32.
+min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
+[[ "$min_free" =~ ^[0-9]{1,6}$ ]] || { echo "ios-live: bad IOS_LIVE_MIN_FREE_GIB $min_free" >&2; exit 1; }
+min_free=$((10#$min_free))
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
 # AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
@@ -111,6 +123,16 @@ die() { echo "ios-live: $*" >&2; exit 1; }
 # two pairs on the shared agent account never see each other's Mac.
 pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"; echo "livepair-$h-$1"; }
 signin_file="$base_root/signin/agent.json"
+# below_floor: the Data volume that holds base_root has less than min_free GiB free (the top of this file). Sets
+# data_free (empty when df says nothing readable, which is never below the floor).
+data_free=""
+below_floor() {
+  data_free="$(df -g "$base_root" 2>/dev/null | awk 'NR == 2 { print $4 }')" || data_free=""
+  [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < min_free ))
+}
+# floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
+# may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
+floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
 # The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
 # fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
 # tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
@@ -218,7 +240,7 @@ import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
 LOG_BASE = base
 '"$lease_log_py"'
-only_built = len(sys.argv) > 6 and sys.argv[6] == "built"
+mode = sys.argv[6] if len(sys.argv) > 6 else ""  # "built": no cold slot; "own": a renewal only (the Data floor)
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
     lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -241,7 +263,7 @@ def built(i):
     except Exception: return False
 # Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
 # built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
-for pick in ("own", "built") if only_built else ("own", "built", "free"):
+for pick in {"own": ("own",), "built": ("own", "built")}.get(mode, ("own", "built", "free")):
     for i in range(1, n + 1):
         if pick == "built" and not built(i): continue
         lock, path, cur = read(i)
@@ -708,8 +730,16 @@ warm_tick() {
   [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
-  [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
+  # The stamp's age by python, not BSD `stat -f %m`, so the tests read it on Linux too.
+  python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < float(sys.argv[2]) else 1)' "$stamp" "$every" 2>/dev/null && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
+  # Under the Data floor no warm build starts (each is a checkout, a DerivedData and a test tree). Said at most once per
+  # IOS_LIVE_WARM_EVERY: the stamp is touched as for a start.
+  if below_floor; then
+    echo "$(date -u +%FT%TZ) warm: Data $data_free GiB free, under the $min_free GiB floor; no warm build" >&2
+    touch "$stamp"; return 0
+  fi
   # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
   tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" \
     || tip="$(set -o pipefail; git ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
@@ -738,8 +768,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
-# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts).
-supervisor_version=3
+# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: the Data floor stops warm builds).
+supervisor_version=4
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -829,8 +859,16 @@ case "$cmd" in
 warm_slots=$IOS_LIVE_WARM_SLOTS"
     [[ -z "${IOS_LIVE_WARM_EVERY:-}" ]] || conf="$conf
 warm_every=$IOS_LIVE_WARM_EVERY"
+    [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]] || conf="$conf
+min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
       printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
+    fi
+    # Under the Data floor only your own slot renews; a new holder is turned away (exit 3, as "every slot is held").
+    if below_floor; then
+      rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?
+      (( rc == 3 )) && floor_refuse "no new slot here"
+      exit "$rc"  # 0: your slot renewed; anything else is slots_py's own failure, not the floor
     fi
     slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
@@ -920,6 +958,9 @@ except Exception: print(0)' "$root/state.json")" ;;
       pair-e2e) [[ -f "$signin_file" ]] || die "pair-e2e needs this host's agent session: ios-live signin $(hostname -s)" ;;
       *) die "test runs cmux-next-ios-sim.sh test, shots, build or pair-e2e (got ${args[0]:-nothing})" ;;
     esac
+    # A run grows test-src and test-dd; under the Data floor it would fill the volume (cmux10s-mac-mini, 2026-12-04: a
+    # UI test's app install found no space and xcodebuild retried it for 58 min, no test run).
+    ! below_floor || floor_refuse "no test run here"
     id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
