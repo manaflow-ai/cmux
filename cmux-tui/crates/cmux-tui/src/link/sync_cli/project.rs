@@ -174,15 +174,36 @@ fn code(answer: &Value) -> Option<&str> {
     answer.get("error_code").and_then(Value::as_str)
 }
 
-/// One file of the manifest as this Mac reads it.
+/// One file of the manifest as this Mac reads it. Its path is the manifest's ([`Listed::path`]):
+/// a folder of 775,000 files held each path twice more (here and as an absolute `PathBuf`), about
+/// 300 MB of a server that lives as long as its chat.
 struct Served {
     /// What it is read from: the file listed, or the file at its path since a change re-listed it
     /// (a rewrite by rename, as git writes its index, is a new inode).
-    file: Mutex<LocalFile>,
-    relative: String,
+    file: Mutex<ReadFrom>,
     /// Its size and modification time in the manifest.
     size: u64,
     mtime_ns: i64,
+}
+
+/// Where a [`Served`] file's bytes come from.
+#[derive(Clone)]
+enum ReadFrom {
+    /// The file at its manifest path below the folder, with the device and inode it had when
+    /// listed (`None`: open whatever is there, as [`local::open_listed`] does).
+    Listed(Option<(u64, u64)>),
+    /// Anything else: a checked file, bytes made here, or a file outside the folder (the carry).
+    Other(LocalFile),
+}
+
+impl ReadFrom {
+    /// `file`, listed at `relative` below `folder`, in the form a [`Served`] keeps.
+    fn of(folder: &Path, relative: &str, file: LocalFile) -> Self {
+        match &file.source {
+            Origin::File(path) if path == &folder.join(relative) => Self::Listed(file.id),
+            _ => Self::Other(file),
+        }
+    }
 }
 
 const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
@@ -761,6 +782,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // What Bring Back plans against (project_back.rs): the manifest this session starts from.
     record_listing(&name, &at, &folder, &encoded);
     print_ready(&answer);
+    release_free_pages();
     serve_full(&socket, &name, &at, &folder, &encoded, &listed, (stream, packed));
     Ok(Value::Null)
 }
@@ -788,6 +810,27 @@ fn print_ready(answer: &Value) {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{answer}");
     let _ = stdout.flush();
+}
+
+/// Gives the system back the pages the listing freed. Listing, encoding and Bring Back's base
+/// (one map and one JSON copy of every file) peak at several times what serving keeps, and
+/// macOS's allocator holds freed small blocks: a server of 775,000 files stayed at its peak for
+/// the chat's whole life.
+pub(super) fn release_free_pages() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: the thread-safe allocator API takes NULL for every zone and zero for no goal.
+        // No pointer of this process's is passed.
+        let _ = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: MT-Safe in glibc; zero returns every free whole page. No pointer is passed.
+        let _ = unsafe { libc::malloc_trim(0) };
+    }
 }
 
 /// Serves the whole listing on `stream` and every redial after it, until the machine is gone.
@@ -1291,10 +1334,8 @@ fn from_set(
             mtime_ns: mtime,
             link: None,
         });
-        kept.push((
-            relative.clone(),
-            Served { file: Mutex::new(file), relative, size, mtime_ns: mtime },
-        ));
+        let file = ReadFrom::of(folder, &relative, file);
+        kept.push((relative, Served { file: Mutex::new(file), size, mtime_ns: mtime }));
     }
     for (relative, linked) in &set.links {
         let mtime = std::fs::symlink_metadata(folder.join(relative))
@@ -1539,25 +1580,42 @@ fn read_range(opened: &std::fs::File, size: u64, offset: u64, len: u32) -> Optio
 const STABLE_TRIES: u32 = 3;
 
 impl Listed {
+    /// The manifest path of entry `entry`, relative to the folder.
+    fn path(&self, entry: u32) -> String {
+        self.manifest.path_of(entry)
+    }
+
+    /// Opens what `from` names for entry `entry`, as [`open`] does.
+    fn open(&self, entry: u32, from: &ReadFrom) -> anyhow::Result<std::fs::File> {
+        match from {
+            ReadFrom::Listed(id) => local::open_listed(&self.root.join(self.path(entry)), *id),
+            ReadFrom::Other(file) => open(file),
+        }
+    }
+
     /// The file at `served`'s path now (RFD 0007, hard case 7: the Mac re-lists a file that
     /// changed): opened below the folder one name at a time with no symlink followed, a regular
     /// file, the folder still the one listed. It becomes what `served` is read from.
-    fn relist(&self, served: &Served) -> Option<std::fs::File> {
+    fn relist(&self, entry: u32, served: &Served) -> Option<std::fs::File> {
         let (opened, identity, root) =
-            super::place::open_beneath(&self.root, &served.relative).ok()?;
+            super::place::open_beneath(&self.root, &self.path(entry)).ok()?;
         if self.root_identity.is_some_and(|listed| listed != root) {
             return None;
         }
-        let mut file = served.file.lock().unwrap_or_else(PoisonError::into_inner);
-        match &mut file.source {
-            Origin::File(_) => file.id = Some(identity),
-            Origin::Checked(checked) => {
-                if checked.root_identity != root {
-                    return None;
+        let mut from = served.file.lock().unwrap_or_else(PoisonError::into_inner);
+        match &mut *from {
+            ReadFrom::Listed(id) => *id = Some(identity),
+            ReadFrom::Other(file) => match &mut file.source {
+                // The carry, outside the folder: never another file at a path inside it.
+                Origin::File(_) => return None,
+                Origin::Checked(checked) => {
+                    if checked.root_identity != root {
+                        return None;
+                    }
+                    checked.identity = identity;
                 }
-                checked.identity = identity;
-            }
-            Origin::Bytes(_) => return None,
+                Origin::Bytes(_) => return None,
+            },
         }
         Some(opened)
     }
@@ -1568,16 +1626,17 @@ impl Source for Listed {
         let Some(Some(served)) = self.served.get(entry as usize) else {
             return Part::status(wire::REFUSED);
         };
-        let file = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        if let Origin::Bytes(bytes) = &file.source {
+        let from = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let ReadFrom::Other(LocalFile { source: Origin::Bytes(bytes), .. }) = &from {
             let start = usize::try_from(offset).unwrap_or(usize::MAX).min(bytes.len());
             let end = start.saturating_add(len as usize).min(bytes.len());
             return Part::ok(bytes.get(start..end).unwrap_or_default().to_vec());
         }
         for _ in 0..STABLE_TRIES {
             // The file read so far; another one at its path once it was replaced.
-            let file = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let Some(opened) = open(&file).ok().or_else(|| self.relist(served)) else {
+            let from = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let Some(opened) = self.open(entry, &from).ok().or_else(|| self.relist(entry, served))
+            else {
                 return Part::status(wire::FAILED);
             };
             let Ok(before) = opened.metadata() else { return Part::status(wire::FAILED) };

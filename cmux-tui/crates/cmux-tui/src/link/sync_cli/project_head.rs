@@ -112,6 +112,7 @@ pub(super) fn serve_head(
     });
     drop(close_head);
     drop(head);
+    super::release_free_pages();
     let (full, _carry, encoded, stream) = prepared.map_err(|error| {
         // The whole folder will not come: the machine goes on with the head and tells the agent
         // why, instead of holding the folder's sync for good (`projection-head-only-v1`).
