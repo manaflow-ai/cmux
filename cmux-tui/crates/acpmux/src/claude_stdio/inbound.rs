@@ -519,7 +519,9 @@ impl Translator {
                         }
                         // ACP content replaces the call's content: a finished edit
                         // keeps its diff, and a failed one says why.
-                        let content = match self.edits.lock().await.remove(tool) {
+                        // Taken out first: the edits lock is not held while the content is built.
+                        let edits = self.edits.lock().await.remove(tool);
+                        let content = match edits {
                             Some(diffs) if !is_err => {
                                 settle_write(diffs, &text, line.get("tool_use_result"))
                             }

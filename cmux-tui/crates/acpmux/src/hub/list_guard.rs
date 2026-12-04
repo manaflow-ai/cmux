@@ -129,13 +129,22 @@ impl Events {
     /// an attach): it is stamped and told before the next list position is read
     /// ([`Self::tell_untold`]).
     fn stamp_own(&self, session: &str) {
-        self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned());
+        let mut untold = self.untold.lock().unwrap_or_else(|e| e.into_inner());
+        // The id is copied only when it is not held yet: a streaming chat is marked on every
+        // record, under this hub-wide lock.
+        if !untold.contains(session) {
+            untold.insert(session.to_owned());
+        }
     }
 
     /// Marks `session`'s row changed by its agent's stream alone (a chunk's preview, a tool
     /// call's `turn.doing`): told at a read, at most once per [`STREAM_TELL_EVERY`].
     fn stamp_streamed(&self, session: &str) {
-        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).waiting.insert(session.to_owned());
+        let mut streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
+        // Per chunk of every streaming chat: no copy of an id the set already holds.
+        if !streamed.waiting.contains(session) {
+            streamed.waiting.insert(session.to_owned());
+        }
     }
 
     /// The rows waiting to be told for their agent's stream: their `updatedAt` may have moved
