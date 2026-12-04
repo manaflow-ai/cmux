@@ -38,3 +38,31 @@ fn an_older_daemon_reads_as_unasked() {
     let (line, status) = line(Ok(Said::Unasked), 1);
     assert_eq!((status, &line["unasked"]), (0, &json!(true)));
 }
+
+#[test]
+fn an_sr2_chat_stays_on_this_mac() {
+    // Move to Cloud on an sr2 chat is refused before anything moves: its internal
+    // multi-account logins never go to a Cloud VM.
+    let sr2 = [
+        json!({"harness": "claude-sr2"}),
+        json!({"harness": "claude-sr2-pipe"}),
+        json!({"harness": "claude", "route": "SR2 gateway (gateway:8443)"}),
+        json!({"harness": "claude", "authSource": "SR2 account pool (sr2 claude)"}),
+    ];
+    for info in &sr2 {
+        assert!(uses_sr2(info), "{info} is an sr2 chat");
+    }
+    let customer = [
+        json!({"harness": "claude", "route": "Direct (Anthropic)", "authSource": "Claude.ai login"}),
+        json!({"harness": "codex"}),
+        json!({}),
+    ];
+    for info in &customer {
+        assert!(!uses_sr2(info), "{info} moves");
+    }
+    let refused = Refused { code: "move.sr2".into(), error: SR2_STAYS.into(), side: "source" };
+    let (line, status) = line(Err(refused), 3);
+    assert_eq!(status, 1);
+    assert_eq!(line["error"], "This chat uses sr2 and stays on this Mac.");
+    assert_eq!(line["error_code"], "move.sr2");
+}

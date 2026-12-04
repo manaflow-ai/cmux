@@ -81,8 +81,31 @@ fn predates(error: &CallError) -> bool {
     matches!(error, CallError::Refused { code, .. } if code == "agent_transfer.bad_request")
 }
 
-/// Asks: the machine's capabilities, the chat's info from the source, then the machine.
+/// The words a Move to Cloud of an sr2 chat stops with, before anything moves.
+pub(super) const SR2_STAYS: &str = "This chat uses sr2 and stays on this Mac.";
+
+/// Whether the chat whose `_acpmux/info` is `info` runs on sr2: its route or sign-in is sr2's
+/// account pool (`acpmux::session_status`), or its harness profile is the sr2 launcher
+/// (`claude-sr2`, `claude-sr2-pipe`). Such a chat never moves to a Cloud machine: that would put
+/// the internal multi-account logins on a Cloud VM.
+pub(super) fn uses_sr2(info: &Value) -> bool {
+    let says_sr2 = |key: &str| info[key].as_str().is_some_and(|text| text.starts_with("SR2"));
+    says_sr2("route")
+        || says_sr2("authSource")
+        || info["harness"].as_str().is_some_and(acpmux::sr2_priority::is_sr2_launcher)
+}
+
+/// Asks: the chat's info from the source (an sr2 chat stops here), the machine's
+/// capabilities, then the machine.
 pub(super) fn ask(args: &Args) -> Result<Said, Refused> {
+    let info = match source_info(&args.from, args.surface) {
+        Ok(info) => info,
+        Err(error) if predates(&error) => return Ok(Said::Unasked),
+        Err(error) => return Err(refused("source", error)),
+    };
+    if uses_sr2(&info["info"]) {
+        return Err(Refused { code: "move.sr2".into(), error: SR2_STAYS.into(), side: "source" });
+    }
     let mut target = Daemon::connect(&args.to).map_err(|e| refused("target", e))?;
     let identity =
         target.call("identify", json!({}), ASK_TIMEOUT).map_err(|e| refused("target", e))?;
@@ -91,11 +114,6 @@ pub(super) fn ask(args: &Args) -> Result<Said, Refused> {
     if !serves {
         return Ok(Said::Unasked);
     }
-    let info = match source_info(&args.from, args.surface) {
-        Ok(info) => info,
-        Err(error) if predates(&error) => return Ok(Said::Unasked),
-        Err(error) => return Err(refused("source", error)),
-    };
     let session = info["session"].as_str().unwrap_or_default();
     let manifest = acpmux::transfer_preflight::manifest(session, &info["info"]);
     let mut params = json!({"manifest": manifest});
