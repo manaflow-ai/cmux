@@ -112,6 +112,7 @@ fn sync_pull_and_project_back_refuse_a_folder_turned_off_before_they_dial() {
                 name: "x".into(),
                 remote: "/remote/x".into(),
                 local: folder.clone(),
+                listed_at_ns: None,
             },
             false,
         );

@@ -8,7 +8,11 @@
 //!    `target`) counted, not listed: they stay on the machine (`kept_on_machine` in the summary);
 //! 2. this Mac's stat of each path they touch, against the manifest the session started from
 //!    (kept here by `serve`, [`record`]), planned by [`cmux_projection::way_back::plan`]: writes,
-//!    deletes, mode changes and named conflicts. New paths this Mac's git ignores stay there;
+//!    deletes, mode changes and named conflicts. That is a three-way per file: the manifest is
+//!    the base, this Mac's file and the machine's upper layer the two sides. A file touched here
+//!    since the listing (its change time) whose size and modification time still match is
+//!    settled by its bytes ([`super::project_base`]): an edit that kept both is this Mac's change,
+//!    so it is never overwritten. New paths this Mac's git ignores stay there;
 //! 3. only the files the plan writes or names come over (`projection.files`, in batches of
 //!    bounded paths and bytes), and the upper's
 //!    `.git` files of each repository go through the HEAD and index three-way
@@ -46,6 +50,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::local::{self, GitDirs};
 use super::place::{self, Dir, Expected, Transaction};
+use super::project_base::{self, Rechecked};
 use super::pull::Staging;
 use super::{Back, git_back, merge, names};
 
@@ -63,6 +68,11 @@ pub(crate) struct Recorded {
     pub name: String,
     pub remote: String,
     pub local: PathBuf,
+    /// When this Mac began listing the folder (nanoseconds since the epoch, this Mac's clock): a
+    /// file whose change time is later was touched here since ([`super::project_base`]). None in
+    /// a record from before it was kept.
+    #[serde(default)]
+    pub listed_at_ns: Option<i64>,
 }
 
 fn records_dir() -> anyhow::Result<PathBuf> {
@@ -79,8 +89,12 @@ pub(crate) fn record(name: &str, remote: &str, local: &Path, encoded: &[u8]) -> 
     let temp = dir.join(format!(".{name}.manifest.{}", std::process::id()));
     std::fs::write(&temp, encoded)?;
     std::fs::rename(&temp, &manifest)?;
-    let recorded =
-        Recorded { name: name.to_owned(), remote: remote.to_owned(), local: local.to_path_buf() };
+    let recorded = Recorded {
+        name: name.to_owned(),
+        remote: remote.to_owned(),
+        local: local.to_path_buf(),
+        listed_at_ns: project_base::listing_started(),
+    };
     std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&recorded)?)?;
     Ok(())
 }
@@ -404,8 +418,11 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
 
     let planned_at = Instant::now();
     let touched = way_back::touched(&manifest, &changed.upper, &changed.whiteouts);
-    let mac: BTreeMap<String, MacStat> =
-        touched.iter().filter_map(|path| Some((path.clone(), mac_stat(&root, path)?))).collect();
+    // The three-way's base is the listing: a file touched here since whose size and time still
+    // match it is settled by its bytes ([`project_base`]), so an edit that kept both is a
+    // conflict, never overwritten.
+    let listed_at = project_base::listed_at(found, &records_dir()?);
+    let (mac, rechecked) = mac_now(&root, &manifest, &touched, listed_at)?;
     let mut plan =
         way_back::plan(&manifest, &changed.upper, &changed.whiteouts, &mac, &names::folded_path);
     let ignored = keep_ignored_home(&root, &manifest, &mut plan)?;
@@ -580,6 +597,12 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
         "dropped": dropped,
         "edited_since": edited_since,
         "freed_bytes": freed_bytes,
+        // Files touched here since the listing with the size and time it listed: how many were
+        // hashed, and how many hold other bytes than listed, or bytes the listing never hashed
+        // (each a conflict above, never overwritten).
+        "rechecked": {"files": rechecked.files, "bytes": rechecked.bytes,
+                      "changed_here": rechecked.changed, "no_base": rechecked.no_base,
+                      "ms": rechecked.ms},
         "timings": {"listed_ms": listed_ms, "plan_ms": plan_ms, "fetched_ms": fetched_ms,
                     "applied_ms": applied_ms, "total_ms": ms(started)},
     })))
@@ -749,8 +772,25 @@ fn diff_stage(
     Ok(diffs)
 }
 
+/// This Mac's stat of each of `paths` (absent when missing), each file touched since the listing
+/// began at `listed_at` (None: not known) settled against the listing by its bytes
+/// ([`project_base::recheck`]).
+fn mac_now(
+    root: &Path,
+    manifest: &Manifest,
+    paths: &[String],
+    listed_at: Option<i64>,
+) -> anyhow::Result<(BTreeMap<String, MacStat>, Rechecked)> {
+    let mut mac: BTreeMap<String, MacStat> = paths
+        .iter()
+        .filter_map(|path| Some((path.clone(), mac_stat(root, path, listed_at)?)))
+        .collect();
+    let rechecked = project_base::recheck(root, manifest, &mut mac)?;
+    Ok((mac, rechecked))
+}
+
 /// This Mac's path, stat'ed without following a link at its end; None when missing.
-fn mac_stat(root: &Path, relative: &str) -> Option<MacStat> {
+fn mac_stat(root: &Path, relative: &str, listed_at: Option<i64>) -> Option<MacStat> {
     let path = root.join(relative);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     let kind = if meta.is_dir() {
@@ -772,6 +812,8 @@ fn mac_stat(root: &Path, relative: &str) -> Option<MacStat> {
         mode,
         mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
         link,
+        touched: kind == Kind::File
+            && project_base::touched_since(listed_at, meta.ctime(), meta.ctime_nsec()),
     })
 }
 
@@ -877,7 +919,7 @@ fn git_base_known(root: &Path, manifest: &Manifest, repo: &str, dirs: &GitDirs) 
     files.iter().all(|file| {
         let relative = format!("{prefix}/{file}");
         let listed = manifest.resolve(&relative).and_then(|index| manifest.entry(index));
-        match (listed, mac_stat(root, &relative)) {
+        match (listed, mac_stat(root, &relative, None)) {
             (None, None) => true,
             (Some(entry), Some(now)) => {
                 entry.kind == now.kind && entry.size == now.size && entry.mtime_ns == now.mtime_ns
@@ -899,7 +941,7 @@ struct Applied {
 }
 
 /// SHA-256 of this Mac's file at `relative` and its permissions, as a transaction checks it.
-fn expected_here(root: &Dir, relative: &str) -> anyhow::Result<Expected> {
+pub(super) fn expected_here(root: &Dir, relative: &str) -> anyhow::Result<Expected> {
     let (parent, name) =
         place::parent_of(root, relative)?.with_context(|| format!("{relative} is gone here"))?;
     let mut file = parent.open_file(&name)?;

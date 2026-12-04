@@ -64,6 +64,7 @@ pub(crate) mod live;
 pub(crate) mod offload;
 pub(crate) mod project;
 pub(crate) mod project_back;
+mod project_base;
 mod project_hot;
 mod project_kept;
 pub(crate) mod project_pin;

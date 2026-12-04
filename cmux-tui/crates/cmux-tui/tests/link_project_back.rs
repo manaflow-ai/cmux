@@ -488,7 +488,17 @@ fn plan_alone(files: usize) -> Value {
         let mac: BTreeMap<String, MacStat> = touched
             .into_iter()
             .map(|path| {
-                (path, MacStat { kind: Kind::File, size: 10, mode: 0o644, mtime_ns: 1, link: None })
+                (
+                    path,
+                    MacStat {
+                        kind: Kind::File,
+                        size: 10,
+                        mode: 0o644,
+                        mtime_ns: 1,
+                        link: None,
+                        touched: false,
+                    },
+                )
             })
             .collect();
         let plan = way_back::plan(&manifest, &upper, &[], &mac, &|path: &str| path.to_lowercase());
