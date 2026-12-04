@@ -423,7 +423,23 @@ pub fn new_session_rules(
 
 /// Puts `rules` into the params of a `session/new` ([`session_rules`]).
 pub fn send_session_rules(params: &mut Value, rules: String) {
-    params["_meta"]["antigravity"]["systemPrompt"] = json!({"append": rules});
+    /// The object at `key` in `parent`, made when it is missing or null; None when it holds another value.
+    fn object_at<'a>(parent: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+        if parent.is_null() {
+            *parent = json!({});
+        }
+        let child = parent.as_object_mut()?.entry(key).or_insert(Value::Null);
+        if child.is_null() {
+            *child = json!({});
+        }
+        child.is_object().then_some(child)
+    }
+    if let Some(antigravity) =
+        object_at(params, "_meta").and_then(|meta| object_at(meta, "antigravity"))
+        && let Some(fields) = antigravity.as_object_mut()
+    {
+        fields.insert("systemPrompt".into(), json!({"append": rules}));
+    }
 }
 
 /// Whether the params of a `session/new` carry the rules ([`send_session_rules`]).

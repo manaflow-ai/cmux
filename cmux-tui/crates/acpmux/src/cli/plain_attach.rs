@@ -87,7 +87,8 @@ pub(crate) async fn plain_attach_as(
         }
         // Print new whole items, and stream the trailing assistant item.
         while printed < t.items.len().saturating_sub(1) {
-            match &t.items[printed] {
+            let Some(item) = t.items.get(printed) else { break };
+            match item {
                 // The streamed assistant item: finish its open line.
                 Item::Assistant { text } if assistant_len > 0 => {
                     println!("{}", text.get(assistant_len..).unwrap_or(""));
