@@ -35,8 +35,8 @@ export function useListBox(ref: React.RefObject<HTMLElement | null>): ListBox {
     // of whether this one changed.
     let own: ListBox | undefined;
     const measure = (fromObserver: boolean) => {
-      // No layout box at all (a hidden view): keep the last box, or every row would be measured again on show.
-      if (node.getClientRects().length === 0 || node.clientHeight <= 0) return;
+      // No box (a hidden view): keep the last box, or every row would be measured again on show.
+      if (node.clientHeight <= 0) return;
       const lane = Math.max(0, node.offsetWidth - node.clientWidth);
       const width = node.clientWidth + lane;
       const shell = node.closest<HTMLElement>(".acpmux-shell")?.clientWidth;
@@ -115,4 +115,30 @@ export function useRetryTarget(rows: readonly AcpmuxRow[]): { promptId?: string;
   const target = useMemo(() => scanner.scan(rows), [scanner, rows]);
   const { promptId, footerId } = target;
   return useMemo(() => ({ promptId, footerId }), [promptId, footerId]);
+}
+
+/// The clear line: where what floats over the list's top starts (Jump to new, a subagent view's
+/// corner). It is the lower of where the list shows (the scroller's top, plus the part a one-tab
+/// pane's row floats over) and the header's bottom, so nothing placed from it reaches the tab strip
+/// (https://github.com/manaflow-ai/cmux/issues/40021). Measured only while something floats there
+/// (`floats`); a header or scroller that resizes moves the line before paint.
+export function useClearTop(ref: React.RefObject<HTMLElement | null>, floats: boolean, topInset: number): number {
+  const [clearTop, setClearTop] = useState(topInset);
+  useLayoutEffect(() => {
+    const scroller = ref.current;
+    if (!floats || !scroller) return;
+    const header = scroller.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-header") ?? null;
+    const measure = () => {
+      const below = header ? header.offsetTop + header.offsetHeight : 0;
+      const line = Math.max(scroller.offsetTop + topInset, below);
+      setClearTop((now) => (now === line ? now : line));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => flushSync(measure));
+    observer.observe(scroller);
+    if (header) observer.observe(header);
+    return () => observer.disconnect();
+  }, [ref, floats, topInset]);
+  return clearTop;
 }

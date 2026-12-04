@@ -40,20 +40,24 @@ export type RowMeasure = {
   status: string;
   /// What of the row was open (conversation/rowOpenState.ts).
   open: string;
+  /// The look it was drawn in (`ListInput.look`): the chat's density, text size, fonts and zoom.
+  look?: unknown;
 };
 
 /// Whether `measure` still places `rows[index]`, which is not mounted: nothing measures such a row
-/// again, so its height holds only for the same version, width, neighbours and open state. A mounted
-/// row needs no check, its observer reports every change.
+/// again, so its height holds only for the same version, width, look, neighbours and open state. A
+/// mounted row needs no check, its observer reports every change. `look`: the look the rows are drawn
+/// in now, compared by identity: a row may fill the same width at another density or text size.
 export function measureHolds(
   measure: RowMeasure,
   rows: readonly AcpmuxRow[],
   index: number,
   width: number,
   sessionId: string | undefined,
+  look?: unknown,
 ): boolean {
   const row = rows[index]!;
-  if (measure.version !== row.version || measure.width !== width) return false;
+  if (measure.version !== row.version || measure.width !== width || measure.look !== look) return false;
   const next = nextDrawnRow(rows, index);
   if (measure.actions !== keepsReplyRoom(row, next)) return false;
   if (measure.status !== (statusEdge(row, next, prevDrawnRow(rows, index)) ?? "")) return false;

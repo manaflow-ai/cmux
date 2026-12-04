@@ -5,6 +5,7 @@ import {
   contentHeight,
   footOrigin,
   indexOfId,
+  measureHolds,
   placeList,
   roomAround,
   topFor,
@@ -208,5 +209,29 @@ describe("placeList", () => {
     const placed = placeList(rows, estimateOf(rows), 600, 0, () => 80);
     const narrow = placeList(rows, estimateOf(rows, 70), 400, 0, () => undefined, placed);
     expect(narrow.layout.geometry.heightAt(0)).toBe(70);
+  });
+});
+
+describe("measureHolds", () => {
+  const rows = makeRows(3);
+  const LOOK = { density: "comfortable" };
+  const measure = { height: 80, width: 600, version: 1, actions: false, status: "", open: "", look: LOOK };
+
+  test("a kept height places a row drawn the same: version, width and look", () => {
+    expect(measureHolds(measure, rows, 1, 600, "chat", LOOK)).toBe(true);
+  });
+
+  test("another width, version or look drops it", () => {
+    expect(measureHolds(measure, rows, 1, 500, "chat", LOOK)).toBe(false);
+    expect(measureHolds({ ...measure, version: 2 }, rows, 1, 600, "chat", LOOK)).toBe(false);
+    // The same width at another density or text size: the row is drawn anew.
+    expect(measureHolds(measure, rows, 1, 600, "chat", { density: "compact" })).toBe(false);
+    // An equal look that is another object is another look: the caller keeps one per look.
+    expect(measureHolds(measure, rows, 1, 600, "chat", { density: "comfortable" })).toBe(false);
+  });
+
+  test("a list that tells no look compares none", () => {
+    const { look: _look, ...plain } = measure;
+    expect(measureHolds(plain, rows, 1, 600, "chat")).toBe(true);
   });
 });
