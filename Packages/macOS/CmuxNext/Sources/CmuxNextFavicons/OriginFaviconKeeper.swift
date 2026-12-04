@@ -8,7 +8,6 @@ import CryptoKit
 public import Foundation
 import ImageIO
 public import Observation
-import UniformTypeIdentifiers
 
 /// The last good favicon of each site origin (`https://host[:port]`) per browser profile, in memory and on disk, so
 /// a browser tab never goes back to the globe once its site's icon was known (Leo 2026-11-22: "why do the favicons
@@ -46,21 +45,45 @@ public final class OriginFaviconKeeper {
     @ObservationIgnored private var asked: Set<Key> = []
     /// What was last written to disk per key, so an unchanged icon is not rewritten.
     @ObservationIgnored private var written = LRUCache<Key, TabImage>(capacity: 512)
-    /// When each origin's icon was last written to disk (``keep(_:origin:profile:persist:)``).
-    @ObservationIgnored private var lastWrite: [Key: ContinuousClock.Instant] = [:]
+    /// The file each origin's icon is written to, named once per origin (naming hashes the origin): a keep that flips
+    /// the icon at render rate costs no hash.
+    @ObservationIgnored private var files = LRUCache<Key, URL>(capacity: 512)
     @ObservationIgnored private let directory: URL?
     /// Runs when a disk read lands an icon (the store moves its own ``TabFaviconStore/revision``).
     @ObservationIgnored var onLoaded: @MainActor () -> Void
+    /// Writes the icons: one serial queue, the newest icon per origin once per ``persistWindow``, an
+    /// icon whose bytes are already on disk not again (``PersistedFavicons``).
+    @ObservationIgnored private let writer: CoalescingFileWriter
+    @ObservationIgnored private let persisted: PersistedFavicons
+
+    /// How long a kept icon waits for a newer one of its origin before it is written. Two tabs of
+    /// one site with different icons (GitHub's PR pages: open, merged, checks running) each keep
+    /// theirs at every read, so the origin's icon flips at render rate; each flip was a detached
+    /// task encoding a PNG and writing it atomically, and on a Mac at 100% CPU (cmux#74402) a
+    /// dozen of them held the cooperative pool's threads in `rename` and `mkdir`. Now a flip
+    /// costs a dictionary update, and the disk sees the origin's newest icon once a window.
+    public nonisolated static let persistWindow: TimeInterval = 5
 
     /// - Parameters:
     ///   - directory: where icons persist (one folder per profile); nil keeps them in memory only.
+    ///   - persistWindow: how long a kept icon waits for a newer one before it is written (tests: short).
     ///   - onLoaded: called after a disk read landed an icon.
     ///   - readFile: reads one stored icon file, off the main thread; nil: the image file reader.
-    public init(directory: URL?, onLoaded: @escaping @MainActor () -> Void = {}, readFile: (@Sendable (URL) -> CGImage?)? = nil) {
+    public init(directory: URL?, persistWindow: TimeInterval = OriginFaviconKeeper.persistWindow,
+                onLoaded: @escaping @MainActor () -> Void = {}, readFile: (@Sendable (URL) -> CGImage?)? = nil) {
         self.directory = directory
         self.onLoaded = onLoaded
         self.readFile = readFile ?? { Self.read($0) }
+        let persisted = PersistedFavicons()
+        self.persisted = persisted
+        // A write that failed is tried again by the next keep of those bytes.
+        writer = CoalescingFileWriter(window: persistWindow) { url, error in
+            if !(error is PersistedFavicons.Unchanged) { persisted.forget(url) }
+        }
     }
+
+    /// Icon files written so far (tests, measurement).
+    var diskWrites: Int { writer.diskWrites }
 
     /// The icon `origin` last had for `profile`, or nil. A miss asks the disk once (off the main thread) and observes
     /// this origin's cell alone.
@@ -73,16 +96,16 @@ public final class OriginFaviconKeeper {
         return nil
     }
 
-    /// Waits for every disk read in flight (tests).
+    /// Waits for every disk read in flight, then for every icon kept before this call to be on disk (tests).
     func settled() async {
         while let task = loading.values.first { await task.value }
+        await writer.settled()
     }
 
     /// Remembers `image` as `origin`'s icon for `profile`; written to disk when `persist` (never for an incognito tab).
     /// A read path calls it per row: two pages of one origin with different icons (a code host's per-status icons)
-    /// alternate here on every pass, so the disk copy of an origin is rewritten at most once per ``rewriteGap`` (each
-    /// rewrite was a hash on the main thread and a PNG encode and file write off it); the next keep after the gap
-    /// writes the icon shown then.
+    /// alternate here on every pass, so a flip costs a cache update and a hand-off to the writer, which encodes on its
+    /// own queue and writes only the origin's newest icon once per ``persistWindow``.
     public func keep(_ image: TabImage, origin: String, profile: BrowserProfileID, persist: Bool) {
         let key = Key(profile: profile, origin: origin)
         if memory.peek(key) !== image {
@@ -93,17 +116,14 @@ public final class OriginFaviconKeeper {
             if missed { MainDelivery().later { [weak self] in self?.wake(key) } }
         }
         guard persist, let directory, written.peek(key) !== image else { return }
-        let now = ContinuousClock.now
-        if let last = lastWrite[key], now - last < Self.rewriteGap { return }
-        lastWrite[key] = now
         written.set(image, for: key)
+        let file = files.peek(key) ?? Self.file(in: directory, profile: key.profile, origin: key.origin)
+        files.set(file, for: key)
         let cgImage = image.cgImage
-        // The file's name (a hash of the origin) is made off the main thread too.
-        Task.detached(priority: .utility) { Self.write(cgImage, to: Self.file(in: directory, profile: key.profile, origin: key.origin)) }
+        let persisted = persisted
+        // Encoded on the writer's queue, and only the newest icon of the window.
+        writer.save(to: file) { try persisted.png(of: cgImage, for: file) }
     }
-
-    /// The shortest time between two disk writes of one origin's icon.
-    static let rewriteGap: Duration = .seconds(60)
 
     /// Starts `key`'s one disk read: asked once per launch (an origin with no file is not asked again), its file named
     /// and read off the main thread. The icon lands on the main actor unless a fresh one was kept meanwhile (the newer
@@ -142,16 +162,6 @@ public final class OriginFaviconKeeper {
         let name = SHA256.hash(data: Data(origin.utf8)).map { byte -> String in (byte < 16 ? "0" : "") + String(byte, radix: 16) }.joined()
         return directory.appending(path: profile.rawValue.uuidString, directoryHint: .isDirectory)
             .appending(path: name + ".png", directoryHint: .notDirectory)
-    }
-
-    private nonisolated static func write(_ image: CGImage, to file: URL) {
-        guard (try? FileManager.checked.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
-              let data = CFDataCreateMutable(nil, 0),
-              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-        else { return }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return }
-        try? (data as Data).blockingWrite(to: file, options: .atomic)
     }
 
     private nonisolated static func read(_ file: URL) -> CGImage? {

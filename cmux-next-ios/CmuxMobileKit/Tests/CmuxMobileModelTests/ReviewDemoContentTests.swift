@@ -37,6 +37,8 @@ import Testing
         let pages = tabs.filter { $0.kind == .browser }
         #expect(!pages.isEmpty)
         #expect(pages.allSatisfy { $0.url?.scheme == "https" })
+        // No page leads App Review to prices: cmux.com's home page links Pricing in its nav (I23, I37 walk).
+        #expect(!pages.contains { ["", "/", "/pricing"].contains($0.url?.path ?? "") && $0.url?.host == "cmux.com" })
         // An agent chat needs a live Mac: the demo has none.
         #expect(!tabs.contains { $0.isAgent })
         #expect(Set(tabs.map(\.id)).count == tabs.count)

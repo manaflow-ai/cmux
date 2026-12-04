@@ -75,7 +75,7 @@ extension SidebarBridge {
         let apps = services.apps.client
         let store = services.machines.local.store
         let settings = services.settings
-        let refs = WorkspaceLayoutRefs(machines: services.machines)
+        let machines = services.machines // a fresh `WorkspaceLayoutRefs` per pass: its session map lives one pass
         // The default Chief's worn upload is the Chief item's picture; none keeps the plain glyph (no pet picture, Lawrence 2026-10-31).
         let chiefPicture = { [weak services] in services?.wornUpload(of: nil)?.still }
         let uploads = services.chiefAvatarUploads, pictures = services.chiefSidebarPictures
@@ -90,6 +90,7 @@ extension SidebarBridge {
         // The built-ins listed in a group or a machine list (a Chief dragged there) draw their band look too.
         sectionsPass = SidebarSectionsPass(model: model, hold: hold, read: { () -> Inputs in
             _ = (apps.apps, ChiefSidebar.shared.status) // the language (titles are read below) is the tiles' input too
+            let refs = WorkspaceLayoutRefs(machines: machines)
             return (service.document, NotificationCenterService.unreadCount(store), home.unreadConversations.count, Self.builtInShortcuts(registry), (SidebarTileFeed.placed(in: service.document) { refs.workspace(for: $0).map { (workspace: $0.0, machine: MachineID($0.1.machineID)) } }, settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, DesignSettings.shared.appLanguage),
                     chiefPicture(), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true, model.listedBuiltIns)
         }, values: { (inputs: Inputs) in
