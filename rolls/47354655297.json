@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47354655297",
+  "recorded_at": "2026-12-04T14:39:09Z",
+  "reason": "cmux-tui 699bdef48410 changes the image's cmux-tui (pinned 4e86950ece27)",
+  "dry_run": false,
+  "cmux_tui": "699bdef484107b46ba4be60aa223c48cc41ae3ee",
+  "fixes": [
+    {
+      "sha": "0ac9361b962326512d5d1ebbbf39a72ada050e02",
+      "mergedAt": "2026-12-04T05:01:51-08:00",
+      "subject": "Projected folders: skip what the last listing left on the Mac; walk ahead while typing (#74411)"
+    },
+    {
+      "sha": "219205b9ae5d4986913d32be3109bf7cb56cf213",
+      "mergedAt": "2026-12-04T04:40:13-08:00",
+      "subject": "Agents drive a browser in their own workspace, never Home's (#74419) (#74449)"
+    },
+    {
+      "sha": "f5057fd647644e0532ff1c0c4d458798938dac0b",
+      "mergedAt": "2026-12-04T04:21:17-08:00",
+      "subject": "acpmux: a skip-flag Claude profile's chat starts in Bypass permissions, not Auto (#74416)"
+    },
+    {
+      "sha": "bbd47e8c4abfe9d16efe179837c346210b11252c",
+      "mergedAt": "2026-12-04T04:16:52-08:00",
+      "subject": "acpmux: chats keep Full access through agent restarts; Antigravity Full access works without Auto (#74428)"
+    },
+    {
+      "sha": "012493a184ba7f9374186e359928e0996d6c0d14",
+      "mergedAt": "2026-12-04T04:11:43-08:00",
+      "subject": "perf(cloud-sync): cache & pre-warm projected folders, speed up large builds, and unblock root LS during head_ready (#74450)"
+    },
+    {
+      "sha": "cd4a16d09ba531ebe5647a0160938a3304b64ea8",
+      "mergedAt": "2026-12-04T03:53:54-08:00",
+      "subject": "perf(next): stop cmux feeding a Mac at 100% CPU (hang symbolication, favicon writes, acpmux store pressure) + agent scan guard (#74434)"
+    },
+    {
+      "sha": "c95e1b791451a3fe0e527902743863a3cd447184",
+      "mergedAt": "2026-12-04T03:50:20-08:00",
+      "subject": "acpmux: Antigravity picker catches up after an agy update; outdated agy says so (#74443)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T14:39:09Z",
+    "snapshot_id": "sh-9408fbc03d8b4cf293fc18a1a8c637eb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47354655297): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "beced0a6d3ef4ff21c640e23c2933e4a4532a930",
+    "image": "cloud-native-auto-699bdef4-47354655297-1",
+    "revision": "ci-47354655297-1",
+    "at": "2026-12-04T14:39:09Z"
+  },
+  "rolled_back": false
+}
