@@ -77,6 +77,12 @@ RIG_MAC_NAME = "0 e2e rig Mac"
 PAIRED = re.compile(r"phone (\w+) paired from the dev auto-approve")
 # The upload leg: past the old 100 MiB cap and not a multiple of LinkUpload's 192 KiB chunk.
 UPLOAD_BYTES = (150 << 20) + 12_345
+# Every launch into the shell says setup is done. The flag the rig writes before the first launch does not
+# last: a fresh install starts signed out, and AccountPreferences.settleSignedOut drops the live keys,
+# setupComplete with them, before the auto-login. Every later launch then sat on setup's intro page, and the
+# live-terminal, live-screens, live-attach and open-live legs never reached a terminal or a chat
+# (2026-12-04, phone-pairing.log "setup plan: [intro, ...]" on every launch of pair-e2e on ebc7aaf2).
+SETUP_DONE = ["-cmuxMobile.setupComplete", "YES"]
 UPLOAD_NAME = "cmux-upload-probe.bin"
 # The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
 # CHANNEL_BUFFER_BYTES), whatever the file's size: an upload that streams a chunk at a time may
@@ -212,7 +218,7 @@ def web_pane_leg(simctl, udid, bundle_id, ios_app, phone_env, phone_log, phone_s
     note(f"- web pane: agent-pane/ {'bundled in the app' if bundled else 'NOT in the app (no bun on this host?)'}")
     since = time.monotonic()
     subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
-    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-web-pane"],
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-web-pane"] + SETUP_DONE,
                    env=phone_env, check=True, capture_output=True)
     seen = {}
     for step in ("loaded", "open", "frame", "composer"):
@@ -246,7 +252,7 @@ def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, n
     try:
         subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
         subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-attach",
-                                 "-CmuxMobileAttachE2EFile", source, "-CmuxMobileAttachE2ERoot", image_root],
+                                 "-CmuxMobileAttachE2EFile", source, "-CmuxMobileAttachE2ERoot", image_root] + SETUP_DONE,
                        env=phone_env, check=True, capture_output=True)
         seen = {}
         image_receipt = None
@@ -1033,7 +1039,7 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
     profiles = [(p, a) for p, a in (("lan", []), ("relay", ["-" + "cmuxMobile.dev.relayOnly", "YES"]))
                 if p in connect_timeline_profiles()]
     for profile, args in profiles:
-        launch = simctl + ["launch", udid, bundle_id] + args
+        launch = simctl + ["launch", udid, bundle_id] + SETUP_DONE + args
         # Launch: a new process each run; the marks count from the process start.
         for run in range(1, runs + 1):
             subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
@@ -1053,7 +1059,7 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
                 subprocess.run(simctl + ["launch", udid, "com.apple.Preferences"], capture_output=True)
                 time.sleep(away)
                 since = time.monotonic()
-                subprocess.run(simctl + ["launch", udid, bundle_id], env=phone_env, capture_output=True)
+                subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=phone_env, capture_output=True)
                 marks, details, end = connect_attempt(phone_log, "foreground", since, CONNECT_FRESH)
                 rows.append({"profile": profile, "phase": "foreground", "away": away, "run": run, "end": end,
                              "marks": marks, "transport": details.get("dial_start", ""),
@@ -1218,7 +1224,7 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                 subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
                 time.sleep(2)
                 since = time.monotonic()
-                launched = subprocess.run(simctl + ["launch", udid, bundle_id], env=env, capture_output=True,
+                launched = subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True,
                                           text=True, timeout=60)
                 pid_match = re.search(r":\s*(\d+)\s*$", launched.stdout or "")
                 pid = pid_match[1] if launched.returncode == 0 and pid_match else None
@@ -1361,7 +1367,7 @@ def screens_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, note)
     (MacPresence) `up` (ask-02dd2cc9ee: "im also getting this in several screens despite my mac being connected")."""
     since = time.monotonic()
     subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
-    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-screens"],
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-screens"] + SETUP_DONE,
                    env=phone_env, check=True, capture_output=True)
     seen, missing = {}, []
     while True:
@@ -1398,7 +1404,7 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     ok = True
     since = time.monotonic()
     subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
-    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal"],
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal"] + SETUP_DONE,
                    env=phone_env, check=True, capture_output=True)
     shown = phone_log.wait_at(re.compile(r"demo step: live-terminal (shown|no \w+)"), 240, since=since)
     outcome = shown[1].group(1) if shown else "timed out"
