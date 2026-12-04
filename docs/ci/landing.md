@@ -63,6 +63,12 @@ Leo and every agent:
 
 ## Review and merge
 
+- `feat-cmux-next` takes changes only through pull requests (Lawrence, 2026-12-03): no direct
+  push, `safe-push` or queue landing onto it. A PR head Lawrence's agents push gets a dev build
+  automatically, anyone else's when Lawrence re-runs its CI (tag `pr-<N>-<sha8>`, its own app beside the
+  Nightly); the PR's "Dev build" comment holds the install command and follows each push. Put the PR link
+  and that command in your report. Lawrence's agents never
+  merge into `feat-cmux-next`; he merges after he dogfoods the build.
 - Commit the failing behavioral regression before its fix; record the same
   focused command's red and green results ([testing policy](../../skills/cmux-testing/SKILL.md#reproduce-and-repair)).
   A bug-fix PR body names that command, its failure on the base and its pass on the head,

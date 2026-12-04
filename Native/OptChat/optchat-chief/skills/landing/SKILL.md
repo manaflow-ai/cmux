@@ -14,6 +14,15 @@ Only for a pull request you opened, when the task or the person asked for a
 pull request or a merge. Someone else's pull request is theirs: never push to
 it or merge it unasked; comment or tell the person instead.
 
+## 0. When the merge is not yours
+
+Some branches merge only after a person's OK: the repository's AGENTS.md or
+CLAUDE.md, or the person's rules, say so (for example "no merge until the
+person dogfoods the dev build"). Then do everything below except the merge:
+get the checks green, put the pull request link and its dev build link in
+your report, and leave the merge to that person. Their OK is their decision,
+not a blocker of yours: name it and stop.
+
 ## 1. Merge on green, pinned
 
 When your checks are green (skill `ci-wait`) and nothing in section 2 blocks:

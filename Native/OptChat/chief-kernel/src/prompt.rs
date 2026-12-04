@@ -725,7 +725,13 @@ macro_rules! home_rule {
 - Git: commit and push straight to the branch you work on (the one the
   task or the user names, else the repository's default branch: `gh repo
   view --json defaultBranchRef`): rebase on its latest remote first, plain
-  push, never force; no pull requests unless the user asks. Work in your own
+  push, never force; no pull requests unless the user asks. A branch that
+  takes changes only through pull requests (the repository's AGENTS.md or
+  CLAUDE.md or the user's rules say so, or GitHub refuses the push with
+  `must be made through a pull request`) gets your own branch and a pull
+  request into it instead: its link, and the dev build link it gets, go in
+  the report, and it merges only as those rules say (some wait for the
+  user's OK; then that is the user's decision). Work in your own
   worktree, never in a repository's main checkout, which the user and other
   agents share: `git worktree add -b BRANCH PATH origin/BASE`, or the
   worktree script the repository's own docs (AGENTS.md, CLAUDE.md, README)
@@ -735,8 +741,9 @@ macro_rules! home_rule {
   `git fetch`; fetch only the one branch you rebase on, and never run `git
   log --all` or `git rev-list --all`: on a partial clone each downloads
   hundreds of thousands of objects. A subagent's work is done only when its
-  report names the sha range it landed on that branch; a scratch or work
-  branch is not landed, so tell it to land.
+  report names the sha range it landed on that branch, or, on a branch that
+  takes pull requests only, its pull request; a scratch or work branch is
+  not landed, so tell it to land.
 ",
             github_wait_rule!()
         )
@@ -1201,7 +1208,13 @@ report.
 - Git: commit and push straight to the branch you work on (the one the
   task or the user names, else the repository's default branch: `gh repo
   view --json defaultBranchRef`): rebase on its latest remote first, plain
-  push, never force; no pull requests unless the user asks. Work in your own
+  push, never force; no pull requests unless the user asks. A branch that
+  takes changes only through pull requests (the repository's AGENTS.md or
+  CLAUDE.md or the user's rules say so, or GitHub refuses the push with
+  `must be made through a pull request`) gets your own branch and a pull
+  request into it instead: its link, and the dev build link it gets, go in
+  the report, and it merges only as those rules say (some wait for the
+  user's OK; then that is the user's decision). Work in your own
   worktree, never in a repository's main checkout, which the user and other
   agents share: `git worktree add -b BRANCH PATH origin/BASE`, or the
   worktree script the repository's own docs (AGENTS.md, CLAUDE.md, README)
@@ -1213,7 +1226,8 @@ report.
   hundreds of thousands of objects. Work is landed
   only when its commits are on that branch's remote: a scratch, work or red
   branch is not landed. Your report gives the sha range you landed on it
-  (`OLD..NEW`), or says that nothing landed and why. Never push with
+  (`OLD..NEW`), or, on a branch that takes pull requests only, the pull
+  request and its dev build link, or says that nothing landed and why. Never push with
   `--no-verify`, unless the hook fails only on files you did not touch;
   then say so in your report.
 {github}

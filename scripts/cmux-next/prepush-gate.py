@@ -3820,6 +3820,34 @@ INTEGRATION_PUSH_PREFIXES = ("refs/heads/perf/",)
 DEFERRED_CHECKS: frozenset[str] = frozenset()
 
 
+# PRs only into feat-cmux-next (Lawrence, 2026-12-03: "from now on, we can no longer push to feat-cmux-next, we must
+# do PRs properly and have dev builds for me to dogfood"). GitHub's `jail` ruleset refuses the push too; the hook says
+# why before any check runs. Only manaflow-ai/cmux's own branch: a fork, a test repository or a delete is not refused.
+PR_ONLY_REF = "refs/heads/feat-cmux-next"
+PR_ONLY_REMOTE_RE = re.compile(r"github\.com[:/]manaflow-ai/cmux(\.git)?/?$", re.IGNORECASE)
+PR_ONLY_MESSAGE = """prepush-gate: push refused. feat-cmux-next takes changes only through pull requests (Lawrence, 2026-12-03).
+  1. Push your own branch:  git push -u <remote> HEAD:refs/heads/<your-branch>
+  2. Open the PR:           gh pr create --repo manaflow-ai/cmux --base feat-cmux-next --fill
+  3. A PR head Lawrence's agents push gets a dev build automatically; its install command is the PR's
+     "Dev build" comment. Put the PR link and that command in your report.
+  4. Do not merge your PR yourself unless your owner's rules say you may: Lawrence's agents never merge; he merges
+     after he dogfoods the dev build. Rules: CLAUDE.md "CI, review and merge"."""
+
+
+def pr_only_refusal(repo: Path, pushed_lines: list[str], remote: str) -> str:
+    """PR_ONLY_MESSAGE when the push updates manaflow-ai/cmux's feat-cmux-next, else ''."""
+    zero = re.compile(r"^0+$")
+    if not any(len(parts) == 4 and parts[2] == PR_ONLY_REF and not zero.match(parts[1])
+               for parts in (line.split() for line in pushed_lines)):
+        return ""
+    url = remote
+    if "/" not in remote and ":" not in remote:
+        found = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", remote],
+                               capture_output=True, text=True)
+        url = found.stdout.strip() if found.returncode == 0 else ""
+    return PR_ONLY_MESSAGE if PR_ONLY_REMOTE_RE.search(url) else ""
+
+
 def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
     """CI_LAYER_CHECKS when every pushed ref with commits is a branch a pull request's CI judges, else nothing.
 
@@ -4996,6 +5024,10 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         if args.pre_push:
             pushed_lines = sys.stdin.read().splitlines()
+            refusal = pr_only_refusal(repo, pushed_lines, args.remote)
+            if refusal:
+                print(refusal)
+                return 1
             ranges, errors = push_range.pushed_ranges(repo, pushed_lines, args.remote)
         else:
             # A run by hand fetches the shared base first, as a push does (push_range.manual_range); an installed
