@@ -21,13 +21,20 @@
 - Nothing polls (idle-wakeups.md): wait with events, one-shot `DemandTimer`, `Backoff` after a failure, or a `FrameClient`; `check-concurrency.sh` refuses the rest. A dogfood build reports `scripts/cmux-next/bench-idle.sh <tag> --fresh` (app and daemon near 0% CPU and near 0 wakeups/s idle) next to the CLI storm; run it while the tagged app is not running.
 - Before visual evidence, check the screen is unlocked (`ioreg -n Root -d1 -a` → IOConsoleUsers CGSSessionScreenIsLocked). While locked, macOS reports every window occluded, Ghostty surfaces pause by design, and screenshots show blank terminals. Report visual checks UNVERIFIED while locked; functional checks (tree, read-screen) still count.
 
-## Landing work: push directly, no PRs (user decision 2026-09-29)
+## Landing work: pull requests only, with a dev build (Lawrence, 2026-12-03)
 
-- Work in your own worktree/branch as before (isolation is still required), but do NOT open a PR.
-- To land: `git fetch origin && git rebase origin/feat-cmux-next`, then run the merge gate locally: `swift build --build-tests` in Packages/macOS/CmuxNext, the test targets you touched (or the full package if you touched shared code), `scripts/cmux-next/check-no-godfiles.sh`, `scripts/cmux-next/check-concurrency.sh`, `scripts/cmux-next/check-l10n.sh`, `scripts/cmux-next/check-crash-safety.sh`, `scripts/cmux-next/check-theme-scope.sh`, `scripts/cmux-next/check-action-surfaces.sh`; cmux-tui changes still need the hosted verification green first.
-- Then `git push origin HEAD:feat-cmux-next`. If rejected (someone pushed first), rebase again, re-run the gate, push again. Never force-push feat-cmux-next.
-- Or queue it (2026-10-24): `landq submit --sha HEAD --wait` gates the commit on the build fleet (compile check, cmux-tui clippy and tests, `--swift-suites A,B` when you name them), lands it in a train of up to 4 and exits 0 when it lands, 1 when it bounces (the reason and log path are printed). Nothing builds on the laptop. `landq status` shows the queue.
-- Keep commits self-describing (what/why, root cause for fixes, failing-test commit before the fix for regressions) since there is no PR body; end each with the Co-Authored-By trailer.
+This replaces the 2026-09-29 "push directly, no PRs" rule: "from now on, we can no longer push to
+feat-cmux-next, we must do PRs properly and have dev builds for me to dogfood."
+
+- Work in your own worktree and branch. Gate the exact head as before (`swift build --build-tests` in
+  Packages/macOS/CmuxNext, the touched test targets, `check-no-godfiles.sh`, `check-concurrency.sh`,
+  `check-l10n.sh`, `check-crash-safety.sh`, `check-theme-scope.sh`, `check-action-surfaces.sh`; cmux-tui changes
+  need the hosted verification green).
+- Push your branch and open a PR into base `feat-cmux-next` on manaflow-ai/cmux. Never push to feat-cmux-next
+  itself (`git push origin HEAD:feat-cmux-next`, `safe-push.sh` with no branch and `landq submit` are refused).
+- Every same-repo PR head gets a dev build automatically; the PR's "Dev build" comment holds its install link and
+  follows each push. Put the PR link and that link in your final reply.
+- Do not merge. Lawrence merges after he dogfoods the dev build.
 - Report the landed commit SHAs in your final reply.
 
 - Launching a tagged build: run the binary directly so the env applies, e.g. `env -i HOME=$HOME USER=$USER TMPDIR=$TMPDIR PATH=/usr/bin:/bin:/usr/sbin:/sbin CMUX_NEXT_NO_ACTIVATE=1 CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_TEST_WINDOW_SCREEN=last "<App>/Contents/MacOS/cmux DEV" &`. `env -i ... open -g <App>` does NOT pass the environment (no-activate is lost and the app steals focus); if you must use `open`, use `open -g --env CMUX_NEXT_NO_ACTIVATE=1 --env ...`.

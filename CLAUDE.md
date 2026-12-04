@@ -7,7 +7,7 @@ agents use the equivalent private workflow.
 **On your own machine** (any contributor's agent; all rules apply):
 - Build on your own Mac, a tagged build, never over the installed cmux: `./scripts/setup.sh` once, then `CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag <tag>`. Python in `scripts/`, `tests/` runs directly; `cmux-tui/` takes a focused `cargo test`.
 - Before pushing: `python3 scripts/verify-local.py`, plus `scripts/web-lint.sh` for `webviews/`, `web/`.
-- PR against `feat-cmux-next`; check CI once with `gh pr checks N`; Testing says what you ran and couldn't.
+- PR against `feat-cmux-next` (never a direct push); check CI once with `gh pr checks N`; Testing says what you ran and couldn't.
 - Person path (build, test, land, tree map): [docs/start-here.md](docs/start-here.md).
 
 ## The loop: use it first, then test
@@ -38,7 +38,7 @@ Put it in your running cmux and use it (screenshot, video, click) before compile
 
 ## CI, review and merge
 
-Into `feat-cmux-next` merge your own PR pinned (`gh pr merge N --squash --match-head-commit <sha>`) once it adds no red; review runs beside. Into `main` the same, pinned: green CI of its own diff, no review SHIP. Never `--admin`. Tests go beside the code's tests; a new PR job gets a router map entry (`scripts/ci/job_inputs.py fix` marks a missed one runs-always). [CI coverage](skills/cmux-testing/references/pr-ci-coverage.md), [landing](docs/ci/landing.md).
+Into `feat-cmux-next` only by pull request: never push to it (Lawrence, 2026-12-03; the `jail` ruleset and the pre-push hook refuse it). Every same-repo PR head gets a dev build automatically; its install link is the PR's "Dev build" comment and goes in your report. Lawrence's agents never merge into `feat-cmux-next`: he merges after he dogfoods the dev build. Other agents merge their own PR pinned (`gh pr merge N --squash --match-head-commit <sha>`) once it adds no red; review runs beside. Into `main` the same, pinned: green CI of its own diff, no review SHIP. Never `--admin`. Tests go beside the code's tests; a new PR job gets a router map entry (`scripts/ci/job_inputs.py fix` marks a missed one runs-always). [CI coverage](skills/cmux-testing/references/pr-ci-coverage.md), [landing](docs/ci/landing.md).
 
 ## Settings on every surface
 

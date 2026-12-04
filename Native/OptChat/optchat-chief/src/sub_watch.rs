@@ -681,7 +681,7 @@ pub const LAND_FOLLOWUPS: u32 = 1;
 
 /// The host's landing follow-up (a676, Lawrence 2026-10-26: "it follows every
 /// open task until done ... with no model call").
-pub const LAND_FOLLOWUP: &str = "[follow-up] Your report says your work is not landed yet. Finish it now: rebase on the branch's latest remote, make it green, plain push, then report the landed range (OLD..NEW) and how you checked it. If only the user can clear what blocks it (money, legal, destructive, sign-in), or your task said not to land, say that in one line instead.";
+pub const LAND_FOLLOWUP: &str = "[follow-up] Your report says your work is not landed yet. Finish it now: rebase on the branch's latest remote, make it green, plain push, then report the landed range (OLD..NEW) and how you checked it. A branch that takes pull requests only gets your pull request instead: report its link and its dev build link. If only the user can clear what blocks it (money, legal, destructive, sign-in), or your task said not to land, say that in one line instead.";
 
 /// Whether a subagent `report` says code it made is not landed: a word that
 /// implies code waits (unpushed, unlanded, a red check), or a weaker one

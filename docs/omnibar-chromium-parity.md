@@ -79,7 +79,7 @@ the slice table), **differs by choice** (with the reason), **n/a** (no Mac equiv
 ## Slices
 
 Each slice: a failing test first, then the fix, fleet runs before and after, rebased on
-`feat-cmux-next`, plain push.
+`feat-cmux-next`, in a pull request with its dev build link (no direct pushes since 2026-12-03).
 
 | Slice | What | Commits | Evidence |
 | --- | --- | --- | --- |

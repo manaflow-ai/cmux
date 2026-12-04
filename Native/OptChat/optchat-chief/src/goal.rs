@@ -60,6 +60,9 @@ pub const CONDITION: &str = "The Chief's task in this session's first message is
 Finished means one of: (1) the work is done and landed where the task says \
 (pushed to the branch it names, plainly, not on a scratch branch), and the \
 final reply gives the landed commit range OLD..NEW and what was verified; \
+or, on a branch that takes changes only through pull requests, the pull \
+request is open and green, and the final reply gives its link, its dev \
+build link and what was verified; \
 (2) the task asks for no code change (a question, a review, a check) and \
 the final reply answers it in full; (3) the final reply names a blocker \
 that only the user can clear (money, legal, a destructive step, \
