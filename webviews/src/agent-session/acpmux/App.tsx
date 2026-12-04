@@ -4782,12 +4782,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudOptions: cloudOptions.pick,
     ...(autoRow ? { auto: autoRow } : {}),
     /// The person's pick: the next new chat, in this pane or a new workspace, starts there too (cmux#46019).
-    onMode: (mode: RunMode) => {
+    onMode: (mode: RunMode, options?: { remember?: boolean }) => {
       // Another Where pick: an earlier Auto decision isn't this send's.
       setAutoArrival(undefined);
       autoDecided.current = undefined;
       const place = placeOfRunMode(mode);
-      if (place) rememberNewChatPlace(place);
+      if (place && options?.remember !== false) rememberNewChatPlace(place);
       applyRunMode(mode);
     },
   };
