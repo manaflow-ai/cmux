@@ -9,7 +9,8 @@ import UIKit
 /// `accessibilityIdentifier` starts with `frameprobe.` posting `TabsKitFrameProbe.markerNotification`
 /// as it reaches a window (`frameProbeMarker(_:)` in SwiftUI); modules without CmuxTabsKit post the
 /// same notification name. The keyboard's host view is sampled as `keyboard`.
-public enum TabsKitFrameProbe {
+public struct TabsKitFrameProbe {
+    public init() {}
     public static let markerNotification = Notification.Name("frameprobe.marker")
     /// A named moment posted from another module (its object the name, an `NSString`).
     public static let eventNotification = Notification.Name("frameprobe.event")
