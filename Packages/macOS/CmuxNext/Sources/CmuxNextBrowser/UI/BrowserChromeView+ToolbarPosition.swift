@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 public import CmuxNextDesign
 
 // `browser.toolbarPosition`: the toolbar rows (toolbar, accessory bar, the
