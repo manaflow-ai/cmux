@@ -94,7 +94,7 @@ describe("github feature", () => {
   test("without App credentials it says so and mints nothing", async () => {
     const h = harness({});
     const s = await h.call<GithubStatus>("GET /v1/github/status");
-    expect(s.body).toEqual({ configured: false, connected: false, appSlug: null, installations: [] });
+    expect(s.body).toEqual({ configured: false, connected: false, appSlug: null, installations: [], pendingApproval: false });
     expect((await h.call("POST /v1/github/connect")).status).toBe(503);
     await expect(h.feature.credentialFor({ teamId: "t1", repo: "acme/app" })).rejects.toMatchObject({ code: "not_configured" });
     expect(h.gh.calls).toEqual([]);
@@ -222,7 +222,9 @@ describe("github feature", () => {
     expect(put.body).toEqual({ githubLogin: "not_carried", githubUser: null, loginRejected: true, repo: "acme/app", source: null, needs: "not_connected" });
     const ok = await h.call<GithubThreadStatus>("PUT /v1/github/threads/:id/login", { params: { id: "b" }, body: { token: "ghp_person" } });
     expect(ok.body).toMatchObject({ githubLogin: "carried", source: "login", needs: null });
-    expect(h.sent.at(-1)!.m).toMatchObject({ type: "forget", body: { sessionId: t.sessionId } });
+    expect(h.sent.at(-2)!.m).toMatchObject({ type: "forget", body: { sessionId: t.sessionId, keepAccounts: true } });
+    // A token alone is the active github.com account, and the machine's gh gets it.
+    expect(h.sent.at(-1)!.m).toEqual({ op: "ext", ns: GITHUB_NS, type: "accounts", body: { sessionId: t.sessionId, accounts: [{ host: "github.com", user: "octocat", token: "ghp_person", active: true }] } });
   });
 
   test("beforeSessionStart: the env contract, and the token leaves the request", async () => {
@@ -309,13 +311,16 @@ describe("github on the machine", () => {
     expect(env).toEqual({
       PATH: `${p.binDir}:/usr/bin:/bin`,
       CLOUD_TS_GITHUB_SOCK: p.sock,
-      GIT_CONFIG_COUNT: "3",
+      GH_CONFIG_DIR: `${home}/.config/gh`,
+      GIT_CONFIG_COUNT: "4",
       GIT_CONFIG_KEY_0: "a.b",
       GIT_CONFIG_VALUE_0: "c",
       GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
       GIT_CONFIG_VALUE_1: p.helper,
       GIT_CONFIG_KEY_2: "credential.https://github.com.useHttpPath",
       GIT_CONFIG_VALUE_2: "true",
+      GIT_CONFIG_KEY_3: "credential.helper",
+      GIT_CONFIG_VALUE_3: `${p.helper} --hosts`,
     });
     expect(githubPaths(`/tmp/${"x".repeat(120)}`).sock.length).toBeLessThan(100);
   });
@@ -405,7 +410,10 @@ describe("github on the machine", () => {
   test("git gets nothing, and a reason, for a repo nobody covers", async () => {
     const r = await fill("elsewhere/secret");
     expect(password(r.stdout)).toBeUndefined();
-    expect(r.stderr).toContain("cloud-ts: the GitHub App is not installed on elsewhere/secret");
+    // In the words the chat page's Connect GitHub card reads (webviews conversation/githubConnect.ts).
+    expect(r.stderr).toContain(
+      "cmux github credential: elsewhere/secret: policy.denied: the GitHub App is not installed on elsewhere/secret. Next: Connect GitHub with `cmux accounts github-connect`, then run this again. [policy.denied owner_not_connected]",
+    );
   });
 
   test("gh runs with a fresh token for the repo, for that process only", async () => {

@@ -2,14 +2,22 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
-import type { GithubConnectResponse, GithubThreadOptions, GithubThreadStatus } from "@cloud-ts/protocol/ext/github";
+import type {
+  GithubAccount,
+  GithubConnectResponse,
+  GithubDevicePoll,
+  GithubDeviceStart,
+  GithubThreadOptions,
+  GithubThreadStatus,
+} from "@cloud-ts/protocol/ext/github";
 
 // GitHub for a Cloud v2 chat, from this computer.
 //
-// "Use my GitHub login": the person's own token (this computer's `gh auth token`) rides to the
-// thread when it starts (`github: { token }` on `POST /v1/threads`) and again whenever it
-// changed or the control plane lost it (`PUT /v1/github/threads/:id/login`), so `git` and `gh`
-// work on the chat's machine for the repositories the person can reach. It is carried only
+// "Use my GitHub login": every gh account of this computer (`gh auth status`: each host, each
+// user, which one is active) with its token rides to the thread when it starts (`github:
+// { token, accounts }` on `POST /v1/threads`) and again whenever one changed or the control
+// plane lost them (`PUT /v1/github/threads/:id/login`), so the chat's machine has the same gh
+// accounts and `git` and `gh` work there for the repositories the person can reach. It is carried only
 // while the cmux setting `cloud.useMyGitHubLogin` is on (its default); the control plane keeps
 // it in memory for that thread's session and nothing here writes it anywhere.
 //
@@ -72,18 +80,56 @@ export function useMyGitHubLogin(env: Env = process.env): boolean {
 
 /** This computer's own GitHub token, as `gh` holds it (never one an agent's environment names). */
 export function ghToken(env: Env = process.env): string | undefined {
+  return ghRun(env, ["auth", "token", "--hostname", "github.com"])?.trim() || undefined;
+}
+
+/** `gh` with this computer's own login only: never a token an agent's environment names. */
+function ghRun(env: Env, args: string[]): string | undefined {
   const clean: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN)$/.test(k)) clean[k] = v;
   try {
-    const r = Bun.spawnSync([env.CMUX_CLOUD_V2_GH || "gh", "auth", "token", "--hostname", "github.com"], { env: clean, stdout: "pipe", stderr: "ignore", timeout: 10_000 });
-    const token = r.exitCode === 0 ? r.stdout.toString().trim() : "";
-    return token || undefined;
+    const r = Bun.spawnSync([env.CMUX_CLOUD_V2_GH || "gh", ...args], { env: clean, stdout: "pipe", stderr: "ignore", timeout: 15_000 });
+    return r.exitCode === 0 ? r.stdout.toString() : undefined;
   } catch {
     return undefined;
   }
 }
 
+/**
+ * Every gh account of this computer with its token: each host and user `gh auth status`
+ * lists, and which is active per host. A gh without `--json` (older than 2.50) gives the
+ * active github.com account only. Undefined: no account.
+ */
+export function ghAccounts(env: Env = process.env): GithubAccount[] | undefined {
+  const out: GithubAccount[] = [];
+  const listed = ghRun(env, ["auth", "status", "--json", "hosts"]);
+  let hosts: Record<string, { host?: string; login?: string; active?: boolean }[]> | undefined;
+  try {
+    hosts = listed ? (JSON.parse(listed) as { hosts?: typeof hosts }).hosts : undefined;
+  } catch {
+    hosts = undefined;
+  }
+  for (const [host, list] of Object.entries(hosts ?? {})) {
+    for (const a of Array.isArray(list) ? list : []) {
+      if (!a.login || !/^[\w.-]+$/.test(host) || !/^[\w.-]+$/.test(a.login)) continue;
+      const token = ghRun(env, ["auth", "token", "--hostname", host, "--user", a.login])?.trim();
+      if (token) out.push({ host, user: a.login, token, active: !!a.active });
+    }
+  }
+  if (!out.length) {
+    const token = ghToken(env);
+    if (token) out.push({ host: "github.com", user: "", token, active: true });
+  }
+  return out.length ? out : undefined;
+}
+
+/** The token of the active github.com account: the session's login for git. */
+export const activeToken = (accounts: GithubAccount[] | undefined) =>
+  (accounts?.find((a) => a.host === "github.com" && a.active) ?? accounts?.find((a) => a.host === "github.com"))?.token;
+
 const fingerprint = (token: string) => new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 16);
+const accountsPrint = (accounts: GithubAccount[]) =>
+  fingerprint(JSON.stringify([...accounts].sort((a, b) => `${a.host}/${a.user}`.localeCompare(`${b.host}/${b.user}`))));
 
 export type GithubMeta = {
   login: GithubThreadStatus["githubLogin"];
@@ -92,14 +138,19 @@ export type GithubMeta = {
   source: GithubThreadStatus["source"];
   needs: GithubThreadStatus["needs"];
   loginRejected?: boolean;
+  /** The gh accounts on the machine (no tokens). */
+  accounts?: GithubThreadStatus["accounts"];
   /** The page that connects GitHub for the team, after `connect`. */
   connectUrl?: string;
+  /** A device sign-in in progress (`device`): the code to type at `verificationUri`. */
+  device?: { userCode: string; verificationUri: string; state: GithubDevicePoll["state"] };
 };
 
 export class GithubLogin {
   /** What each thread was last sent, as a fingerprint: the token itself is never kept. */
   private readonly sent = new Map<string, string>();
   private readonly statuses = new Map<string, GithubMeta>();
+  private readonly devices = new Map<string, GithubDeviceStart & { state: GithubDevicePoll["state"] }>();
 
   constructor(
     private readonly client: CloudClient,
@@ -107,16 +158,24 @@ export class GithubLogin {
     private readonly log?: (line: string) => void,
   ) {}
 
-  /** The `github` field of a thread's start: the token, or why none comes. */
+  /** The `github` field of a thread's start: the accounts and the active token, or why none comes. */
   startFields(): GithubThreadOptions {
     if (!useMyGitHubLogin(this.env)) return { github: { login: "not_carried" } };
-    const token = ghToken(this.env);
-    return { github: token ? { token } : { login: "none" } };
+    const accounts = ghAccounts(this.env);
+    if (!accounts) return { github: { login: "none" } };
+    const token = activeToken(accounts);
+    return { github: { ...(token ? { token } : {}), accounts } };
   }
 
   /** After the thread started with `fields`: remember what it has. */
   started(threadId: string, fields: GithubThreadOptions) {
-    this.sent.set(threadId, fields.github?.token ? fingerprint(fields.github.token) : "");
+    const a = fields.github?.accounts;
+    this.sent.set(threadId, a?.length ? accountsPrint(a) : fields.github?.token ? fingerprint(fields.github.token) : "");
+  }
+
+  private body(accounts: GithubAccount[]) {
+    const token = activeToken(accounts);
+    return { ...(token ? { token } : {}), accounts };
   }
 
   /**
@@ -132,10 +191,10 @@ export class GithubLogin {
         }
         return;
       }
-      const token = ghToken(this.env);
-      if (!token || this.sent.get(threadId) === fingerprint(token)) return;
-      this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, { token }));
-      this.sent.set(threadId, fingerprint(token));
+      const accounts = ghAccounts(this.env);
+      if (!accounts || this.sent.get(threadId) === accountsPrint(accounts)) return;
+      this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, this.body(accounts)));
+      this.sent.set(threadId, accountsPrint(accounts));
     } catch (e) {
       // GitHub is not what the prompt waits for: a control plane without the feature, or a refused token, says so in `status`.
       this.log?.(`github login: ${(e as Error).message}`);
@@ -143,14 +202,44 @@ export class GithubLogin {
   }
 
   private note(threadId: string, s: GithubThreadStatus, connectUrl?: string): GithubMeta {
-    const m: GithubMeta = { login: s.githubLogin, user: s.githubUser, repo: s.repo, source: s.source, needs: s.needs, ...(s.loginRejected ? { loginRejected: true } : {}), ...(connectUrl ? { connectUrl } : {}) };
+    const m: GithubMeta = {
+      login: s.githubLogin,
+      user: s.githubUser,
+      repo: s.repo,
+      source: s.source,
+      needs: s.needs,
+      ...(s.loginRejected ? { loginRejected: true } : {}),
+      ...(s.accounts ? { accounts: s.accounts } : {}),
+      ...(connectUrl ? { connectUrl } : {}),
+    };
+    const device = this.devices.get(threadId);
+    if (device) m.device = { userCode: device.userCode, verificationUri: device.verificationUri, state: device.state };
     this.statuses.set(threadId, m);
     return m;
   }
 
-  /** What the thread's repository has and needs now. */
+  /** What the thread's repository has and needs now (and how a device sign-in stands). */
   async status(threadId: string): Promise<GithubMeta> {
+    const d = this.devices.get(threadId);
+    if (d?.state === "pending") {
+      try {
+        d.state = (await this.client.call<GithubDevicePoll>("GET", `/v1/github/device/${d.pollId}`)).state;
+      } catch (e) {
+        this.log?.(`github device: ${(e as Error).message}`);
+      }
+    }
     return this.note(threadId, await this.client.call<GithubThreadStatus>("GET", `/v1/github/threads/${threadId}`));
+  }
+
+  /**
+   * GitHub's device sign-in, relayed by the control plane: the answer's `device` names the
+   * code the person types at GitHub's page; `status` says when it is done, and the login is
+   * then carried for this thread. For a computer with no gh login.
+   */
+  async device(threadId: string): Promise<GithubMeta> {
+    const d = await this.client.call<GithubDeviceStart>("POST", "/v1/github/device", { threadId });
+    this.devices.set(threadId, { ...d, state: "pending" });
+    return this.status(threadId);
   }
 
   /** The Connect GitHub button: the page to open, and the status to show beside it. */
@@ -162,10 +251,10 @@ export class GithubLogin {
   /** Carry this computer's login now, whatever was sent before (the card's "use my GitHub login"). */
   async carry(threadId: string): Promise<GithubMeta> {
     if (!useMyGitHubLogin(this.env)) throw new Error(`${GITHUB_LOGIN_SETTING} is off in cmux Settings`);
-    const token = ghToken(this.env);
-    if (!token) throw new Error("this computer has no GitHub login (run `gh auth login`)");
-    const m = this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, { token }));
-    this.sent.set(threadId, fingerprint(token));
+    const accounts = ghAccounts(this.env);
+    if (!accounts) throw new Error("this computer has no GitHub login (run `gh auth login`)");
+    const m = this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, this.body(accounts)));
+    this.sent.set(threadId, accountsPrint(accounts));
     return m;
   }
 

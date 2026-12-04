@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId } from "@cloud-ts/protocol";
@@ -6,6 +6,11 @@ import {
   GITHUB_ENV,
   GITHUB_NS,
   GITHUB_TOKEN_USER,
+  type GithubAccessDetail,
+  type GithubAccount,
+  type GithubAccountInfo,
+  type GithubAccountsSync,
+  type GithubErrorCode,
   type GithubForget,
   type GithubMachineStatus,
   type GithubTokenError,
@@ -15,7 +20,7 @@ import {
 } from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
 
-// git and gh on the machine, with no GitHub secret on disk.
+// git and gh on the machine, with no GitHub secret on disk but the person's own gh accounts.
 //
 // git asks a credential helper, and gh runs through a wrapper; both are small shell scripts
 // that ask this process over a unix socket. This process answers from memory, or asks the
@@ -23,16 +28,22 @@ import type { MachineApi, MachineExt } from "./types.ts";
 // or hands back the login the person carried for the session. A cached token is dropped
 // while it still has ten minutes left, so every git or gh run starts with a live one.
 //
-// The wiring is this process's own environment (PATH and GIT_CONFIG_*), set when the module
-// loads, before any harness, terminal or exec is spawned. See the env contract in
+// The wiring is this process's own environment (PATH, GIT_CONFIG_*, GH_CONFIG_DIR), set when
+// the module loads, before any harness, terminal or exec is spawned. See the env contract in
 // packages/protocol/src/ext/github.ts.
+//
+// The person's gh accounts (every host and user of their computer's gh, "accounts" from the
+// control plane) are written to the machine user's own gh folder, so the real gh has them
+// (`gh auth status` lists them, `gh pr create` uses the active one) and the gh wrapper hands
+// over to it. They are deleted when the login is forgotten and before a snapshot ("seal").
+// A gh folder this process did not write (the person ran `gh auth login` here) is left alone.
 
 const REFRESH_BEFORE_MS = 10 * 60_000; // ask again when an App token has less life than this
 const LOGIN_CACHE_MS = 5 * 60_000; // a carried login has no expiry: re-check with the control plane this often
 const ASK_TIMEOUT_MS = 30_000;
 const HELPER = "git-credential-cloud-ts";
 
-export type GithubPaths = { dir: string; binDir: string; helper: string; gh: string; sock: string };
+export type GithubPaths = { dir: string; binDir: string; helper: string; gh: string; sock: string; ghConfigDir: string };
 
 export function githubPaths(home: string): GithubPaths {
   const dir = join(home, ".cloud-ts", "github");
@@ -40,7 +51,25 @@ export function githubPaths(home: string): GithubPaths {
   let sock = join(dir, "agent.sock");
   // A unix socket path is limited to about 100 bytes.
   if (Buffer.byteLength(sock) > 96) sock = join(tmpdir(), `cloud-ts-gh-${Bun.hash(home).toString(36)}.sock`);
-  return { dir, binDir, helper: join(binDir, HELPER), gh: join(binDir, "gh"), sock };
+  return { dir, binDir, helper: join(binDir, HELPER), gh: join(binDir, "gh"), sock, ghConfigDir: join(home, ".config", "gh") };
+}
+
+/** The marker beside hosts.yml that says this process wrote it (so it may replace and delete it). */
+const SYNCED_MARK = ".cloud-ts-synced";
+
+/** gh's multi-account hosts.yml (gh 2.40 and later): every user per host, the active one on top. */
+export function hostsYaml(accounts: GithubAccount[]): string {
+  const q = (v: string) => JSON.stringify(v); // a YAML double-quoted scalar
+  const byHost = new Map<string, GithubAccount[]>();
+  for (const a of accounts) byHost.set(a.host, [...(byHost.get(a.host) ?? []), a]);
+  let out = "# Written by cloud-ts from the person's own gh accounts; deleted when the login is forgotten.\n";
+  for (const [host, list] of byHost) {
+    const active = list.find((a) => a.active) ?? list[0]!;
+    out += `${host}:\n    users:\n`;
+    for (const a of list) out += `        ${a.user}:\n            oauth_token: ${q(a.token)}\n`;
+    out += `    git_protocol: https\n    user: ${active.user}\n    oauth_token: ${q(active.token)}\n`;
+  }
+  return out;
 }
 
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -49,7 +78,10 @@ function helperScript(sock: string) {
   return `#!/bin/sh
 # cloud-ts: git credential helper ("get", "store", "erase") and token client ("token [owner/name]").
 # It asks the machine agent, which asks the control plane for a short-lived token. No secret is stored.
+# With --hosts first: a host other than github.com, answered from the person's synced gh accounts.
 sock="\${${GITHUB_ENV.sock}:-${sock}}"
+hosts=
+if [ "$1" = --hosts ]; then hosts=1; shift; fi
 ask() {
   curl -sS --max-time 40 --unix-socket "$sock" \\
     --data-urlencode "op=$1" --data-urlencode "input=$2" \\
@@ -57,13 +89,13 @@ ask() {
     http://cloud-ts/github 2>/dev/null
 }
 case "$1" in
-  get|erase) out=$(ask "$1" "$(cat)") || exit 0 ;;
+  get|erase) out=$(ask "\${hosts:+hosts-}$1" "$(cat)") || exit 0 ;;
   token) out=$(ask token "$2") || { echo "cloud-ts: the machine agent did not answer" >&2; exit 1; } ;;
   *) exit 0 ;;
 esac
 case "$out" in
   error=*)
-    echo "cloud-ts: \${out#error=}" >&2
+    echo "\${out#error=}" >&2
     [ "$1" = token ] && exit 1
     exit 0 ;;
 esac
@@ -132,6 +164,8 @@ export function installGithubWiring(home: string, env: Record<string, string | u
   const path = (env.PATH ?? "").split(":").filter((d) => d && d !== p.binDir);
   env.PATH = [p.binDir, ...path].join(":");
   env[GITHUB_ENV.sock] = p.sock;
+  // The machine user's own gh folder, also on a local machine (whose HOME is this computer's).
+  env.GH_CONFIG_DIR = p.ghConfigDir;
   // git reads GIT_CONFIG_KEY_<n>/VALUE_<n> after every config file, so this helper runs after
   // any the machine already has: a credential the person set up themselves wins.
   const helper = /^[\w./-]+$/.test(p.helper) ? p.helper : shQuote(p.helper);
@@ -141,6 +175,7 @@ export function installGithubWiring(home: string, env: Record<string, string | u
     for (const [k, v] of [
       ["credential.https://github.com.helper", helper],
       ["credential.https://github.com.useHttpPath", "true"],
+      ["credential.helper", `${helper} --hosts`],
     ] as const) {
       env[`GIT_CONFIG_KEY_${n}`] = k;
       env[`GIT_CONFIG_VALUE_${n}`] = v;
@@ -155,6 +190,36 @@ export function installGithubWiring(home: string, env: Record<string, string | u
 const wired = process.env.CLOUD_TS_MACHINE_ID ? installGithubWiring(process.env.CLOUD_TS_HOME ?? homedir()) : null;
 
 type Cached = { cred: GithubTokenResult; at: number };
+/** A refusal from the control plane, with what the GitHub card needs. */
+class TokenRefused extends Error {
+  constructor(
+    message: string,
+    readonly code: GithubErrorCode | undefined,
+    readonly detail: GithubAccessDetail | undefined,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The line git or gh prints when no credential serves a repo. A refusal the person can fix by
+ * connecting GitHub reads like the current Cloud's (cmux-host github_cli.rs), so the chat page
+ * shows its Connect GitHub card for it (webviews conversation/githubConnect.ts `refusalLine`).
+ */
+export function refusalLine(kind: "credential" | "gh", repo: string | null, e: Error): string {
+  const r = e instanceof TokenRefused ? e : undefined;
+  const tag =
+    r?.code === "not_connected"
+      ? "github.not_connected"
+      : r?.code === "no_access"
+        ? r.detail === "repo_not_granted"
+          ? "policy.denied"
+          : "policy.denied owner_not_connected"
+        : null;
+  const msg = e.message.replace(/\s+/g, " ").replace(/\.$/, "");
+  if (!tag) return `cloud-ts: ${msg}`;
+  return `cmux github ${kind}: ${repo ?? "-"}: ${tag.split(" ")[0]}: ${msg}. Next: Connect GitHub with \`cmux accounts github-connect\`, then run this again. [${tag}]`;
+}
 type Pending = { resolve: (c: GithubTokenResult) => void; reject: (e: Error) => void; timer: Timer };
 
 const real = (p: string) => {
@@ -173,6 +238,8 @@ class GithubExt implements MachineExt {
   private server: ReturnType<typeof Bun.serve> | null = null;
   private paths: GithubPaths | null = wired;
   private api: MachineApi | null = null;
+  /** The person's gh accounts by session; the last one synced is what gh has. */
+  private accounts = new Map<string, { accounts: GithubAccount[]; at: number }>();
 
   init(api: MachineApi) {
     this.api = api;
@@ -182,10 +249,13 @@ class GithubExt implements MachineExt {
       this.server = Bun.serve({
         unix: this.paths.sock,
         fetch: async (req) => {
+          const f = new URLSearchParams(await req.text());
           try {
-            return new Response(await this.local(new URLSearchParams(await req.text())));
+            return new Response(await this.local(f));
           } catch (e) {
-            return new Response(`error=${(e as Error).message.replace(/\s+/g, " ")}\n`);
+            const op = f.get("op");
+            const repo = op === "token" ? parseRepoPath(f.get("input")) : parseRepoPath(/^path=(.*)$/m.exec(f.get("input") ?? "")?.[1]);
+            return new Response(`error=${refusalLine(op === "token" ? "gh" : "credential", repo, e as Error)}\n`);
           }
         },
       });
@@ -202,6 +272,7 @@ class GithubExt implements MachineExt {
     const input = f.get("input") ?? "";
     const sessionId = this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
     if (op === "token") return (await this.credential(parseRepoPath(input), sessionId)).token;
+    if (op === "hosts-get" || op === "hosts-erase") return op === "hosts-get" ? this.hostCredential(input) : "";
     // git's credential protocol: key=value lines.
     const attrs = new Map(
       input
@@ -234,6 +305,52 @@ class GithubExt implements MachineExt {
       if ((here === root || here.startsWith(`${root}/`)) && (!best || root.length > best.len)) best = { id, len: root.length };
     }
     return best?.id;
+  }
+
+  /** git's question for a host other than github.com: the synced account gh has for it. */
+  private hostCredential(input: string): string {
+    const host = /^host=(.*)$/m.exec(input)?.[1]?.toLowerCase();
+    if (/^protocol=(.*)$/m.exec(input)?.[1] !== "https" || !host || host === "github.com") return "";
+    const list = this.current().filter((a) => a.host === host);
+    const a = list.find((x) => x.active) ?? list[0];
+    return a ? `username=${a.user}\npassword=${a.token}\n` : "";
+  }
+
+  /** The accounts gh has: the session synced last. */
+  private current(): GithubAccount[] {
+    let best: { accounts: GithubAccount[]; at: number } | undefined;
+    for (const v of this.accounts.values()) if (!best || v.at >= best.at) best = v;
+    return best?.accounts ?? [];
+  }
+
+  /** Write (or delete) the machine user's gh hosts.yml to match `current()`. Never touches a gh folder this process did not write. */
+  private writeGh() {
+    const dir = (this.paths ?? githubPaths(this.api!.home)).ghConfigDir;
+    const hosts = join(dir, "hosts.yml");
+    const mark = join(dir, SYNCED_MARK);
+    const ours = existsSync(mark) || !existsSync(hosts);
+    const list = this.current();
+    try {
+      if (!ours) {
+        if (list.length) process.stderr.write("[machine] github: a gh login of this machine is kept; the synced accounts are not written\n");
+        return;
+      }
+      if (!list.length) {
+        rmSync(hosts, { force: true });
+        rmSync(mark, { force: true });
+        return;
+      }
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+      // gh migrates a config without a version; ours is already the multi-account format.
+      if (!existsSync(join(dir, "config.yml"))) writeFileSync(join(dir, "config.yml"), 'version: "1"\n', { mode: 0o600 });
+      writeFileSync(mark, "the hosts.yml beside this file is the person's gh accounts, synced by cloud-ts\n", { mode: 0o600 });
+      const tmp = `${hosts}.${process.pid}.tmp`;
+      writeFileSync(tmp, hostsYaml(list), { mode: 0o600 });
+      renameSync(tmp, hosts);
+    } catch (e) {
+      process.stderr.write(`[machine] github: gh accounts: ${(e as Error).message}\n`);
+    }
   }
 
   private fresh(c: Cached): boolean {
@@ -280,7 +397,7 @@ class GithubExt implements MachineExt {
         clearTimeout(w.timer);
         const b = (msg.body ?? {}) as Partial<GithubTokenResult & GithubTokenError>;
         if (typeof b.token === "string") w.resolve(b as GithubTokenResult);
-        else w.reject(new Error(b.error ?? "no token"));
+        else w.reject(new TokenRefused(b.error ?? "no token", b.code, b.detail));
         return;
       }
       case "forget": {
@@ -289,11 +406,33 @@ class GithubExt implements MachineExt {
           const [s, r] = k.split("|");
           if ((b.sessionId === undefined || s === b.sessionId) && (b.repo === undefined || r === b.repo)) this.cache.delete(k);
         }
+        if (b.sessionId !== undefined && !b.keepAccounts && b.repo === undefined) {
+          this.accounts.delete(b.sessionId);
+          this.writeGh();
+        }
         return;
+      }
+      case "accounts": {
+        const b = (msg.body ?? {}) as Partial<GithubAccountsSync>;
+        if (typeof b.sessionId !== "string" || !Array.isArray(b.accounts)) return;
+        const ok = b.accounts.filter(
+          (a) => /^[A-Za-z0-9.-]+(:\d+)?$/.test(a.host) && /^[\w.-]+$/.test(a.user) && typeof a.token === "string" && a.token && !/\s/.test(a.token),
+        );
+        this.accounts.set(b.sessionId, { accounts: ok, at: Date.now() });
+        this.writeGh();
+        return;
+      }
+      case "seal": {
+        // A snapshot is next: no token of the person stays on disk or in this process.
+        this.accounts.clear();
+        this.cache.clear();
+        this.writeGh();
+        return api.reply(msg, {});
       }
       case "status": {
         const p = this.paths ?? githubPaths(api.home);
-        const body: GithubMachineStatus = { installed: !!this.server, binDir: p.binDir, sock: p.sock, cached: this.cache.size };
+        const accounts: GithubAccountInfo[] = this.current().map(({ host, user, active }) => ({ host, user, active }));
+        const body: GithubMachineStatus = { installed: !!this.server, binDir: p.binDir, sock: p.sock, cached: this.cache.size, ghConfigDir: p.ghConfigDir, accounts };
         return api.reply(msg, body);
       }
       default:

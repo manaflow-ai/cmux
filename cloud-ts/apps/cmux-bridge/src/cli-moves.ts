@@ -14,7 +14,7 @@ import { SessionStore } from "./state.ts";
 //   cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]
 //   cmux-cloud-v2 presence --state sleeping|awake [--json]     one AutoCloud hand-off, now
 //   cmux-cloud-v2 auto                                         the AutoCloud loop, until stopped
-//   cmux-cloud-v2 github --session CHAT [status|connect|carry|forget] [--json]
+//   cmux-cloud-v2 github --session CHAT [status|connect|carry|forget|device] [--json]
 //
 // CHAT is a chat of the agent daemon (a local chat to move, or the Cloud chat that shows a
 // moved one), a Cloud v2 thread, or a moved chat's id. Settings come from the environment the
@@ -72,10 +72,21 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
       const chat = typeof f.session === "string" ? f.session : "";
       const threadId = chat.startsWith("th_") ? chat : (d.store.get(chat)?.threadId ?? d.registry.find(chat)?.threadId);
       if (!threadId) {
-        console.error("usage: cmux-cloud-v2 github --session CHAT [status|connect|carry|forget] [--json]  (a chat that has started)");
+        console.error("usage: cmux-cloud-v2 github --session CHAT [status|connect|carry|forget|device] [--json]  (a chat that has started)");
         return 2;
       }
       const gh = new GithubLogin(d.client, env);
+      if (f.device === true) {
+        // GitHub's device sign-in: show the code, then wait for the person (at most the code's life).
+        let m = await gh.device(threadId);
+        console.error(`open ${m.device!.verificationUri} and enter ${m.device!.userCode}`);
+        while (m.device?.state === "pending") {
+          await Bun.sleep(5_000);
+          m = await gh.status(threadId);
+        }
+        print(f, m, `device sign-in: ${m.device?.state}${m.user ? ` (${m.user})` : ""}`);
+        return m.device?.state === "done" ? 0 : 1;
+      }
       const m = f.connect === true ? await gh.connect(threadId) : f.carry === true ? await gh.carry(threadId) : f.forget === true ? await gh.forget(threadId) : await gh.status(threadId);
       print(f, m, [`login: ${m.login}${m.user ? ` (${m.user})` : ""}`, `repo: ${m.repo ?? "none"}`, m.needs ? `needs: ${m.needs}` : `credential: ${m.source ?? "none"}`, ...(m.connectUrl ? [`open: ${m.connectUrl}`] : [])].join("\n"));
       return 0;

@@ -15,9 +15,15 @@ export const GITHUB_NS = "github";
 //          `Accept: application/json`.)
 //   DELETE /v1/github/installations/:id      -> { ok: true } (forgets it; does not uninstall)
 //   GET    /v1/github/repos[?q=&installation_id=] -> GithubReposResponse
+//   GET    /v1/github/repos/:owner/:name/status -> GithubRepoStatus (what one repo still needs)
 //   GET    /v1/github/threads/:id            -> GithubThreadStatus
-//   PUT    /v1/github/threads/:id/login {token} -> GithubThreadStatus (carry a login later)
-//   DELETE /v1/github/threads/:id/login      -> GithubThreadStatus (forget it)
+//   PUT    /v1/github/threads/:id/login {token?, accounts?} -> GithubThreadStatus (carry the
+//          login, or every gh account of the person's computer, later or again)
+//   DELETE /v1/github/threads/:id/login      -> GithubThreadStatus (forget it; the machine
+//          deletes the synced gh accounts)
+//   POST   /v1/github/device {threadId?}     -> GithubDeviceStart (GitHub's device sign-in, relayed)
+//   GET    /v1/github/device/:pollId         -> GithubDevicePoll (done: the login is carried
+//          for the thread named at the start)
 // ---------------------------------------------------------------------------------------
 
 export type GithubInstallation = {
@@ -35,10 +41,40 @@ export type GithubStatus = {
   connected: boolean; // the team has at least one usable installation
   appSlug: string | null;
   installations: GithubInstallation[];
+  /** A member asked an organization owner to install the App (GitHub's `setup_action=request`) and no installation came since. */
+  pendingApproval: boolean;
 };
 
-export type GithubConnectRequest = { returnTo?: string }; // a same-origin path, e.g. "/app/integrations"
-export type GithubConnectResponse = { url: string; state: string };
+/**
+ * `returnTo`: a same-origin path, e.g. "/app/integrations". `repo`: "owner/name" the person is
+ * after: when the App is already installed on its owner the answer is that installation's
+ * configure page (pick the repo there); otherwise GitHub's install page.
+ */
+export type GithubConnectRequest = { returnTo?: string; repo?: string };
+export type GithubConnectResponse = { url: string; state: string; kind?: "install" | "configure" };
+
+/**
+ * One repo as the picker needs it (the v1 paths of docs/findings/2026-11-25-github-setup-handoffs.md):
+ *   ready             a credential serves it (`source` says which)
+ *   not_configured    this Cloud has no GitHub App
+ *   not_connected     the team has no installation
+ *   not_installed     the App is not installed on the repo's owner (Connect installs it there)
+ *   not_granted       installed on the owner, but the repo is not one it was given (`url`: the configure page)
+ *   pending_approval  not installed on the owner, and an organization owner has the team's request
+ *   github_error      GitHub did not answer
+ */
+export type GithubRepoState = "ready" | "not_configured" | "not_connected" | "not_installed" | "not_granted" | "pending_approval" | "github_error";
+export type GithubRepoStatus = {
+  repo: string;
+  state: GithubRepoState;
+  source: GithubCredentialSource | null;
+  installationId: number | null;
+  /** The GitHub page that fixes it, when one does without a state (the installation's configure page). */
+  url: string | null;
+};
+
+export type GithubDeviceStart = { userCode: string; verificationUri: string; expiresIn: number; interval: number; pollId: string };
+export type GithubDevicePoll = { state: "pending" | "done" | "expired" | "denied"; user?: string | null };
 
 export type GithubRepo = {
   owner: string;
@@ -60,7 +96,18 @@ export type GithubReposResponse = { repos: GithubRepo[]; truncated: boolean };
  * `login` says why no token came, so the page can offer the right step:
  * "none": the computer has no GitHub login; "not_carried": the person's setting is off.
  */
-export type GithubThreadOptions = { github?: { token?: string; login?: "none" | "not_carried" } };
+export type GithubThreadOptions = { github?: { token?: string; accounts?: GithubAccount[]; login?: "none" | "not_carried" } };
+
+/**
+ * One gh account of the person's computer (`gh auth status`: every host, every user, and the
+ * active one per host). With `accounts`, the machine's gh has the same accounts (`gh auth
+ * status` there lists them) in the machine user's own gh config, deleted when the login is
+ * forgotten and before a snapshot. `token` may be absent when `token` above is the active
+ * github.com one. The active github.com account is the session's login for git.
+ */
+export type GithubAccount = { host: string; user: string; token: string; active: boolean };
+/** An account as status answers show it: never its token. */
+export type GithubAccountInfo = Omit<GithubAccount, "token">;
 
 export type GithubLoginState = "carried" | "none" | "not_carried";
 export type GithubErrorCode = "not_configured" | "not_connected" | "no_access" | "no_repo" | "github_error";
@@ -74,6 +121,8 @@ export type GithubThreadStatus = {
   /** Which credential serves the thread's repo; null when none does (`needs` says why). */
   source: GithubCredentialSource | null;
   needs: GithubErrorCode | null;
+  /** The gh accounts synced to the machine, when the client sent them. */
+  accounts?: GithubAccountInfo[];
 };
 
 // ---------------------------------------------------------------------------------------
@@ -81,7 +130,12 @@ export type GithubThreadStatus = {
 //
 //   machine -> control  "token"         GithubTokenRequest   (id set)
 //   control -> machine  "token.result"  GithubTokenResult | GithubTokenError (same id)
-//   control -> machine  "forget"        GithubForget         (drop cached credentials)
+//   control -> machine  "forget"        GithubForget         (drop cached credentials; with a
+//                                       sessionId also that session's synced gh accounts)
+//   control -> machine  "accounts"      GithubAccountsSync   (write the person's gh accounts)
+//   control -> machine  "seal"          (id set) -> "seal.result" {}: before a snapshot, delete
+//                                       every synced account and cached token (the control
+//                                       plane sends "accounts" again after it)
 //   control -> machine  "status"        (id set) -> "status.result" GithubMachineStatus
 // ---------------------------------------------------------------------------------------
 
@@ -100,16 +154,33 @@ export type GithubTokenResult = {
   user: string | null; // the login's account name; null for an App token
   repo: string | null;
 };
-export type GithubTokenError = { error: string; code: GithubErrorCode };
+/**
+ * `detail` for `no_access`: the App is not installed on the repo's owner, or it is and the
+ * repo is not one it was given.
+ */
+export type GithubAccessDetail = "owner_not_installed" | "repo_not_granted";
+export type GithubTokenError = { error: string; code: GithubErrorCode; detail?: GithubAccessDetail; repo?: string | null };
 
-export type GithubForget = { sessionId?: string; repo?: string };
-export type GithubMachineStatus = { installed: boolean; binDir: string; sock: string; cached: number };
+/** `keepAccounts`: drop cached tokens only; the session's synced accounts stay (new ones follow). */
+export type GithubForget = { sessionId?: string; repo?: string; keepAccounts?: boolean };
+export type GithubAccountsSync = { sessionId: string; accounts: GithubAccount[] };
+export type GithubMachineStatus = {
+  installed: boolean;
+  binDir: string;
+  sock: string;
+  cached: number;
+  /** The machine user's gh config folder (GH_CONFIG_DIR). */
+  ghConfigDir: string;
+  /** The synced accounts gh has now (no tokens). */
+  accounts: GithubAccountInfo[];
+};
 
 // ---------------------------------------------------------------------------------------
 // What a machine has, and the env contract
 //
 // Machine-wide (set in the machine agent's own environment, so every harness, terminal and
-// exec inherits it; nothing is written to a git or gh config file, and no token to disk):
+// exec inherits it; nothing is written to a git config file, and no token to disk except the
+// synced gh accounts in GH_CONFIG_DIR below):
 //
 //   PATH                      starts with a folder holding a `gh` wrapper. Each run asks for a
 //                             fresh token and passes it to the real gh as GH_TOKEN, for that
@@ -123,6 +194,13 @@ export type GithubMachineStatus = { installed: boolean; binDir: string; sock: st
 //                             no token passed at all, and so does a push an hour later.
 //   CLOUD_TS_GITHUB_SOCK      the unix socket the helper and wrapper ask (the machine agent
 //                             answers from memory, or asks the control plane over its link).
+//   GH_CONFIG_DIR             the machine user's own gh folder (<home>/.config/gh). The person's
+//                             synced gh accounts are written there (hosts.yml, 0600), so the
+//                             real gh sees them and the wrapper hands over to it; nothing else
+//                             holds them on disk. A local machine gets its own folder, never
+//                             this computer's.
+//   credential.helper         also the helper with `--hosts`: a git host other than github.com
+//                             (GitHub Enterprise) gets the synced account for that host.
 //
 // Per session, in the `beforeSessionStart` env result, only for a thread that names a repo
 // and only when a credential serves that repo:
