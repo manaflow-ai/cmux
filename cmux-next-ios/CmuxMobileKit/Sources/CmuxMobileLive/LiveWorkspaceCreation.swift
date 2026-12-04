@@ -54,13 +54,28 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         link.target?.macID == macID && link.phase.isConnected && sync.isBound && sync.macID == macID
     }
 
-    /// Whether this Mac can start an agent chat: its acpmux hub is attached and either ready or
-    /// still connecting/rebinding (``startAgentSession`` waits up to `acpmux.readyGrace` via
-    /// ``readyAgents()``). Only a missing hub or an explicitly failed hub drops agents.
-    private var canStartAgents: Bool {
-        guard let acpmux else { return false }
-        return acpmux.isReady || acpmux.lastError == nil
+    /// Whether this Mac can start an agent chat: its acpmux hub is attached. A hub that is not
+    /// ready (the link just came up, or its channel failed or closed and is being reopened) never
+    /// takes agents away: a start waits for it (``readyAgents()``), and a Mac that starts a tab's
+    /// chat itself (``supportsAppTabStart(on:)``) needs no channel to open the tab (I62).
+    private var canStartAgents: Bool { acpmux != nil }
+
+    /// How long a start waits for this Mac's agents channel to come back before it says why (I62):
+    /// the coordinator reopens a channel that failed or closed (``AcpmuxHub/onDown``), and a Mac app
+    /// that just restarted its agents answers again within seconds.
+    nonisolated static let agentsWait: Duration = .seconds(30)
+
+    /// This Mac's acpmux once ready, waiting for it, bounded, instead of refusing at once; nil when
+    /// it did not come back. A hub left down with nothing reopening it is asked to (``AcpmuxHub/onDown``).
+    func readyAgents() async -> AcpmuxHub? {
+        guard let acpmux else { return nil }
+        if acpmux.isReady { return acpmux }
+        if acpmux.connection == nil { acpmux.onDown?() }
+        return await acpmux.waitUntilReady(timeout: Self.agentsWait, clock: ContinuousClock()) ? acpmux : nil
     }
+
+    /// Said only when this Mac's agents stayed away for ``agentsWait`` after a start asked for them.
+    nonisolated static let agentsAway = "Agents on this Mac didn't answer. Try again in a moment."
 
     /// Recent Directories are the folders of this Mac's workspaces (and the ones used here):
     /// the new workspace's terminal changes to it with `cd`, as the person would type, since
@@ -143,14 +158,19 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let (session, cwd) = taskSessions.removeValue(forKey: workspace.id) else {
             throw WorkspaceCreationError("The chat for this task isn't on the Mac.", isForPerson: true)
         }
-        guard let acpmux, acpmux.isReady else {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected.", isForPerson: true)
-        }
+        guard let acpmux else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         acpmux.beginFirstPrompt(session)
         // The chat's own prompt builder (photos inline, files uploaded to the session's folder and
         // linked), with no chat source: the chat's own is made when its page opens.
         let macName = link.target?.name ?? "the Mac"
         Task {
+            // The agents channel may be coming back (I62): the task waits for it, bounded, as a
+            // start does, instead of being refused at once.
+            guard await self.readyAgents() != nil else {
+                acpmux.endFirstPrompt(session)
+                failed(.notSent(Self.agentsAway))
+                return
+            }
             let blocks: [JSONValue]
             do {
                 blocks = try await AcpmuxSessionSource.promptBlocks(text: task.prompt, attachments: Self.taskAttachments(task),
@@ -386,18 +406,18 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// its catalog (`agentCatalog`).
     public func tabKinds(on macID: String) -> [NewTabKind] {
         guard canManage(on: macID) else { return [] }
-        let agents: [NewTabKind] = acpmux?.isReady == true ? [.agentChat] : []
+        // Never taken away while the agents channel comes back (I62): opening the tab waits for it,
+        // or needs none on a Mac that starts a tab's chat itself.
+        let agents: [NewTabKind] = canStartAgents ? [.agentChat] : []
         return agents + [.terminal] + (Self.streamsBrowser(capabilities(macID)) ? [.browser] : [])
     }
 
-    /// What the phone shows but can't open yet, with why: an older Mac that does not
-    /// stream browser tabs, or agents whose acpmux link is not up yet.
+    /// What the phone shows but can't open yet, with why: an older Mac that does not stream
+    /// browser tabs. Never agents (I62, Aziz: no "Agents on <Mac> aren't connected" toast): a new
+    /// chat opens and starts once the Mac's agents channel is back.
     public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] {
         guard canManage(on: macID) else { return [] }
         var out: [(kind: NewTabKind, reason: String)] = []
-        if acpmux?.isReady != true {
-            out.append((.agentChat, "Agents on this Mac aren't connected. Try again in a moment."))
-        }
         if !Self.streamsBrowser(capabilities(macID)) {
             out.append((.browser, Self.browserUpdateReason))
         }
@@ -414,9 +434,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// `models: false` for a start that names no model: the harness list alone decides it.
     func agentCatalog(on macID: String, models withModels: Bool) async throws -> AgentCatalog {
-        guard canManage(on: macID), let acpmux, acpmux.isReady else {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
-        }
+        guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
+        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         let harnesses: JSONValue
         do {
             harnesses = try await acpmux.request("_acpmux/harnesses", .object([:]), timeout: .seconds(15))
@@ -488,7 +507,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// answer: a terminal tab's folder, as before; with none, the person is told to update cmux
     /// on the Mac (never to open a terminal tab first).
     private func startAgentSession(_ start: AgentChatStart, in workspace: Workspace) async throws -> (harness: String, session: String) {
-        guard let acpmux, acpmux.isReady else { throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true) }
+        guard await readyAgents() != nil else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         if let cwd = await macStartFolder(of: workspace) {
             return try await startAgentSession(start, cwd: cwd, macID: workspace.macID)
         }
@@ -546,7 +565,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// The new chat's acpmux session in `cwd` (an absolute folder on the Mac).
     func startAgentSession(_ start: AgentChatStart, cwd: String, macID: String) async throws -> (harness: String, session: String) {
-        guard let acpmux, acpmux.isReady else { throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true) }
+        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         let catalog = try await agentCatalog(on: macID, models: start.model != nil)
         guard let (choice, model) = catalog.resolve(start, folder: cwd) else {
             if let id = start.harness, let reason = catalog.harness(id)?.unavailableReason {
@@ -1279,9 +1298,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     private func forkChat(_ tab: WorkspaceTab, through seq: Int?, in workspace: Workspace) async throws -> WorkspaceTab {
         let (client, _) = try target(tab, in: workspace)
-        guard let acpmux, acpmux.isReady else {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
-        }
+        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         guard let binding = sync.tree?.agentTabs[tab.id], let session = binding.session,
               let place = sync.tree?.tabPlaces[tab.id] else {
             throw WorkspaceCreationError("This chat hasn't started.", isForPerson: true)
@@ -1319,9 +1336,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// as the Mac's pane asks its app to close it.
     public func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
         let (client, surface) = try target(tab, in: workspace)
-        guard let acpmux, acpmux.isReady else {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
-        }
+        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         guard let session = sync.tree?.agentTabs[tab.id]?.session else {
             throw WorkspaceCreationError("This chat hasn't started.", isForPerson: true)
         }
