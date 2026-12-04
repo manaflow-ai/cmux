@@ -485,6 +485,26 @@
       ]
     },
     {
+      "id": "workspaces-mac-order",
+      "title": "Outside Needs You the iPhone's Workspaces are the Mac sidebar's order, header for header and row for row: a Mac seen for the first time draws its first list in that order, a reorder on the Mac reaches the phone, and a group with no row here (none yet, or every one needs you) keeps its header at its Mac place, also under the stress mix",
+      "source": ["regression:32"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspacesMacOrderContractTests", "CmuxMobileLiveTests/WorkspaceMacOrderTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceRowActions.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceListGrouping.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesMacOrderContractTests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceMacOrderTests.swift"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],

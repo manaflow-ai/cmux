@@ -511,6 +511,11 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     private let agentsBody: String?
     /// The `list-personal` reply (nil: no personal order).
     private let personalBody: String?
+    /// The `sidebar.get` reply (nil: no sidebar document).
+    private var documentBody: String?
+    private var documentCount = 0
+    /// `sidebar.get` requests answered.
+    var sidebarDocumentRequests: Int { lock.withLock { documentCount } }
     private var snapshotBody: String?
     private let lock = NSLock()
     private var inbox: [Data] = []
@@ -529,11 +534,15 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
 
     func replaceSnapshot(_ body: String) { lock.withLock { snapshotBody = body } }
 
+    /// The Mac's sidebar document changes (a reorder or a group change on the Mac).
+    func replaceDocument(_ body: String) { lock.withLock { documentBody = body } }
+
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
          holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
          capabilities: [String] = [], notifications: [String] = [], unchangedRevision: String? = nil,
-         agentsBody: String? = nil, personalBody: String? = nil) {
+         agentsBody: String? = nil, personalBody: String? = nil, documentBody: String? = nil) {
         self.replayOnRequest = replayOnRequest
+        self.documentBody = documentBody
         self.unchangedRevision = unchangedRevision
         self.agentsBody = agentsBody
         self.personalBody = personalBody
@@ -553,6 +562,10 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                   let id = request["id"] as? String else { continue }
             if let operation = request["operation"] as? String {
                 if operation == "sidebar_layout.get" { lock.withLock { layoutCount += 1 } }
+                if operation == "sidebar.get", let document = lock.withLock({ () -> String? in documentCount += 1; return documentBody }) {
+                    push(Self.withID(id, body: document))
+                    continue
+                }
                 push(Self.withID(id, body: #"{"ok":true,"result":{}}"#))
                 continue
             }

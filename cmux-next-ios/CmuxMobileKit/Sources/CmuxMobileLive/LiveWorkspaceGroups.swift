@@ -16,8 +16,11 @@ import Foundation
 /// Mac's workspaces and a live workspace of this Mac.
 extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
     public func groups(on macID: String) -> [MacWorkspaceGroup] {
-        guard canManage(on: macID), macID == sync.macID, let registry = sync.tree?.registryID,
+        guard canManage(on: macID), macID == sync.macID, let tree = sync.tree, let registry = tree.registryID,
               let arrangement = sync.arrangement, arrangement.rows != nil else { return [] }
+        // With the Mac's sidebar document: its section's groups in its order, each at its place
+        // (`DaemonTree.groups`), so a group with no row here draws where the Mac draws it.
+        if arrangement.documentRows?[registry] != nil { return tree.groups }
         return arrangement.ownGroups(registryID: registry)
     }
 
