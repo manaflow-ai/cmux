@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47385061011",
+  "recorded_at": "2026-12-04T17:24:35Z",
+  "reason": "cmux-tui bcc53e7aaace changes the image's cmux-tui (pinned 2303cc5e9112)",
+  "dry_run": false,
+  "cmux_tui": "bcc53e7aaace492295d5f701be4495b1aceb8e68",
+  "fixes": [
+    {
+      "sha": "403d4ffac21eff6d6ad11d39d53b421ad05441f1",
+      "mergedAt": "2026-12-04T08:08:22-08:00",
+      "subject": "Mock Codex stress: 500 busy agent chats without usage (Mac seeder + iPhone fleet) (#73936)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T17:24:35Z",
+    "snapshot_id": "sh-7fd0259a0072406580464e2330ad3876",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47385061011): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a4836e746c8de8895e0104f5a6c4e55cae05b784",
+    "image": "cloud-native-auto-bcc53e7a-47385061011-1",
+    "revision": "ci-47385061011-1",
+    "at": "2026-12-04T17:24:35Z"
+  },
+  "rolled_back": false
+}
