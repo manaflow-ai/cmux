@@ -215,3 +215,57 @@ async fn a_far_side_with_no_local_service_opens_nothing() {
     assert_eq!(held, Held::Failed("the far end did not open the pipe".into()));
     assert!(parking.is_empty());
 }
+
+/// One side of a lockstep exchange, as ssh's handshake runs it: each round writes `sizes[i]`
+/// bytes, then waits for the other side's whole reply before the next round. A pipe that
+/// delivers a burst but then sits on a later small write stalls here, where a one-way bulk
+/// transfer never would.
+async fn lockstep(io: DuplexStream, seed: u64, mine: Vec<usize>, theirs: Vec<usize>, first: bool) {
+    let (mut read, mut write) = tokio::io::split(io);
+    for (round, (&out, &back)) in mine.iter().zip(&theirs).enumerate() {
+        let round = round as u64;
+        let send = pattern(seed * 1000 + round, out);
+        let expect = pattern((seed ^ 1) * 1000 + round, back);
+        if first {
+            write.write_all(&send).await.unwrap();
+        }
+        let mut got = vec![0u8; back];
+        read.read_exact(&mut got).await.unwrap();
+        assert_eq!(got, expect, "round {round} came through changed");
+        if !first {
+            write.write_all(&send).await.unwrap();
+        }
+    }
+    write.shutdown().await.unwrap();
+    let mut rest = Vec::new();
+    read.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.is_empty(), "bytes past the last round");
+}
+
+#[tokio::test]
+async fn a_held_pipe_carries_a_many_round_trip_exchange() {
+    // ssh's opening, roughly: banner, KEXINIT, the hybrid key exchange, NEWKEYS, then many
+    // small auth and channel packets each waiting on the other side's answer.
+    let client: Vec<usize> = [41, 1_536, 1_222, 16, 44, 64, 92, 112]
+        .into_iter()
+        .chain((0..200).map(|i| 36 + (i * 37) % 700))
+        .collect();
+    let server: Vec<usize> = [41, 1_080, 1_190, 16, 52, 84, 28, 600]
+        .into_iter()
+        .chain((0..200).map(|i| 36 + (i * 53) % 1_500))
+        .collect();
+    let (near_app, near_local) = tokio::io::duplex(8 * 1024);
+    let (far_app, far_local) = tokio::io::duplex(8 * 1024);
+    let near = tokio::spawn(lockstep(near_app, 7, client.clone(), server.clone(), true));
+    let far = tokio::spawn(lockstep(far_app, 6, server, client, false));
+    let carrier = carrier(RESUME_GRACE, far_local, "peer");
+    // The near side's local io holds what it is given until a flush, as `acpmux machine pipe`'s
+    // stdout (std's line-buffered Stdout) holds a packet with no newline in it.
+    let near_local = tokio::io::BufStream::new(near_local);
+    let held = tokio::time::timeout(BOUND, hold(near_local, || carrier.connect(), RESUME_GRACE))
+        .await
+        .expect("the held pipe stalled inside a round-trip exchange");
+    assert_eq!(held, Held::Finished);
+    near.await.unwrap();
+    far.await.unwrap();
+}

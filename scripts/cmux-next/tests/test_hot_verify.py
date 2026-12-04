@@ -1312,7 +1312,8 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, "Fix hat deck (#62289)\n", "")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
-        side = unittest.mock.Mock(env=lambda: {})
+        side = unittest.mock.Mock(env=lambda: {}, state=lambda: {})
+        side.name = "side"  # the pooled web tree's folder (web_checkout's pool)
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
                 unittest.mock.patch.object(hv, "git", return_value=""), \
@@ -1447,6 +1448,173 @@ class ZigProvisionTest(unittest.TestCase):
             hv.cargo_build_daemon(self.tree(), run=slow)
 
 
+class RecycledCheckoutTest(unittest.TestCase):
+    """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
+    counts every file a fresh checkout writes (2026-12-01)."""
+
+    def make_repo(self, root: Path) -> tuple[Path, list[str]]:
+        repo = root / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        def run(*a):
+            return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True,
+                                  env=env).stdout.strip()
+        run("init", "-q")
+        (repo / ".gitignore").write_text("node_modules/\n")
+        heads = []
+        for n in range(3):
+            (repo / "scripts/ci").mkdir(parents=True, exist_ok=True)
+            (repo / "webviews").mkdir(exist_ok=True)
+            (repo / hv.ROUTE).write_text(f"# {n}\n")
+            (repo / "other.txt").write_text(f"{n}\n")
+            (repo / "webviews/bun.lock").write_text("a\n" if n < 2 else "b\n")  # the third head changes the lockfile
+            run("add", "-A")
+            run("commit", "-qm", str(n))
+            heads.append(run("rev-parse", "HEAD"))
+        return repo, heads
+
+    def setUp(self):
+        self.addCleanup(hv.HELD.close)  # the in-use and pool locks a call takes for the rest of the process
+
+    def rules_trees(self, repo: Path, heads: list[str], sparse=None) -> list[Path]:
+        """rules_root for each head in turn, as separate processes: each one's locks go when it ends."""
+        trees = []
+        for n, head in enumerate(heads):
+            with unittest.mock.patch.object(hv, "base_tip", return_value=head), \
+                    unittest.mock.patch.object(hv, "RULES_SPARSE", sparse[n] if sparse else hv.RULES_SPARSE):
+                trees.append(hv.rules_root(repo))
+            hv.HELD.close()
+            os.utime(trees[-1], (len(trees) * 1000, len(trees) * 1000))
+        return trees
+
+    def web(self, *args, **kw) -> Path:
+        """web_checkout with web-bundle-key.py (absent from the test repo) naming no extra input."""
+        real = subprocess.run
+
+        def run(argv, *a, **k):
+            if any(str(arg).endswith("web-bundle-key.py") for arg in argv):
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return real(argv, *a, **k)
+        with unittest.mock.patch.object(hv, "WEB_SPARSE", ["/*"]), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            return hv.web_checkout(*args, **kw)
+
+    def other_fd_lock(self, path: Path, how: int):
+        """PATH locked from another open file, as another process's look or rules read would hold it."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        held = open(path, "a")
+        self.addCleanup(held.close)
+        hv.fcntl.flock(held, how | hv.fcntl.LOCK_NB)
+
+    def test_rules_root_reuses_the_oldest_tree_for_a_third_tip(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            trees = self.rules_trees(repo, heads)
+            self.assertEqual(trees[2].name, heads[2])
+            self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
+            self.assertFalse(trees[0].exists())
+            self.assertTrue(trees[1].exists())
+
+    def test_a_recycled_rules_tree_takes_todays_sparse_patterns(self):
+        # Side effect 3: a tree made under older RULES_SPARSE kept them after `worktree move` + checkout.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            old, new = ["/scripts/"], ["/scripts/", "/other.txt"]
+            trees = self.rules_trees(repo, heads, sparse=[old, old, new])
+            self.assertFalse((trees[1] / "other.txt").exists())
+            self.assertFalse(trees[0].exists())  # the third tree is the first one, moved
+            self.assertEqual((trees[2] / "other.txt").read_text(), "2\n")
+
+    def test_a_rules_tree_another_process_reads_is_never_moved_or_removed(self):
+        # Side effect 4: rules_root's flock covered the move, not the callers reading a tree after it returned.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            trees = self.rules_trees(repo, heads[:2])
+            self.other_fd_lock(hv.rules_use(trees[0].parent, heads[0]), hv.fcntl.LOCK_SH)
+            trees += self.rules_trees(repo, heads[2:])
+            self.assertEqual((trees[0] / hv.ROUTE).read_text(), "# 0\n")
+            self.assertFalse(trees[1].exists())  # the oldest tree no one reads went to the new tip
+            self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
+
+    def test_web_checkout_moves_a_pooled_tree_without_the_last_heads_leftovers(self):
+        # Side effect 2: a plain checkout carried edits to tracked files and left untracked files for the next head.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[0], scratch, pool)
+            (first / "marker").write_text("x")
+            (first / "other.txt").write_text("edited\n")
+            (first / "webviews/node_modules").mkdir()
+            second = self.web(repo, heads[1], scratch, pool)
+            self.assertEqual(first, second)
+            self.assertFalse((second / "marker").exists())
+            self.assertEqual((second / "other.txt").read_text(), "1\n")
+            self.assertTrue((second / "webviews/node_modules").is_dir())  # same lockfile: the packages stay
+
+    def test_a_head_with_another_lockfile_gets_its_packages_again(self):
+        # Side effect 2: web-overlay.sh installs only when node_modules is missing, so a moved tree kept the old ones.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[1], scratch, pool)
+            (first / "webviews/node_modules").mkdir()
+            with unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                third = self.web(repo, heads[2], scratch, pool)
+            self.assertFalse((third / "webviews/node_modules").exists())  # the dev server's start installs anew
+            installs = []
+            (third / "webviews/node_modules").mkdir()
+            real = subprocess.run
+            with unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=lambda argv, *a, **k: (
+                        installs.append((argv, k.get("cwd"))) or subprocess.CompletedProcess(argv, 0, "", ""))
+                    if argv[0] == "bun" else real(argv, *a, **k)):
+                hv.refresh_packages(third, heads[0], heads[2])
+            self.assertEqual(installs, [(["bun", "install", "--frozen-lockfile"], third / "webviews")])
+
+    def test_a_pooled_tree_a_dev_server_still_serves_is_not_moved(self):
+        # Side effect 1: a kept or --watch dev server serves the pooled tree's files; moving it changes its head.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[0], scratch, pool)
+            state = {"dev_server_tree": str(first), "dev_server_port": 5173, "dev_server_head": heads[0]}
+            with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+                second = self.web(repo, heads[1], scratch, pool, state)
+            self.assertEqual(second, scratch / "web-tree")
+            self.assertEqual((first / "other.txt").read_text(), "0\n")
+            self.assertEqual((second / "other.txt").read_text(), "1\n")
+            with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
+                self.assertEqual(self.web(repo, heads[1], Path(tmp) / "s2", pool, state), first)
+
+    def test_another_look_of_the_side_holding_the_pool_gets_a_scratch_tree(self):
+        # Side effect 4: two looks of one side could check out two heads in one pooled tree at once.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            self.other_fd_lock(pool / ".lock", hv.fcntl.LOCK_EX)
+            tree = self.web(repo, heads[0], scratch, pool)
+            self.assertEqual(tree, scratch / "web-tree")
+            self.assertFalse((pool / "web-tree").exists())
+
+    def test_a_pooled_trees_dev_server_is_kept_only_for_its_own_head(self):
+        # Side effect 1: the pooled path is the same for every head, so the path alone named the wrong head's server.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": tmp}), \
+                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+            tree = Path(tmp) / "web-trees/side/web-tree"
+            state = {"dev_server_tree": str(tree), "dev_server_port": 5173, "dev_server_head": "a" * 40}
+            self.assertEqual(hv.kept_dev_server(state, tree, "a" * 40), 5173)
+            self.assertIsNone(hv.kept_dev_server(state, tree, "b" * 40))
+            self.assertIsNone(hv.kept_dev_server(state, tree))
+            # A person's own checkout: its path is its identity (its server serves its files live).
+            own = {**state, "dev_server_tree": "/tree"}
+            self.assertEqual(hv.kept_dev_server(own, Path("/tree"), "b" * 40), 5173)
+
+
 class KeptWebTest(unittest.TestCase):
     # goal team-dev-build-is-swap, probe run 46182881121 (2026-11-28): a repeat `app try dir:` of the same tree
     # read apply 9.1 s, hashing the tree and copying in the bundles phase A had put into the same copy.
@@ -1539,7 +1707,8 @@ class KeptDevServerTest(unittest.TestCase):
         served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
         self.assertEqual(len(served), 1)
         self.assertEqual(served[0][-1], "5173")
-        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173}, remembered)
+        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173, "dev_server_head": "a" * 40},
+                      remembered)
 
 
 class GoldenCopyTest(unittest.TestCase):
@@ -1803,9 +1972,13 @@ class MarkerTest(unittest.TestCase):
     def test_marker_refuses_what_hq_cannot_read(self):
         with self.assertRaises(ValueError):
             hv.marker("abc", "x", ["web"], "pr")
-        with self.assertRaises(ValueError):
-            hv.marker("a" * 40, "x", [], "pr")
         self.assertIn("app=1.2-345", hv.marker("a" * 40, "1.2 345", ["web"], "pr"))
+
+    def test_a_look_with_no_layers_writes_none_that_hq_reads(self):
+        # 2026-12-03: nightly-look.sh's look at the NIGHTLY's own commit (no layers) stopped at the marker, 0 shots.
+        import re
+        line = hv.marker("a" * 40, "99ac949", [], "pr")
+        self.assertEqual(re.fullmatch(HQ_MARKER, line).group(3), "none")
 
 
 class WhyFailedTest(unittest.TestCase):
@@ -1869,6 +2042,114 @@ warning: build failed, waiting for other jobs to finish...
         self.assertEqual(hv.why_exited(done), "exited 1 and printed nothing")
         done = subprocess.CompletedProcess(["web-overlay.sh"], 1, stdout="no webviews/ in /t\n", stderr="")
         self.assertEqual(hv.why_exited(done), "no webviews/ in /t")
+
+
+class GitRetryTest(unittest.TestCase):
+    """cmux#72362's ui-proof (2026-12-02 12:41Z) got 0 screens: the web checkout's lazy blob fetch died with
+    "curl 18 ... early EOF" once and the look failed with it. A git call the network cut short runs again."""
+
+    def run_git(self, results):
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            code, err = results[min(len(calls), len(results)) - 1]
+            return subprocess.CompletedProcess(argv, code, stdout="ok\n" if code == 0 else "", stderr=err)
+
+        with unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                unittest.mock.patch.object(hv.time, "sleep") as slept, \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                out = hv.git(Path("/repo"), "checkout", "-q", "d1a7d874")
+            except hv.Usage as error:
+                out = error
+        return out, calls, slept
+
+    def test_a_dropped_transfer_runs_again_and_succeeds(self):
+        cut = "error: RPC failed; curl 18 Transferred a partial file\nfatal: early EOF\n"
+        out, calls, slept = self.run_git([(128, cut), (0, "")])
+        self.assertEqual((out, len(calls), slept.call_count), ("ok", 2, 1))
+
+    def test_a_network_failure_stops_after_its_tries(self):
+        out, calls, _ = self.run_git([(128, "fatal: the remote end hung up unexpectedly\n")])
+        self.assertIsInstance(out, hv.Usage)
+        self.assertEqual(len(calls), hv.GIT_TRIES)
+
+    def test_any_other_failure_is_final_at_once(self):
+        out, calls, slept = self.run_git([(128, "fatal: reference is not a tree: d1a7d874\n")])
+        self.assertIsInstance(out, hv.Usage)
+        self.assertEqual((len(calls), slept.call_count), (1, 0))
+
+
+class FetchRemotesTest(unittest.TestCase):
+    """2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 fetched afaeee23 straight from GitHub (no origin in a
+    step's source), stalled 600 s and took no shot. A step with no origin goes through the fleet git cache
+    (CMUX_CI_GIT_PROXY) first, then GitHub, each attempt bounded."""
+
+    def fetches(self, origin, proxy, fail, shallow=False, one_commit=False, argvs=None):
+        seen = []
+
+        def fake(argv, **kwargs):
+            args = argv[3:]
+            if args[:2] == ["remote", "get-url"]:
+                return subprocess.CompletedProcess(argv, 0 if origin else 2, stdout="x\n" if origin else "", stderr="")
+            if args[:2] == ["rev-parse", "--is-shallow-repository"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="true\n" if shallow else "false\n", stderr="")
+            if args[0] == "fetch":
+                remote = next(a for a in args[1:] if not a.startswith("-"))
+                if argvs is not None:
+                    argvs.append(args)
+                seen.append((remote, kwargs.get("timeout"), kwargs["env"].get("GIT_HTTP_LOW_SPEED_TIME")))
+                code = 128 if any(f in remote for f in fail) else 0
+                return subprocess.CompletedProcess(argv, code, stdout="", stderr="fatal: bad\n" if code else "")
+            raise AssertionError(argv)
+
+        with unittest.mock.patch.dict(os.environ, {"CMUX_CI_GIT_PROXY": proxy}), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                hv.fetch_upstream(Path("/repo"), "afaeee23", one_commit=one_commit)
+                error = None
+            except hv.Usage as caught:
+                error = caught
+        return seen, error
+
+    def test_a_step_with_no_origin_fetches_through_the_fleet_cache_first(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git/", [])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git"])
+        self.assertEqual((seen[0][1], seen[0][2]), (hv.FETCH_SECONDS, hv.FETCH_STALL_S))
+
+    def test_github_is_the_fallback_when_the_cache_fails(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache"])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git", hv.PUBLIC_URL])
+
+    def test_every_remote_failing_names_each(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache", "github"])
+        self.assertEqual(len(seen), 2)
+        self.assertIn("every remote failed", str(error))
+
+    def test_a_clone_with_origin_uses_origin(self):
+        seen, error = self.fetches(True, "http://cache:18765/v1/git", [])
+        self.assertEqual(([s[0] for s in seen], error), (["origin"], None))
+
+    def test_no_cache_named_goes_to_github(self):
+        seen, _ = self.fetches(False, "", [])
+        self.assertEqual([s[0] for s in seen], [hv.PUBLIC_URL])
+
+    def test_one_commit_in_a_shallow_source_fetches_that_commit_alone(self):
+        # 2026-12-02 cmux26: def23940 fetched into a shallow step source with no depth ran out its 600 s.
+        argvs = []
+        _, error = self.fetches(False, "http://cache:18765/v1/git", [], shallow=True, one_commit=True, argvs=argvs)
+        self.assertIsNone(error)
+        self.assertIn("--depth=1", argvs[0])
+
+    def test_a_full_clone_or_a_ref_fetch_keeps_its_history(self):
+        for shallow, one in ((False, True), (True, False)):
+            argvs = []
+            self.fetches(False, "http://cache:18765/v1/git", [], shallow=shallow, one_commit=one, argvs=argvs)
+            self.assertNotIn("--depth=1", argvs[0])
 
 
 class WidenSparseTest(unittest.TestCase):
@@ -2309,7 +2590,7 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             prepared = object()
-            env = {"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")}
+            env = git_fixture_env.fixture_env({"HOME": str(out / "home"), "CFFIXED_USER_HOME": str(out / "home")})
             seen = {}
             class Runner:
                 def __init__(self, *args):
@@ -2443,6 +2724,34 @@ class LaunchFailureTest(unittest.TestCase):
     def test_a_live_copy_with_no_output_says_so(self):
         said = hv.launch_failure(os.getpid(), [])
         self.assertEqual(said, "app launch: running True\nno output from the copy")
+
+    def test_a_settings_writer_that_never_connects_names_the_copys_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            err = root / "app.stderr.log"
+            err.write_text("cmux: daemon start refused: socket path too long\n")
+            home = root / "local" / "home"
+            home.mkdir(parents=True)
+            (home / "daemon.log").write_text("acpmux: bind /tmp/x.sock: Address already in use\n")
+            bundled = root / "cmux.app" / "Contents"
+            bundled.mkdir(parents=True)
+            (bundled / "daemon.log").write_text("inside the bundle\n")
+            side = unittest.mock.Mock()
+            side.logs.return_value = [str(err)]
+            side.dir.return_value = root
+            gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
+                       "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
+            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
+                    unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
+                with self.assertRaises(hv.LookError) as caught:
+                    hv.set_theme("/tmp/look.sock", "light", side, os.getpid())
+        text = str(caught.exception)
+        self.assertIn("settings are not available", text)
+        self.assertIn("app launch: running True", text)
+        self.assertIn("socket path too long", text)
+        self.assertIn("Address already in use", text)
+        self.assertNotIn("inside the bundle", text)
+        self.assertGreater(hv.error_chars(hv.LookError(text)), 500)
 
     def test_the_socket_wait_raises_the_why_and_the_receipt_keeps_it(self):
         side = unittest.mock.Mock()

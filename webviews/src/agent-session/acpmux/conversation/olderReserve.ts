@@ -25,6 +25,27 @@ import type { AcpmuxRow } from "../model";
 /// Tallest room held, under WebKit's largest scrollable height.
 export const OLDER_RESERVE_MAX = 1_000_000;
 
+/// The tallest content a browser lays out: Chromium and WebKit place boxes in 1/64 px int32 units, so a scroller's
+/// content clamps at 2^25 px (33,554,432; the 1M-row bench's scroller read exactly that, its newest rows past it).
+export const LAYOUT_HEIGHT_LIMIT = 2 ** 25;
+
+/// The most the room above and the held rows lay out to, under `LAYOUT_HEIGHT_LIMIT` by 1M px for the room under the
+/// rows (the dock's, a collapse's, the newer history's) and the view.
+export const ROOM_AND_ROWS_MAX = LAYOUT_HEIGHT_LIMIT - 2 ** 20;
+
+/// The room after rows `leftAbove` px tall left the top of the held rows (a live chat's oldest records shed, direct.ts
+/// `shedOlderHeld`, or a window the reader scrolls down, `shedWindowTop`): their height goes into the room, so the
+/// rows in view and the thumb stay, up to what keeps the room and the rows (`rowsHeight`, without the room) under
+/// `ROOM_AND_ROWS_MAX`. Without that bound a chat grown live gave every shed's rows to the room, so its content grew
+/// with the whole chat: past 2^25 px (about 180k turns) the newest rows laid out past the scroller's clamped end and
+/// never drew, Jump to latest included (bench/chat-felt-scroll.bench.ts at 400k and 1M rows: ~175 turns short).
+/// Below the bound the room is what it was. `end` (the room plus the pin's top) moves with it. O(1).
+export function roomWithLeftAbove(state: OlderReserve, leftAbove: number, rowsHeight: number): OlderReserve {
+  const room = Math.min(state.room + leftAbove, Math.max(0, ROOM_AND_ROWS_MAX - rowsHeight));
+  const by = room - state.room;
+  return { ...state, room, end: state.end + by, unseeded: undefined };
+}
+
 /// Minimum move in px before a refined estimate changes the room.
 export const OLDER_RESERVE_REFINE_PX = 64;
 

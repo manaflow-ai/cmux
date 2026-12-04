@@ -7,6 +7,7 @@ import { valueText } from "./format";
 import type { DevicesJoinState } from "./ops";
 import type { SchemaRow } from "./schema";
 import { providerCatalog, providerName } from "./providerCatalog";
+import { PHASE1_SUMMARIES, PHASE1_TITLES } from "./phase1Overhaul";
 import { english, locale, t, text } from "./strings";
 
 export function queryTerms(query: string): string[] {
@@ -34,8 +35,10 @@ function staticSearchableText(row: SchemaRow): StaticSearchText {
     text: [
       text(row.title),
       row.title.text,
+      PHASE1_TITLES[row.key] ?? "",
       text(row.summary),
       row.summary?.text ?? "",
+      PHASE1_SUMMARIES[row.key] ?? "",
       // The long help is never shown on the page, but a search still finds a row by its words.
       text(row.help),
       row.help?.text ?? "",
@@ -93,7 +96,15 @@ export type ListFilter = {
   /** Settings scope and owner revision used to invalidate the searchable text cache. */
   scope?: string;
   revision?: number;
+  /** The matches of a query this one extends ("fo" for "fon"), with the same values: only they can
+   * match, so only they are tested (a key that adds a letter tests some tens of rows, not 1,000). */
+  within?: readonly SearchGroup[];
 };
+
+/** Whether every match of `query` is among the matches of `prior`: `query` adds text to its end. */
+export function narrows(query: string, prior: string): boolean {
+  return prior.trim() !== "" && query.length > prior.length && query.toLowerCase().startsWith(prior.toLowerCase());
+}
 
 /** Matching rows of every category, in navigation order; an empty query matches none. */
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
@@ -106,19 +117,29 @@ export function filterRows({
   devBuild = false,
   scope = "user",
   revision = 0,
+  within,
 }: ListFilter): SearchGroup[] {
   const terms = queryTerms(query);
-  const keep = (row: SchemaRow) =>
-    !UNLISTED.has(row.key) && terms.length > 0 && rowMatches(row, valueOf(row.key), terms, { scope, revision });
-  return shownCategories(devBuild)
-    .map((category) => {
-      const groups = category.groups
-        .map((group) => ({ ...group, rows: group.rows.filter(keep) }))
-        .filter((group) => group.rows.length > 0);
-      return { category, groups, rows: groups.flatMap((group) => group.rows) };
-    })
-    .filter((result) => result.rows.length > 0);
+  if (terms.length === 0) return [];
+  const context = { scope, revision };
+  const keep = (row: SchemaRow) => !UNLISTED.has(row.key) && rowMatches(row, valueOf(row.key), terms, context);
+  const results: SearchGroup[] = [];
+  for (const { category, groups: candidates } of within ?? shownCategories(devBuild).map(asCandidates)) {
+    const groups: CategoryGroup[] = [];
+    const rows: SchemaRow[] = [];
+    for (const group of candidates) {
+      const kept = group.rows.filter(keep);
+      if (kept.length === 0) continue;
+      groups.push({ ...group, rows: kept });
+      rows.push(...kept);
+    }
+    if (rows.length > 0) results.push({ category, groups, rows });
+  }
+  return results;
 }
+
+/** A category as the candidates of a search over all of it. */
+const asCandidates = (category: Category) => ({ category, groups: category.groups });
 
 /**
  * A place on a page-only card that search finds beside the schema rows: Settings > Devices' join

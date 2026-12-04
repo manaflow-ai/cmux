@@ -32,7 +32,16 @@ Record each step that is slow, wrong, unclear or off-style here, with a screensh
 
 | Step | Fresh | Existing | Bug | PR |
 |------|-------|----------|-----|----|
-| (walk pending) | | | | |
+| 1-5, 10-11 sign in, relaunch, sign out, back in | Two probes. Typed sign-in from signed out (steps 2-4 with the test account's email and password): `accounts-cmux-signin-probe.py`, flow `cmux-sign-in` of `accounts-nightly-probe.yml`, which holds the account secrets and runs on its cron once on main. Seeded fleet walk: `accounts-signin-seeded-walk.sh` (cmux-ci `--sign-in agent`, display worker, video) covers 4 signed in, 5 relaunch, 10 sign out, relaunch signed out and the hosted page opening in-app at a cmux origin, typing nothing | Same | none yet | #70809, #71702 |
+| 6 invite | Code read: seat cost line, then sent, member, not allowed or unreachable from the Rust `InviteAnswer` | Same | none | n/a |
+| 7 join, return to app | Code read: the team list re-read only on Settings appear, Refresh or reauth, so a team joined in the browser stayed missing | Same | Fixed: re-read on app activation (30 s throttle), 2 tests | #70801 |
+| 8 switch team | Code read: Settings, palette and CLI all call `ActiveTeam.select` | Same | none | n/a |
+| 9 launch | Launches signed out on a private state root (run 46567950481) | Blocked: needs the stack secrets, held only by `accounts-nightly-probe.yml`, which is not on main | The launcher died on one 10 s identify timeout | #70799 |
+| 9 palette Upgrade, Cloud create | Not reached: the CI Mac had no `cmux` on PATH for Computer Use, then checks-mac checkout timed out | Blocked | No CU host CLI: probes now fall back to the app's bundled CLI | #70799 |
+| 9 mid-chat usage limit | `turn.failure.usageLimitUntil` carries the reset time; the offered action is switch model, not upgrade; `usage_limit_move` passes | Same | none | n/a |
+| 9 return, welcome, limits lift | Not walked (no test-mode Checkout reachable). Code read: welcome once per account and plan within 24 h; the plan is re-read after 3, 5, 10, 20, 30 and 60 s | Blocked | none found | n/a |
+
+No price or amount was changed, and no payment was made.
 
 ## Journey test
 

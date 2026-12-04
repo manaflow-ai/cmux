@@ -16,7 +16,7 @@ mod queue_after_compaction;
 #[path = "queue_closing.rs"]
 mod queue_closing;
 use queue_closing::refuses_closing;
-pub(super) use queue_closing::{closing, closing_error, is_lane_report, refuses_closing_run};
+pub(super) use queue_closing::{closed_error, closing, is_lane_report, refuses_closing_run};
 
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
@@ -91,6 +91,14 @@ pub struct QueuedPrompt {
     /// It steers into that turn once it shows, as it would have had it come a moment later
     /// (Leo, 2026-11-14: "but all my things should be steer by default in the app?").
     pub(super) steer_on_start: bool,
+    /// Another agent's message that asked to steer (a task's end, `bg_notify.rs`) and queued
+    /// only because no turn took it then: none showed, or the person's own or a trigger's turn
+    /// ran, which no agent steers into (`turns.rs`). It steers into the next turn that takes an
+    /// agent's steer once that turn shows, as later messages of the same kind do. Before, it
+    /// waited for that whole turn while later ones steered past it, and reached the agent as news
+    /// once the turn ended: a1362, 2026-12-03, two task ends 21 h late, after a restart's
+    /// resumed turn ran 20 h and took 28 later ends.
+    pub(super) agent_steer: bool,
     /// Waited behind a turn that failed (`pause_queue`): it waits until the queue is resumed.
     pub(super) held: bool,
     /// A person's prompt that waits for the owner (`author.rs` `approval`, `queue_approve.rs`):
@@ -217,6 +225,8 @@ pub(super) struct Slot<'a> {
     /// [`QueuedPrompt::steer_on_start`]: the person's steer to an agent that steers, sent before
     /// the turn it is for showed.
     pub(super) steer_on_start: bool,
+    /// [`QueuedPrompt::agent_steer`].
+    pub(super) agent_steer: bool,
     /// When its sender must have its answer (`prompt_admission.rs`): a prompt that would still
     /// wait for the turn lock then joins the queue and is accepted as queued. None: it waits.
     pub(super) answer_due: Option<tokio::time::Instant>,
@@ -600,7 +610,7 @@ impl Hub {
                 session.queued.fetch_sub(1, Ordering::SeqCst);
                 // Its close may have begun while it waited for the turn.
                 if refuses_closing(&p) && closing(session) {
-                    return Err(Err(closing_error()));
+                    return Err(Err(closed_error(session)));
                 }
                 // A move began while it waited for the lock (`transfer_out.rs`): it runs nowhere.
                 if session.moving().is_some() {
@@ -723,12 +733,15 @@ impl Hub {
                 }
                 Wait::Steer => {
                     // The person's steer that came before its turn showed, not a Send now.
-                    let on_start = session
+                    let (on_start, agent_steer) = session
                         .queue
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .iter()
-                        .any(|q| q.turn_id == turn_id && q.steer_on_start && !q.steer);
+                        .find(|q| q.turn_id == turn_id && !q.steer)
+                        .map_or((false, false), |q| {
+                            (q.steer_on_start || q.agent_steer, q.agent_steer)
+                        });
                     let run = match self.take_queued(session, p.prompt_id, &turn_id) {
                         Ok(Some(run)) => run,
                         Ok(None) => continue,
@@ -742,8 +755,9 @@ impl Hub {
                             return Err(answer);
                         }
                     };
-                    let answer =
-                        self.steer_queued(session, run, p.client, p.prompt_id, on_start).await;
+                    let answer = self
+                        .steer_queued(session, run, p.client, p.prompt_id, on_start, agent_steer)
+                        .await;
                     // Refused: logged, so a restart does not queue it again (`lost_start.rs`).
                     if let Err(e) = &answer {
                         let msg = json!({"promptId": p.prompt_id, "turnId": turn_id, "client": p.client, "error": e.message, "data": e.data});
@@ -760,7 +774,9 @@ impl Hub {
     /// id, so its `session/prompt` answers how it ran. A turn that ended meanwhile leaves it next.
     /// `on_start`: the person's steer that queued only because no turn showed yet
     /// ([`QueuedPrompt::steer_on_start`]): it was never asked to stop a turn, so one that ended
-    /// meanwhile leaves it queued again, stopping nothing.
+    /// meanwhile leaves it queued again, stopping nothing. `agent_steer`: another agent's message
+    /// ([`QueuedPrompt::agent_steer`]), admitted as one again: a turn it may not steer into now
+    /// (its cap, a person's prompt waiting) queues it as before, never as the person's Send now.
     pub(super) async fn steer_queued(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -768,6 +784,7 @@ impl Hub {
         client: &str,
         prompt_id: &str,
         on_start: bool,
+        agent_steer: bool,
     ) -> Answer {
         let (control, trust_gate) = (run.control, run.trust_gate);
         let digest = super::digest::inbox_digest::is_digest(run.provenance.as_ref());
@@ -796,7 +813,7 @@ impl Hub {
             full_access_device: run.full_access_device.clone(),
             // Send now is the person's; a digest the drain marked to steer is agents' messages,
             // which a turn past its cap does not take (`turn_cap.rs`): it waits for the next turn.
-            send_now: !digest || persons,
+            send_now: (!digest && !agent_steer) || persons,
             // Taken out of the queue to steer: if it waits again, it waited already.
             admitted: true,
             ..Default::default()
@@ -870,7 +887,7 @@ impl Hub {
         // A lane's report to a parent whose close has begun: refused, never reopening it
         // (`lane_reports.rs`).
         if refuses_closing(p) && closing(session) {
-            return Some(closing_error());
+            return Some(closed_error(session));
         }
         // Nor once a shutdown began: no agent may start from then on (`shutdown.rs`).
         if refuses_closing(p) && self.shutting_down() {
@@ -930,6 +947,11 @@ impl Hub {
         // a client keeps its bubble in the transcript, never a queued row it leaves a moment later
         // (Leo, 2026-11-24: "my message passes through the composer hat/composer area and it looks
         // like it goes through the queue and THEN goes properly").
+        // An agent's message that waits only for a turn that takes agent steers
+        // (`QueuedPrompt::agent_steer`): a restart restores it as such (`queue_restore.rs`).
+        if p.agent_steer {
+            queued.set("agentSteer", json!(true));
+        }
         if p.steer_on_start {
             queued.set("steerOnStart", json!(true));
         }
@@ -1058,6 +1080,7 @@ impl Hub {
                 resume: false,
                 steer: false,
                 steer_on_start: p.steer_on_start,
+                agent_steer: p.agent_steer,
                 held: stop_held,
                 awaiting_owner,
                 revision: 0,
@@ -1145,11 +1168,16 @@ impl Hub {
                         .as_ref()
                         .is_none_or(|(unwritten, _)| *unwritten != t.turn_id)
             });
+            // Another agent's message that waited only for a turn that takes agent steers
+            // (`QueuedPrompt::agent_steer`): one that is not the person's or a trigger's.
+            let agents_turn = turn_runs && session.turn().is_some_and(|t| !t.persons);
             let steer =
                 session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(
                     |q| {
                         q.turn_id == turn_id
-                            && (q.steer || (q.steer_on_start && turn_runs && !q.held))
+                            && (q.steer
+                                || (q.steer_on_start && turn_runs && !q.held)
+                                || (q.agent_steer && agents_turn && !q.held))
                             && !q.awaiting_owner
                     },
                 );

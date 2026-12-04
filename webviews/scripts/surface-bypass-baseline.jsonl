@@ -61,10 +61,8 @@
 {"file":"agent-session/acpmux/ComposerQueue.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/ComposerQueue.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/composerStates.css","kind":"own-shell","count":3}
-{"file":"agent-session/acpmux/ComposerStatusDot.tsx","kind":"raw-button","count":4}
-{"file":"agent-session/acpmux/ComposerStatusDot.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/computerUse/computerUsePreview.css","kind":"own-shell","count":1}
-{"file":"agent-session/acpmux/computerUse/ComputerUsePreviewCard.tsx","kind":"raw-button","count":4}
+{"file":"agent-session/acpmux/computerUse/ComputerUsePreviewCard.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/ConnectCard.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/context/context.css","kind":"own-shell","count":2}
 {"file":"agent-session/acpmux/context/ContextScreen.tsx","kind":"raw-button","count":2}
@@ -174,8 +172,6 @@
 {"file":"agent-session/acpmux/conversation/UserBubble.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/useTurnWaterfall.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/useTurnWaterfall.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/conversation/VersionSwitcher.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/conversation/VersionSwitcher.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/VideoFramesCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/VideoFramesCard.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/Walkthrough.tsx","kind":"raw-button","count":1}
@@ -444,7 +440,6 @@
 {"file":"apps/scene/SceneFailure.tsx","kind":"raw-button","count":3}
 {"file":"apps/scene/SceneRenderer.tsx","kind":"raw-button","count":1}
 {"file":"BranchBasePicker.tsx","kind":"raw-button","count":1}
-{"file":"browser-chrome/cookie-import/CookieImportCard.tsx","kind":"raw-button","count":3}
 {"file":"chief-web/ChiefWeb.tsx","kind":"raw-button","count":3}
 {"file":"chief-web/MachineSignIn.tsx","kind":"raw-button","count":4}
 {"file":"comments/CommentComposer.tsx","kind":"raw-button","count":2}

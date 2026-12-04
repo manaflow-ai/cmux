@@ -117,3 +117,22 @@ fn files_come_over_in_bounded_batches_in_order() {
     assert_eq!(runs, [&paths[0..1], &paths[1..2], &paths[2..4]]);
     assert!(batches(&[], |_| 0).is_empty());
 }
+
+#[test]
+fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_the_newest() {
+    let record = |name: &str| Recorded {
+        name: name.to_owned(),
+        remote: "/remote/probe".into(),
+        local: "/local/probe".into(),
+    };
+    // A move whose machine was deleted before Bring Back left its record (oldest first here).
+    let stale = record("chat-move-p153e26cb1e2512a6-18ecb371360a72a0");
+    let newer = record("chat-move-p153e26cb1e2512a6-18ecd0aa00000000");
+    let newest = record("chat-move-p153e26cb1e2512a6-18ecd5ff00000000");
+    let all = vec![stale.clone(), newer.clone(), newest.clone()];
+    assert_eq!(pick(all.clone(), None), Some(newest.clone()));
+    assert_eq!(pick(all.clone(), Some(&newer.name)), Some(newer));
+    assert_eq!(pick(all.clone(), Some("chat-move-gone")), Some(newest));
+    assert_eq!(pick(vec![stale.clone()], None), Some(stale));
+    assert_eq!(pick(Vec::new(), Some("x")), None);
+}

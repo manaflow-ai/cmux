@@ -4,6 +4,117 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationImportParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ConversationId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ConversationImportParamsSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ConversationImportParamsKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participants: Option<Vec<HomeParticipantInput>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<bool>,
+    pub messages: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub read_cursors: Option<Value>,
+}
+
+wire_errors! {
+    /// The error codes conversation.import declares.
+    ConversationImportError {
+        Archived = "archived",
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        ConversationExists = "conversation_exists",
+        Forbidden = "forbidden",
+        IdempotencyConflict = "idempotency.conflict",
+        ImportOutOfOrder = "import_out_of_order",
+        Importing = "importing",
+        InvalidConversationId = "invalid_conversation_id",
+        KindForbids = "kind_forbids",
+        NotParticipant = "not_participant",
+        OwnerUnreachable = "owner.unreachable",
+        UnknownConversation = "unknown_conversation",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Finish an import: read cursors are clamped, normal ops open, each human gets one inbox entry.
+    ConversationImportCommitOp {
+        name: "conversation.import.commit",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:ConversationDO",
+        risk: "mutate-shared",
+        principals: [Session, Install],
+        params: ConversationImportCommitParams,
+        result: HomeConversationCommit,
+        error: ConversationImportCommitError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationImportCommitParams {
+    pub id: ConversationId,
+    pub last_seq: i64,
+}
+
+wire_errors! {
+    /// The error codes conversation.import.commit declares.
+    ConversationImportCommitError {
+        Archived = "archived",
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        Forbidden = "forbidden",
+        IdempotencyConflict = "idempotency.conflict",
+        ImportOutOfOrder = "import_out_of_order",
+        KindForbids = "kind_forbids",
+        NotParticipant = "not_participant",
+        OwnerUnreachable = "owner.unreachable",
+        UnknownConversation = "unknown_conversation",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Page the current members in join order (default 200, at most 1000); pass next as after for the next page. Works for every conversation; a large group's head carries only a roster.
+    ConversationMembersOp {
+        name: "conversation.members",
+        class: Read,
+        idempotency: Forbidden,
+        owner: "cloud:ConversationDO",
+        risk: "read",
+        principals: [Session, Install],
+        params: ConversationMembersParams,
+        result: ConversationMembersResult,
+        error: ConversationMembersError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationMembersParams {
+    pub conversation: ConversationId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationMembersResult {
+    pub members: Vec<HomeParticipant>,
+    pub member_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<i64>,
+}
+
 wire_errors! {
     /// The error codes conversation.members declares.
     ConversationMembersError {
@@ -764,131 +875,4 @@ wire_enum! {
         Poster = "poster",
         Workspace = "workspace",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedListParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<FeedListParamsState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub r#type: Option<FeedListParamsType>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<FeedKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unread: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub archived: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_response: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub poster_kind: Option<FeedPosterKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub query: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub order: Option<FeedListParamsOrder>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group_by: Option<FeedListParamsGroupBy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<FeedItemId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedListResultGroupsItem {
-    pub key: String,
-    pub label: String,
-    pub items: Vec<FeedItemId>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedListResult {
-    pub items: Vec<FeedItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub groups: Option<Vec<FeedListResultGroupsItem>>,
-    pub next: Option<FeedItemId>,
-    pub revision: String,
-}
-
-wire_errors! {
-    /// The error codes feed.list declares.
-    FeedListError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-    }
-}
-
-wire_op! {
-    /// Post a notice or a request to the user's feed. A request waits for one answer from the user (use feed.watch or --wait).
-    FeedPostOp {
-        name: "feed.post",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:FeedDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: FeedPostParams,
-        result: FeedPostResult,
-        error: FeedPostError,
-    }
-}
-
-wire_enum! {
-    FeedPostParamsType {
-        Notice = "notice",
-        Request = "request",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPostParamsPoster {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<FeedPosterKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPostParams {
-    pub r#type: FeedPostParamsType,
-    pub kind: FeedKind,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub prompt: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub answer_schema: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<FeedPriority>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dedupe_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<FeedContext>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attachments: Option<Vec<FeedAttachment>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actions: Option<Vec<FeedAction>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub open: Option<FeedOpen>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_in_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub poster: Option<FeedPostParamsPoster>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPostResult {
-    pub item: FeedItem,
-    pub deduped: bool,
 }

@@ -78,7 +78,6 @@
     "agent-session/acpmux/multiplayer/LivePresence.tsx#LiveTypingLine",
     "agent-session/acpmux/newtab/AllChatsLoading.tsx#AllChatsLoading",
     "agent-session/acpmux/newtab/DotSwitch.fixture.tsx#DotSwitchFixture",
-    "agent-session/acpmux/newtab/NewTabAppPage.tsx#NewTabAppPage",
     "agent-session/acpmux/newtab/RowGlyph.tsx#SuggestionGlyph",
     "agent-session/acpmux/permissions/CardFontCaption.tsx#CardFontCaption",
     "agent-session/acpmux/question/PermissionQuestion.tsx#PermissionQuestion",
@@ -209,7 +208,6 @@
   ],
   "pages": [
     "cmux.certificate",
-    "cmux.cookie-import",
     "cmux.server-cards",
     "cmux.setup-card",
     "cmux.site-data",

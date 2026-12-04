@@ -43,8 +43,6 @@ export const TRANSCRIPT_OVERLAYS = {
   sessionInfo: { zone: "end", className: "acpmux-session-info" },
 } as const satisfies Record<string, TranscriptOverlay>;
 
-export type TranscriptOverlayName = keyof typeof TRANSCRIPT_OVERLAYS;
-
 /// Where the top zones start, px from the stage's top: the transcript's clear line (under the
 /// header and the tab row, VirtualTranscript.tsx `clearTop`).
 export function topZoneOffset({

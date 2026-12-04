@@ -145,7 +145,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     }
 
     /// `parked`: mounted beside the shown workspace (`sidebar.multiView`), so its first apply sends the window no topology.
-    init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false) {
+    init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false, parentThemeScope: ThemeScope? = nil) {
         self.workspace = workspace
         isParked = parked
         isGuestView = services.windows.registry.value.isGuest(workspace.id, in: state.id)
@@ -175,7 +175,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             }
             return try await fallbackCreate(key)
         }
-        themeScope.root(contentView)
+        themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
         contentView.backgroundMenu = { [weak services, weak self] in
             self.flatMap { services?.registry.makeContextMenu(for: .windowBackground, target: ActionTargetRef(kind: .workspace, id: $0.workspace.id)).themeRows(in: $0.themeScope.fullStrength) }
         }

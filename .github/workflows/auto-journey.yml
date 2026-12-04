@@ -85,7 +85,7 @@ jobs:
           src="$PWD"
           if [ -n "$AT" ] && [ "$AT" != feat-cmux-next ]; then
             # The ancestry check needs this branch's commits, not its blobs or any other branch.
-            git fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+            git fetch --no-tags --no-recurse-submodules --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           fi
           if [ -n "$AT" ] && [ "$AT" != feat-cmux-next ]; then
             sha="$(git rev-parse --verify --quiet "$AT^{commit}")" || sha=""
@@ -243,7 +243,7 @@ jobs:
           submodules: false
           fetch-depth: 1
       - name: Fetch feat-cmux-next's history (commits only)
-        run: git fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+        run: git fetch --no-tags --no-recurse-submodules --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:

@@ -117,6 +117,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -169,13 +170,22 @@ PAINT_MARK = {"chat": "agent_pane.painted", "terminal": "first_terminal_frame", 
 # LaunchTypeProbe found no key window at the first frame and took the front itself, as a Dock launch would: the app
 # was not active (a background runner's launch), or it was and no window was key. The round's `probe_focus` names it.
 PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_key")
+# The chat's own path from the copy to the live page: `agent_pane.painted` is the saved copy's paint, and the chat
+# probe types only at `agent_pane.page_painted` (the live page's paint), so the copy-to-live wait is most of a chat
+# round's input_ms. These come late in launch order, so under KEPT_MARK_PREFIXES alone a round with many earlier
+# cef./home./after_open. marks hit KEPT_MARKS_MAX and dropped them, and the line could not say whether the wait was
+# the page load, the transport or the paint.
+CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.handshake_start", "agent_pane.handshake_end",
+                   "agent_pane.transport_open", "agent_pane.ready_received", "agent_pane.page_loaded",
+                   "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted")
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
               BROWSER_INPUT, CHAT_PROBE_TYPED, CHAT_PROBE_NO_KEY_WINDOW, "chat.probe_app_inactive",
               "chat.probe_window_not_key",
               "agent_pane.launch_images_read", "agent_pane.launch_image_shown", "agent_pane.launch_image_missed",
-              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end")
+              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end",
+              *CHAT_PATH_MARKS)
 LOADS = ("none", "busy")
 BROWSER_PAGE = (b"<!doctype html><html><head><meta charset=utf-8><title>tti page</title></head><body>"
                 b"<h1>launch tti</h1><input id=q autofocus placeholder=type></body></html>")

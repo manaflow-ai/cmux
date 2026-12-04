@@ -78,6 +78,12 @@ Usage:
 Skip once, with a reason that names the evidence (logged in the push output):
     CMUX_WEB_LINT_SKIP_REASON="webviews check:text-focus is red on base 1a2b3c4" git push
 
+Hosts that lint remotely: CMUX_WEB_LINT_REMOTE=1 leaves the hook's web lint to CI, which runs this same file
+remotely (the pull request's `web lint (fast)` job, feat-cmux-next's web lint); the hook runs nothing, not even a
+lint tree. The lint never refuses a push, so on a loaded laptop it was minutes of CPU for a note: 2026-12-02 agents' pushes
+ran it about 5 minutes each at load 100+, and agents skipped it with CMUX_WEB_LINT_SKIP_REASON or --no-verify.
+A host whose agents build remotely sets it in their shells. CMUX_WEB_LINT_STRICT=1 still lints here.
+
 Hosts that run no heavy checks: a shared agent host or a laptop sets CMUX_LOCAL_HEAVY_CHECKS=0.
 There the hook installs nothing, builds nothing, compares nothing against a base, and runs only
 an allowlist: `vp fmt --check` exactly (LIGHT_COMMANDS), source-check scripts run as
@@ -275,6 +281,14 @@ def git(repo: Path, *args: str, check: bool = True, lazy: bool = True) -> str:
     """LAZY=False for a read of refs and commits only: see no_lazy_fetch()."""
     result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True,
                             env=None if lazy else no_lazy_fetch())
+    if check and result.returncode in (-9, -15, 137, 143):
+        # The host killed git (a lane VM's memory cap, `git worktree add` of a 49,000-file lint tree): no verdict.
+        # Exit 137 so the fast gates runner names it a kill, never a finding (2026-12-01: web lint "failed (exit 1)"
+        # 17 s in, right after this worktree add, on a push whose every other red was a kill).
+        print(f"::error title=web lint (infra)::web-lint: git {' '.join(args)[:160]} was killed "
+              f"(exit {result.returncode}): an infra error, likely out of memory, not a finding of this change; free "
+              "memory or rerun the gate", flush=True)
+        raise SystemExit(137)
     if check and result.returncode != 0:
         raise SystemExit(f"web-lint: git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -2431,6 +2445,11 @@ def main(argv: list[str] | None = None) -> int:
 
     mode = "pre-push" if args.pre_push else "web-lint"
     if args.pre_push:
+        remote = os.environ.get("CMUX_WEB_LINT_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
+        if remote and os.environ.get("CMUX_WEB_LINT_STRICT", "").strip() != "1":
+            print("pre-push: web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1): the pull request's "
+                  "`web lint (fast)` job and feat-cmux-next's web lint run it; nothing runs here.", file=sys.stderr)
+            return 0
         reason = os.environ.get("CMUX_WEB_LINT_SKIP_REASON", "").strip()
         if reason:
             if len(reason) < MIN_SKIP_REASON:

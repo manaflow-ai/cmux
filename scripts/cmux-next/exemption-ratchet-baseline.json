@@ -13,7 +13,6 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift": 2,
    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ProjectPalette.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/NewTabChoiceMemory.swift": 2,
    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudFrontedChats.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/AppControl+Input.swift": 1,
@@ -43,7 +42,7 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+CommentAnchor.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/InstalledBuildRelaunch.swift": 1
   },
-  "total": 62
+  "total": 60
  },
  "perf-gate-ok": {
   "check": "the perf gate",

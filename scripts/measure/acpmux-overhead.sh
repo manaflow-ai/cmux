@@ -84,6 +84,9 @@ guard_ms=5
 tool_calls=5
 bench=harness
 crate=cmux-history
+# daemon_env=NAME=VALUE (repeatable): an env var for the acpmux daemon under test, e.g.
+# daemon_env=ACPMUX_SPARE_HARNESS=0 to split the spare's share of a cold-start gap from the rest.
+daemon_env=()
 for arg in "$@"; do
   case "$arg" in
     bench=*) bench="${arg#bench=}" ;;
@@ -98,6 +101,7 @@ for arg in "$@"; do
     guard_ms=*) guard_ms="${arg#guard_ms=}" ;;
     tool_calls=*) tool_calls="${arg#tool_calls=}" ;;
     crate=*) crate="${arg#crate=}" ;;
+    daemon_env=*) daemon_env+=("--daemon-env" "${arg#daemon_env=}") ;;
     *) echo "acpmux-overhead.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -243,7 +247,7 @@ if [[ ",$harness," == *,antigravity,* ]]; then
     agy_version=" antigravity $("$agy_bin" --version 2>/dev/null | head -n1)"
   else
     echo "ACPMUX-OVERHEAD-SKIP antigravity: $agy_bin is not on PATH; install the Antigravity CLI (agy) on this worker to measure it" >&2
-    harness="$(tr ',' '\n' <<<"$harness" | { grep -vx antigravity || true; } | paste -sd, -)"
+    harness="$(tr ',' '\n' < <(printf '%s\n' "$harness") | { grep -vx antigravity || true; } | paste -sd, -)"
     [[ -n "$harness" ]] || { echo "ACPMUX-OVERHEAD-MISSING-TOOL agy: harness=antigravity needs agy on PATH; run the step on a worker that has it" >&2; exit 2; }
   fi
 fi
@@ -303,7 +307,7 @@ fi
 run() {
   local label="$1" bin="$2"
   python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
-    --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
+    ${daemon_env[@]+"${daemon_env[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
   [[ -n "$before" ]] && run before "$work/before/acpmux"
@@ -343,12 +347,30 @@ PY
   exit "$status"
 fi
 [[ -n "$before" ]] && run before "$work/before/acpmux"
-run after "$work/after/acpmux"
+# The daemon's log of the after side: its pool and spare lines say why a session/new started cold
+# (the parity red's cold-start gap, ACPMUX-START-POOL).
+BENCH_KEEP_LOG="$work/daemon-after.log" run after "$work/after/acpmux"
+if [[ -f "$work/daemon-after.log" ]]; then
+  grep -i -E 'spare|pool|claim|warming' "$work/daemon-after.log" | tail -n 80 | cut -c1-400 | sed 's/^/ACPMUX-OVERHEAD-POOLLOG /' || true
+fi
 [[ -n "$before" ]] && run before-again "$work/before/acpmux"
 echo "ACPMUX-OVERHEAD-LOAD end $(sysctl -n vm.loadavg)"
-python3 -I - "$work/after.json" "$guard_ms" scripts/measure/acpmux-overhead-budgets.json <<'PY' || status=1
+# A noisy host (hq docs/handbook/background-indexer-skews-a-measurement.md): the worker marks a step it
+# started on a loaded Mac with CMUX_CI_HOST_NOISY=1, and load can also arrive during the runs (12-03 run
+# 47209200441: cmux9 load1 23 at start, 104 at the end on 14 cores, and acpmux came out 299 ms *faster* than
+# raw claude at ready, 1080 ms faster than raw gemini). A millisecond delta from such a host is noise, so it is
+# printed as ACPMUX-OVERHEAD-NOISY and not judged; counts, bytes, priority and failed runs still gate.
+noisy="${CMUX_CI_HOST_NOISY:-0}"
+load_bound="${CMUX_CI_MEASURE_NOISE_LOAD:-0.5}"
+end_load1="$(sysctl -n vm.loadavg | awk '{print $2}')"
+if awk -v l="$end_load1" -v c="$(sysctl -n hw.ncpu)" -v b="$load_bound" 'BEGIN{exit !(l > c * b)}'; then
+  noisy=1
+fi
+[[ "$noisy" == 1 ]] && echo "ACPMUX-OVERHEAD-NOISY host: start ${CMUX_CI_HOST_NOISE:-${CMUX_CI_HOST_NOISY:-0}}, load1 $end_load1 at the end on $(sysctl -n hw.ncpu) cores (bound $load_bound a core): millisecond deltas are not judged"
+python3 -I - "$work/after.json" "$guard_ms" scripts/measure/acpmux-overhead-budgets.json "$noisy" <<'PY' || status=1
 import json, statistics, sys
 d, guard = json.load(open(sys.argv[1])), float(sys.argv[2])
+noisy = len(sys.argv) > 4 and sys.argv[4] == "1"
 # A known gap's allowance per harness and metric, over guard and noise (each names its issue).
 budgets = json.load(open(sys.argv[3])).get("budgets", {})
 bad = []
@@ -367,9 +389,14 @@ for h, s in d.items():
         iqr = raw[(3 * len(raw)) // 4] - raw[len(raw) // 4] if len(raw) >= 4 else 0.0
         allowance = float((budgets.get(h) or {}).get(m, {}).get("ms", 0))
         limit = guard + 2 * 1.25 * iqr / max(1, len(raw)) ** 0.5 + allowance
-        print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} ms (limit {limit:.1f} ms)")
+        # Each metric in its own unit: a request count or KB read as ms misleads whoever fixes it.
+        unit = {"requests": "requests", "request_kb_each": "KB a request"}.get(m, "ms")
+        print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} {unit} (limit {limit:.1f} {unit})")
         if guard and (delta is None or delta > limit):
-            bad.append(f"{h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms)")
+            if noisy and unit == "ms" and delta is not None:
+                print(f"ACPMUX-OVERHEAD-NOISY {h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms), not judged on a noisy host")
+            else:
+                bad.append(f"{h} {m}: acpmux adds {delta} {unit} at p50 (limit {limit:.1f} {unit})")
     # Priority (cmux#55856, Lawrence 2026-11-26: "remember the nice issue or process priority in
     # acpmux? how to make sure it never happens again?"): every tool call an agent makes through
     # acpmux runs at the priority it gets run directly, at any guard. The highest nice and the

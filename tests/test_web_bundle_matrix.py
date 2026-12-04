@@ -9,6 +9,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parent.parent
 MATRIX = ROOT / "scripts/ci/web-bundle-matrix.sh"
@@ -231,6 +238,30 @@ class Wiring(unittest.TestCase):
             self.assertEqual(run(" "), 0)            # no status posted yet
             self.assertEqual(run("", fail=True), 0)   # unreadable is unknown, never red
             self.assertEqual(run("failure red", off=True), 0)
+
+
+class FirstError(unittest.TestCase):
+    """A log whose tool the host killed names the kill, never its last line (esbuild's goroutine dump ended
+    "bundler.go:1630 +0xd65", which read as the finding, 2026-12-01)."""
+
+    def first_error(self, log: str) -> str:
+        text = MATRIX.read_text(encoding="utf-8")
+        body = re.search(r"^FILE_RE=.*?\n^first_error\(\) \{.*?^\}\n", text, re.M | re.S)
+        self.assertIsNotNone(body, "first_error() moved")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "bundle.log")
+            path.write_text(log, encoding="utf-8")
+            return subprocess.run(["bash", "-c", body.group(0) + 'first_error "$1"', "_", str(path)],
+                                  capture_output=True, text=True, check=True).stdout.rstrip("\n").split("|", 2)[2]
+
+    def test_the_esbuild_crash_trace_is_killed(self) -> None:
+        log = ("Killed\nfatal error: all goroutines are asleep - deadlock!\n\ngoroutine 1 [chan receive]:\n"
+               "created by github.com/evanw/esbuild/internal/bundler.(*scanner).maybeParseFile in goroutine 9\n"
+               "\tgithub.com/evanw/esbuild/internal/bundler/bundler.go:1630 +0xd65\n")
+        self.assertEqual(self.first_error(log), "Killed")
+
+    def test_an_error_line_still_wins(self) -> None:
+        self.assertIn("unterminated", self.first_error("✘ [ERROR] unterminated string\n\n    src/a.ts:1:2:\nKilled\n"))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 use super::super::agent_session_attach_tests::{Client, assert_code};
 use super::super::*;
 use super::Owner;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use serde_json::{Value, json};
 
 fn snapshot() -> Value {

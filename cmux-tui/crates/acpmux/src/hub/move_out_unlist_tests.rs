@@ -26,7 +26,9 @@ impl MeshHub for Beats {
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
         let ids = beat.sessions.iter().map(|r| r.session_id.clone()).collect();
         self.0.lock().unwrap().push(ids);
-        Box::pin(async { Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 }) })
+        Box::pin(async {
+            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, ..Default::default() })
+        })
     }
     fn send<'a>(&'a self, _: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
         Box::pin(std::future::pending())

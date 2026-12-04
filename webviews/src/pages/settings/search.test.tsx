@@ -7,7 +7,7 @@ import exported from "../../../../schemas/settings/settings-schema.json";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, fire, ops, renderPage, rowElement, run } = await import("./testing");
+const { changeValue, click, fire, markedTexts, ops, renderPage, rowElement, run } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -37,9 +37,9 @@ test("search finds rows by keyword across sections, highlighted and editable", a
   const keys = resultKeys(page);
   expect(keys).toContain("terminal.fontFamily");
   expect(keys).toContain("appearance.metrics.chromeFontSize");
-  expect(page.container.querySelector("[data-search-results] mark")?.textContent?.toLowerCase()).toBe("font");
+  expect(markedTexts(page.container.querySelector("[data-search-results]")!)[0]?.toLowerCase()).toBe("font");
   expect(
-    page.container.querySelector('[data-search-results] [data-row-key="terminal.fontSize"] input.number'),
+    page.container.querySelector('[data-search-results] [data-row-key="terminal.fontSize"] select.field'),
   ).not.toBeNull();
 });
 
@@ -133,13 +133,15 @@ test("Up/Down move between rows, Space toggles; dispatcher commands reset, go ba
   expect(document.activeElement).toBe(search(page));
 });
 
-test("Up/Down in search skip rows an earlier, wider query left mounted but filtered out", async () => {
+test("Up/Down in search walk only the rows the narrower query shows, after a wider one", async () => {
   page = await renderPage({ path: "/settings/general" });
   await changeValue(search(page), "font");
   await changeValue(search(page), "font family");
   const visible = resultKeys(page);
   expect(visible.length).toBeGreaterThan(0);
-  expect(page.container.querySelector("[data-search-results] [data-filtered]")).not.toBeNull();
+  // A row the wider query drew drops its editor once it stops matching (GroupList's SearchSlot):
+  // nothing filtered out stays mounted for the keys to land on.
+  expect(page.container.querySelector("[data-search-results] [data-filtered]")).toBeNull();
   await fire(search(page), "keydown", { key: "ArrowDown" });
   const first = document.activeElement as HTMLElement;
   expect(first.hasAttribute("data-filtered")).toBe(false);
@@ -275,4 +277,32 @@ test("search finds the Devices page by the words of its switches; a click opens 
   expect(page.history.location.pathname).toBe("/settings/devices");
   expect(search(page).value).toBe("");
   expect(page.container.querySelector('[data-section="devices"]')).not.toBeNull();
+});
+
+test("a query that adds text tests only the rows the shorter one matched, and finds the same rows", async () => {
+  // Each key filtered all ~1,000 rows: in a Chromium profile of typed words, the filter was an
+  // eighth of the results' script. A key that adds text can only narrow the matches.
+  const { filterRows, narrows } = await import("./search");
+  const { rowsByKey } = await import("./schema");
+  let reads = 0;
+  const valueOf = (key: string) => {
+    reads += 1;
+    return rowsByKey.get(key)?.default;
+  };
+  const keys = (groups: ReturnType<typeof filterRows>) => groups.flatMap((group) => group.rows.map((row) => row.key));
+  const prior = filterRows({ query: "fon", valueOf });
+  const all = reads;
+  reads = 0;
+  const narrowed = filterRows({ query: "font s", valueOf, within: prior });
+  expect(reads).toBe(keys(prior).length);
+  expect(reads).toBeLessThan(all / 2);
+  expect(keys(narrowed)).toEqual(keys(filterRows({ query: "font s", valueOf })));
+  expect(keys(narrowed).length).toBeGreaterThan(0);
+  // Only text added at the end narrows: a changed or removed letter, or no prior search, does not.
+  expect(narrows("font", "fo")).toBe(true);
+  expect(narrows("FONT", "fo")).toBe(true);
+  expect(narrows("fo", "font")).toBe(false);
+  expect(narrows("fa", "fo")).toBe(false);
+  expect(narrows("f", "")).toBe(false);
+  expect(narrows("fo", "fo")).toBe(false);
 });

@@ -82,13 +82,12 @@ export default agentPaneEntry({
   covers: ["agent-session/acpmux/composerStates.css", "agent-session/acpmux/bottomStack.css"],
   variants: {
     screenshot: {
-      note: "The screenshot's pinned restart ask, running goal, duplicate question hat, two running sessions, three done agents, and composer together. The gallery uses a bundled backdrop.",
+      note: "The screenshot's pinned restart ask, running goal, two running sessions, three done agents, and composer together. The gallery uses a bundled backdrop.",
       snapshot: stackMaterialsSnapshot,
       play: async ({ document, waitFor, click }) => {
         for (const selector of [
           ".acpmux-pending-ask .acpmux-next-step",
           ".acpmux-goal[data-look]",
-          ".acpmux-hat-questions__body",
           ".acpmux-running-tray__head",
           ".acpmux-composer-box",
         ])

@@ -32,6 +32,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deployAgeS, namedCall } from "./cloud-journey";
 
 describe("cloud journey", () => {
   test("a create stuck provisioning with no host waits for the platform's verdict and names it", async () => {
@@ -2127,6 +2128,16 @@ describe("clean-room provider key probe", () => {
       "opt/venv/lib/python3.12/site-packages/authlib/grants.py": `doc = '{"refresh_token": "${tok("", 24)}"}'\n`,
       "opt/venv/lib/python3.12/site-packages/tool/.env": `MISTRAL_API_KEY=${MISTRAL}\n`,
       "opt/tool/token.json": `{"refresh_token": "${tok("", 24)}"}\n`,
+      // A harness plugin's skill docs show the field with a sample value (gateway-e2e 46604514752): shipped. The field
+      // in that plugin's own JSON, and a key's name given a value in its docs, still count.
+      "home/cmux/.codex/.tmp/plugins/p/skills/oauth/SKILL.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/state.json": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/q/README.md": `MISTRAL_API_KEY=${MISTRAL}\n`,
+      // Only skill Markdown is exempt: a plugin's own state folder (CLAUDE_PLUGIN_DATA) can hold a real OAuth reply in
+      // any file, even under a `skills/` name, and a doc outside `skills/` is not a skill's sample.
+      "home/cmux/.claude/plugins/data/q/session.txt": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/data/q/skills/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
       // AWS's documented stand-in is not a key anywhere; a real-shaped id is.
       "home/cmux/aws.txt": "id AKIAIOSFODNN7EXAMPLE\nid AKIA2E0A8F3B244C9986\n",
       "home/cmux/.claude/.credentials.json": JSON.stringify({ claudeAiOauth: { accessToken: OAUTH } }),
@@ -2154,6 +2165,11 @@ describe("clean-room provider key probe", () => {
         "file /home/cmux/.bashrc:2: GEMINI_API_KEY",
         "file /home/cmux/.claude/.credentials.json: a Claude login file",
         "file /home/cmux/.claude/.credentials.json:1: an Anthropic OAuth token",
+        "file /home/cmux/.claude/plugins/[a name]/README.md:1: MISTRAL_API_KEY",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].txt:1: an OAuth refresh token",
+        "file /home/cmux/.claude/plugins/data/[a name]/skills/[a name].md:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].json:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].md:1: an OAuth refresh token",
         "file /home/cmux/.codex/auth.json: a Codex login file",
         "file /home/cmux/.codex/auth.json:1: an OAuth refresh token",
         "file /home/cmux/[a name].txt:2: an AWS access key id",
@@ -2169,11 +2185,12 @@ describe("clean-room provider key probe", () => {
       ]);
       expect((probe.shipped ?? []).map((f) => `${f.place} ${f.where}: ${f.what}`).sort()).toEqual([
         "file /home/cmux/.codex/.tmp/plugins/[a name]/skills/[a name].md:1: an OpenAI project key",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/skills/[a name]/[a name].md:1: an OAuth refresh token",
         "file /opt/[a name]/bin/[a name]: an OpenAI project key",
         "file /opt/[a name]/lib/[a name]/site-packages/[a name]/[a name].py:1: an OAuth refresh token",
       ]);
-      expect(keyProbeDetail(probe)).toStartWith("25 findings: ");
-      expect(keyProbeDetail(probe)).toContain("3 key shapes in installed software, not counted");
+      expect(keyProbeDetail(probe)).toStartWith("30 findings: ");
+      expect(keyProbeDetail(probe)).toContain("4 key shapes in installed software, not counted");
       expect(keyProbeStatus(probe, true)).toBe("fail");
       expect(keyProbeStatus(probe, false)).toBe("skip");
     } finally {
@@ -3205,6 +3222,57 @@ except probe.OutOfTime as cut:
     const out = scrub(text);
     for (const v of [OAUTH, PROJ, GEMINI_SHAPE, "AIza", "hf_"]) expect(out).not.toContain(v);
     expect(out).toContain("[secret]");
+  });
+
+  test("transient exec failures recover the same keyed command with bounded attempts", async () => {
+    const answers = (reason: string, okAfter: number) => {
+      let execs = 0;
+      const api = {
+        raw: async (_m: string, route: string) => {
+          if (route.endsWith("/client-session")) return { status: 501, body: { error: { code: "cloud.provider.unsupported" } } };
+          execs++;
+          if (execs <= okAfter) return { status: 503, body: { ok: false, error: { code: "vm_unavailable", reason } } };
+          return { status: 200, body: { value: { ok: true, exitCode: 0, stdout: "x", stderr: "" } } };
+        },
+      } as any;
+      return { api, count: () => execs };
+    };
+    const busy = answers("overloaded", 2);
+    expect((await directExec(busy.api, "m1", { secrets: [] } as any, 2_000, 0)("true")).stdout).toBe("x");
+    expect(busy.count()).toBe(3);
+    const reset = answers("restarted", 1);
+    await expect(directExec(reset.api, "m1", { secrets: [] } as any, 2_000, 0)("true")).rejects.toThrow('exec: HTTP 503 "vm_unavailable" (restarted)');
+    expect(reset.count()).toBe(1);
+    const down = answers("overloaded", 99);
+    await expect(directExec(down.api, "m1", { secrets: [] } as any, 2_000, 0)("true")).rejects.toThrow("(overloaded)");
+    expect(down.count()).toBe(4);
+  });
+
+  test("exec recovery reuses the complete body and separate commands get distinct identities", async () => {
+    const bodies: { command: string; timeoutMs: number; execId: string }[] = [];
+    const executions = new Map<string, string>();
+    const api = {
+      raw: async (_m: string, route: string, body: any) => {
+        if (route.endsWith("/client-session")) return { status: 501, body: { error: { code: "cloud.provider.unsupported" } } };
+        bodies.push(structuredClone(body));
+        // The command ran, but its answer was lost. Only its original id can read it back.
+        if (!executions.has(body.execId)) {
+          executions.set(body.execId, body.command);
+          return { status: 503, body: { ok: false, error: { code: "vm_unavailable", reason: "unreachable" } } };
+        }
+        return { status: 200, body: { value: { ok: true, exitCode: 0, stdout: "done", stderr: "" } } };
+      },
+    } as any;
+    const exec = directExec(api, "m1", { secrets: [] }, 2_000, 0);
+    expect((await exec("increment-counter", 290_000)).stdout).toBe("done");
+    expect((await exec("increment-counter", 290_000)).stdout).toBe("done");
+    expect(bodies).toHaveLength(4);
+    expect(bodies[0]).toEqual(bodies[1]);
+    expect(bodies[2]).toEqual(bodies[3]);
+    expect(bodies[0]).toMatchObject({ command: "increment-counter", timeoutMs: 290_000 });
+    expect(bodies[0].execId).toMatch(/^[a-zA-Z0-9_-]{8,64}$/);
+    expect(bodies[2].execId).not.toBe(bodies[0].execId);
+    expect(executions.size).toBe(2);
   });
 
   test("the machine exec route's HTTP request waits as long as the command may run", async () => {
@@ -4263,6 +4331,48 @@ describe("the stub step's credential rule (cmux#40159)", () => {
   test("with a login on the machine, every request must carry it", () => {
     expect(judgeStubCredentials([turn(want), title], want, false).error).toBe("a model request did not carry the login the journey passed");
     expect(judgeStubCredentials([turn(want), { ...title, cred_sha256: want }], want, false)).toEqual({ detail: "2 model requests, each with the forwarded login (SHA-256 match)" });
+  });
+});
+
+describe("a failed step names its call, the call's time and the deploy's age", () => {
+  const reset = () => Object.assign(new Error("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
+
+  test("deployAgeS reads JOURNEY_DEPLOY_FINISHED_AT as ISO or epoch seconds, else null", () => {
+    const now = Date.parse("2026-11-19T12:00:30Z");
+    expect(deployAgeS({ JOURNEY_DEPLOY_FINISHED_AT: "2026-11-19T12:00:00Z" }, now)).toBe(30);
+    expect(deployAgeS({ JOURNEY_DEPLOY_FINISHED_AT: String(Date.parse("2026-11-19T11:59:00Z") / 1000) }, now)).toBe(90);
+    expect(deployAgeS({}, now)).toBeNull();
+    expect(deployAgeS({ JOURNEY_DEPLOY_FINISHED_AT: "soon" }, now)).toBeNull();
+  });
+
+  test("the step's row says which call failed, after how long, and how old the deploy was", async () => {
+    const journey = new Journey(resolveBackend("staging"), null, {});
+    const at = Date.now() - 12_000;
+    const step = journey.step("daemon restart keeps the session", async () => {
+      await namedCall("exec", async () => "ok");
+      await namedCall("acp ls", async () => { throw reset(); });
+      return { value: null, detail: "unreached" };
+    }, { JOURNEY_DEPLOY_FINISHED_AT: new Date(at).toISOString() });
+    await expect(step).rejects.toThrow(/closed unexpectedly/);
+    const row = journey.steps.at(-1)!;
+    expect(row.status).toBe("fail");
+    expect(row.call?.name).toBe("acp ls");
+    expect(row.call?.ms).toBeGreaterThanOrEqual(0);
+    expect(row.call?.deploy_age_s).toBeGreaterThanOrEqual(12);
+    expect(row.detail).toMatch(/\[call acp ls, failed \d+ ms in, \d+ s after the deploy\]/);
+  });
+
+  test("the innermost call is named, and a step with no named call or no deploy time says so", async () => {
+    const journey = new Journey(resolveBackend("staging"), null, {});
+    await expect(journey.step("turn", async () => {
+      await namedCall("reply", () => namedCall("exec", async () => { throw reset(); }));
+      return { value: null, detail: "" };
+    }, {})).rejects.toThrow();
+    expect(journey.steps.at(-1)!.call).toMatchObject({ name: "exec", deploy_age_s: null });
+    expect(journey.steps.at(-1)!.detail).toMatch(/\[call exec, failed \d+ ms in, deploy time unknown\]/);
+    await expect(journey.step("plain", async () => { throw new Error("no call"); }, {})).rejects.toThrow();
+    expect(journey.steps.at(-1)!.call).toBeUndefined();
+    expect(journey.steps.at(-1)!.detail).toBe("no call");
   });
 });
 

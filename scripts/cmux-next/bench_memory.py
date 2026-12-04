@@ -106,6 +106,7 @@ import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 try:
     import vmmap_regions  # noqa: E402  (--vmmap-breakdown: each picked process's vmmap --summary, parsed)
@@ -376,6 +377,46 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
     return None
 
 
+def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
+    """The ACPMUX_SOCKET each of the bundle's acpmux daemons runs with, from its own environment (the app launches its
+    daemon with both ACPMUX_HOME and ACPMUX_SOCKET), a daemon with a live parent first: the app's own, before one
+    orphaned to launchd by an earlier run (ppid 1). For a caller that launched the app with no ACPMUX_HOME of its own:
+    the guesses from the bundle id under the account's ~/.acpmux and from lsof names found nothing in 90 s beside a
+    daemon that was up, because the app ran with a scratch HOME (graceful-swap-fleet, step 842906877aee, 2026-11-30).
+    `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
+    if read_env is None:
+        def read_env(pid):
+            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                  text=True, timeout=10).stdout
+    found = []
+    for pid, ppid, cmd in (process_table() if rows is None else rows):
+        if in_bundle(cmd, bundle) is None or " daemon run" not in cmd:
+            continue
+        try:
+            sock = acpmux_env_words(read_env(pid)).get("ACPMUX_SOCKET")
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if sock and not sock.endswith(".mcp.sock"):
+            found.append((ppid == 1, sock))
+    ordered = []
+    for _orphan, sock in sorted(found, key=lambda row: row[0]):
+        if sock not in ordered:
+            ordered.append(sock)
+    return ordered
+
+
+def _socket_answers(path: str) -> bool:
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(2)
+        probe.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
 def dev_reapers(bundle: str, rows=None) -> list:
     """The pids of the bundle's `cmux-tui __dev-reaper` processes. A tagged DEV build starts one at launch unless
     CMUX_DEV_KEEP_HELPERS=1 is in its environment (DevBuildReaper.swift); once the app's process is gone it ends every
@@ -606,8 +647,10 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
     child_start = {}
     io_start = {}
     gpu = None
+    owned_before = {}
     if measure > 0:
-        for pid in owned(app_pid, bundle):
+        owned_before = owned(app_pid, bundle)
+        for pid in owned_before:
             got = usage(pid)
             if got is not None:
                 start[pid] = got
@@ -624,7 +667,8 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
         tracer = FsUsage.start(list(start)) if os.environ.get("CMUX_BENCH_FS_USAGE") == "1" else None
         time.sleep(measure)  # sleep-ok: the measured idle CPU/wakeup window (`measure` s between the two rusage reads)
     rows = []
-    for pid, (kind, cmd) in owned(app_pid, bundle).items():
+    owned_after = owned(app_pid, bundle)
+    for pid, (kind, cmd) in owned_after.items():
         got = usage(pid)
         if got is None:
             continue
@@ -642,7 +686,8 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
                 # MB per hour of the window: a process that writes 1 MB a minute reads 60.
                 per_hour = 3600 / measure / MB
                 row["disk_read_mb_per_h"] = round((io_end[0] - io_start[pid][0]) * per_hour, 2)
-                row["disk_write_mb_per_h"] = round((io_end[1] - io_start[pid][1]) * per_hour, 2)
+                row["disk_write_bytes"] = io_end[1] - io_start[pid][1]
+                row["disk_write_mb_per_h"] = round(row["disk_write_bytes"] * per_hour, 2)
                 row["logical_write_mb_per_h"] = round((io_end[2] - io_start[pid][2]) * per_hour, 2)
         if kind == "cef-renderer":
             row["priority"] = task_priority(pid)
@@ -672,6 +717,9 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
               "total_footprint_mb": round(sum(r["footprint_mb"] for r in rows), 1),
               "kinds": dict(sorted(kinds.items(), key=lambda item: -item[1]["footprint_mb"])),
               "processes": rows}
+    if measure > 0:
+        measured_pids = {r["pid"] for r in rows if "disk_write_bytes" in r}
+        result["disk_write_unmeasured_pids"] = sorted((owned_before.keys() | owned_after.keys()) - measured_pids)
     if gpu is not None:
         result["gpu"] = gpu.finish()
         result["files_written"] = files_written(files_before, store_files(bundle))
@@ -684,6 +732,74 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
     return result
 
 
+def daemon_socket_of(app_pid: int, bundle: str) -> str | None:
+    """The app's terminal daemon's control socket: the unix socket its tui-daemon process holds (`lsof`),
+    named cmux-app-<tag>.sock (attention-ring-clear-live.py finds the same one by name)."""
+    for pid, (kind, _) in owned(app_pid, bundle).items():
+        if kind != "tui-daemon":
+            continue
+        out = subprocess.run(["lsof", "-a", "-U", "-p", str(pid), "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+        for line in out.splitlines():
+            path = line[1:].split(" ")[0] if line.startswith("n") else ""
+            if path.endswith(".sock") and os.path.basename(path).startswith("cmux-app-") and os.path.exists(path):
+                return path
+    return None
+
+
+def daemon_call(path: str, cmd: str, params: dict | None = None, timeout: float = 30) -> dict:
+    """One raw daemon command (JSON Lines, `cmd`), skipping the events the connection carries."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout)
+        conn.connect(path)
+        conn.sendall((json.dumps(dict(params or {}, id=1, cmd=cmd)) + "\n").encode())
+        buffer = b""
+        while True:
+            while b"\n" not in buffer:
+                chunk = conn.recv(1 << 20)
+                if not chunk:
+                    raise ConnectionError(f"the daemon closed the connection on {cmd}")
+                buffer += chunk
+            line, buffer = buffer.split(b"\n", 1)
+            message = json.loads(line)
+            if "event" in message and "id" not in message:
+                continue
+            return message
+
+
+def report_agent_state(app_pid: int, bundle: str, state: str) -> dict:
+    """--agent-report: the launch workspace's first terminal says it has an agent in `state` (the daemon's
+    `report-agent`, source socket, as a poller reports), so the windows measure the app with a terminal agent
+    working or waiting on the person. Returns what it did and the daemon's `list-agents` after it."""
+    deadline = time.monotonic() + 60
+    path = None
+    while path is None and time.monotonic() < deadline:
+        path = daemon_socket_of(app_pid, bundle)
+        if path is None:
+            time.sleep(1)  # test script: the app starts its daemon after launch
+    if path is None:
+        return {"error": "no daemon socket (no tui-daemon process holding a cmux-app-*.sock)"}
+    surfaces = []
+
+    def walk(node, under_tabs=False):
+        if isinstance(node, dict):
+            if under_tabs and node.get("id") is not None and str(node.get("kind", "terminal")) == "terminal":
+                surfaces.append(node)
+            for key, value in node.items():
+                walk(value, key == "tabs")
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, under_tabs)
+
+    listed = daemon_call(path, "list-workspaces")
+    walk(listed.get("data") or listed.get("result") or listed)
+    if not surfaces:
+        return {"error": "no terminal tab in list-workspaces", "socket": path, "listed": json.dumps(listed)[:1500]}
+    surface = surfaces[0]["id"]
+    reply = daemon_call(path, "report-agent", {"surface": surface, "state": state, "source": "socket",
+                                               "session": "bench-memory-agent-report"})
+    return {"socket": path, "surface": surface, "state": state, "reply": reply,
+            "agents": daemon_call(path, "list-agents")}
 # The launch's scratch HOME (`launch`), whose stores an idle window's writes land in; None for an attached app.
 STORE_HOME: str | None = None
 
@@ -910,35 +1026,50 @@ def parse_open_for_write(out: str, kinds: dict[int, str]) -> dict[str, list[str]
     return {kind: sorted(paths) for kind, paths in sorted(found.items())}
 
 
-def keep_daemon_logs(bundle: str, out: str | None) -> None:
-    """Copies acpmux's daemon.log (scratch HOME and the saved state) beside --out before the scratch goes, and
-    prints how often its sessions hibernated and woke: a wake and hibernate cycle is the idle disk suspect."""
+def keep_daemon_logs(bundle: str, out: str | None, *, samples=()) -> None:
+    """Archive logs from the scratch, saved state and sampled isolated DEV daemons before cleanup."""
     if not out:
         return
-    dest = os.path.join(os.path.dirname(os.path.abspath(out)), "acpmux-logs")
-    counts = {"hibernated": 0, "woke": 0, "causes": {}}
-    for root in store_roots(bundle):
-        if not (STORE_HOME and root.startswith(os.path.realpath(os.path.dirname(STORE_HOME)))) and root != os.path.realpath(saved_state_dir(bundle) or "/nonexistent"):
-            continue
+    saved = saved_state_dir(bundle)
+    scratch = os.path.dirname(STORE_HOME) if STORE_HOME else None
+    paths = set()
+    for root in {os.path.realpath(path) for path in (scratch, saved) if path}:
         for top, _, names in os.walk(root):
             for name in names:
-                if not name.startswith("daemon.log"):
-                    continue
-                path = os.path.join(top, name)
-                os.makedirs(dest, exist_ok=True)
-                shutil.copy2(path, os.path.join(dest, path.replace(os.sep, "_").strip("_")[-150:]))
-                try:
-                    with open(path, errors="replace") as handle:
-                        for line in handle:
-                            if "hibernated:" in line:
-                                counts["hibernated"] += 1
-                            elif " woke" in line:
-                                counts["woke"] += 1
-                                cause = re.search(r"cause=(\S+)", line)
-                                key = cause.group(1) if cause else "?"
-                                counts["causes"][key] = counts["causes"].get(key, 0) + 1
-                except OSError:
-                    pass
+                if name.startswith("daemon.log"):
+                    paths.add(os.path.join(top, name))
+    if scratch and saved and samples:
+        # A synthetic DEV launch can use the account's real home. Archive only logs held by the
+        # measured daemons in isolated build/Chief homes. The shared acpmux and Chief homes can hold user chats.
+        import pwd
+        real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+        prefixes = (os.path.join(real_home, ".acpmux", "builds") + os.sep,
+                    os.path.join(real_home, ".cmux", "chief", "isolated") + os.sep)
+        for sample in samples:
+            held = sample.get("files_written", {}).get("open_for_write", {})
+            for path in held.get("acpmux-daemon", []):
+                resolved = os.path.realpath(path)
+                if resolved.startswith(prefixes) and os.path.basename(resolved) in ("daemon.log", "daemon.log.1"):
+                    paths.add(resolved)
+    dest = os.path.join(os.path.dirname(os.path.abspath(out)), "acpmux-logs")
+    counts = {"hibernated": 0, "woke": 0, "causes": {}}
+    for path in sorted(paths):
+        if not os.path.isfile(path):  # a daemon can rotate or remove it between the window and cleanup
+            continue
+        os.makedirs(dest, exist_ok=True)
+        shutil.copy2(path, os.path.join(dest, path.replace(os.sep, "_").strip("_")[-150:]))
+        try:
+            with open(path, errors="replace") as handle:
+                for line in handle:
+                    if "hibernated:" in line:
+                        counts["hibernated"] += 1
+                    elif " woke" in line:
+                        counts["woke"] += 1
+                        cause = re.search(r"cause=(\S+)", line)
+                        key = cause.group(1) if cause else "?"
+                        counts["causes"][key] = counts["causes"].get(key, 0) + 1
+        except OSError:
+            pass
     print(f"PERF-IDLE-WAKES {json.dumps(counts)} logs={dest}", flush=True)
 
 
@@ -1450,6 +1581,10 @@ class FakeChats:
                 return named
             if home and os.path.exists(os.path.join(home, "acpmux.sock")):  # the default socket of that home
                 return os.path.join(home, "acpmux.sock")
+            if not home:  # the daemon's own ACPMUX_SOCKET, before any guess from the bundle id or lsof names
+                for named in bundle_daemon_sockets(bundle):
+                    if os.path.exists(named) and _socket_answers(named):
+                        return named
             if home_socket and os.path.exists(home_socket):
                 probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
@@ -1484,6 +1619,9 @@ class FakeChats:
         if home:
             print(f"   bench-memory: no daemon with ACPMUX_HOME={home} names an ACPMUX_SOCKET that exists "
                   f"(last: {daemon_socket_for_home(home)})", file=sys.stderr, flush=True)
+        else:
+            print(f"   bench-memory: the bundle's daemons name ACPMUX_SOCKET {bundle_daemon_sockets(bundle)}; none answered",
+                  file=sys.stderr, flush=True)
         import pwd
         logs = set()
         for home in {pwd.getpwuid(os.getuid()).pw_dir, os.path.expanduser("~")}:
@@ -1788,7 +1926,55 @@ def js_heaps(app: App) -> dict:
         counters = dict(pool.map(read_counters, first_of.items()))
     summary = heap_summary(own, replies)
     summary["dom"] = dom_summary(own, facts, counters)
+    summary["page_map"] = page_map(own, renderer_clients_by_pid())
     return summary
+
+
+CEF_STATE_KEYS = ("state", "unavailable", "fallback", "runtime", "spare_window", "spare_page", "spare_pages_taken",
+                  "spare_release", "likely", "default_engine")
+
+
+def cef_state(reply) -> dict:
+    """--js-heap (pure): the `debug.cef` fields that say which engine pages ran in and what Chromium holds besides
+    pages: why it is unavailable (`unavailable`: notBundled, downloading, downloadFailed, startFailed, shutDown),
+    the WebKit fallbacks so far, and the spare window/page cmux keeps for the next web tab (each is a renderer no
+    cmux page claims, so the page map's unclaimed renderers can be told apart from a lingering chat renderer)."""
+    if not isinstance(reply, dict):
+        return {"error": "no debug.cef reply"}
+    return {k: reply[k] for k in CEF_STATE_KEYS if k in reply}
+
+
+def renderer_clients_by_pid() -> dict:
+    """Each live Chromium renderer helper's `--renderer-client-id=`, by pid (`ps`), so the page map can name
+    the renderer a page with no reported clients runs in (the one no page claims)."""
+    try:
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in out.splitlines():
+        if "--type=renderer" not in line:
+            continue
+        match = re.search(r"--renderer-client-id=(\d+)", line)
+        pid = line.strip().split(" ", 1)[0]
+        if match and pid.isdigit():
+            found[int(pid)] = int(match.group(1))
+    return found
+
+
+def page_map(pages: list, clients_by_pid: dict) -> dict:
+    """--js-heap (pure): which renderer each cmux page runs in (`debug.cef_pages`: path, hidden, on screen,
+    renderer clients), and the renderer helpers no page claims (by client id and pid)."""
+    rows, claimed = [], set()
+    for page in pages:
+        clients = sorted(int(c) for c in (page.get("renderer_clients") or []) if isinstance(c, (int, float)))
+        claimed.update(clients)
+        rows.append({"browser": page.get("browser"), "path": str(page.get("path") or "/"),
+                     "origin": str(page.get("origin", "")), "hidden": bool(page.get("hidden")),
+                     "on_screen": bool(page.get("on_screen")), "clients": clients})
+    unclaimed = sorted(({"client": client, "pid": pid} for pid, client in clients_by_pid.items() if client not in claimed),
+                       key=lambda r: r["client"])
+    return {"pages": rows, "unclaimed_renderers": unclaimed}
 
 
 def percentile(values: list[float], share: float) -> float | None:
@@ -2856,6 +3042,12 @@ def main():
                              "time each to its first frame (show_latency)")
     parser.add_argument("--gpu", action="store_true",
                         help="each measured window also samples the GPU's counters (ioreg IOAccelerator)")
+    parser.add_argument("--agent-report", choices=("working", "blocked"),
+                        help="before the first window, the launch workspace's first terminal reports an agent in this "
+                             "state (daemon report-agent, source socket); each sample keeps the daemon's list-agents")
+    parser.add_argument("--window-snapshot", metavar="DIR",
+                        help="after each sample, the main window as composited (debug.window_snapshot) to "
+                             "DIR/window-<label>.png")
     parser.add_argument("--relaunch-restored", nargs="?", const="cold", choices=("cold", "warm"),
                         help="launch: open and show one terminal workspace, quit (the session saves), relaunch into "
                              "the same scratch and check that the window shows a terminal workspace, not Home, then "
@@ -2960,7 +3152,13 @@ def main():
     if gpu_no_app is not None:
         report["gpu_no_app"] = gpu_no_app
 
+    agent_report = {}
+
     def settle_and_sample(label, diff_tab=None, settle=None):
+        if args.agent_report and not agent_report:
+            agent_report.update(report_agent_state(app_pid, bundle, args.agent_report))
+            report["agent_report"] = agent_report
+            print(f"== agent report: {json.dumps(agent_report)[:2000]}", flush=True)
         # sleep-ok: the sample is defined as memory --settle s after the step (the report's settle_s); runs compare at the
         # same age, so the duration is the measured condition, not a stand-in for an event. --settled-at passes its own.
         time.sleep(args.settle if settle is None else settle)
@@ -3008,11 +3206,15 @@ def main():
             result["attribution"] = attribution.finish()
             print_attribution(label, result["attribution"])
         if args.js_heap:
+            result["cef"] = cef_state(app.call("debug.cef", timeout=30))
+            print(f"   cef: {json.dumps(result['cef'])[:900]}", flush=True)
             result["js_heap"] = js_heaps(app)
             heap = result["js_heap"]
             print(f"   JS heap: {heap.get('pages', 0)} cmux pages ({heap.get('hidden_pages', 0)} hidden) in "
                   f"{heap.get('renderers', 0)} renderers, used {heap.get('used_mb', 0)} MB, total {heap.get('total_mb', 0)} MB "
                   f"{json.dumps(heap.get('by_renderer') or heap.get('error'))[:600]}", flush=True)
+            if isinstance(heap.get("page_map"), dict):
+                print(f"   page map: {json.dumps(heap['page_map'])[:1500]}", flush=True)
             dom = heap.get("dom")
             if isinstance(dom, dict):
                 print(f"   DOM: {dom.get('nodes', 0)} nodes, {dom.get('decoded_images', 0)} decoded images "
@@ -3039,6 +3241,18 @@ def main():
                 result["app_vm"]["pages"] = {"error": str(e)[:300]}
             print(f"APP-VM {label} pages: {json.dumps(result['app_vm']['pages'])[:3000]}", flush=True)
             print_app_vm(label, result["app_vm"])
+        if args.agent_report and agent_report.get("socket"):
+            # After the window, so the read costs it nothing: is the agent still in the reported state?
+            result["agents_after"] = daemon_call(agent_report["socket"], "list-agents")
+            print(f"== agents after {label}: {json.dumps(result['agents_after'])[:1500]}", flush=True)
+        if args.window_snapshot:
+            os.makedirs(args.window_snapshot, exist_ok=True)
+            shot = os.path.join(os.path.realpath(args.window_snapshot), f"window-{label}.png")
+            try:
+                result["window_snapshot"] = app.call("debug.window_snapshot", {"kind": "main", "path": shot}, timeout=60)
+            except Exception as e:  # noqa: BLE001 - a build without the debug op still gets its numbers
+                result["window_snapshot"] = {"error": str(e)[:300]}
+            print(f"== window snapshot {label}: {json.dumps(result['window_snapshot'])[:600]}", flush=True)
         if args.soak_vm and args.idle_minutes > 0:
             result["soak_vm"] = soak_vm(result, label)
         result["launch_state"] = launch_state(result, chief_before)
@@ -3195,7 +3409,7 @@ def main():
                 json.dump(report, handle, indent=2)
             print(f"bench-memory: wrote {args.out}")
         if scratch and SAMPLE_GPU:
-            keep_daemon_logs(bundle, args.out)
+            keep_daemon_logs(bundle, args.out, samples=report["samples"] if args.fake_agent else ())
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
         if diff_scratch and diff_scratch != scratch:

@@ -10,7 +10,7 @@ import {
 } from "../cloudAgentPick";
 import { isDefaultChoice } from "../defaultChoice";
 import { defaultModel } from "../harnessSwitch";
-import { type LastPick, lastPick } from "../lastPick";
+import { type LastPick, lastPick, useLastModelLookup } from "../lastPick";
 import type { AcpmuxSnapshot } from "../model";
 import { buildPickerCatalog, type PickerCatalog } from "../modelCatalogData";
 import { useModelCatalogState } from "../modelCatalogHost";
@@ -28,6 +28,9 @@ export function newTabStart(
   remembered: LastPick | undefined = lastPick(folder),
   /// acpmux answered with its harnesses (`useHarnessesListed`), even with none.
   harnessesListed = false,
+  /// Page-scoped per-harness model lookup (`useLastModelLookup`) so fallback harnesses stay
+  /// isolated from another tab's later localStorage writes.
+  rememberedModelFor?: (harness: string, folder?: string) => string | undefined,
 ): { harness: string | undefined; snapshot: AcpmuxSnapshot } {
   if (snapshot.summary?.harness) return { harness: snapshot.summary.harness, snapshot };
   // The last pick's harness while it is here and its launcher runs (a failed model probe alone
@@ -49,6 +52,12 @@ export function newTabStart(
         ? undefined
         : defaultHarness(agents, lastAgent);
   if (!harness) return { harness, snapshot };
+  const rememberedModel =
+    harness === picked && remembered
+      ? remembered.model
+      : rememberedModelFor
+        ? (rememberedModelFor(harness, folder) ?? null)
+        : undefined;
   return {
     harness,
     snapshot: {
@@ -59,11 +68,13 @@ export function newTabStart(
         turnCount: snapshot.summary?.turnCount ?? 0,
         harness,
         // The agent's model, named on the chip (its own "default" when none is known yet).
+        // Pass the page's snapshotted model into `defaultModel` so a live composer never re-reads
+        // another tab's later localStorage write via `lastModel`.
         model:
           (kept && harness === picked && remembered && !isDefaultChoice({ id: remembered.model })
             ? remembered.model
             : undefined) ??
-          defaultModel(harness, snapshot.catalog, undefined, folder, true) ??
+          defaultModel(harness, snapshot.catalog, undefined, folder, true, rememberedModel) ??
           "default",
       },
     },
@@ -91,9 +102,10 @@ export function useNewTabStart(
   remembered: LastPick | undefined,
   harnessesListed: boolean,
 ): { harness: string | undefined; snapshot: AcpmuxSnapshot } {
+  const rememberedModelFor = useLastModelLookup();
   return useMemo(
-    () => newTabStart(snapshot, agents, lastAgent, folder, remembered, harnessesListed),
-    [snapshot, agents, lastAgent, folder, remembered, harnessesListed],
+    () => newTabStart(snapshot, agents, lastAgent, folder, remembered, harnessesListed, rememberedModelFor),
+    [snapshot, agents, lastAgent, folder, remembered, harnessesListed, rememberedModelFor],
   );
 }
 
@@ -135,7 +147,7 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
   const picked = useCloudAgentPicked();
   const onCloud = isCloudPickerActive(snapshot);
   const thisMac = useMemo(() => localPickForCloud(snapshot), [snapshot]);
-  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked).harness : undefined;
+  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null).harness : undefined;
   const sessionHarness = onCloud ? cloudAgent : snapshot.summary?.harness;
   const picker = useMemo(
     () =>

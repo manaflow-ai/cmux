@@ -10,7 +10,8 @@ import type { HarnessesState, ProviderAccount } from "./ops";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { HarnessesCard } = await import("./components/HarnessesCard");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="harnesses"]')!;
 
@@ -58,7 +59,7 @@ const accounts: ProviderAccount[] = [
 ];
 
 async function withAccounts(extra: Partial<HarnessesState> = {}) {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   await act(async () => page.provider.setHarnesses({ ...page.provider.harnesses, accounts, ...extra }));
   await settle();
@@ -249,7 +250,7 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 test("a daemon without accounts keeps today's card: no account lines, lists or Add account", async () => {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   expect(page.provider.harnesses.accounts).toBeUndefined();
   expect(card(page.container).querySelector("[data-harness-account-auth]")).toBeNull();

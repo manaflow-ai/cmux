@@ -129,12 +129,17 @@ restore() {
   # The delta next to the target, on its filesystem: cargo-target-delta.sh apply hard-links it in (cp -a --link) and
   # falls back to copying every byte when that fails across filesystems. From $TMPDIR the 77,774-file delta was copied,
   # 54 s and 52 s of the 273 s and 194 s restores (compile jobs 142203384937, 142203935658, 2026-11-30).
+  # The target exists (mkdir above), so cd resolves it as realpath -m did, with no GNU-only flag
+  # (scripts/measure/tests/gnu-only-realpath.test.sh); a target it cannot enter falls back to $TMPDIR, as mktemp does.
   local beside
-  beside="$(dirname -- "$(realpath -m -- "$target")")"
+  beside="$(CDPATH='' cd -- "$target" 2>/dev/null && pwd -P)" && beside="$(dirname -- "$beside")" || beside="${TMPDIR:-/tmp}"
   sweep_stale_overlays "$beside"
   overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
   stamp="$overlay.stamp"
-  trap 'rm -rf -- "$overlay" "$stamp" "$stamp.list"' EXIT
+  # The EXIT trap also fires after restore has returned, when its locals are gone: under set -u it printed
+  # "overlay: unbound variable" at the end of every restore (fast-gates compile job 142484468710, 2026-12-01).
+  # It reads the names with a default and is cleared once the overlay is removed below.
+  trap '[[ -z "${overlay:-}" ]] || rm -rf -- "$overlay" "$overlay.stamp" "$overlay.stamp.list"' EXIT
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
   bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
     || echo "clippy base seed: dependency entry not restored"
@@ -149,6 +154,7 @@ restore() {
     echo "clippy base seed: delta not applied"
   fi
   rm -rf -- "$overlay" "$stamp" "$stamp.list"
+  trap - EXIT TERM INT HUP
   # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
   # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
   # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.
@@ -178,11 +184,11 @@ verdict_key_for() { # BASE: the key of the newest recorded verdict at or before 
   [[ -n "$shas" ]] || return 0
   # One curl, its HEADs in parallel over one connection; the first sha in first-parent order that has one wins.
   # r2-cache.sh save packs .tar.zst where zstd is installed, else .tar.gz: ask for both.
-  found="$(sed -e "s|.*|url = \"$url&.tar.zst\"\nurl = \"$url&.tar.gz\"|" <<<"$shas" \
+  found="$(sed -e "s|.*|url = \"$url&.tar.zst\"\nurl = \"$url&.tar.gz\"|" < <(printf '%s\n' "$shas") \
       | curl -sI --parallel --parallel-max 64 --connect-timeout 5 --max-time 20 -o /dev/null \
           -w '%{http_code} %{url_effective}\n' --config - 2>/dev/null \
       | awk -v pre="$url" '$1 == 200 { sub(".*" pre, "", $2); sub("[.]tar[.](zst|gz)$", "", $2); print $2 }' \
-      | grep -Fx -f - <(cat <<<"$shas") | head -n 1)"
+      | grep -Fx -f - <(cat < <(printf '%s\n' "$shas")) | head -n 1)"
   [[ -n "$found" ]] && echo "cmux-tui-clippy-verdict-v1-$found"
   return 0
 }

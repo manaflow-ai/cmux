@@ -199,8 +199,107 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      # Before the hub probe: it runs its URLSessionWebSocketTask check with `xcrun swift` (#72260).
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+
+      # Run 46586359839 on a Blacksmith macOS VM: the app's hub socket never connected ("socket connect timed out
+      # after 15.0 seconds", 50 times) while the daemon reached the hub. Where it stops, plainly: the hub host's
+      # addresses, the hub's WebSocket upgrade over IPv4 and IPv6 separately (connect and TLS times; an
+      # unauthenticated upgrade answers 401, which still proves the path), and the system proxy. No secret.
+      - name: Probe the device hub's WebSocket from this runner
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          set -uo pipefail
+          hub=cmux-device-hub-dev.debussy.workers.dev
+          {
+            echo "### Device hub reachability from $(hostname -s)"
+            echo '```'
+            echo "== DNS ($hub)"
+            dscacheutil -q host -a name "$hub" 2>&1 | grep -E 'address' || echo "(no answer)"
+            for fam in 4 6; do
+              echo "== curl -$fam wss upgrade"
+              curl -$fam -sS -o /dev/null --http1.1 --max-time 10 \
+                -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+                -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+                -w "http=%{http_code} ip=%{remote_ip} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s\n" \
+                "https://$hub/v1/user/ws" 2>&1 || echo "curl -$fam exit $?"
+            done
+            echo "== curl (default family) https://$hub/"
+            curl -sS -o /dev/null --max-time 10 -w "http=%{http_code} ip=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s\n" "https://$hub/" 2>&1 || echo "curl exit $?"
+            echo "== scutil --proxy"
+            scutil --proxy 2>&1 | grep -vE '^\s*$' | head -20
+            echo "== scutil --dns (resolvers)"
+            scutil --dns 2>&1 | grep -E 'nameserver|resolver #' | head -10
+            # Run 46730551317: curl's upgrade answered in 0.1 s while the app's URLSessionWebSocketTask finished
+            # TLS in 40 ms and then heard nothing for 15 s, every attempt. The app's own transport, unauthenticated:
+            # a 401 at once means URLSession's upgrade works here; a timeout means it does not. The task's
+            # metrics name the protocol it negotiated (h2 or http/1.1).
+            echo "== URLSessionWebSocketTask upgrade (unauthenticated: expect 401)"
+            cat > "$RUNNER_TEMP/rct-ws-probe.swift" <<'SWIFT'
+          import Foundation
+          final class Metrics: NSObject, URLSessionTaskDelegate {
+              func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
+                  for t in m.transactionMetrics {
+                      print("metrics: protocol=\(t.networkProtocolName ?? "-") reused=\(t.isReusedConnection) proxy=\(t.isProxyConnection) remote=\(t.remoteAddress ?? "-")")
+                  }
+              }
+          }
+          let host = CommandLine.arguments[1]
+          let config = URLSessionConfiguration.ephemeral
+          config.timeoutIntervalForRequest = 120
+          let session = URLSession(configuration: config, delegate: Metrics(), delegateQueue: nil)
+          let task = session.webSocketTask(with: URL(string: "wss://\(host)/v1/user/ws")!)
+          let start = Date()
+          let done = DispatchSemaphore(value: 0)
+          task.resume()
+          task.sendPing { error in
+              let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+              print(String(format: "ping answered after %.3f s: status=%d error=%@", Date().timeIntervalSince(start), status, String(describing: error)))
+              done.signal()
+          }
+          if done.wait(timeout: .now() + 15) == .timedOut {
+              let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+              print("ping NOT answered in 15 s: status=\(status) state=\(task.state.rawValue)")
+              task.cancel(with: .goingAway, reason: nil)
+          }
+          Thread.sleep(forTimeInterval: 1)
+          SWIFT
+            xcrun swift "$RUNNER_TEMP/rct-ws-probe.swift" "$hub" 2>&1 | tail -8 || echo "swift probe exit $?"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY" | tee "$RUNNER_TEMP/rct-out-probe.txt"
+          mkdir -p "$RUNNER_TEMP/rct-out" && cp "$RUNNER_TEMP/rct-out-probe.txt" "$RUNNER_TEMP/rct-out/hub-probe.txt"
+
+      # Run 46706136740: the app died at launch (HomeDirectoryRules.swift:18, "compose.directory.step: unknownOp")
+      # because feat-cmux-next's app-ffi-pin.json named a release built before #71279 added that op; the re-pin
+      # pull request had stalled for 19 h. A stale pin stops every debug build, so this build pins, in its own
+      # checkout only, the newest published release whose source this tree contains. Nothing is pushed.
+      - name: Pin the newest app FFI release this tree contains
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          pin=Packages/macOS/CmuxNext/app-ffi-pin.json
+          [ -f "$pin" ] || { echo "no $pin in this tree; nothing to pin"; exit 0; }
+          current="$(jq -r .url "$pin")"
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq '.[] | select(.draft == false) | select(.tag_name | test("^cmux-app-ffi-[0-9a-f]{40}$")) | .tag_name')"
+          for tag in $tags; do
+            src="${tag#cmux-app-ffi-}"
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$src...$HEAD_SHA" --jq .status 2>/dev/null || true)"
+            case "$status" in ahead|identical) ;; *) continue ;; esac
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/CCmuxAppFFI.xcframework.zip"
+            if [ "$url" = "$current" ]; then echo "the pin already names $tag, the newest release this tree contains"; exit 0; fi
+            sum="$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | select(.name == "CCmuxAppFFI.xcframework.zip") | .digest' | sed 's/^sha256://')"
+            if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]]; then echo "::warning::$tag has no zip digest; keeping the tree's pin"; exit 0; fi
+            printf '{"url": "%s", "checksum": "%s"}\n' "$url" "$sum" > "$pin"
+            echo "::notice::app FFI pin moved for this build only: $current -> $tag"
+            exit 0
+          done
+          echo "::warning::no published app FFI release among the newest 30 is in this tree; keeping the tree's pin"
 
       # The PR head's own pin (that checkout may predate .node-version), as web-bundle-key.py keys it.
       - name: Read the build tree's Node pin
@@ -353,10 +452,14 @@ jobs:
           # poll on github.token (tests/test_ci_no_github_token_polling.py).
           # Shown, not swallowed: run 46287142762's dispatch failed with set -e eating gh's message. One attempt:
           # a retried dispatch can start a second run, and a sleep loop here is github.token polling.
+          # build_space: the tagged app is in the device hub's dev:<tag> space (its tag is its own slug), and
+          # sees only devices there; run 46546421017's target registered in the default space and the viewer
+          # got "device hub 404 not_found: device not found".
           if ! run_id="$(gh api -X POST "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/dispatches" \
             -f ref=feat-cmux-next \
             -f 'inputs[suite]=machine-join' -f 'inputs[share]=true' -f 'inputs[bench]=remote-commands-hold' \
             -f "inputs[name]=$RCT_TARGET" \
+            -f "inputs[build_space]=dev:$RCT_TAG" \
             -F return_run_details=true \
             --jq '.workflow_run_id // ""' 2>&1)"; then
             echo "::error::could not dispatch the target's machine-join run: $run_id"

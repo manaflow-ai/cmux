@@ -18,6 +18,14 @@ import unittest
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -70,14 +78,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertEqual(job["timeout-minutes"], 15)
         script = next(step["run"] for step in job["steps"] if step.get("name") == "Run the release-notary guards")
         call = next(line for line in script.splitlines() if "scripts/ci/guards-local.sh" in line)
-        args = shlex.split(call.split(" || ", 1)[0].replace('"$(getconf _NPROCESSORS_ONLN)"', "4"))
+        args = shlex.split(call.split(" || ", 1)[0].replace('"$workers"', "4"))
         args = args[args.index("scripts/ci/guards-local.sh") + 1:]
         # The run stops itself inside the job's 15 minutes. Not GNU `timeout`: a placed mini has none (exit 127,
         # run 44175871401).
         self.assertLess(float(args[args.index("--deadline") + 1]), 15 * 60 - 60)
         self.assertNotRegex(script, r"(?m)^\s*timeout\b")
-        # A worker per core (4 on the 4 vCPU pool), the whole group and nothing else, every step past a red one.
-        self.assertIn('--jobs "$(getconf _NPROCESSORS_ONLN)"', call)
+        # A worker per core of the slot, not of the host: its cores, its cpu.max quota and 256 MiB of its memory each cap
+        # the count, the quota never under 8 (96 workers on an elastic slot under 8 or 2 GiB ran into the deadline,
+        # jobs 143801484124 and 143704540939; a cpu.max can read 1 CPU for a tick); a failed sizing gives 8, never the
+        # host's threads. The whole group and nothing else, every step past a red one.
+        self.assertIn('--jobs "$workers"', call)
+        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota '
+                      '--quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', script)
         self.assertEqual(args[args.index("--group") + 1], "release-notary")
         self.assertEqual(args.count("--group"), 1)
         for flag in ("--step", "--skip-group", "--feat-routes", "--root"):
@@ -254,7 +267,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 lines = out.read_text().splitlines()
@@ -264,22 +278,29 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_egress_new_sites_runs_on_every_pull_request_head_that_reaches_the_scan(self):
         # #54956 merged two ungated outbound sites into feat-cmux-next with no cmux-next/fast-gates status: fast-gates
         # skips a feat pull request under the land tier and runs only when a merger dispatches it, so a hand merge
-        # never ran the check. This job runs it on every pull request head whose diff reaches the scanned roots.
+        # never ran the check. This step runs it on every pull request head whose diff reaches the scanned roots.
         import os  # noqa: PLC0415
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
-        job = jobs["egress-new-sites"]
-        self.assertIn("workflow-start-lint", job["needs"])
-        self.assertIn("needs.workflow-start-lint.outputs.egress_sites != 'false'", job["if"])
-        self.assertIn("github.event_name == 'pull_request'", job["if"])
-        self.assertNotIn("CI_LAND_TIER", job["if"])
-        self.assertIn("python3 -I scripts/ci/egress_new_sites.py --base HEAD^1 --head HEAD --repo .",
-                      [s.get("run") for s in job["steps"]])
-        checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        # A step of workflow-start-lint, not a job of its own (2026-11-30): the job billed a whole minute for a
+        # runner start, a checkout and under a second of git (3,183 jobs a day). The lint job's checkout is depth 2,
+        # with no blob filter, and lists the check's files.
+        self.assertNotIn("egress-new-sites", jobs)
+        lint_job = jobs["workflow-start-lint"]
+        self.assertNotIn("CI_LAND_TIER", lint_job["if"])
+        egress = next(s for s in lint_job["steps"] if s.get("id") == "egress-new-sites")
+        self.assertIn("steps.touched.outputs.egress_sites != 'false'", egress["if"])
+        self.assertIn("github.event_name == 'pull_request'", egress["if"])
+        self.assertEqual(egress["run"], "python3 -I scripts/ci/egress_new_sites.py --base HEAD^1 --head HEAD --repo .")
+        checkout = next(s for s in lint_job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["fetch-depth"], 2)
+        self.assertNotIn("filter", checkout["with"])
+        for f in ("/scripts/ci/egress_new_sites.py", "/scripts/privacy_hosts_from_gate.py", "/tests/guard_delta.py",
+                  "/tests/test_egress_gate.py", "/tests/test_outbound_hosts.py", "/tests/test_classic_cloud_routes.py"):
+            self.assertIn(f, checkout["with"]["sparse-checkout"].splitlines())
         lint = jobs["workflow-start-lint"]
         self.assertEqual(lint["outputs"]["egress_sites"], "${{ steps.touched.outputs.egress_sites }}")
         step = next(s for s in lint["steps"] if s.get("id") == "touched")
@@ -307,7 +328,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"egress_sites={want}", out.read_text().splitlines())
@@ -360,7 +382,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"app_store_shelf={want}", out.read_text().splitlines())
@@ -444,7 +467,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"spec_checks={want}", out.read_text().splitlines())
@@ -492,7 +516,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"vt_link_graph={want}", out.read_text().splitlines())
