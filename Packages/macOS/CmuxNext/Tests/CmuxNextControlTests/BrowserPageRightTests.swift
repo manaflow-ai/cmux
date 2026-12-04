@@ -301,5 +301,21 @@ import Testing
         let released = try await right(router, ["agent": "Chief", "release": true]).get()
         #expect(released["released"] == ["tab_user"])
         #expect(try await right(router, ["agent": "Cloud Chief", "take": true]).get()["tab"] == "tab_user")
+        #expect(released["closed"] == [], "the person's tab is handed back, never closed")
+    }
+
+    /// Agents' tabs piled up (222 live in one app, many three copies of one page): `release` closes
+    /// the tab the agent opened itself, and only that one.
+    @Test func releaseClosesTheTabTheAgentOpened() async throws {
+        let (router, executor) = install()
+        let opened = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
+        #expect(opened["tab"] == "tab_new1")
+        let released = try await right(router, ["agent": "Chief", "release": true]).get()
+        #expect(released["closed"] == ["tab_new1"])
+        let close = executor.requests.withLock { $0 }.last
+        #expect(close?.actionID == "closeTab")
+        #expect(close?.target?.id == "tab_new1")
+        let again = try await right(router, ["agent": "Chief", "release": true]).get()
+        #expect(again["closed"] == [], "a second release closes nothing")
     }
 }
