@@ -14,7 +14,7 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
     private static func openPageMenuItem(_ app: XCUIApplication, _ title: String) -> String? {
         C.steps([
             { C.tap(app.buttons["workspace.row.ws-cmux"].firstMatch, "workspace row ws-cmux") },
-            { pause(2); return nil },
+            { C.pause(2); return nil },
             { C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") },
             { menuItem(app, title) },
         ])
@@ -28,7 +28,7 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
         for _ in 0..<6 where !item.isHittable {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
-            pause(0.5)
+            C.pause(0.5)
         }
         guard item.isHittable else { return "menu item \(title) is not hittable" }
         item.tap()
@@ -45,11 +45,11 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
     func testAgentChats() {
         capture([
             Scene(group: Self.g, id: "agentchats-top", args: Self.workspaces) { app in
-                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) }, { pause(1.5); return nil }])
+                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) }, { C.pause(1.5); return nil }])
             },
             Scene(group: Self.g, id: "agentchats-bottom", args: Self.workspaces) { app in
                 C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) },
-                         { C.scrollDown(app, times: 6) }, { pause(2); return nil }])
+                         { C.scrollDown(app, times: 6) }, { C.pause(2); return nil }])
             },
             Scene(group: Self.g, id: "agentchats-empty", args: Self.workspaces, env: ["CMUX_CAPTURE_AGENT_CHATS": "0"]) { app in
                 C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") },
@@ -72,9 +72,9 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
         }
         capture([
             Scene(group: Self.g, id: "subagents-list", args: ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"],
-                  env: Self.rig(30), settle: 4) { app in C.steps([{ opened(app) }, { pause(1); return nil }]) },
+                  env: Self.rig(30), settle: 4) { app in C.steps([{ opened(app) }, { C.pause(1); return nil }]) },
             Scene(group: Self.g, id: "subagents-scrolled", args: ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"],
-                  env: Self.rig(30), settle: 4) { app in C.steps([{ opened(app) }, { C.scrollDown(app, times: 2) }, { pause(1.5); return nil }]) },
+                  env: Self.rig(30), settle: 4) { app in C.steps([{ opened(app) }, { C.scrollDown(app, times: 2) }, { C.pause(1.5); return nil }]) },
             Scene(group: Self.g, id: "subagents-empty", args: ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"],
                   env: Self.rig(0), settle: 4) { app in
                 app.staticTexts["No subagents"].waitForExistence(timeout: 40) ? nil : "no empty state"
@@ -95,7 +95,7 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
                 return nil
             },
             { C.tap(C.any(app, "taskComposer.drafts"), "Drafts") },
-            { pause(1.5); return nil },
+            { C.pause(1.5); return nil },
         ])
     }
 
@@ -125,7 +125,7 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
                         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.'")).firstMatch
                         return row.waitForExistence(timeout: 10) ? nil : "no Move Tab rows"
                     },
-                    { pause(1); return nil },
+                    { C.pause(1); return nil },
                 ])
             },
         ])
@@ -140,10 +140,10 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
         }
         capture([
             Scene(group: Self.g, id: "cloudchats-list", args: ["-cmux-mobile-paged-screen", "cloudchats:fast", "-cmux-mobile-paged-lab-clean"]) { app in
-                C.steps([{ rows(app) }, { pause(1); return nil }])
+                C.steps([{ rows(app) }, { C.pause(1); return nil }])
             },
             Scene(group: Self.g, id: "cloudchats-end", args: ["-cmux-mobile-paged-screen", "cloudchats:end", "-cmux-mobile-paged-lab-clean"]) { app in
-                C.steps([{ rows(app) }, { C.scrollDown(app, times: 14) }, { pause(2); return nil }])
+                C.steps([{ rows(app) }, { C.scrollDown(app, times: 14) }, { C.pause(2); return nil }])
             },
             Scene(group: Self.g, id: "cloudchats-empty", args: ["-cmux-mobile-paged-screen", "cloudchats:empty", "-cmux-mobile-paged-lab-clean"]) { app in
                 C.wait(C.label(app, contains: "No chats"), "empty state")
@@ -158,10 +158,10 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
         }
         capture([
             Scene(group: Self.g, id: "agentchats-gallery", args: ["-cmux-mobile-paged-lab", "agentchats:pages", "-cmux-mobile-paged-lab-clean"]) { app in
-                C.steps([{ rows(app) }, { pause(1); return nil }])
+                C.steps([{ rows(app) }, { C.pause(1); return nil }])
             },
             Scene(group: Self.g, id: "agentchats-gallery-bottom", args: ["-cmux-mobile-paged-lab", "agentchats:pages", "-cmux-mobile-paged-lab-clean"]) { app in
-                C.steps([{ rows(app) }, { C.scrollDown(app, times: 6) }, { pause(2); return nil }])
+                C.steps([{ rows(app) }, { C.scrollDown(app, times: 6) }, { C.pause(2); return nil }])
             },
         ])
     }
