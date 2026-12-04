@@ -13,12 +13,12 @@ struct TabCreatePlaceOverlayTests {
     private static let pane = PaneID(rawValue: 3)
     private static let key = WorkspaceKey(rawValue: "00000000-0000-4000-8000-000000000009")
 
-    private static func store(tabs: [TabSnapshot]) -> DaemonStore {
+    private static func store(tabs: [TabSnapshot], tabGroups: [TabGroupSnapshot] = []) -> DaemonStore {
         let store = DaemonStore()
         let snap = WorkspaceSnapshot(
             id: workspace, key: key, name: "1",
             screens: [ScreenSnapshot(id: screen, active: true, activePane: pane, layout: .leaf(pane),
-                                     panes: [PaneSnapshot(id: pane, tabs: tabs)])])
+                                     panes: [PaneSnapshot(id: pane, tabs: tabs, tabGroups: tabGroups)])])
         store.apply(snapshot: DaemonTree(workspaceRevision: 1, workspaces: [snap]))
         return store
     }
@@ -32,7 +32,7 @@ struct TabCreatePlaceOverlayTests {
         DaemonEventEnvelope(
             sequence: sequence,
             event: .tabAdded(TabDelta(
-                workspace: workspace, screen: screen, pane: pane, index: index,
+                workspace: workspace, screen: screen, pane: pane, surface: surface, index: index,
                 entity: TabSnapshot(surface: surface, kind: .conversation),
                 clientTransactionID: transaction
             ))
@@ -97,10 +97,11 @@ struct TabCreatePlaceOverlayTests {
     @Test func createTabSpawnsAtAfterStartAndGroupRulesWithoutSplittingRuns() throws {
         let group = TabGroupID(rawValue: "g1")
         let pinned = TabSnapshot(surface: SurfaceID(rawValue: 1), pinned: true)
-        let gA = TabSnapshot(surface: SurfaceID(rawValue: 2), tabGroup: group)
-        let gB = TabSnapshot(surface: SurfaceID(rawValue: 3), tabGroup: group)
+        let gA = TabSnapshot(surface: SurfaceID(rawValue: 2))
+        let gB = TabSnapshot(surface: SurfaceID(rawValue: 3))
         let tail = TabSnapshot(surface: SurfaceID(rawValue: 4))
-        let store = Self.store(tabs: [pinned, gA, gB, tail])
+        let groupSnap = TabGroupSnapshot(id: group, name: "G", color: "blue", surfaces: [gA.surface, gB.surface])
+        let store = Self.store(tabs: [pinned, gA, gB, tail], tabGroups: [groupSnap])
         let pane = try #require(store.pane(Self.pane))
 
         // `.start` lands right after pinned tabs (index 1, never index 0).
