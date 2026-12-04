@@ -169,7 +169,7 @@ final class PageFloatingOverlays {
             if waits, cards[index].handle == nil { continue }
             if view.themeScope !== scope { scope.root(view) }
             var presented = false
-            if let handle = cards[index].handle, !handle.isDismissed, view.window?.parent === window {
+            if let handle = cards[index].handle, handle.isShown(over: window) {
                 handle.update(paneClip: clip)
             } else {
                 dismiss(index)
@@ -373,8 +373,8 @@ final class PageFloatingOverlays {
     /// one not presented there, which leaves.
     private func holdInPlace(_ index: Int, in window: NSWindow?) -> Bool {
         let view = cards[index].view
-        guard view is BrowserCookieImportCard, let window, let handle = cards[index].handle, !handle.isDismissed,
-              view.window?.parent === window else { return false }
+        guard view is BrowserCookieImportCard, let window, let handle = cards[index].handle, handle.isShown(over: window)
+        else { return false }
         if !cards[index].isWaiting {
             cards[index].isWaiting = true
             handle.setHiddenInPlace(true)

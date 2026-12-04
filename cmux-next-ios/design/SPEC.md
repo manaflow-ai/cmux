@@ -29,7 +29,7 @@ and are cited by file name only. Do not copy them into the repo.
 | User message is a right-aligned rounded bubble; assistant text has no bubble | `claude-09-chat`, `grok-05-streaming-code`, `chatgpt-17-diff-table-stream` | Gray bubble (Claude and Grok); ChatGPT's tinted blue bubble is rejected (blue). |
 | Code card: language label + copy, mono body, horizontal scroll, no line numbers | `grok-05-streaming-code`, `chatgpt-17-diff-table-stream` | Section 4.6. |
 | Under an answer: small icon action row; `...` menu with a timestamp header | `chatgpt-24-answer-end-actions`, `chatgpt-25-answer-more-menu`, `grok-07-answer-end-actions`, `grok-08-more-menu` | Section 6.7. |
-| Long-press a bubble: lift + menu with timestamp header, Copy, Select text, Share | `chatgpt-19-bubble-context-menu`, `chatgpt-20-select-text` | Native `.contextMenu` with a `Section` header. |
+| Long-press a bubble: lift + menu with timestamp header, Copy, Select text, Share | `chatgpt-19-bubble-context-menu`, `chatgpt-20-select-text` | Rejected (Aziz, 2026-12-03): no transcript row has a long-press menu. A hold selects text in place with handles, the loupe and the edit menu (Copy, Look Up, Share); the row's actions are the answer's action row. |
 | Jump-to-bottom glass circle above the composer, hidden at bottom | `chatgpt-17-diff-table-stream` (centered), `grok-05-streaming-code` (trailing) | Centered (ChatGPT): it does not collide with trailing scroll indicators. |
 | Empty state: centered small glyph, title, one secondary line, white capsule CTA, optional text button | `claude-02-code-empty`, `chatgpt-11-codex-connect-empty`, `chatgpt-28-projects-empty` | Section 7.2. |
 | Failure: inline card in transcript, list-level "Couldn't load ..." + Retry capsule | `grok-09-failure-paywall-card`, `chatgpt-06-codex-error-state` | Section 7.3. |
@@ -203,7 +203,7 @@ the diff viewer's sticky file header.
 | Tabs | Home `house` / `house.fill`; Workspaces `square.stack.3d.up` / `.fill`; Feed `bubble.left.and.text.bubble.right` / `.fill`; Settings `gearshape` / `.fill`; Search (role) `magnifyingglass` |
 | Composer | `plus`, `mic`, `arrow.up` (send), `stop.fill` (stop), `keyboard`, `keyboard.chevron.compact.down` |
 | `+` menu | `camera`, `photo.on.rectangle`, `paperclip` (Files), `checklist` (Plan mode), `lock.shield` (Permission mode), `slash.circle` (Commands) |
-| Answer actions | `doc.on.doc` (copy, swaps to `checkmark` for 1.5 s), `square.and.arrow.up`, `arrow.clockwise`, `ellipsis` |
+| Answer actions | `doc.on.doc` (copy: morphs to `checkmark` with the symbol replace transition and a light tap, holds 1.5 s, morphs back; a crossfade under Reduce Motion), `square.and.arrow.up`, `arrow.clockwise`, `ellipsis` |
 | Tool calls | read `doc.text`, edit `pencil`, write `doc.badge.plus`, bash `terminal`, search `magnifyingglass`, web `globe`, task/agent `person.2`, todo `checklist`, MCP `puzzlepiece.extension`, failed `exclamationmark.triangle.fill` |
 | Permission | `hand.raised.fill` |
 | Question | `questionmark.bubble` |
@@ -559,16 +559,18 @@ Layout (expanded or focused), inside a `GlassEffectContainer`:
 ### 4.4 Message rows
 
 - `UserBubble`: section 2.3 metrics; `bubble` fill; `body` text; images above text as a
-  stacked strip (radius 16). Long press: native context menu with header "Today, 11:51 AM"
-  (`chatgpt-19`), items Copy, Select text, Edit and resend (only last), Share.
-  Select text: replaces the bubble with a selectable `Text` and shows the system edit menu
-  (`chatgpt-20-select-text`).
+  stacked strip (radius 16). Long press: selects the held word in place with handles, the
+  loupe while held, and the system edit menu (Copy, Look Up, Share); no lifted bubble and no
+  context menu (Aziz, 2026-12-03). Edit and resend, Bookmark and Read Aloud are in a section of
+  the answer's `...` menu headed by the prompt's time. The same hold selects text in answers,
+  code blocks, tables, thinking, tool cards and diffs.
 - `AssistantBlock`: full width, 20 pt margins, markdown per 2.2; no avatar, no name (all
   three). Agent name appears only in the toolbar title.
 - `ActionRow` (after a completed assistant turn): `IconAction`s copy, share, retry, more; 4 pt
   gap, 12 pt above; trailing `meta` duration ("41s", Grok `5.47s`). More menu header
   "Today, 11:51 AM", items: Copy as Markdown, Fork from here (new session), Retry, Report issue
-  (`chatgpt-25-answer-more-menu`, `grok-08-more-menu`).
+  (`chatgpt-25-answer-more-menu`, `grok-08-more-menu`); then a section headed by the prompt's time
+  with the prompt's Edit and resend, Bookmark and Read Aloud (its bubble has no long-press menu).
 - Footer disclaimer: none (Claude's "Claude is AI and can make mistakes" is the model vendor's).
 - Suggested follow-ups (Grok `grok-07`): not in v1.
 
@@ -796,8 +798,10 @@ pill (Chief model is configured on the Mac). Everything below applies to both un
 - `ScrollView` + `LazyVStack(spacing: 0)` with `.defaultScrollAnchor(.bottom)` and
   `.scrollPosition`; 20 pt margins; turn spacing 24 pt; user bubble to assistant 16 pt; 
   bottom content inset = composer height + 16.
-- Empty (new session): centered glyph (agent avatar 48) + `title3` "What should <agent> do?"
-  + `rowSubtitle` "<workspace> on <Mac>". Composer focused only if the user tapped "new".
+- Empty (new session): `title3` "What should <agent> do?" + `rowSubtitle` "<workspace> on <Mac>",
+  centered in the open area between the header and the composer; no glyph or avatar above it
+  (Aziz 2026-12-03, I51). Nothing else shows before the first message: no notice that the
+  agent hasn't started; the first Send starts it. Composer focused only if the user tapped "new".
   (`claude-05-composer-focused`, Grok "Ask Anything" home `grok-01`.)
 - History loads newest-first in pages of 50 turns; older pages prepend while keeping the scroll
   offset (anchor on the first visible turn id). Top-of-history: `meta` "Session started
@@ -891,8 +895,9 @@ When the agent requests permission (ACP `session/request_permission`):
 inside the composer's `GlassEffectContainer` with a shared `glassEffectID` namespace so it
 emerges from the composer. Visible when distance from bottom > 80 pt; appear/disappear: scale
 0.85 ↔ 1 + opacity with `snap`. Tap: scroll to bottom with `.smooth(duration: 0.35)` and
-re-enable follow. While streaming and not following, the circle shows a 2 pt `label` ring
-pulsing (new content below).
+re-enable follow. The circle is its arrow alone, also while the agent works: no ring, badge or
+spinner (the transcript's working row already shows a running turn; Aziz, 2026-12-04: "Jump to
+bottom buttons should never have these spinners as they're redundant").
 
 ### 6.10 Comparison checklist (agent chat)
 
