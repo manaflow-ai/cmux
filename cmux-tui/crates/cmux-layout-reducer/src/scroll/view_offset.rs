@@ -39,9 +39,23 @@ pub fn center(rect: Rect, current: f64, strip: &ColumnStrip) -> f64 {
     strip.clamp(rect.mid_x() - strip.visible_width() / 2. - strip.leading_cover)
 }
 
-/// On-overflow reveal (F3), plus the focused pane of a column wider than the
-/// view: if that pane is visible now, nothing moves; else the column's left
-/// edge if that shows the pane; else the least scroll that shows the pane.
+/// Minimal reveal of the focused pane (F4): [`fit`] on the pane's own rect,
+/// so a pane that shows whole (with its padding) never moves the view, and a
+/// pane that is cut moves it only by the cut part plus the padding, also
+/// when that leaves the rest of its column out of view. A pane at least as
+/// wide as the view cannot show whole: one that fills the view stays, else
+/// its leading edge aligns (F1).
+pub fn reveal(rect: Rect, current: f64, strip: &ColumnStrip) -> f64 {
+    if strip.is_wide(rect) && strip.is_rect_visible(rect, current) {
+        return strip.clamp(current);
+    }
+    fit(rect, current, strip)
+}
+
+/// The offset that shows the focused pane of column `index` (F1 to F4).
+/// The least reveal works on the pane's rect (`pane`, or the column's frame
+/// when the strip has no frame for it), in every column width; centering
+/// (F2, F3) works on the column, unless the column is too wide to center.
 pub fn target(
     index: usize,
     pane: Option<PaneId>,
@@ -50,29 +64,20 @@ pub fn target(
     previous: Option<usize>,
     strip: &ColumnStrip,
 ) -> f64 {
-    let Some(column) = strip.columns.get(index) else { return strip.clamp(current) };
-    let frame = column.frame;
-    if strip.is_wide(frame)
-        && let Some(pane_frame) = pane.and_then(|pane| strip.pane_frame(index, pane))
-    {
-        // Inside a wide column the pane's own edges count, not its padding.
-        if shows(pane_frame, current, strip) {
-            return strip.clamp(current);
-        }
-        let left_aligned = strip.clamp(frame.min_x() - strip.leading_cover);
-        if shows(pane_frame, left_aligned, strip) {
-            return left_aligned;
-        }
-        return fit(pane_frame, current, strip);
+    let (Some(frame), Some(rect)) = (strip.frame_at(index), strip.focus_rect(index, pane)) else {
+        return strip.clamp(current);
+    };
+    if strip.is_wide(frame) {
+        return reveal(rect, current, strip);
     }
     match mode {
-        CenterFocusedColumn::Never => fit(frame, current, strip),
+        CenterFocusedColumn::Never => reveal(rect, current, strip),
         CenterFocusedColumn::Always => center(frame, current, strip),
         CenterFocusedColumn::OnOverflow => {
             let Some(previous) =
                 previous.filter(|&previous| previous != index && previous < strip.columns.len())
             else {
-                return fit(frame, current, strip);
+                return reveal(rect, current, strip);
             };
             // The source is always the target's neighbor on the side focus came from.
             let source = if previous > index {
@@ -82,27 +87,18 @@ pub fn target(
             };
             // `source` is in range (`index` is a column of the strip); the guard only keeps the
             // port free of a panic path.
-            let Some(a) = strip.frame_at(source) else { return fit(frame, current, strip) };
+            let Some(a) = strip.frame_at(source) else { return reveal(rect, current, strip) };
             let b = frame;
             let span = super::swift_max(a.max_x(), b.max_x())
                 - super::swift_min(a.min_x(), b.min_x())
                 + strip.gap * 2.;
             if span <= strip.visible_width() + 0.5 {
-                fit(b, current, strip)
+                reveal(rect, current, strip)
             } else {
                 center(b, current, strip)
             }
         }
     }
-}
-
-/// The rect lies inside the viewport, or covers all of it.
-fn shows(rect: Rect, offset: f64, strip: &ColumnStrip) -> bool {
-    let start = offset + strip.leading_cover;
-    let end = start + strip.visible_width();
-    let inside = rect.min_x() >= start - 0.5 && rect.max_x() <= end + 0.5;
-    let covers = rect.min_x() <= start + 0.5 && rect.max_x() >= end - 0.5;
-    inside || covers
 }
 
 /// A resting point of a trackpad gesture and the column it belongs to.

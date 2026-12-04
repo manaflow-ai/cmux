@@ -1,21 +1,24 @@
 //! Exhaustive model check of the column strip scroll after closes, creations
 //! and focus moves (close-focus.md), ported from the Swift
 //! ColumnScrollCloseModelCheckTests (deleted in 36f2381bf1a6). Strips of up
-//! to 4 columns (widths 30, 55 or 100 percent of the viewport, two viewport
-//! widths), every focused column and every reachable scroll offset, every
-//! step to depth 6. The focus successor is cmux-focus-core's
-//! `close_focus::pane` with `PreviousNeighbor`, which for one pane per column
-//! is: a surviving focus stays, else the nearest live column to the left,
-//! else to the right.
+//! to 4 columns (widths 30, 55 or 100 percent of the viewport, a 55 percent
+//! column also split into two panes side by side; two viewport widths), every
+//! focused pane and every reachable scroll offset, every step to depth 6.
+//! Focus Left and Right move pane by pane, as the app's directional focus
+//! does. The focus successor of a close is cmux-focus-core's
+//! `close_focus::pane` with `PreviousNeighbor`, by column: a surviving focus
+//! stays, else the nearest live column to the left, else to the right.
 //!
 //! After each step the spring settles (`animated: false` targets the same
-//! offset an animation ends at) and S1-S6 are checked: S1 the focused column
-//! is visible, S2 the offset is clamped, S3 a focused column that stays
-//! focused and visible keeps its screen x unless the clamp forces a move, S4
-//! a reveal is minimal (or the restore point is honored), S5 a close left of
-//! the viewport does not move what the user sees, S6 a second sync of the
-//! same strip does not scroll again. Four mutants of the reducer's result
-//! must each be caught.
+//! offset an animation ends at) and S1-S8 are checked: S1 the focused pane
+//! is visible (column-scroll.md F4: the pane, not its column), S2 the offset
+//! is clamped, S3 a focused pane that stays focused and visible keeps its
+//! screen x unless the clamp forces a move, S4 a reveal is the least that
+//! shows the focused pane (or the restore point is honored, then re-fitted), S5 a close left
+//! of the viewport does not move what the user sees, S6 a second sync of the
+//! same strip does not scroll again, S8 a focus move to a pane that already
+//! shows whole does not move the view. Five mutants of the reducer's result
+//! must each be caught, among them the whole-column reveal F4 replaced.
 
 use super::*;
 use crate::{ColumnId, PaneId};
@@ -35,9 +38,16 @@ fn p(id: u64) -> PaneId {
 struct World {
     /// Percent of the viewport, by column order.
     widths: Vec<u32>,
+    /// By column order: the column holds two panes side by side.
+    splits: Vec<bool>,
     ids: Vec<u64>,
-    /// Column id (one pane per column).
+    /// Column id of the focused pane.
     focused: Option<u64>,
+    /// The focused pane in its column: 0 the left one (or the only one), 1 the right one.
+    half: u64,
+    /// By column order: the half last focused in the column, where focus
+    /// returns when a close makes the column the successor.
+    halves: Vec<u64>,
     viewport: u32,
     state: ColumnScrollState,
     next_id: u64,
@@ -58,16 +68,41 @@ enum Mutant {
     Center,
     NoClamp,
     NoAnchor,
+    /// The defect F4 fixed: the whole column of the focused pane revealed.
+    ColumnReveal,
+}
+
+/// The pane `half` of column `id`.
+fn pane(id: u64, half: u64) -> PaneId {
+    p(id * 2 + half)
+}
+
+/// The focused pane of a world.
+fn focused_pane(world: &World) -> Option<PaneId> {
+    world.focused.map(|id| pane(id, world.half))
+}
+
+/// The frame of `pane` in `strip`.
+fn pane_rect(strip: &ColumnStrip, pane: PaneId) -> Option<Rect> {
+    strip.pane_frame(strip.index_of_pane(pane)?, pane)
 }
 
 fn build_strip(world: &World) -> ColumnStrip {
     let viewport = f64::from(world.viewport);
     let mut strip = ColumnStrip::new(viewport, viewport, GAP);
     let mut x = GAP;
-    for (percent, id) in world.widths.iter().zip(&world.ids) {
+    for ((percent, split), id) in world.widths.iter().zip(&world.splits).zip(&world.ids) {
         let width = f64::from(*percent) * viewport / 100.;
         let frame = Rect::new(x, 0., width, 600.);
-        strip.push_framed(c(*id), frame, &[(p(*id), frame)]);
+        if *split {
+            // Two panes and the 1 pt divider between them.
+            let half = (width - 1.) / 2.;
+            let left = Rect::new(x, 0., half, 600.);
+            let right = Rect::new(x + half + 1., 0., half, 600.);
+            strip.push_framed(c(*id), frame, &[(pane(*id, 0), left), (pane(*id, 1), right)]);
+        } else {
+            strip.push_framed(c(*id), frame, &[(pane(*id, 0), frame)]);
+        }
         x += width + GAP;
     }
     strip.content_width = if strip.columns.is_empty() { viewport } else { x };
@@ -76,12 +111,12 @@ fn build_strip(world: &World) -> ColumnStrip {
 
 fn sync_event(
     strip: ColumnStrip,
-    focused: Option<u64>,
+    focused: Option<PaneId>,
     source: ColumnFocusSource,
 ) -> ColumnScrollEvent {
     ColumnScrollEvent::Sync {
         strip,
-        focused: focused.map(p),
+        focused,
         source,
         animated: false,
         reveals: true,
@@ -134,8 +169,14 @@ fn apply(step: Step, world: &World, mutant: Option<Mutant>) -> World {
             let Some(index) = world.ids.iter().position(|x| *x == id) else { return world.clone() };
             next.ids.remove(index);
             next.widths.remove(index);
+            next.splits.remove(index);
+            next.halves.remove(index);
             next.history = world.history.iter().copied().filter(|x| *x != id).collect();
             next.focused = focus_after_close(world.focused, &world.ids, id, &next.history);
+            if next.focused != world.focused {
+                let at = next.focused.and_then(|f| next.ids.iter().position(|x| *x == f));
+                next.half = at.map_or(0, |i| next.halves[i]);
+            }
             source = ColumnFocusSource::Programmatic;
         }
         Step::NewColumn(width) => {
@@ -145,7 +186,10 @@ fn apply(step: Step, world: &World, mutant: Option<Mutant>) -> World {
                 .map_or(world.ids.len(), |i| i + 1);
             next.ids.insert(at, world.next_id);
             next.widths.insert(at, width);
+            next.splits.insert(at, false);
+            next.halves.insert(at, 0);
             next.focused = Some(world.next_id);
+            next.half = 0;
             next.next_id += 1;
         }
         Step::FocusLeft | Step::FocusRight => {
@@ -153,22 +197,32 @@ fn apply(step: Step, world: &World, mutant: Option<Mutant>) -> World {
             else {
                 return world.clone();
             };
-            let target =
-                if step == Step::FocusLeft { index.checked_sub(1) } else { Some(index + 1) };
-            let Some(target) = target.filter(|t| *t < world.ids.len()) else {
-                return world.clone();
-            };
-            next.focused = Some(world.ids[target]);
+            let left = step == Step::FocusLeft;
+            // Inside a split column the other pane comes first.
+            if world.splits[index] && world.half == u64::from(left) {
+                next.half = u64::from(!left);
+            } else {
+                let target = if left { index.checked_sub(1) } else { Some(index + 1) };
+                let Some(target) = target.filter(|t| *t < world.ids.len()) else {
+                    return world.clone();
+                };
+                next.focused = Some(world.ids[target]);
+                // Entering a split column from the right lands on its right pane.
+                next.half = u64::from(left && world.splits[target]);
+            }
         }
     }
     if let Some(f) = next.focused {
         let mut history = vec![f];
         history.extend(next.history.iter().copied().filter(|x| *x != f));
         next.history = history;
+        if let Some(i) = next.ids.iter().position(|x| *x == f) {
+            next.halves[i] = next.half;
+        }
     }
     let old = next.state.spring.target;
     let built = build_strip(&next);
-    next.state.reduce(sync_event(built, next.focused, source));
+    next.state.reduce(sync_event(built, focused_pane(&next), source));
     if let Some(mutant) = mutant {
         mutate(&mut next, mutant, world, old);
     }
@@ -179,6 +233,7 @@ fn apply(step: Step, world: &World, mutant: Option<Mutant>) -> World {
 fn mutate(world: &mut World, mutant: Mutant, before: &World, previous_target: f64) {
     let strip = build_strip(world);
     let focused_index = world.focused.and_then(|f| world.ids.iter().position(|x| *x == f));
+    let focused_rect = focused_pane(world).and_then(|pane| pane_rect(&strip, pane));
     let mut target = world.state.spring.target;
     match mutant {
         Mutant::NoReveal => target = strip.clamp(previous_target),
@@ -189,7 +244,14 @@ fn mutate(world: &mut World, mutant: Mutant, before: &World, previous_target: f6
         }
         Mutant::NoClamp => target -= 1.,
         Mutant::NoAnchor => {
-            if world.focused == before.focused
+            if focused_pane(world) == focused_pane(before)
+                && let Some(rect) = focused_rect
+            {
+                target = reveal(rect, strip.clamp(previous_target), &strip);
+            }
+        }
+        Mutant::ColumnReveal => {
+            if focused_pane(world) != focused_pane(before)
                 && let Some(i) = focused_index
             {
                 target = fit(strip.columns[i].frame, strip.clamp(previous_target), &strip);
@@ -212,12 +274,12 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
     if offset < -0.01 || offset > strip.max_offset() + 0.01 {
         bad.push(format!("S2 offset {offset} outside 0...{}", strip.max_offset()));
     }
-    // S1
-    if let Some(f) = after.focused
-        && let Some(i) = position(after, f)
-        && !strip.is_column_visible(i, offset)
+    // S1: the focused pane, not its whole column (F4).
+    if let Some(pane) = focused_pane(after)
+        && let Some(rect) = pane_rect(&strip, pane)
+        && !strip.is_rect_visible(rect, offset)
     {
-        bad.push(format!("S1 focused column {f} not visible at {offset}"));
+        bad.push(format!("S1 focused pane {pane} not visible at {offset}"));
     }
     let old = build_strip(before);
     let old_offset = before.state.spring.target;
@@ -227,9 +289,9 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
         |id: u64| strip.index_of(c(id)).map(|i| strip.columns[i].frame.min_x() - offset);
     // S3: same focus, visible before, unclamped: no jump.
     if let Some(f) = before.focused
-        && before.focused == after.focused
-        && let Some(i) = position(before, f)
-        && old.is_column_visible(i, old_offset)
+        && focused_pane(before) == focused_pane(after)
+        && let Some(rect) = focused_pane(before).and_then(|pane| pane_rect(&old, pane))
+        && old.is_rect_visible(rect, old_offset)
         && let (Some(a), Some(b)) = (old_screen(f), new_screen(f))
         && (a - b).abs() > 0.01
         && let Some(j) = strip.index_of(c(f))
@@ -239,8 +301,8 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
             bad.push(format!("S3 focused {f} jumped {a} -> {b} on {step:?}"));
         }
     }
-    // S4: a changed focus is revealed with the least motion from the
-    // anchored offset (the old focus keeps its screen x when it survives);
+    // S4: a changed focus is revealed with the least motion that shows the
+    // pane from the anchored offset (the old focus keeps its screen x when it survives);
     // closing the column just opened right of the focused one puts back the
     // offset from before the open instead (close-focus.md decision 5).
     let restore_case = match (step, before.state.restore) {
@@ -256,12 +318,17 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
         _ => None,
     };
     if let Some((i, restore)) = restore_case {
-        let expected = strip.clamp(strip.columns[i].frame.min_x() + restore.relative_offset);
+        let restored = strip.clamp(strip.columns[i].frame.min_x() + restore.relative_offset);
+        // Then re-fit (L5): focus can come back to the column's other pane, which the old
+        // view does not show.
+        let expected = focused_pane(after)
+            .and_then(|pane| pane_rect(&strip, pane))
+            .map_or(restored, |rect| reveal(rect, restored, &strip));
         if (offset - expected).abs() > 0.01 {
             bad.push(format!("S4r restore expected {expected}, got {offset}"));
         }
-    } else if after.focused != before.focused
-        && let Some(i) = after.focused.and_then(|f| position(after, f))
+    } else if focused_pane(after) != focused_pane(before)
+        && let Some(rect) = focused_pane(after).and_then(|pane| pane_rect(&strip, pane))
     {
         let anchor = before
             .focused
@@ -270,7 +337,7 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
                 strip.index_of(c(id)).map(|j| strip.columns[j].frame.min_x() - a)
             })
             .unwrap_or(old_offset);
-        let minimal = fit(strip.columns[i].frame, strip.clamp(anchor), &strip);
+        let minimal = reveal(rect, strip.clamp(anchor), &strip);
         if (offset - minimal).abs() > 0.01 {
             bad.push(format!("S4 {step:?}: offset {offset}, minimal {minimal} from {anchor}"));
         }
@@ -292,9 +359,19 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
     }
     // S6: a second identical sync does not scroll.
     let mut again = after.state.clone();
-    again.reduce(sync_event(strip.clone(), after.focused, ColumnFocusSource::Programmatic));
+    again.reduce(sync_event(strip.clone(), focused_pane(after), ColumnFocusSource::Programmatic));
     if (again.spring.target - offset).abs() > 0.01 {
         bad.push(format!("S6 second sync {offset} -> {}", again.spring.target));
+    }
+    // S8: a focus move to a pane that already shows whole leaves the view (F4), also when
+    // its column is cut.
+    if matches!(step, Step::FocusLeft | Step::FocusRight)
+        && focused_pane(after) != focused_pane(before)
+        && let Some(rect) = focused_pane(after).and_then(|pane| pane_rect(&old, pane))
+        && old.is_rect_visible(rect, old_offset)
+        && (offset - old_offset).abs() > 0.01
+    {
+        bad.push(format!("S8 {step:?} to a visible pane moved {old_offset} -> {offset}"));
     }
     bad
 }
@@ -304,7 +381,10 @@ fn check(step: Step, before: &World, after: &World) -> Vec<String> {
 fn canonical(world: &World) -> World {
     let rename = |id: u64| world.ids.iter().position(|x| *x == id).map(|i| i as u64);
     let col = |column: ColumnId| column.checked_sub(10_000).and_then(rename).map(c);
-    let pane = |pane: PaneId| pane.checked_sub(20_000).and_then(rename).map(p);
+    let pane_of = |id: PaneId| {
+        let raw = id.checked_sub(20_000)?;
+        rename(raw / 2).map(|column| pane(column, raw % 2))
+    };
     let mut next = world.clone();
     next.ids = (0..world.ids.len() as u64).collect();
     next.focused = world.focused.and_then(rename);
@@ -315,10 +395,10 @@ fn canonical(world: &World) -> World {
     if state.strip.is_some() {
         state.strip = Some(renamed_strip);
     }
-    state.focused_pane = state.focused_pane.and_then(pane);
+    state.focused_pane = state.focused_pane.and_then(pane_of);
     state.focused_column = state.focused_column.and_then(col);
     state.remembered =
-        state.remembered.iter().filter_map(|(k, v)| Some((col(*k)?, pane(*v)?))).collect();
+        state.remembered.iter().filter_map(|(k, v)| Some((col(*k)?, pane_of(*v)?))).collect();
     state.remembered.sort_unstable_by_key(|(k, _)| *k);
     state.restore = state.restore.and_then(|r| {
         Some(RestorePoint {
@@ -334,9 +414,17 @@ fn canonical(world: &World) -> World {
 /// from widths, ids and viewport).
 fn key(world: &World) -> Vec<u64> {
     let s = &world.state;
-    let mut key =
-        vec![u64::from(world.viewport), world.next_id, world.focused.map_or(0, |f| f + 1)];
+    let mut key = vec![
+        u64::from(world.viewport),
+        world.next_id,
+        world.focused.map_or(0, |f| f + 1),
+        world.half,
+    ];
     key.extend(world.widths.iter().map(|w| u64::from(*w)));
+    key.push(u64::MAX);
+    key.extend(world.splits.iter().map(|s| u64::from(*s)));
+    key.push(u64::MAX);
+    key.extend(&world.halves);
     key.push(u64::MAX);
     key.extend(&world.ids);
     key.push(u64::MAX);
@@ -376,51 +464,67 @@ fn insert(world: World, seen: &mut HashSet<Vec<u64>>, frontier: &mut Vec<World>)
 fn explore(depth: usize, mutant: Option<Mutant>, stop_after_violation: bool) -> Exploration {
     let mut frontier: Vec<World> = Vec::new();
     let mut seen: HashSet<Vec<u64>> = HashSet::new();
-    let choices = [30, 55, 100];
+    // (width percent, split into two panes side by side)
+    let choices = [(30, false), (55, false), (55, true), (100, false)];
     for n in 1..=4usize {
-        let mut lists: Vec<Vec<u32>> = vec![vec![]];
+        let mut lists: Vec<Vec<(u32, bool)>> = vec![vec![]];
         for _ in 0..n {
             lists = lists
                 .iter()
                 .flat_map(|l| choices.iter().map(move |c| [l.clone(), vec![*c]].concat()))
                 .collect();
         }
-        for widths in &lists {
+        for columns in &lists {
+            let widths: Vec<u32> = columns.iter().map(|(w, _)| *w).collect();
+            let splits: Vec<bool> = columns.iter().map(|(_, s)| *s).collect();
+            // Every pane as (column id, half).
+            let panes: Vec<(u64, u64)> = (0..n as u64)
+                .flat_map(|id| {
+                    let halves = if splits[id as usize] { 2 } else { 1 };
+                    (0..halves).map(move |half| (id, half))
+                })
+                .collect();
             for viewport in [1000, 1400] {
-                for focused in 0..n as u64 {
+                for &(focused, half) in &panes {
                     let ids: Vec<u64> = (0..n as u64).collect();
-                    let fresh = |f: u64| World {
+                    let fresh = |(f, h): (u64, u64)| World {
                         widths: widths.clone(),
+                        splits: splits.clone(),
                         ids: ids.clone(),
                         focused: Some(f),
+                        half: h,
+                        halves: (0..n as u64).map(|id| if id == f { h } else { 0 }).collect(),
                         viewport,
                         state: ColumnScrollState::new(),
                         next_id: n as u64,
                         history: vec![f],
                     };
-                    let mut world = fresh(focused);
+                    let mut world = fresh((focused, half));
                     let built = build_strip(&world);
                     world.state.reduce(sync_event(
                         built,
-                        Some(focused),
+                        focused_pane(&world),
                         ColumnFocusSource::Programmatic,
                     ));
                     insert(world, &mut seen, &mut frontier);
-                    // The same focus reached from each side: the other reachable offsets.
-                    for other in (0..n as u64).filter(|o| *o != focused) {
+                    // The same focus reached from each other pane: the other reachable offsets.
+                    for &other in panes.iter().filter(|o| **o != (focused, half)) {
                         let mut w = fresh(other);
                         let built = build_strip(&w);
                         w.state.reduce(sync_event(
                             built,
-                            Some(other),
+                            focused_pane(&w),
                             ColumnFocusSource::Programmatic,
                         ));
                         w.focused = Some(focused);
-                        w.history = vec![focused, other];
+                        w.half = half;
+                        w.halves[focused as usize] = half;
+                        w.history =
+                            if other.0 == focused { vec![focused] } else { vec![focused, other.0] };
                         let built = build_strip(&w);
                         w.state.reduce(sync_event(
                             built,
-                            Some(focused),
+                            focused_pane(&w),
                             ColumnFocusSource::Keyboard,
                         ));
                         insert(w, &mut seen, &mut frontier);
@@ -472,7 +576,9 @@ fn model_check_every_reachable_strip_state_keeps_the_scroll_rules() {
 
 #[test]
 fn model_check_catches_every_mutant() {
-    for mutant in [Mutant::NoReveal, Mutant::Center, Mutant::NoClamp, Mutant::NoAnchor] {
+    for mutant in
+        [Mutant::NoReveal, Mutant::Center, Mutant::NoClamp, Mutant::NoAnchor, Mutant::ColumnReveal]
+    {
         assert!(
             !explore(3, Some(mutant), true).violations.is_empty(),
             "mutant {mutant:?} not caught"

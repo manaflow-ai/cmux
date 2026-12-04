@@ -13,7 +13,7 @@ use crate::{ColumnId, PaneId};
 /// Column centering mode, cmux.json `layout.centerFocusedColumn`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CenterFocusedColumn {
-    /// Scroll the least amount that makes the focused column fully visible.
+    /// Scroll the least amount that makes the focused pane fully visible.
     #[default]
     Never,
     /// Always center the focused column (clamped at the strip ends).
@@ -111,9 +111,8 @@ pub enum ColumnScrollEvent {
         pane: PaneId,
         animated: bool,
     },
-    /// Scroll the column holding the pane into view once, the least that
-    /// shows it, without focusing it: a tab opened beside a chat that keeps
-    /// focus (cx-27j7).
+    /// Scroll the pane into view once, the least that shows it (F4), without
+    /// focusing it: a tab opened beside a chat that keeps focus (cx-27j7).
     Reveal {
         pane: PaneId,
         animated: bool,
@@ -529,6 +528,15 @@ impl ColumnScrollState {
         effects: &mut ColumnScrollEffects,
     ) {
         let Some(strip) = self.strip.as_ref() else { return };
+        // A focus reveal shows only the focused pane (F4), so its column can be cut at the
+        // edge. While that pane still shows, a scroll is a peek and focus stays (T3).
+        if let Some(pane) = self.focused_pane
+            && let Some(index) = strip.index_of_pane(pane)
+            && let Some(rect) = strip.pane_frame(index, pane)
+            && strip.is_rect_visible(rect, target)
+        {
+            return;
+        }
         let snap_column = swift_min_by(self.snaps.iter().copied(), |a, b| {
             (a.offset - target).abs() < (b.offset - target).abs()
         })
