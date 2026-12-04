@@ -18,11 +18,8 @@ public final class UpdateIdleGate {
     private weak var daemon: DaemonService?
     private let newChatDrafts: @MainActor () -> Int?
     private let rules = WindowRules()
-    /// When the staged update began waiting (the gate is asked once a second while one waits; a gap longer than
-    /// ``waitGap`` is a new wait), so the rule can accept a natural break after two hours.
-    private var waitingSince: Date?
-    private var lastAsked: Date?
-    private static let waitGap: TimeInterval = 30
+    /// How long this launch has had an update waiting, so the rule can accept a natural break after two hours.
+    private var stagedWait = UpdateStagedWaitClock()
 
     /// - Parameter newChatDrafts: new chats' typed text the app keeps before they have a session; nil unknown.
     public init(activity: UpdateAgentActivity, daemon: DaemonService, newChatDrafts: @escaping @MainActor () -> Int?) {
@@ -51,13 +48,12 @@ public final class UpdateIdleGate {
     public func hold(idleMinutes: Double, lastInput: Date? = nil, declined: Int = 0,
                      sinceDecline: Double? = nil) -> (hold: WindowRules.UpdateIdleHold?, away: String?) {
         let asked = Date()
-        if lastAsked.map({ asked.timeIntervalSince($0) > Self.waitGap }) ?? true { waitingSince = asked }
-        lastAsked = asked
+        let stagedSeconds = stagedWait.asked(at: asked)
         let inputIdle = lastInput.map { Date().timeIntervalSince($0) } ?? DaemonService.secondsSinceInput()
         var facts = WindowRules.UpdateIdleFacts(enabled: true, idleMinutes: idleMinutes, inputIdleSeconds: inputIdle,
                                                 screenLocked: lastInput == nil ? Self.screenLocked() : nil,
                                                 declinedInstalls: declined, secondsSinceDecline: sinceDecline,
-                                                stagedSeconds: waitingSince.map { asked.timeIntervalSince($0) })
+                                                stagedSeconds: stagedSeconds)
         // Away first: while the person is at the Mac nothing else is read.
         switch rules.updateIdleHold(facts) {
         case .notIdle?: return (.notIdle, nil)
@@ -89,5 +85,25 @@ public final class UpdateIdleGate {
                                        newChatDrafts: Int?) -> Int? {
         guard let census, census.idleFactsKnown, !blockers.daemonStateUnavailable, let newChatDrafts else { return nil }
         return census.drafts + newChatDrafts
+    }
+}
+
+/// How long this launch has had an update waiting to install (`stagedSeconds`, cmux-window-rules `update_idle`).
+///
+/// The clock starts the first time the gate is asked (only while a staged install is held) and does not restart
+/// on a gap in the asking. A gap is not a new wait: while an update waits, ``StagedUpdateRefresh`` cancels the
+/// staged installer for each newer nightly and downloads that one (minutes with no held install, so no asking).
+/// The old 30-second gap rule restarted the two-hour clock with every new build, and NIGHTLY ships one every one
+/// to four hours, so a person at the keyboard all day never reached the natural break, and the install never ran
+/// (Sentry, 2026-12-04: of about 40 NEXT Nightly Macs reporting, one ran a build from the last two days). The
+/// running build has been behind since the first ask; the install's relaunch ends this launch and the clock.
+struct UpdateStagedWaitClock {
+    private(set) var since: Date?
+
+    /// Seconds the update has waited as of `now`, starting the clock on the first ask.
+    mutating func asked(at now: Date) -> TimeInterval {
+        let start = since ?? now
+        since = start
+        return max(0, now.timeIntervalSince(start))
     }
 }
