@@ -251,6 +251,31 @@ class DecideTests(unittest.TestCase):
         d = cron.decide(state, at(1), None, None, lambda sha: FLEET, busy)
         self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
 
+    def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
+        # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only cmux20-bench,
+        # which was avoided and ran agent and person steps, while cmux18-bench (bench, measure) sat idle.
+        busy = "nightly.yml waits for a runner"
+        other = cron.BENCH_HOSTS[1]
+        state = cron.empty_state(T0)
+        state.setdefault("hosts", {})[cron.BENCH_WORKER] = {"waited_at": cron.iso(T0)}
+        d = cron.decide(state, at(0.1), "a" * 40, None, lambda sha: FLEET, busy)
+        self.assertEqual((d["action"], d["worker"]), ("part", other))
+        self.assertIn(f"only on {other}", d["reason"])
+        self.assertEqual(state["current"]["bench_asked"], other)
+        cron.note_host_refusal(state["current"], {other: "no room", cron.BENCH_WORKER: "idle"}, at(0.1))
+        self.assertEqual(state["current"]["host_refused_why"], "no room", "the refusal is read for the host asked")
+        # Not avoided: the hosts feed picks the idle one; with no feed, BENCH_WORKER (its app cache) first.
+        state["hosts"][cron.BENCH_WORKER] = {}
+        whys = {cron.BENCH_WORKER: "running a step", other: "idle"}
+        self.assertEqual(cron.decide(state, at(0.2), None, None, lambda sha: FLEET, busy, host_whys=whys)["worker"], other)
+        self.assertEqual(cron.decide(state, at(0.3), None, None, lambda sha: FLEET, busy)["worker"], cron.BENCH_WORKER)
+        # Pinned to a bench host: it keeps it; pinned to a runner host: no bench host, the Mac part waits.
+        state["current"]["host"] = other
+        self.assertEqual(cron.decide(state, at(0.4), None, None, lambda sha: FLEET, busy, host_whys=whys)["worker"], other)
+        self.assertNotIn("bench_asked", state["current"])
+        state["current"]["host"] = "aws-m4pro-9"
+        self.assertEqual(cron.decide(state, at(0.5), None, None, lambda sha: FLEET, busy)["action"], "none")
+
     def test_a_measurement_that_gave_the_bench_host_up_still_asks_it_while_github_is_busy(self):
         # 2026-11-15 00:54Z: the measurement gave cmux20-bench up after 2 h without a part (two results were lost to
         # the rate limit and the host ran other steps). The give-up kept the bench host from the "only on the bench
@@ -266,11 +291,16 @@ class DecideTests(unittest.TestCase):
         late = at(1 + cron.HOST_WAIT_HOURS + 0.1)
         d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
         self.assertEqual(state["current"]["gave_up"][0]["host"], cron.BENCH_WORKER)
-        self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", cron.BENCH_WORKER))
+        other = cron.BENCH_HOSTS[1]
+        self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", other),
+                         "another bench host is tried first (hq#47805)")
         # Without a waiting build the measurement goes to any idle measure host, as before.
         d = cron.decide(state, late, None, None, lambda sha: FLEET, None)
         self.assertEqual((d["action"], d.get("worker")), ("part", ""))
-        # A bench host the fleet check reported offline is not asked.
+        # With every other bench host offline, the given-up one is still asked; offline ones never are.
+        cron.mark_host(state, other, unreachable_since=cron.iso(late))
+        d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
+        self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", cron.BENCH_WORKER))
         cron.mark_host(state, cron.BENCH_WORKER, unreachable_since=cron.iso(late))
         d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
         self.assertEqual(d["action"], "none")
@@ -286,8 +316,12 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(cron.host_gone(state, cron.BENCH_WORKER, late))
         d = cron.decide(state, late, "a" * 40, None, lambda sha: FLEET, busy)
         self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", cron.BENCH_WORKER))
-        # The controller saying it has no such worker still retires it.
+        # The controller saying it has no such worker still retires it: another bench host is asked, none once
+        # every bench host is retired.
         cron.mark_host(state, cron.BENCH_WORKER, gone_at=cron.iso(late))
+        d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
+        self.assertEqual((d["action"], d.get("worker")), ("part", cron.BENCH_HOSTS[1]))
+        cron.mark_host(state, cron.BENCH_HOSTS[1], gone_at=cron.iso(late))
         d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
         self.assertEqual(d["action"], "none")
 
@@ -4300,7 +4334,14 @@ class NoHostTipTests(OneRunRule):
         before = at(0.9 + 2 * cron.HOST_WAIT_HOURS)
         d = cron.decide(state, before, self.NEW, None, lambda sha: self.PARTS, None, controller_route=True)
         self.assertEqual((d["sha"], d["part"]), (self.OLD, "memory-agents"), "within the bound it still waits")
-        late = at(1.1 + 2 * cron.HOST_WAIT_HOURS)
+        # Pinned again by a part that ran there, the bench host's second silence unpins the tip again rather than
+        # ending its Mac parts: another idle measure host may take them (hq#47805, tip b2d586f1 2026-12-03, whose
+        # give-up from the day before ended 5 Mac parts while cmux18-bench sat idle).
+        unpin = at(1.1 + 2 * cron.HOST_WAIT_HOURS)
+        d = cron.decide(state, unpin, self.NEW, None, lambda sha: self.PARTS, None, controller_route=True)
+        self.assertEqual((d["action"], d["sha"], d["part"], d["worker"]), ("part", self.OLD, "memory-agents", ""))
+        self.assertEqual([g["host"] for g in state["current"]["gave_up"]], [BENCH, BENCH])
+        late = at(1.2 + 3 * cron.HOST_WAIT_HOURS)
         d = cron.decide(state, late, self.NEW, None, lambda sha: self.PARTS, None, controller_route=True)
         self.assertEqual((d["action"], d["sha"]), ("finish", self.OLD), d["reason"])
         cur = state["current"]
@@ -4337,6 +4378,26 @@ class NoHostTipTests(OneRunRule):
         cron.decide(state, T0, None, None, lambda sha: [], None)
         d = cron.decide(state, at(cron.HOST_WAIT_HOURS + 0.1), None, None, lambda sha: [], None)
         self.assertEqual((d["action"], d["part"], d["worker"]), ("part", "build", ""))
+
+    def test_a_stale_give_up_does_not_end_a_repinned_tips_mac_parts(self):
+        # 2026-12-03 05:58Z (hq#47805): tip b2d586f1 gave cmux20-bench up on 12-02 06:30Z, a part ran there at
+        # 01:18Z (pinned again), then agent steps held the bench 4.2 h: its 5 Mac parts ended no_host while
+        # cmux18-bench sat idle. The re-pinned host is given up again and the parts go to any idle measure host.
+        state = cron.empty_state(T0)
+        state["current"] = cur = cron.new_measurement(self.OLD, "tip", ["motion", "launch"], T0)
+        cur["host"] = X
+        cur["gave_up"] = [{"host": X, "at": cron.iso(T0), "why": "took no part for 2 h"}]
+        cur["host_asked_since"] = cron.iso(at(1))
+        late = at(1.1 + cron.HOST_WAIT_HOURS)
+        self.assertIsNone(cron.no_host_for_tip(state, late))
+        self.assertIn("took no part", cron.give_up_host(state, late))
+        self.assertNotIn("host", cur)
+        self.assertEqual(cur["parts_todo"], ["motion", "launch"])
+        # Unpinned and still untaken past the bound: then the Mac parts end as no_host.
+        cur["host_asked_since"] = cron.iso(late)
+        self.assertIsNone(cron.no_host_for_tip(state, at(1.1 + 2 * cron.HOST_WAIT_HOURS)))
+        self.assertIn("no measure host", cron.no_host_for_tip(state, at(1.2 + 2 * cron.HOST_WAIT_HOURS)))
+        self.assertEqual(cur["parts"]["motion"]["state"], "no_host")
 
     def test_a_bisect_step_is_never_no_host(self):
         state = cron.empty_state(T0)
@@ -6124,6 +6185,9 @@ class UnreadPartFirstTests(unittest.TestCase):
         state["part_stored"]["hot-swap"] = {"sha": self.OLD, "at": cron.iso(T0), "rows": 6,
                                             "incomplete": "unfocused: never changed in 0 runs"}
         state["part_rows"] = {"hot_swap.mac.drafts_lost@h": {"p95": 0, "at": cron.iso(T0)}}
+        if "memory-agents" in state["part_stored"]:  # the other goal parts stored their goal rows
+            state["part_rows"]["memory.app_agents.ratio_vs_empty@h"] = {
+                "p95": 1.3, "at": state["part_stored"]["memory-agents"]["at"]}
         self.assertEqual(state["current"]["parts"]["hot-swap"]["state"], "done")
         return state
 
@@ -6270,6 +6334,37 @@ class UnreadPartFirstTests(unittest.TestCase):
             cron.record_part(state["current"], "chat-anim", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], "it ran already")
             self.assertEqual(cron.goal_product_fixed(self.product_tip(), state["current"], self.OLD), [], "no newer tip")
+
+    def test_a_goal_part_not_run_yet_gives_way_to_a_harness_fix(self):
+        # 2026-12-04: cmux#73877 fixed bench_memory.py (every acp new went to Chief's acpmux daemon: "opened 1 of 10
+        # chat workspaces") after tip cb15b277; memory-agents had not run there, and goal idle-gpu-disk read no value.
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.OLD, None, lambda sha: ALL, None)
+        cur = state["current"]
+        for name in [n for n in cur["parts_todo"] if n not in ("wake", "power", "coord-sim", "memory-agents")]:
+            cron.record_part(cur, name, {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+        old = cron.iso(T0 - datetime.timedelta(hours=cron.PART_STALE_HOURS + 1))
+        state["part_stored"] = {n: {"sha": "c" * 40, "at": old if n == "memory-agents" else cron.iso(T0), "rows": 1}
+                                for n in ALL if n != "build"}
+        bench = lambda a, b, paths: "scripts/cmux-next/bench_memory.py" in paths
+        with mock.patch.object(cron, "harness_changed", bench):
+            self.assertEqual(cron.goal_product_fixed(state, cur, self.NEW), ["memory-agents"])
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertIn("superseded", cur, "the part would run the broken bench: the newer tip runs it")
+        self.assertIn("memory-agents", cur["superseded"]["why"])
+        self.assertEqual(cur["parts"]["memory-agents"]["state"], "superseded")
+        fresh = cron.empty_state(T0)
+        cron.decide(fresh, T0, self.OLD, None, lambda sha: ALL, None)
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
+            self.assertEqual(cron.goal_product_fixed(fresh, fresh["current"], self.NEW), [], "no change to its bench")
+
+    def test_memory_agents_goal_rows_cover_both_goals_it_feeds(self):
+        pat = cron.PART_BY_NAME["memory-agents"]["goal_rows"]
+        for row in ("memory.app_agents.ratio_vs_empty@cmux20-bench",
+                    "memory.app_agents.breakdown.idle_gpu_disk_settled_windows@cmux20-bench"):
+            self.assertTrue(re.match(pat, row), row)
+        self.assertFalse(re.match(pat, "memory.app_agents.settled.ratio_vs_empty@cmux20-bench"))
+        self.assertIn("scripts/cmux-next/bench_memory.py", cron.PART_BY_NAME["memory-agents"]["harness"])
 
     def test_a_fresh_goal_store_from_before_the_product_fix_still_gives_way(self):
         # 2026-11-29 17:54Z: after cmux#68209 the tick kept tip e21b12629599: chat-anim's rows (870585ff, stored

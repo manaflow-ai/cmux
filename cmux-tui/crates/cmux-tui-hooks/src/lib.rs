@@ -51,6 +51,7 @@ use windows_sys::Win32::System::Threading::{
 mod claude_worktree_tests;
 mod codex_trust;
 mod message_hooks;
+mod resume_offer;
 mod status_conflict;
 #[cfg(unix)]
 use codex_trust::{
@@ -67,6 +68,7 @@ use message_hooks::hook_command_with;
 use message_hooks::{
     delivers_messages, hook_command, journal_hook_command, tmux_only_hook_command,
 };
+pub use resume_offer::{ResumeOfferAgent, resume_offer_agent, resume_offer_needed};
 use status_conflict::{conflict_row, ensure_replaceable_target};
 
 /// Codex's `hooks.state` event label for `event` (`PreToolUse` ->
