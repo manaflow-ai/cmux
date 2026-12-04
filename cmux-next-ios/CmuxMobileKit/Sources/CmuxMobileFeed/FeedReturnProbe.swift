@@ -55,7 +55,16 @@ final class FeedReturnProbe {
 
     private var table: UITableView? { list?.collectionView }
 
+    /// `CMUX_MOBILE_FEED_RETURN_PROBE_SHOTS=1`: stills for the UX parity gate (`ios_ux_parity.py`), no
+    /// live events: each state is reached the same way on both sides, then `MEMCAP-SHOT NAME` and a
+    /// rest while the UI test captures the screen.
+    static let shots = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_RETURN_PROBE_SHOTS"] == "1"
+
     private func run() async {
+        if Self.shots {
+            await shotRun()
+            return
+        }
         // The seed in, the first layout done.
         var rows = 0
         for _ in 0..<120 {
@@ -225,6 +234,118 @@ final class FeedReturnProbe {
         store.filter = .all
         await pause(2)
         note("MEMCAP-FILTER all first=\(first()?.id ?? "none") \(spillLabel())")
+    }
+
+    // MARK: Stills
+
+    private func shotRun() async {
+        guard let table, let list else { return }
+        let store = list.context.store
+        for _ in 0..<120 {
+            await pause(0.5)
+            if table.numberOfSections > 1, table.numberOfRows(inSection: 1) > 0 { break }
+        }
+        await pause(4)
+        await shot("top")
+        await deepTo(1500)
+        await shot("deep")
+        // The status bar's own path (as `statusBar`).
+        let selector = NSSelectorFromString("_scrollToTopIfPossible:")
+        if table.responds(to: selector), let imp = table.method(for: selector) {
+            typealias ScrollToTop = @convention(c) (AnyObject, Selector, Bool) -> Bool
+            _ = unsafeBitCast(imp, to: ScrollToTop.self)(table, selector, true)
+        } else if table.delegate?.scrollViewShouldScrollToTop?(table) ?? true {
+            table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: true)
+        }
+        await settleAtNewest()
+        await shot("status-bar-return")
+        await deepTo(1500)
+        list.control.scrollToTop()
+        await settleAtNewest()
+        await shot("pill-return")
+        // A filter chosen at the top, read to its end (as `filters`), then one nothing matches.
+        store.filter = .finished
+        await rest()
+        await shot("filter-finished-top")
+        var steps = 0, still = 0, last = -1
+        while steps < 2400, still < 8 {
+            for _ in 0..<4 {
+                let bottom = max(topOffset, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+                table.setContentOffset(CGPoint(x: 0, y: min(bottom, table.contentOffset.y + table.bounds.height * 1.5)), animated: false)
+                steps += 1
+                await pause(0.05)
+            }
+            await pause(0.4)
+            let row = (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row).max() ?? 0
+            if row > last { last = row; still = 0 } else { still += 1 }
+        }
+        await rest()
+        note("MEMCAP-SHOTINFO filter-finished-end lastRow=\(last) visible=\(store.visibleItems.count) last=\(store.visibleItems.last?.id ?? "none")")
+        await shot("filter-finished-end")
+        table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
+        await pause(1)
+        store.filter = .errors
+        await rest()
+        await shot("filter-errors")
+        store.filter = .all
+        await rest()
+        await shot("all-again")
+        note("MEMCAP-DONE")
+    }
+
+    /// The list at rest (no motion for 1 s), then the scroll indicator's fade.
+    private func rest() async {
+        guard let table else { return }
+        var y = table.contentOffset.y, calm = 0
+        for _ in 0..<200 where calm < 20 {
+            await pause(0.05)
+            calm = abs(table.contentOffset.y - y) < 0.5 ? calm + 1 : 0
+            y = table.contentOffset.y
+        }
+        await pause(2)
+    }
+
+    /// After a return: until the list is at its top with the Feed's newest event first (at most 20 s).
+    private func settleAtNewest() async {
+        guard let table, let store = list?.context.store else { return }
+        for _ in 0..<400 {
+            await pause(0.05)
+            let newest = store.visibleItems.first?.id
+            if abs(table.contentOffset.y - topOffset) < 1, let newest, first()?.id == newest,
+               (spillCounts().newer ?? 0) == 0 { break }
+        }
+        await rest()
+    }
+
+    /// Reads down (as `deep`) until an event at least `index` deep shows, then puts the first such event
+    /// the list shows at the top of the screen: the same event on both sides whatever the window.
+    private func deepTo(_ index: Int) async {
+        guard let table else { return }
+        var steps = 0
+        while steps < 1200, deepest() < index {
+            for _ in 0..<4 {
+                let bottom = max(topOffset, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+                table.setContentOffset(CGPoint(x: 0, y: min(bottom, table.contentOffset.y + table.bounds.height * 1.5)), animated: false)
+                steps += 1
+                await pause(0.05)
+            }
+            await pause(0.4)
+        }
+        await pause(1)
+        let source = table.dataSource as? UITableViewDiffableDataSource<FeedListController.Section, String>
+        let target = "stress-\(index)"
+        if let path = source?.indexPath(for: target) {
+            table.scrollToRow(at: path, at: .top, animated: false)
+            note("MEMCAP-SHOTINFO deep at \(target)")
+        } else {
+            note("MEMCAP-SHOTINFO deep \(target) not a row; deepest #\(deepest())")
+        }
+        await rest()
+    }
+
+    private func shot(_ name: String) async {
+        note("MEMCAP-SHOT \(name) \(spillLabel())")
+        await pause(5)
     }
 
     /// The id of the event row on screen (`feed.row.<id>`), or nil.
