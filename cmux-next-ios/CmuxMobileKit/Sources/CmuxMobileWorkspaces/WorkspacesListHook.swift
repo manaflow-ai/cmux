@@ -118,8 +118,6 @@ public enum ListRowsLookup {
         public let frame: (String) -> CGRect?
         /// The model's and the source's paging state, for a test's failure message.
         public var state: () -> String = { "" }
-        /// The model's own next-page read, as the list's read-ahead calls it (a test's diagnosis).
-        public var loadMore: () async -> Void = {}
     }
 
     public private(set) static var byIdentifier: [String: Rows] = [:]

@@ -29,6 +29,15 @@ import UIKit
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// Settles with the main actor free: a nested run loop inside this test's own main-actor job
+    /// never runs other main-actor jobs, so the list's read-ahead (`Task { await model.loadMore() }`)
+    /// and the reveal's window move would wait until the test ends. Sleeping lets them run, as they
+    /// do in the app.
+    private func idle(_ seconds: TimeInterval) async throws {
+        try await Task.sleep(for: .seconds(seconds))
+        settle(0.01)
+    }
+
     private static func find(in view: UIView, _ match: (UIView) -> Bool) -> UIView? {
         if match(view) { return view }
         for sub in view.subviews { if let hit = find(in: sub, match) { return hit } }
@@ -84,17 +93,11 @@ import UIKit
         while lastHeld() < 1999, steps < 1500 {
             let bottom = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
             list.setContentOffset(CGPoint(x: 0, y: min(list.contentOffset.y + 300, max(bottom, 0))), animated: false)
-            settle(0.03)
+            try await idle(0.03)
             steps += 1
         }
         let held = ListRowsLookup.byIdentifier["workspaces.list"]?.ids().count ?? 0
-        var state = ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? ""
-        if lastHeld() < 1999 {
-            // Diagnosis: the model's own next-page read, called as the list's read-ahead calls it.
-            await ListRowsLookup.byIdentifier["workspaces.list"]?.loadMore()
-            settle(0.3)
-            state += "; after a direct loadMore: " + (ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? "")
-        }
+        let state = ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? ""
         #expect(lastHeld() == 1999,
                 "stopped at row \(lastHeld()) after \(steps) steps: offset \(Int(list.contentOffset.y)), content \(Int(list.contentSize.height)), rows held \(held); \(state)")
         #expect(held <= 200 + 2 * WorkspacesListSource.pageSize)
@@ -103,17 +106,17 @@ import UIKit
     /// Review of #73366: Reveal Workspace in List of a row on a page not read yet, with the reader in
     /// the middle of a long list (the list's own reader report pulled the window back off the row).
     /// The row ends on screen.
-    @Test func revealOfAFarRowWithTheReaderMidListShowsIt() throws {
+    @Test func revealOfAFarRowWithTheReaderMidListShowsIt() async throws {
         let (window, list, store) = try hostWithStore(count: 3000)
         defer { window.isHidden = true }
         // Read down a few screens: pages load as the reader nears the end.
         for _ in 0..<12 {
             list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + list.bounds.height), animated: false)
-            settle(0.15)
+            try await idle(0.15)
         }
         #expect(list.contentOffset.y > list.bounds.height * 4)
         store.requestReveal("screen-w2500")
-        settle(2.0)
+        try await idle(2.0)
         #expect(Self.showsRow("screen-w2500", in: list, window: window), "the revealed row is not on screen")
     }
 
