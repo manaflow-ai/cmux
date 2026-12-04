@@ -30,6 +30,7 @@ import {
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
 import { WaitSpinner } from "../conversation/WaitSpinner";
+import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
 import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
@@ -76,6 +77,7 @@ export type TranscriptShellDeps = {
   promptCount: MinimapProps["promptCount"];
   loadThrough: MinimapProps["loadThrough"];
   loadPromptIndex: MinimapProps["loadPromptIndex"];
+  loadTurnPreview: MinimapProps["loadTurnPreview"];
   sessionId: string | undefined;
   room: number;
   railBox: { height: number; foot: number; live: number };
@@ -149,6 +151,7 @@ export function drawTranscriptShell({
   promptCount,
   loadThrough,
   loadPromptIndex,
+  loadTurnPreview,
   sessionId,
   room,
   railBox,
@@ -239,6 +242,7 @@ export function drawTranscriptShell({
                 promptCount={promptCount}
                 loadThrough={loadThrough}
                 loadPromptIndex={loadPromptIndex}
+                loadTurnPreview={loadTurnPreview}
                 sessionId={sessionId}
                 scroller={ref}
                 // Above the room under the last row, so a composer that grows while the reader is scrolled
@@ -286,10 +290,13 @@ export function drawTranscriptShell({
                 }}
               >
                 {/* A chat still reading its rows with none to show yet: a spinner, never an empty pane
-                    (cmux#48605). The spacer is at least the view's height, so it sits in the view's middle. */}
+                    (cmux#48605). The spacer is at least the view's height, so it sits in the view's middle.
+                    The status is announced at once; the spinner waits the pane's beat, so switching to a
+                    chat whose rows come in quickly never flashes one (Leo, 2026-12-01: "not flicker the
+                    spinner like that. Just show what should be there"). */}
                 {loading && rows.length === 0 && (
                   <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-                    <WaitSpinner size={20} loading />
+                    <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
                   </output>
                 )}
                 {/* Older history still to load: a spinner just above the first loaded row, in the room held
@@ -325,7 +332,7 @@ export function drawTranscriptShell({
           </div>
           {openHeld && (
             <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-              <WaitSpinner size={20} loading />
+              <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
             </output>
           )}
           {afterLatest && (
