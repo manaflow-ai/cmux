@@ -13,20 +13,29 @@ import Testing
 struct SettingsCloudClaudeCandidatesTests {
     private nonisolated final class Woke: Sendable { let flag = OSAllocatedUnfairLock(initialState: false) }
 
+    /// One machine's observed state, as each listed machine's session is its own object in the app: a change to one
+    /// machine wakes only the entry that read it (one shared dictionary would wake all 650).
+    @Observable @MainActor
+    final class Machine {
+        var status: CloudMachine.Status
+        init(status: CloudMachine.Status) { self.status = status }
+    }
+
     @Observable @MainActor
     final class Fleet {
         var ids: Set<String>
-        var status: [String: CloudMachine.Status]
+        @ObservationIgnored let machines: [String: Machine]
         init(count: Int) {
             let ids = (0..<count).map { String(format: "vm-%04d", $0) }
             self.ids = Set(ids)
-            status = Dictionary(uniqueKeysWithValues: ids.map { ($0, .paused) })
+            machines = Dictionary(uniqueKeysWithValues: ids.map { ($0, Machine(status: .paused)) })
         }
+        func set(_ id: String, _ status: CloudMachine.Status) { machines[id]?.status = status }
     }
 
     private static func candidates(_ fleet: Fleet) -> SettingsCloudClaudeCandidates {
         SettingsCloudClaudeCandidates(ids: { fleet.ids }, candidate: { id in
-            guard let status = fleet.status[id] else { return nil }
+            guard let status = fleet.machines[id]?.status else { return nil }
             var record = CloudMachine(id: id, status: status)
             record.createdBy = "user_owner"
             return .init(record: record, status: status, linked: status == .running, supportsLogin: status == .running)
@@ -60,7 +69,7 @@ struct SettingsCloudClaudeCandidatesTests {
         // One machine starts: the pass that shows the pick wakes, and only that machine is rebuilt.
         let woke = Woke()
         withObservationTracking { _ = Self.pick(candidates) } onChange: { woke.flag.withLock { $0 = true } }
-        fleet.status["vm-0420"] = .running
+        fleet.set("vm-0420", .running)
         await Self.settle(candidates)
         #expect(woke.flag.withLock { $0 }, "the Settings pass was not woken by a machine's change")
         #expect(candidates.builds == 651, "one change rebuilt \(candidates.builds - 650) entries")
@@ -69,7 +78,7 @@ struct SettingsCloudClaudeCandidatesTests {
 
     @Test func aMachineLeavingTheListLeavesThePick() async {
         let fleet = Fleet(count: 650)
-        fleet.status["vm-0007"] = .running
+        fleet.set("vm-0007", .running)
         let candidates = Self.candidates(fleet)
         #expect(candidates.pick(["user_owner"], fresh: true) {
             SettingsCloudClaudeLogin.pickMachine($0, owner: "user_owner", personal: true)
@@ -87,7 +96,7 @@ struct SettingsCloudClaudeCandidatesTests {
         _ = Self.pick(candidates)
         for _ in 0..<400 where candidates.revision == 0 { try? await Task.sleep(for: .milliseconds(5)) }
         #expect(candidates.revision == 1, "the first pick's rebuild did not run")
-        fleet.status["vm-0001"] = .running
+        fleet.set("vm-0001", .running)
         for _ in 0..<400 where candidates.revision == 1 { try? await Task.sleep(for: .milliseconds(5)) }
         #expect(candidates.revision == 2, "a machine's change was not rebuilt")
         #expect(candidates.builds == 651)
