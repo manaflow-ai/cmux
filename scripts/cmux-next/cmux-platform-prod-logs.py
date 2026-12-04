@@ -2056,6 +2056,7 @@ GAP_KINDS = {
     "cloud provider call failed": "f",
 }
 GAPS_EVENTS_PER_ROW = 2500
+CAPACITY_TEXT = re.compile(r"capacity|HTTP 429|QueueFull|no_room|startVm \\(no response\\)")
 
 
 def gap_event(e, needle):
@@ -2071,9 +2072,12 @@ def gap_event(e, needle):
     if kind == "f":
         if j.get("op") != "start":
             return None
-        # A capacity refusal is `F`; any other failed start call is `f`.
-        code = j.get("code")
-        kind = "F" if isinstance(code, str) and "capacity" in code else "f"
+        # A capacity refusal is `F` (cmux-vm's 429, a full create queue, no room, or a start the provider did not
+        # answer: production 2026-11-27..12-04 logged these as cloud.provider.unavailable with that text); any other
+        # failed start call is `f`.
+        code, error = j.get("code"), j.get("error")
+        text = f"{code if isinstance(code, str) else ''} {error if isinstance(error, str) else ''}"
+        kind = "F" if CAPACITY_TEXT.search(text) else "f"
     elif kind == "i":
         # The wake's own pause length (paused_for_ms) is implied by the pause before it; only the kind is kept.
         pass

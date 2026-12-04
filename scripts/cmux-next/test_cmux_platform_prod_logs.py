@@ -1521,6 +1521,9 @@ class CountTests(unittest.TestCase):
                ev(31_000, "cloud.machine.woken_behind_ledger", VM, "b", paused_for_ms=30_000),
                ev(40_000, "cloud provider call failed", VM, "c", op="start", code="cloud.provider.capacity"),
                ev(41_000, "cloud provider call failed", VM, "d", op="create", code="cloud.provider.capacity"),
+               ev(45_000, "cloud provider call failed", VM, "g", op="start", code="cloud.provider.unavailable",
+                  error="VM API: HTTP 503: ServiceUnavailable (vm-provider.createQueueFull (no response))"),
+               ev(46_000, "cloud provider call failed", VM, "h", op="start", code="cloud.provider.power_unconfirmed"),
                ev(5_000, "cloud.machine.pausing_told", "vm_other", "e")]
 
         def answer(token, service, frm, to, offset=None, needle=None):
@@ -1540,7 +1543,7 @@ class CountTests(unittest.TestCase):
         self.assertEqual(code, 0)
         _, header, rows = up.call_args.args
         self.assertEqual((header["id_kind"], header["machines"]), ("gaps", 2))
-        self.assertEqual([r["e"] for r in rows], ["0p 30i 9F", "0p"])
+        self.assertEqual([r["e"] for r in rows], ["0p 30i 9F 5F 1f", "0p"])
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
 
     def test_count_sums_the_agent_reapers_deletes(self):
