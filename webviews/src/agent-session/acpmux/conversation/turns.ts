@@ -1147,7 +1147,8 @@ type NextStepAt = {
 /// Marks the newest card `later` once a prompt of any kind came after it (the person's, another
 /// agent's, one received from elsewhere, one still sending or that failed): a later turn started and
 /// drew something (a bookkeeping turn that draws nothing leaves the card the chat's last row), or a
-/// prompt went after the card inside its own turn, steered in or not sent yet. Read from the turns,
+/// prompt went after the card inside its own turn, steered in (a hidden bookkeeping notice aside) or
+/// not sent yet. Read from the turns,
 /// not the drawn rows: another agent's message steered into the asking turn draws no prompt row after
 /// the card, and the question then waited nowhere above the composer (cmux#38964 review). Only the
 /// newest card is read (`waitingAsks`).
@@ -1166,7 +1167,10 @@ function markLater(
   // ends: `at` rises by one each pass, to rows.length
   for (let at = starts[card.turn]! + 1; at < rows.length && !later; at += 1) {
     const row = rows[at]!;
-    later = row.kind === "user" && (isUnsent(row) || continuesTurn(row)) && row.at >= card.row.at;
+    later =
+      row.kind === "user" &&
+      (isUnsent(row) || (continuesTurn(row) && row.incoming?.kind !== "hidden")) &&
+      row.at >= card.row.at;
   }
   if (Boolean(card.later) !== later) cards[index] = { ...card, later };
 }

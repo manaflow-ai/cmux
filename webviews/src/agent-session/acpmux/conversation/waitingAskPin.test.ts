@@ -72,7 +72,11 @@ describe("a waiting question pins above the composer once any prompt follows it"
   });
 
   test("a Codex turn another agent started: pinned while it runs and after, its Worked for open or closed", () => {
-    const opened = [...asked(), peer("m1", "Pushed abc123."), line("t1", "activity", { items: [] } as Partial<AcpmuxRow>)];
+    const opened = [
+      ...asked(),
+      peer("m1", "Pushed abc123."),
+      line("t1", "activity", { items: [] } as Partial<AcpmuxRow>),
+    ];
     const codex = { agentFamily: "codex" };
     expect(surfaces([...opened, line("a2", "assistant", { text: "Reading" })], true, codex)).toEqual({
       hat: [],
@@ -101,6 +105,16 @@ describe("a waiting question pins above the composer once any prompt follows it"
     expect(surfaces(rows)).toEqual({ hat: [], pinned: [QUESTION] });
   });
 
+  test("a hidden bookkeeping notice steered into the asking turn: still the last row, not pinned", () => {
+    const rows = [
+      line("p1", "user", { text: "Why does capture stop on lock?" }),
+      line("a1", "assistant", { text: ASK }),
+      line("h1", "user", { text: "", incoming: { kind: "hidden" }, steer: "landed" } as Partial<AcpmuxRow>),
+      line("s1", "turnSummary", { status: "completed" }),
+    ];
+    expect(surfaces(rows)).toEqual({ hat: [], pinned: [] });
+  });
+
   test("a send that failed after it: pinned, still answerable", () => {
     expect(surfaces([...asked(), line("p2", "user", { text: "Yes", failed: true })])).toEqual({
       hat: [],
@@ -118,7 +132,10 @@ describe("a waiting question pins above the composer once any prompt follows it"
   });
 
   test("Dismiss hides the pinned question, and nothing else above the composer holds it", () => {
-    const view = turnViewFrom([...asked(), peer("m1", "Pushed abc123."), line("a2", "assistant", { text: "Ok." })], new Set());
+    const view = turnViewFrom(
+      [...asked(), peer("m1", "Pushed abc123."), line("a2", "assistant", { text: "Ok." })],
+      new Set(),
+    );
     const [pinned] = waitingAsks(view);
     expect(pinned && questionOf(pinned)).toBe(QUESTION);
     expect(shownAsks(waitingAsks(view), new Set([askKey(pinned!)]))).toEqual([]);
