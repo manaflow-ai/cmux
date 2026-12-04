@@ -2,6 +2,7 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
 import SwiftUI
@@ -487,7 +488,7 @@ struct AgentChatsList: View {
                 emptyState.allowsHitTesting(false)
             }
         }
-        .refreshable { await model.load(pulled: true) }
+        .cmuxRefreshable { await model.load(pulled: true) }
         .accessibilityIdentifier("agentChats.list")
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }

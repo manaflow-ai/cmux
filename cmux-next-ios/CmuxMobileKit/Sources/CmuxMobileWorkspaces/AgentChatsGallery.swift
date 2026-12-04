@@ -10,7 +10,8 @@ import SwiftUI
 /// looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
-/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
+/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone), `instant` (the
+/// first page answers at once: a pull to refresh still turns for `RefreshPacer.minimumVisible`).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
     /// Held here: the model keeps its backend weakly, as the app's workspace source owns the real one.
@@ -79,7 +80,7 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         // motion: not an animation; the gallery's Mac answers after a network-like delay.
-        try await Task.sleep(for: cursor == nil ? .milliseconds(600)
+        try await Task.sleep(for: cursor == nil ? (scenario == "instant" ? .zero : .milliseconds(600))
                              : scenario == "stall" ? .seconds(600) : scenario == "slow" ? .seconds(6) : .milliseconds(600))
         if scenario == "firstfail" { throw Refused() }
         if scenario == "empty" { return AgentChatPage(chats: [], nextCursor: nil) }
