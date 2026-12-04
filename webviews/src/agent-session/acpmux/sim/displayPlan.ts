@@ -179,7 +179,9 @@ export function planRow(row: AcpmuxRow, folds: Folds): PlanRow {
     case "assistant":
       return { id: row.id, kind: "reply", text: row.text ?? "", failed: row.failed || undefined };
     case WORKED:
-      return { id: row.id, kind: "worked", label: workedLabel(t, row), open: folds.has(row.id) };
+      // A stopped turn's fold draws open until the reader closes it (turns.ts `shapeTurn`), so the
+      // row says whether it is open, not the reader's folds.
+      return { id: row.id, kind: "worked", label: workedLabel(t, row), open: row.foldOpen ?? folds.has(row.id) };
     case "turnSummary":
       return { id: row.id, kind: "footer", label: footerLabel(t, row), failed: row.failed || undefined };
     case "activity":

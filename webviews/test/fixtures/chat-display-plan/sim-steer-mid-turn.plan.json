@@ -1,0 +1,198 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Refactor the retry helper."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": false
+    },
+    {
+      "id": "user-9",
+      "kind": "prompt",
+      "text": "Keep the public signature as it is."
+    },
+    {
+      "id": "worked-user-9",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": false
+    },
+    {
+      "id": "assistant-13",
+      "kind": "reply",
+      "text": "I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "superseded-steer-16",
+      "kind": "footer",
+      "label": "Worked for 2s"
+    },
+    {
+      "id": "user-16",
+      "kind": "prompt",
+      "text": "And add a test."
+    },
+    {
+      "id": "worked-user-16",
+      "kind": "worked",
+      "label": "Worked for 3s",
+      "open": false
+    },
+    {
+      "id": "assistant-23",
+      "kind": "reply",
+      "text": "Refactored, signature kept, test added."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Refactor the retry helper."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "sed -n 1,80p src/api/client.ts",
+              "open": false,
+              "items": [
+                {
+                  "label": "sed -n 1,80p src/api/client.ts",
+                  "tool": "read",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "user-9",
+      "kind": "prompt",
+      "text": "Keep the public signature as it is."
+    },
+    {
+      "id": "worked-user-9",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": true
+    },
+    {
+      "id": "activity-11",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "rg -n withRetry src",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-13",
+      "kind": "reply",
+      "text": "I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "superseded-steer-16",
+      "kind": "footer",
+      "label": "Worked for 2s"
+    },
+    {
+      "id": "user-16",
+      "kind": "prompt",
+      "text": "And add a test."
+    },
+    {
+      "id": "worked-user-16",
+      "kind": "worked",
+      "label": "Worked for 3s",
+      "open": true
+    },
+    {
+      "id": "assistant-18",
+      "kind": "reply",
+      "text": "I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-21",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test api/",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test api/",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-23",
+      "kind": "reply",
+      "text": "Refactored, signature kept, test added."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ]
+}

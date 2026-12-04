@@ -1,0 +1,217 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Run the whole suite."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "You stopped after 9s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test slow/",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test slow/",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "activity-13",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test",
+                  "tool": "execute",
+                  "status": "failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-9",
+      "kind": "reply",
+      "text": "The slow tests pass; running the rest."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    },
+    {
+      "id": "user-19",
+      "kind": "prompt",
+      "text": "Only the api tests, please."
+    },
+    {
+      "id": "worked-user-19",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": false
+    },
+    {
+      "id": "assistant-24",
+      "kind": "reply",
+      "text": "The api tests pass."
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Run the whole suite."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "You stopped after 9s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test slow/",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test slow/",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "activity-13",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test",
+                  "tool": "execute",
+                  "status": "failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-9",
+      "kind": "reply",
+      "text": "The slow tests pass; running the rest."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    },
+    {
+      "id": "user-19",
+      "kind": "prompt",
+      "text": "Only the api tests, please."
+    },
+    {
+      "id": "worked-user-19",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": true
+    },
+    {
+      "id": "activity-22",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test api/",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test api/",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-24",
+      "kind": "reply",
+      "text": "The api tests pass."
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    }
+  ]
+}

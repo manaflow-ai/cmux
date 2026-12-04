@@ -1,0 +1,121 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Why does the retry path double the wait?"
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": false
+    },
+    {
+      "id": "assistant-11",
+      "kind": "reply",
+      "text": "The jitter is added after the backoff doubles, so the wait grows twice per attempt."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    },
+    {
+      "id": "user-22",
+      "kind": "prompt",
+      "text": "And the fix?"
+    },
+    {
+      "id": "worked-user-22",
+      "kind": "worked",
+      "label": "Worked for 4s",
+      "open": false
+    },
+    {
+      "id": "assistant-37",
+      "kind": "reply",
+      "text": "Draw the jitter before doubling; the retry test passes."
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Why does the retry path double the wait?"
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": true
+    },
+    {
+      "id": "assistant-11",
+      "kind": "reply",
+      "text": "The jitter is added after the backoff doubles, so the wait grows twice per attempt."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    },
+    {
+      "id": "user-22",
+      "kind": "prompt",
+      "text": "And the fix?"
+    },
+    {
+      "id": "worked-user-22",
+      "kind": "worked",
+      "label": "Worked for 4s",
+      "open": true
+    },
+    {
+      "id": "activity-25",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test retry",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test retry",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-37",
+      "kind": "reply",
+      "text": "Draw the jitter before doubling; the retry test passes."
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    }
+  ]
+}

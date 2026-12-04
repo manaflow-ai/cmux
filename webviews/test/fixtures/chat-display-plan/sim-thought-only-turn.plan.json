@@ -1,0 +1,131 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Think about whether we need the cache."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer",
+      "label": "Worked for 1s"
+    },
+    {
+      "id": "user-12",
+      "kind": "prompt",
+      "text": "Check the build."
+    },
+    {
+      "id": "worked-user-12",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": false
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    },
+    {
+      "id": "user-20",
+      "kind": "prompt",
+      "text": "So do we need it?"
+    },
+    {
+      "id": "worked-user-20",
+      "kind": "worked",
+      "label": "Worked for 1s",
+      "open": false
+    },
+    {
+      "id": "assistant-23",
+      "kind": "reply",
+      "text": "No."
+    },
+    {
+      "id": "summary-turn-3",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Think about whether we need the cache."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer",
+      "label": "Worked for 1s"
+    },
+    {
+      "id": "user-12",
+      "kind": "prompt",
+      "text": "Check the build."
+    },
+    {
+      "id": "worked-user-12",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": true
+    },
+    {
+      "id": "activity-15",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun run build",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun run build",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    },
+    {
+      "id": "user-20",
+      "kind": "prompt",
+      "text": "So do we need it?"
+    },
+    {
+      "id": "worked-user-20",
+      "kind": "worked",
+      "label": "Worked for 1s",
+      "open": true
+    },
+    {
+      "id": "assistant-23",
+      "kind": "reply",
+      "text": "No."
+    },
+    {
+      "id": "summary-turn-3",
+      "kind": "footer"
+    }
+  ]
+}

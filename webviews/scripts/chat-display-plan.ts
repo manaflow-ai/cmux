@@ -42,7 +42,10 @@ function planOf(name: string, family?: string) {
   return macDisplayPlan(readRecords(join(FIXTURES, `${name}.ndjson`)), { family: family ?? known });
 }
 
-const text = (plan: unknown) => `${JSON.stringify(plan, null, 1)}\n`;
+// Two spaces, as the repo's formatter writes JSON; --check compares the parsed plans, so a
+// formatter that lays a file out otherwise never fails it.
+const text = (plan: unknown) => `${JSON.stringify(plan, null, 2)}\n`;
+const canonical = (plan: unknown) => JSON.stringify(plan);
 
 if (flag("--update")) {
   for (const name of names.length ? names : fixtureNames()) {
@@ -52,8 +55,8 @@ if (flag("--update")) {
 } else if (flag("--check")) {
   let stale = 0;
   for (const name of fixtureNames()) {
-    const want = existsSync(planPath(name)) ? readFileSync(planPath(name), "utf8") : "";
-    if (want !== text(planOf(name))) {
+    const want = existsSync(planPath(name)) ? JSON.parse(readFileSync(planPath(name), "utf8")) : undefined;
+    if (canonical(want) !== canonical(JSON.parse(JSON.stringify(planOf(name))))) {
       stale++;
       console.log(`${name}: the pane draws another plan now; run bun scripts/chat-display-plan.ts --update ${name}`);
     }

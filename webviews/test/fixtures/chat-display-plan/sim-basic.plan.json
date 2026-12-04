@@ -1,0 +1,110 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "The retry test is flaky. Find out why and fix it."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 5s",
+      "open": false
+    },
+    {
+      "id": "assistant-14",
+      "kind": "reply",
+      "text": "Fixed: the loop now makes exactly `attempts` calls."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "The retry test is flaky. Find out why and fix it."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 5s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "sed -n 1,80p src/api/client.ts",
+              "open": false,
+              "items": [
+                {
+                  "label": "sed -n 1,80p src/api/client.ts",
+                  "tool": "read",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-8",
+      "kind": "reply",
+      "text": "I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-12",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test api/client.test.ts",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test api/client.test.ts",
+                  "tool": "execute",
+                  "status": "failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-14",
+      "kind": "reply",
+      "text": "Fixed: the loop now makes exactly `attempts` calls."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ]
+}

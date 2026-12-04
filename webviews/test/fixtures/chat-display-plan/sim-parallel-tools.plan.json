@@ -1,0 +1,126 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Check all four packages."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 7s",
+      "open": false
+    },
+    {
+      "id": "assistant-19",
+      "kind": "reply",
+      "text": "Both failures are stale snapshots."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Check all four packages."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 7s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Ran 4 commands",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test api/",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "bun test web/",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "bun test cli/",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "bun test docs/",
+                  "tool": "execute",
+                  "status": "failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-14",
+      "kind": "reply",
+      "text": "Three pass; docs has two failures."
+    },
+    {
+      "id": "activity-17",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "bun test docs/ --only-failures",
+              "open": false,
+              "items": [
+                {
+                  "label": "bun test docs/ --only-failures",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-19",
+      "kind": "reply",
+      "text": "Both failures are stale snapshots."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ]
+}

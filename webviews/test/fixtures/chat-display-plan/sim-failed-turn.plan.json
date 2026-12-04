@@ -1,0 +1,175 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Fix the flaky test."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Failed after 5s",
+      "open": false
+    },
+    {
+      "id": "assistant-14",
+      "kind": "reply",
+      "text": "Two callers left."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    },
+    {
+      "id": "user-21",
+      "kind": "prompt",
+      "text": "Try again."
+    },
+    {
+      "id": "worked-user-21",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": false
+    },
+    {
+      "id": "assistant-26",
+      "kind": "reply",
+      "text": "Fixed the last two."
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Fix the flaky test."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Failed after 5s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “retry” twice",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n \"retry\" src/api/part0.ts",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n \"retry\" src/api/part1.ts",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "activity-17",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "rg -n withRetry src",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src",
+                  "tool": "execute",
+                  "status": "in_progress"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-14",
+      "kind": "reply",
+      "text": "Two callers left."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    },
+    {
+      "id": "user-21",
+      "kind": "prompt",
+      "text": "Try again."
+    },
+    {
+      "id": "worked-user-21",
+      "kind": "worked",
+      "label": "Worked for 2s",
+      "open": true
+    },
+    {
+      "id": "activity-24",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "rg -n withRetry src",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-26",
+      "kind": "reply",
+      "text": "Fixed the last two."
+    },
+    {
+      "id": "summary-turn-2",
+      "kind": "footer"
+    }
+  ]
+}

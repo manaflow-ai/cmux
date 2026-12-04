@@ -1,0 +1,297 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Audit every caller of withRetry and fix the ones that double-retry."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 43s",
+      "open": false
+    },
+    {
+      "id": "assistant-88",
+      "kind": "reply",
+      "text": "All callers fixed."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Audit every caller of withRetry and fix the ones that double-retry."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 43s",
+      "open": true
+    },
+    {
+      "id": "assistant-4",
+      "kind": "reply",
+      "text": "Round 1: I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-9",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “withRetry” 3 times",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src/part0-0",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part0-1",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part0-2",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-18",
+      "kind": "reply",
+      "text": "Round 2: I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-23",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “withRetry” 3 times",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src/part1-0",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part1-1",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part1-2",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-32",
+      "kind": "reply",
+      "text": "Round 3: I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-37",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “withRetry” 3 times",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src/part2-0",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part2-1",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part2-2",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-46",
+      "kind": "reply",
+      "text": "Round 4: I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-51",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “withRetry” 3 times",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src/part3-0",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part3-1",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part3-2",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-60",
+      "kind": "reply",
+      "text": "Round 5: I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-65",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “withRetry” 3 times",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src/part4-0",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part4-1",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part4-2",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-74",
+      "kind": "reply",
+      "text": "Round 6: I read the retry helper and the test that covers it. The loop allows one attempt too many, and the first retry waits zero milliseconds, so the test that counts calls sees four instead of three. "
+    },
+    {
+      "id": "activity-79",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "group",
+              "kind": "commands",
+              "label": "Searched for “withRetry” 3 times",
+              "open": false,
+              "items": [
+                {
+                  "label": "rg -n withRetry src/part5-0",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part5-1",
+                  "tool": "execute",
+                  "status": "completed"
+                },
+                {
+                  "label": "rg -n withRetry src/part5-2",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-88",
+      "kind": "reply",
+      "text": "All callers fixed."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ]
+}

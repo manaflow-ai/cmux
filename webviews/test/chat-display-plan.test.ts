@@ -16,8 +16,22 @@ const names = readdirSync(FIXTURES)
   .sort();
 
 describe("the Mac chat's display plan", () => {
-  test("covers a Claude Code chat, a Codex chat and one with subagents and many commands", () => {
-    expect(names).toEqual(["claude-code-edits", "claude-subagents-bash", "codex-commands"]);
+  test("covers recorded Claude Code and Codex chats and the simulator's turn shapes", () => {
+    expect(names).toEqual([
+      "claude-code-edits",
+      "claude-subagents-bash",
+      "codex-commands",
+      "sim-basic",
+      "sim-codex-turn",
+      "sim-failed-turn",
+      "sim-long-turn-messages",
+      "sim-parallel-tools",
+      "sim-permission-wait",
+      "sim-steer-mid-turn",
+      "sim-stopped-turn",
+      "sim-think-then-answer",
+      "sim-thought-only-turn",
+    ]);
   });
 
   for (const name of names)
@@ -28,11 +42,17 @@ describe("the Mac chat's display plan", () => {
       expect(JSON.parse(JSON.stringify(got))).toEqual(want);
     });
 
+  test("a stopped turn's Worked for draws open", () => {
+    const want = JSON.parse(readFileSync(join(FIXTURES, "sim-stopped-turn.plan.json"), "utf8"));
+    expect(want.closed.find((row: { kind: string }) => row.kind === "worked")).toMatchObject({ open: true });
+  });
+
   test("a finished turn opens on its prompt, one closed Worked for line, its conclusion and its footer", () => {
     const want = JSON.parse(readFileSync(join(FIXTURES, "claude-code-edits.plan.json"), "utf8"));
     const worked = want.closed.filter((row: { kind: string }) => row.kind === "worked");
     expect(worked.length).toBeGreaterThan(0);
-    expect(worked.every((row: { open: boolean }) => !row.open)).toBe(true);
+    // The person's prompt's turn closes; a turn another agent's message opened stays open (turns.ts `promptOnly`).
+    expect(worked[0]).toMatchObject({ id: "worked-user-1", open: false });
     // Normal draws no thoughts (chatDetail.ts `detailParts`), open or closed.
     for (const state of [want.closed, want.open])
       expect(state.some((row: { kind: string }) => row.kind === "thinking" || row.kind === "thought")).toBe(false);

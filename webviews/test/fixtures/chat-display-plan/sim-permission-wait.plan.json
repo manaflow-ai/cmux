@@ -1,0 +1,115 @@
+{
+  "schema": "cmux.chat.display-plan/1",
+  "detail": "normal",
+  "family": "claude",
+  "closed": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Clean the build folder and push."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 38s",
+      "open": false
+    },
+    {
+      "id": "assistant-16",
+      "kind": "reply",
+      "text": "I did not push: you denied the force push."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ],
+  "open": [
+    {
+      "id": "date-user-1",
+      "kind": "date"
+    },
+    {
+      "id": "user-1",
+      "kind": "prompt",
+      "text": "Clean the build folder and push."
+    },
+    {
+      "id": "worked-user-1",
+      "kind": "worked",
+      "label": "Worked for 38s",
+      "open": true
+    },
+    {
+      "id": "activity-4",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "rm -rf build",
+              "open": false,
+              "items": [
+                {
+                  "label": "rm -rf build",
+                  "tool": "execute",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assistant-10",
+      "kind": "reply",
+      "text": "Cleaned; pushing."
+    },
+    {
+      "id": "activity-12",
+      "kind": "tools",
+      "stretches": [
+        {
+          "fold": false,
+          "open": false,
+          "groups": [
+            {
+              "type": "item",
+              "label": "git push --force",
+              "open": false,
+              "items": [
+                {
+                  "label": "git push --force",
+                  "tool": "execute",
+                  "status": "failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "permission-perm-call-2",
+      "kind": "permissionRecord",
+      "text": "Denied: call-2"
+    },
+    {
+      "id": "assistant-16",
+      "kind": "reply",
+      "text": "I did not push: you denied the force push."
+    },
+    {
+      "id": "summary-turn-1",
+      "kind": "footer"
+    }
+  ]
+}
