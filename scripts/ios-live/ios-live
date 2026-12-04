@@ -124,8 +124,9 @@ else
     if [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 && ",$preview_hosts," == *",$1,"* ]]; then
       printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "${IOS_LIVE_WARM_SLOTS:-$n}" "${IOS_LIVE_WARM_EVERY:-600}"
     fi
-    # The Data floor in GiB (host.sh's default 40 when unset): a host with less free takes no new slot or test run.
-    [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]] || printf 'IOS_LIVE_MIN_FREE_GIB=%q ' "$IOS_LIVE_MIN_FREE_GIB"
+    # The Data floor in GiB (default 40): a host with less free takes no new slot or test run. Always sent, so another
+    # caller's floor in the host's host.conf never decides yours.
+    printf 'IOS_LIVE_MIN_FREE_GIB=%q ' "${IOS_LIVE_MIN_FREE_GIB:-40}"
   }
   # The slot you hold: HOST SLOT, in a file named for you (one per owner, so sessions never share).
   held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"

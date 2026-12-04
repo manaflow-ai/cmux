@@ -101,8 +101,11 @@ elif [[ -n "$slot" ]]; then
   pooled=1
 fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
+# The client always sends IOS_LIVE_MIN_FREE_GIB, so a caller's floor never carries over to the next caller; host.conf
+# (the last take's) is for the launchd supervisor, which has no client env. Base 10: "040" is 40, not octal 32.
 min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
-[[ "$min_free" =~ ^[0-9]+$ ]] || { echo "ios-live: bad IOS_LIVE_MIN_FREE_GIB $min_free" >&2; exit 1; }
+[[ "$min_free" =~ ^[0-9]{1,6}$ ]] || { echo "ios-live: bad IOS_LIVE_MIN_FREE_GIB $min_free" >&2; exit 1; }
+min_free=$((10#$min_free))
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
 # AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
@@ -863,8 +866,9 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     fi
     # Under the Data floor only your own slot renews; a new holder is turned away (exit 3, as "every slot is held").
     if below_floor; then
-      slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own && exit 0
-      floor_refuse "no new slot here"
+      rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?
+      (( rc == 3 )) && floor_refuse "no new slot here"
+      exit "$rc"  # 0: your slot renewed; anything else is slots_py's own failure, not the floor
     fi
     slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)

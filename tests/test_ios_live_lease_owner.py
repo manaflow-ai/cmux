@@ -27,7 +27,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "scripts" / "ios-live"
 SESSION_VARS = ("IOS_LIVE_REPO_URL", "IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID",
-                "CODEX_SESSION_ID", "IOS_LIVE_HOST", "IOS_LIVE_AT")
+                "CODEX_SESSION_ID", "IOS_LIVE_HOST", "IOS_LIVE_AT", "IOS_LIVE_MIN_FREE_GIB")
 
 
 class IosLiveLeaseOwner(unittest.TestCase):
@@ -155,15 +155,24 @@ class IosLiveLeaseOwner(unittest.TestCase):
         r = self.call("b", "lease", "take", IOS_LIVE_OWNER="c/x", IOS_LIVE_MIN_FREE_GIB="10", **env)
         self.assertEqual(r.stdout.strip().splitlines()[-1], "full/2", r.stderr)
         self.assertIn("min_free_gib=10", (hosts / "full" / "ios-live" / "host.conf").read_text().split())
+        # That caller's lower floor does not carry over: the holder's next test run, with no floor of its own, is still
+        # held to the default 40 (one host command, so no take rewrites host.conf first)...
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"another caller's floor in host.conf decided this run:\n{r.stdout}\n{r.stderr}")
+        self.assertFalse((hosts / "full" / "ios-live" / "slots" / "1" / "tests").exists())
+        # ...and so is the next new take.
+        r = self.call("b", "lease", "take", IOS_LIVE_OWNER="d/x", **env)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
+        self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
 
     def test_preview_host_gets_warm_counts(self) -> None:
         # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.
         env = dict(IOS_LIVE_HOSTS="cmux10s-mac-mini", IOS_LIVE_SLOTS_PER_HOST="")
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
         conf = (self.host_home / "ios-live" / "host.conf").read_text().split()
-        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600"])
+        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600", "min_free_gib=40"])
         self.ok("b", "lease", "take", IOS_LIVE_PREVIEW_HOSTS="0", **env)
-        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3"])
+        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3", "min_free_gib=40"])
 
 
 if __name__ == "__main__":

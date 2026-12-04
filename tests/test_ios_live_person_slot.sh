@@ -12,7 +12,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 export HOME="$WORK/home" IOS_LIVE_ROOT="$WORK/home/ios-live" FAKE_SIM="$WORK/sim.json" FAKE_LOG="$WORK/calls.log"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1
-unset IOS_LIVE_SLOT IOS_LIVE_PERSON IOS_LIVE_LOCKED
+unset IOS_LIVE_SLOT IOS_LIVE_PERSON IOS_LIVE_LOCKED IOS_LIVE_MIN_FREE_GIB
 # The warm keeper (warm_tick) would build a free slot for real; its off switch is checked at the end.
 export IOS_LIVE_WARM_SLOTS=0
 mkdir -p "$HOME" "$WORK/bin"
@@ -279,8 +279,19 @@ rc=0; out="$(FAKE_DF_FREE=39 bash "$HOST_SH" slot-take agent-w 20 2>&1)" || rc=$
 [[ "$rc" == 3 ]] || fail "a new take under the floor: rc $rc, not 3 ($out)"
 [[ "$out" == *": Data 39 GiB free, under the 40 GiB floor; no new slot here"* ]] || fail "the floor refusal: $out"
 [[ "$(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)" == "{}" ]] || fail "a take under the floor held the free slot 3"
+# A free slot that is built (the warm keeper's): a built-only take would get it over the floor, not under it.
+printf '{"base": "%s"}\n' "cccccccccccccccccccccccccccccccccccccccc" >"$IOS_LIVE_ROOT/slots/3/state.json"
 rc=0; FAKE_DF_FREE=39 bash "$HOST_SH" slot-take agent-w 20 built >/dev/null 2>&1 || rc=$?
-[[ "$rc" == 3 ]] || fail "a built-only take under the floor: rc $rc, not 3"
+[[ "$rc" == 3 && "$(IOS_LIVE_SLOT=3 bash "$HOST_SH" lease show)" == "{}" ]] || fail "a built-only take under the floor: rc $rc, not 3, or it held the built slot 3"
+rm "$IOS_LIVE_ROOT/slots/3/state.json"
+# A floor with a leading zero is base 10 (040 is 40, not octal 32); a bad one is refused, never read as no floor.
+rc=0; out="$(FAKE_DF_FREE=39 IOS_LIVE_MIN_FREE_GIB=040 bash "$HOST_SH" slot-take agent-w 20 2>&1)" || rc=$?
+[[ "$rc" == 3 && "$out" == *"under the 40 GiB floor"* ]] || fail "floor 040 under 39 GiB free: rc $rc ($out)"
+rc=0; out="$(FAKE_DF_FREE=39 IOS_LIVE_MIN_FREE_GIB=4x bash "$HOST_SH" slot-take agent-w 20 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *"bad IOS_LIVE_MIN_FREE_GIB 4x"* ]] || fail "a bad floor: rc $rc ($out)"
+# Under the floor, a take that fails for its own reason (MIN not a number) keeps its own exit, not the floor's 3.
+rc=0; out="$(FAKE_DF_FREE=39 bash "$HOST_SH" slot-take agent-w soon 2>&1)" || rc=$?
+[[ "$rc" != 0 && "$rc" != 3 && "$out" != *"GiB floor"* ]] || fail "a failed take under the floor read as the floor: rc $rc ($out)"
 n="$(FAKE_DF_FREE=39 bash "$HOST_SH" slot-take agent-y 20 2>&1 | tail -n 1)"
 [[ "$n" == 2 ]] || fail "agent-y's renewal of slot 2 under the floor: got $n"
 tail -n 1 "$IOS_LIVE_ROOT/leases.jsonl" | grep -q '"event": "renew".*"owner": "agent-y"' || fail "not logged as a renewal: $(tail -n 1 "$IOS_LIVE_ROOT/leases.jsonl")"

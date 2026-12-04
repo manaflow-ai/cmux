@@ -90,8 +90,9 @@ for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off
   sends the shard to the fleet);
 - starts no warm build (the line goes to `~/ios-live/logs/supervise.log`, at most once per `IOS_LIVE_WARM_EVERY`).
 
-Like the slot count, the client passes the floor on each `lease take`, and host.sh keeps it in `host.conf` for the
-supervisor.
+The client sends its floor (40 when unset) with every host command, so one caller's floor never decides another's;
+host.sh keeps the last `lease take`'s in `host.conf` for the supervisor. A client older than this floor sends none, and
+its host commands still take slots and start runs on a full host until its checkout is past this change.
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
