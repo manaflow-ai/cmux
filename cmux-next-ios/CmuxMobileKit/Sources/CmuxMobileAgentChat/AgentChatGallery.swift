@@ -145,6 +145,10 @@ struct AgentChatGalleryHost: View {
     private func open(_ what: Set<GalleryOpen>) {
         guard !what.isEmpty else { return }
         for turn in store.turns {
+            // A finished turn's work is under its "Worked for" folds: open them to show it.
+            if what.contains(.worked) || what.contains(.tools) || what.contains(.groups) || what.contains(.diffs) {
+                for key in MacTurnFold.keys(turn) { surface.disclosures.set(key, true) }
+            }
             for row in turn.rows {
                 switch row {
                 case .thought where what.contains(.thoughts):
@@ -164,7 +168,11 @@ struct AgentChatGalleryHost: View {
     }
 }
 
-enum GalleryOpen: Hashable { case thoughts, tools, groups, diffs }
+enum GalleryOpen: Hashable {
+    case thoughts, tools, groups, diffs
+    /// Every finished turn's "Worked for" fold.
+    case worked
+}
 
 /// A step of a scenario's live part, played after its replay.
 enum GalleryStep {

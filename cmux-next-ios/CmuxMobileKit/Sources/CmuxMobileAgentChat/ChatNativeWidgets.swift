@@ -186,7 +186,7 @@ struct ChatNativeWidgets {
         var drawn = Drawn()
         let failed = calls.contains(where: \.isFailed)
         let font = styles.font(.subheadline)
-        let summary = text(wording.summary(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let summary = text(MacToolRun.label(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
         var duration: NSAttributedString?
         if let start = calls.compactMap(\.startedAt).min(), let end = calls.compactMap(\.endedAt).max(),
@@ -210,7 +210,7 @@ struct ChatNativeWidgets {
                                                                     width: durationSize.width, height: durationSize.height)))
         }
         drawn.symbols.append(mark)
-        let label = [wording.summary(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
+        let label = [MacToolRun.label(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
         drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
                                 label: label, isDisclosure: true))
         drawn.accessibilityLabel = label
