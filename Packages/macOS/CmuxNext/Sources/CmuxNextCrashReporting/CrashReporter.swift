@@ -66,11 +66,12 @@ public final class CrashReporter: Sendable {
     /// sign-out or team change after one. A launch that never sees a member keeps the record.
     /// - Parameters:
     ///   - members: The signed-in cmux team member over time.
-    ///   - defaults: The app's own defaults.
-    public func followTeamMembers(_ members: ObservationStream<CrashTeamMember?>, defaults: UserDefaults = .standard) {
+    ///   - defaultsSuite: The defaults suite the record goes to; nil is the app's own (`.standard`).
+    public func followTeamMembers(_ members: ObservationStream<CrashTeamMember?>, defaultsSuite: String? = nil) {
         // task-owner: lives for the app; ends when `members` ends.
         Task { [self] in
-            var record = CrashReportIdentity.TeamMemberRecord(defaults: defaults)
+            // A suite name, not a UserDefaults: the task needs only Sendable values.
+            var record = CrashReportIdentity.TeamMemberRecord(defaults: defaultsSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard)
             for await member in members {
                 setTeamMember(member)
                 record.note(member)
