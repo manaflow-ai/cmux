@@ -226,26 +226,35 @@ import Testing
         #expect(listWindowsCount(connection) == 1)
     }
 
-    /// On a first attach, window 1's rects reply has landed and it waits in the initial batch for
-    /// window 2. Window 2 then goes away without a `%window-close` reaching cmux, so its fetch
-    /// fails and a later window list reports only window 1. Window 1's layout is already current,
-    /// so nothing is fetched, and the batch must still publish window 1 rather than wait forever
-    /// for a reply that no fetch will send.
+    /// A snapshot removes the last window awaiting rects and reorders the survivors. It must
+    /// publish the initial batch in the new order even though no more rects need fetching.
     @Test func windowListThatDropsTheLastAwaitingWindowStillPublishesTheInitialBatch() {
         let (connection, writer, pipe) = attachedConnection()
         defer { writer.close(); try? pipe.fileHandleForReading.close() }
 
-        reply(connection, lines: [windowLine(1), windowLine(2)])
+        reply(connection, lines: [windowLine(1), windowLine(2), windowLine(3)])
+        for _ in 0..<2 {
+            answerUntilPaneRectsAtHead(connection)
+            guard case let .paneRects(windowId, _)? = connection.pendingCommandKindsForTesting.first else {
+                Issue.record("the window list queued too few rects fetches")
+                return
+            }
+            reply(connection, lines: [rectsLine(windowId)])
+        }
         answerUntilPaneRectsAtHead(connection)
-        guard case let .paneRects(first, _)? = connection.pendingCommandKindsForTesting.first else {
-            Issue.record("the window list queued no rects fetch")
+        guard case let .paneRects(gone, _)? = connection.pendingCommandKindsForTesting.first else {
+            Issue.record("the window list did not queue the last rects fetch")
             return
         }
-        let kept = first
-        let gone = kept == 1 ? 2 : 1
-        reply(connection, lines: [rectsLine(kept)])
+        let kept = [3, 2, 1].filter { $0 != gone }
         #expect(connection.windowsByID.isEmpty)
         #expect(connection.initialBatchAwaiting == [gone])
+        var publishedOrders: [[Int]] = []
+        let token = connection.addObserver(onTopologyChanged: {
+            let order = connection.windowOrder.filter { connection.windowsByID[$0] != nil }
+            if !order.isEmpty { publishedOrders.append(order) }
+        })
+        defer { connection.removeObserver(token) }
 
         connection.requestWindows()
         // tmux cannot find the vanished window, so its fetch fails, and the retry queues behind
@@ -253,18 +262,18 @@ import Testing
         failHeadPaneRects(connection)
         while let kind = connection.pendingCommandKindsForTesting.first {
             if case .listWindows = kind {
-                reply(connection, lines: [windowLine(kept)])
+                reply(connection, lines: kept.map { windowLine($0) })
                 break
             }
             reply(connection, lines: [])
         }
 
-        #expect(connection.windowsByID[kept] != nil, "the initial batch never published")
+        #expect(publishedOrders.first == kept)
         #expect(connection.initialBatchAwaiting == nil)
-        #expect(connection.windowOrder == [kept])
+        #expect(connection.windowOrder == kept)
         // The retry for the vanished window fails too; nothing changes.
         failHeadPaneRects(connection)
-        #expect(connection.windowsByID.keys.sorted() == [kept])
+        #expect(connection.windowsByID.keys.sorted() == kept.sorted())
     }
 
     // MARK: - Re-lists with unchanged layouts
@@ -531,6 +540,32 @@ import Testing
         #expect(windows.allSatisfy { connection.windowsByID[$0]?.width == 100 })
         #expect(notifies == 1)
         #expect(rebuilds() == 1)
+    }
+
+    @Test func windowRenamePublishesBeforeTheNextRectsReplyInTheSameRead() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+        reply(connection, lines: [windowLine(1), windowLine(2)])
+        drain(connection, windows: [1, 2])
+
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 1, layout: layout(1, columns: 100, rows: 30),
+            visibleLayout: layout(1, columns: 100, rows: 30), zoomed: false
+        ))
+        #expect(paneRectsWindows(connection) == [1])
+        var observedWidths: [Int] = []
+        let token = connection.addObserver(onTopologyChanged: {
+            if connection.windowsByID[2]?.name == "renamed", let width = connection.windowsByID[1]?.width {
+                observedWidths.append(width)
+            }
+        })
+        defer { connection.removeObserver(token) }
+
+        let wire = "%window-renamed @2 renamed\r\n"
+            + replyBlock(number: 100, lines: [rectsLine(1, columns: 100, rows: 30)])
+        connection.ingest(Data(wire.utf8))
+
+        #expect(observedWidths == [80, 100])
     }
 
     /// Collapsing topology notifications must not reorder them against other events. A
