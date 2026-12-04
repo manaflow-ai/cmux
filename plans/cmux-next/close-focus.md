@@ -77,8 +77,9 @@ the strip's scroll function (column-scroll.md).
 - A rejected close (the tab or pane comes back) does not move focus back.
 - Zoom: Toggle Pane Zoom shows one pane of a screen alone and hides the others, floating panes
   too (`LayoutMapping.map` drops them while zoomed); it closes none. The app sends a zoomed
-  screen's hidden panes as one column flagged `reserved = 1` (`LayoutMapping.hiddenByZoom`,
-  `FocusMachine`). The reducer keeps them in the focus history, never focuses them, and leaves
+  screen's hidden panes as one column flagged `reserved = 1`, id `<first column id>#hidden`
+  (`LayoutMapping.hiddenByZoom`, `FocusMachine`), only when the linked reducer reports the
+  capability (`cmux_focus_topology_features` bit 0); else it sends what it sent before. The reducer keeps them in the focus history, never focuses them, and leaves
   them out of its recent-panes list. So Cmd-W on a zoomed pane goes to the pane used last, as with
   no zoom. A zoomed pane's close sends no predicted topology (`LayoutModel.closableScreen`): the
   daemon's unzoomed echo decides. Known limit: under `previousNeighbor`, a close during a zoom

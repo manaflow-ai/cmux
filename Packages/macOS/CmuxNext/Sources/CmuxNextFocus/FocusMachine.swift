@@ -11,8 +11,9 @@ import Foundation
 /// no daemon round trip. Not thread-safe: one per window, on the main actor.
 public nonisolated final class FocusMachine {
     /// The router that keeps this window's focus, and the window's key there (each call names it).
-    let input: FocusInput
-    let window: [UInt8]
+    /// `sendsHiddenPanes`: the linked reducer reads a `reserved = 1` column as the panes a zoom hides (`cmux_focus_topology_features`
+    /// bit 0); else ``FocusTopology/hidden`` is not sent, as an older reducer would take that column as a real one.
+    let input: FocusInput, window: [UInt8], sendsHiddenPanes: Bool
 
     /// One reduction's reply: whether the focus changed, the effects to apply, and what the
     /// window's address bar memory (Chrome's per-tab omnibox focus, kept by the machine) asks:
@@ -23,10 +24,10 @@ public nonisolated final class FocusMachine {
     /// The event that asks for a remembered tab's address bar back.
     public static let returnToOmnibar = FocusEvent.focusTarget(.addressBar, source: .programmatic)
 
-    /// A machine whose focus `input` keeps (the app's one router); with none, a router of its own.
-    public init(input: FocusInput = FocusInput()) {
-        self.input = input
-        window = input.openWindow()
+    /// A machine whose focus `input` keeps (the app's one router); with none, a router of its own. `sendsHiddenPanes`: by
+    /// default the linked reducer's answer (one library per process: a warm swap relaunches the app).
+    public init(input: FocusInput = FocusInput(), sendsHiddenPanes: Bool = cmux_focus_topology_features() & 1 != 0) {
+        (self.input, self.sendsHiddenPanes, window) = (input, sendsHiddenPanes, input.openWindow())
     }
 
     deinit {
@@ -80,7 +81,8 @@ public nonisolated final class FocusMachine {
         }
         for (index, screen) in topology.screens.enumerated() {
             // A zoom's hidden panes go last, as one column flagged `reserved = 1`: not a column of the layout (close-focus.md, "Zoom").
-            let hidden = topology.hidden.indices.contains(index) && !topology.hidden[index].isEmpty ? [FocusTopology.Column(id: screen.first?.id ?? "zoom", panes: topology.hidden[index])] : []
+            let hidden = sendsHiddenPanes && topology.hidden.indices.contains(index) && !topology.hidden[index].isEmpty
+                ? [FocusTopology.Column(id: (screen.first?.id ?? "") + "#hidden", panes: topology.hidden[index])] : [] // no real column has this id
             for (column, reserved) in screen.map({ ($0, UInt32(0)) }) + hidden.map({ ($0, UInt32(1)) }) {
                 let start = UInt32(columnPanes.count)
                 for pane in column.panes { columnPanes.append(wire.put(pane)); siblings.append(wire.put(column.siblings[pane])) }

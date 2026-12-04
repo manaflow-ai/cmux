@@ -85,6 +85,15 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
         self.hidden = hidden
     }
 
+    /// A journal entry or checkpoint from before `hidden` existed has no such key: it hid nothing.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        workspace = try values.decodeIfPresent(String.self, forKey: .workspace)
+        panes = try values.decode([Pane].self, forKey: .panes)
+        screens = try values.decode([[Column]].self, forKey: .screens)
+        hidden = try values.decodeIfPresent([[String]].self, forKey: .hidden) ?? []
+    }
+
     public func pane(_ id: String) -> Pane? { panes.first { $0.id == id } }
 
     public func contains(pane id: String) -> Bool { panes.contains { $0.id == id } }
