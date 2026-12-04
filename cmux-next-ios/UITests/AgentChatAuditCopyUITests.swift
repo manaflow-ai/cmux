@@ -19,6 +19,20 @@ final class AgentChatAuditCopyUITests: XCTestCase {
         XCTAssertEqual(note.label, "Paused after an error: Claude is rate limited or out of capacity.")
     }
 
+    /// At AX5 the note's reason and Resume sat side by side: "Pause d aft…" and "Re-su-me", one
+    /// syllable a line. Resume now goes under the reason, on one line.
+    @MainActor
+    func testPausedQueueNoteStacksAtAX5() {
+        let app = launch("queue-paused", category: "UICTContentSizeCategoryAccessibilityXXXL")
+        let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paused after")).firstMatch
+        let resume = app.buttons["chat.queue.resume"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "no paused-queue note at AX5")
+        XCTAssertTrue(resume.waitForExistence(timeout: 5), "no Resume at AX5")
+        shot(app, "audit-copy__queue-paused__ax5")
+        XCTAssertGreaterThanOrEqual(resume.frame.minY, note.frame.maxY - 1, "Resume sits beside the reason: \(resume.frame) vs \(note.frame)")
+        XCTAssertGreaterThan(resume.frame.width, resume.frame.height, "Resume wraps a syllable a line: \(resume.frame)")
+    }
+
     @MainActor
     func testCodexDroppedStreamReadsAsUnreachable() {
         let app = launch("failed-codex")
@@ -40,9 +54,10 @@ final class AgentChatAuditCopyUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ id: String) -> XCUIApplication {
+    private func launch(_ id: String, category: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-cmux-mobile-agent-chat-gallery", id, "-cmux-mobile-gallery-appearance", "light"]
+        if let category { app.launchArguments += ["-UIPreferredContentSizeCategoryName", category] }
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.\(id)"].waitForExistence(timeout: 30),
                       "the gallery's \(id) state never became ready")
