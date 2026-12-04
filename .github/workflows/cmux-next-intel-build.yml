@@ -21,9 +21,6 @@
 name: cmux NEXT Intel build
 
 on:
-  # TRY ONLY, removed before review: registers the workflow from this lane branch (a dispatch needs it known).
-  push:
-    branches: [lane/intel-build-dec7]
   workflow_dispatch:
     inputs:
       launch_seconds:
