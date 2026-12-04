@@ -7,14 +7,18 @@ on:
 permissions:
   contents: read
 jobs:
-  linux-small:
-    runs-on: nscloud-ubuntu-24.04-amd64-2x4
-    timeout-minutes: 5
-    steps:
-      - run: nproc; uname -a
-  mac-small:
-    runs-on: nscloud-macos-tahoe-arm64-6x14
+  mac-12x28:
+    runs-on: nscloud-macos-tahoe-arm64-12x28
     timeout-minutes: 10
     steps:
-      - run: |
-          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; ls -d /Applications/Xcode*.app
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+  mac-6x14-cache:
+    runs-on: [nscloud-macos-tahoe-arm64-6x14-with-cache, nscloud-cache-tag-ns-probe]
+    timeout-minutes: 10
+    steps:
+      - run: df -h /cache || mount
+  mac-latest:
+    runs-on: nscloud-macos-tahoe-latest-arm64-6x14
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; ls -d /Applications/Xcode*.app
