@@ -103,6 +103,7 @@ public final class ChatBenchRecorder {
     private func begin(_ phase: String) {
         end()
         var next = Window(phase: phase, start: CACurrentMediaTime(), pagesAtStart: ChatBenchFixture.pagesDelivered)
+        next.countersAtStart = ChatBench.probe?.benchCounters ?? [:]
         switch phase {
         case "stream":
             if let store = ChatBench.store {
@@ -274,6 +275,12 @@ public final class ChatBenchRecorder {
             memoryEndMB: round2(memory), memoryPeakMB: round2(max(w.memoryPeakMB, memory)),
             holeFrames: w.holeFrames, framesWithRows: w.rowFrames,
             pagesLanded: ChatBenchFixture.pagesDelivered - w.pagesAtStart, notes: w.notes)
+        let counters = ChatBench.probe?.benchCounters ?? [:]
+        if !counters.isEmpty {
+            var delta: [String: Double] = [:]
+            for (name, value) in counters { delta[name] = round2(value - (w.countersAtStart[name] ?? 0)) }
+            result.engine = delta
+        }
         switch w.phase {
         case "open":
             result.timeToFirstRowsMs = w.firstRowsAt.map { round2(($0 - w.start) * 1000) }
@@ -494,6 +501,8 @@ public final class ChatBenchRecorder {
         var driftMax: CGFloat = 0
         var anchorsLost = 0
         var pagesReleased = 0
+        // The engine's own counts when the phase began (`ChatBenchProbe.benchCounters`).
+        var countersAtStart: [String: Double] = [:]
         // The followed bottom: the composer's top minus the newest row's bottom, per frame.
         var bottomGaps: [CGFloat] = []
         var dock: [DockSample] = []
@@ -549,6 +558,8 @@ struct ChatBenchPhaseResult: Codable {
     var transcriptLockstepMaxPt: Double?
     var transcriptRepinErrorPt: Double?
     var composerGrowthPt: Double?
+    /// The engine's own counts over the phase (`ChatBenchProbe.benchCounters`), when it reports any.
+    var engine: [String: Double]?
 
     var line: String {
         var parts = ["\(phase) \(String(format: "%.1f", seconds))s", "frames=\(frames)", "hitch=\(hitchMsPerSecond)ms/s",

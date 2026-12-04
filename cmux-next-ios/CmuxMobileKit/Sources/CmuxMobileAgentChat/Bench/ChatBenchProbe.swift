@@ -31,10 +31,15 @@ protocol ChatBenchProbe: AnyObject {
     /// the bench measures the one whose view covers the window's centre (a pager keeps neighbour
     /// chats loaded beside the one on screen).
     var benchView: UIView? { get }
+    /// The engine's own running counts (e.g. frames a row showed no pixels yet, main-thread fallback draws,
+    /// cell reuses), default none: each phase's result carries their change over the phase as `engine`.
+    /// The judge reads them as the engine's account, beside the bench's own meters.
+    var benchCounters: [String: Double] { get }
 }
 
 extension ChatBenchProbe {
     var benchView: UIView? { benchScrollView }
+    var benchCounters: [String: Double] { [:] }
 
     func benchScroll(by dy: CGFloat) -> CGFloat {
         guard let scroll = benchScrollView else { return 0 }
