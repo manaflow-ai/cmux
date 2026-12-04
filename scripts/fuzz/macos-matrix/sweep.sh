@@ -4,12 +4,14 @@
 # images only (about 25 GB each), never the whole matrix (about 900 GB). Run it ON a Tart host.
 #
 #   sweep.sh run --build NEW.zip [--from OLD.zip] [--versions 14.0,15.0-rc,...] [--lanes 2]
-#                [--suites basics,upgrade,fuzz] [--minutes 10] [--seed 1] [--work DIR] [--floor-gb 100]
+#                [--suites basics,upgrade,fuzz,exports] [--libraries FILE] [--minutes 10] [--seed 1] [--work DIR]
+#                [--floor-gb 100]
 #   sweep.sh status [--work DIR]          one line per release: state, suites, verdicts, host
 #
 # --versions  names from versions.json (default: every release this host can run). A release whose
 #             major is above the host's, or whose version is above the host's within the same major, is
 #             skipped as `needs-newer-host` (Virtualization.framework runs a guest no newer than the host).
+# --libraries the exports suite's install names (macho_minos.py linked APP, plus the SDK's public libraries).
 # --lanes     releases at a time (Apple allows 2 macOS guests per host; default 2).
 # Each lane claims the next release (an atomic mkdir in WORK/sweep/claims), pulls it into the lane's own
 # TART_HOME, runs vm.sh once per suite (fuzz: --minutes, --seed, --hang-ms 2000), deletes the clone and
@@ -19,12 +21,13 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 VERSIONS_JSON="$HERE/versions.json"
 cmd=${1:-}; shift || true
-WORK=${FUZZ_WORK:-$HOME/mfz/work}; BUILD=""; FROM=""; ONLY=""; LANES=2; SUITES=basics,upgrade,fuzz; MINUTES=10; SEED=1
+WORK=${FUZZ_WORK:-$HOME/mfz/work}; BUILD=""; FROM=""; ONLY=""; LIBRARIES=""; LANES=2; SUITES=basics,upgrade,fuzz; MINUTES=10; SEED=1
 FLOOR_GB=100
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --build) BUILD=$2; shift 2 ;;
     --from) FROM=$2; shift 2 ;;
+    --libraries) LIBRARIES=$2; shift 2 ;;
     --versions) ONLY=$2; shift 2 ;;
     --lanes) LANES=$2; shift 2 ;;
     --suites) SUITES=$2; shift 2 ;;
@@ -66,6 +69,7 @@ fi
 [[ "$cmd" == run ]] || { echo "usage: sweep.sh run|status (see --help)" >&2; exit 2; }
 [[ -f "$BUILD" ]] || { echo "--build NEW (.zip, .app or .dmg) is required" >&2; exit 2; }
 [[ ",$SUITES," != *,upgrade,* || -e "$FROM" ]] || { echo "the upgrade suite needs --from OLD" >&2; exit 2; }
+[[ ",$SUITES," != *,exports,* || -f "$LIBRARIES" ]] || { echo "the exports suite needs --libraries FILE" >&2; exit 2; }
 TART_BIN=${TART_BIN:-$(command -v tart || ls -d "$HOME"/mfz/tools/tart-*/tart.app/Contents/MacOS/tart 2>/dev/null | tail -1 || true)}
 [[ -x "$TART_BIN" ]] || { echo "no tart binary (images.json names the release)" >&2; exit 2; }
 export TART_BIN FUZZ_HOST_LOCK=none
@@ -124,6 +128,7 @@ run_release() {  # run_release LANE VERSION REF DISK_GB
     case "$suite" in
       fuzz) args=(--suite fuzz --seed "$SEED" --minutes "$MINUTES") ;;
       upgrade) args=(--suite upgrade --from "$FROM") ;;
+      exports) args=(--suite exports --libraries "$LIBRARIES") ;;
       *) args=(--suite "$suite") ;;
     esac
     t0=$SECONDS

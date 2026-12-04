@@ -149,6 +149,12 @@ class Upgrade(Basics):
             "codesign": f"codesign --verify --deep --strict {app} 2>&1 | tail -5; echo status=$?",
             "spctl": f"spctl --assess --type execute -vv {app} 2>&1 | tail -5",
             "xattr": f"xattr {app} 2>&1 | head",
+            # A launch that exits 0 at once handed off to a copy it thinks runs (SingleInstanceHandoff): who holds
+            # the single-instance lock, what the owner record says, and the app's own launch log lines.
+            "instance_lock": "for f in ~/Library/'Application Support'/com.cmuxterm.app.nightly/instance.*; do "
+                             "echo \"== $f\"; cat \"$f\" 2>/dev/null; echo; lsof \"$f\" 2>&1 | head; done",
+            "launch_log": "log show --last 5m --style compact --predicate 'subsystem == \"com.cmuxterm.app.next\" "
+                          "AND category == \"launch\"' 2>/dev/null | tail -40",
             "unified_log": "log show --last 4m --style compact --predicate "
                            "'(process == \"kernel\" OR process == \"amfid\" OR process == \"syspolicyd\" OR "
                            "process == \"launchd\" OR process == \"taskgated\" OR eventMessage CONTAINS[c] \"cmux\") "

@@ -225,9 +225,11 @@ class Basics:
         self.result["os"] = g.sh("sw_vers -productVersion").stdout.strip()
         self.result["os_build"] = g.sh("sw_vers -buildVersion").stdout.strip()
         # Which releases export the call the 14.0 daemon abort was about (scripts/ci/macos-floor).
-        has = g.sh("dyld_info -exports /usr/lib/system/libsystem_kernel.dylib 2>/dev/null"
-                   " | grep -c '_proc_signal_with_audittoken$'")
-        self.result["os_exports_proc_signal_with_audittoken"] = has.stdout.strip() not in ("", "0")
+        # dlsym through perl (every guest has it; dyld_info needs the Command Line Tools on 15 and later):
+        # true, false, or None when the check itself failed.
+        has = g.sh("""perl -MDynaLoader -e '$h = DynaLoader::dl_load_file("/usr/lib/libSystem.B.dylib", 0) or exit 2;"""
+                   """ print DynaLoader::dl_find_symbol($h, "proc_signal_with_audittoken") ? "yes" : "no"'""")
+        self.result["os_exports_proc_signal_with_audittoken"] = {"yes": True, "no": False}.get(has.stdout.strip())
         plist = shlex.quote(g.app + "/Contents/Info.plist")
         self.result["app_version"] = g.sh(f"/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' {plist}").stdout.strip()
         g.sh(": >/tmp/cmux-fuzz-app.log")

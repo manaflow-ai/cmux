@@ -165,14 +165,26 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
   local vnc; vnc=$(grep -Eo 'vnc://[^ ]+' "$out/tart-run.log" | head -1)
   local vncarg; vncarg=$(python3 -I -c 'import sys,urllib.parse as u;p=u.urlparse(sys.argv[1]);print("%s:%s:%s"%(p.hostname,p.port,u.unquote(p.password or "")))' "$vnc")
   if [[ "$SUITE" == exports ]]; then
-    # dyld_info reads the shared cache; the guest has perl, not python3 (vanilla images have no CLT).
-    local collect='my (@q, %seen) = map { chomp; $_ } grep { /\S/ } <STDIN>;
-      while (defined(my $l = shift @q)) { next if $seen{$l}++; my $o = qx(/usr/bin/dyld_info -exports \Q$l\E 2>&1);
-        my $d = qx(/usr/bin/dyld_info -linked_dylibs \Q$l\E 2>&1);
-        $d = qx(/usr/bin/dyld_info -dependents \Q$l\E 2>&1) if $d =~ /unknown option/;
+    # dyld_info reads the shared cache; the guest has perl, not python3 (vanilla images have no CLT). From macOS 15
+    # on, the guest's /usr/bin/dyld_info is only the Command Line Tools shim (it runs nothing without them), so the
+    # host's toolchain dyld_info (minos 14.0) and the libLTO it loads go to the guest and run there instead.
+    local dyld_info=/usr/bin/dyld_info
+    if ! ssh "${SSHB[@]}" "admin@$ip" '/usr/bin/dyld_info -exports /usr/lib/libSystem.B.dylib 2>&1 | grep -q -- -exports:' </dev/null; then
+      local tool; tool=$(xcrun -f dyld_info 2>/dev/null || true)
+      [[ -x "$tool" && -f "$(dirname "$tool")/../lib/libLTO.dylib" ]] || { echo "the guest's dyld_info is a CLT shim and the host has no toolchain dyld_info" >"$out/failure"; return 1; }
+      ssh "${SSHB[@]}" "admin@$ip" 'mkdir -p ~/dyldtool/bin ~/dyldtool/lib' </dev/null
+      scp "${SSHB[@]}" -q "$tool" "admin@$ip:dyldtool/bin/dyld_info" </dev/null
+      scp "${SSHB[@]}" -q "$(dirname "$tool")/../lib/libLTO.dylib" "admin@$ip:dyldtool/lib/libLTO.dylib" </dev/null
+      dyld_info=/Users/admin/dyldtool/bin/dyld_info
+      echo "host toolchain dyld_info: $tool" >"$out/dyld-info-from-host"
+    fi
+    local collect='my $t = shift @ARGV; my (@q, %seen) = map { chomp; $_ } grep { /\S/ } <STDIN>;
+      while (defined(my $l = shift @q)) { next if $seen{$l}++; my $o = qx(\Q$t\E -exports \Q$l\E 2>&1);
+        my $d = qx(\Q$t\E -linked_dylibs \Q$l\E 2>&1);
+        $d = qx(\Q$t\E -dependents \Q$l\E 2>&1) if $d =~ /unknown option/;
         print "### $l\n$o#### dependents\n$d"; push @q, $d =~ /re-export\S*\s+(\/\S+)/mg }'
     { ssh "${SSHB[@]}" "admin@$ip" 'echo "### sw_vers"; sw_vers' </dev/null
-      ssh "${SSHB[@]}" "admin@$ip" "/usr/bin/perl -e $(printf %q "$collect")" <"$LIBRARIES"; } | gzip -9 >"$out/exports.txt.gz"
+      ssh "${SSHB[@]}" "admin@$ip" "/usr/bin/perl -e $(printf %q "$collect") $dyld_info" <"$LIBRARIES"; } | gzip -9 >"$out/exports.txt.gz"
     python3 -I - "$out" <<'PY'
 import gzip, json, os, sys
 out = sys.argv[1]
