@@ -1,6 +1,5 @@
 public import CmuxNextDaemon
 import CmuxNextCompat
-import Observation
 
 /// Search Tabs' agent chat titles (``ControlTabSearchFacts/titles``), kept per workspace between
 /// snapshot publishes, like ``ControlWorkspaceInfoCache``'s entries. Each workspace's titles are
@@ -15,11 +14,14 @@ public final class ControlTabTitleCache {
         let model: WorkspaceModel
         let titles: [String: String]
         let generation: UInt64
+        /// The tracking of this build: its wake is counted (`ObservationWakes`) under this instance.
+        let tracking: SingleArmedTracking
 
-        init(model: WorkspaceModel, titles: [String: String], generation: UInt64) {
+        init(model: WorkspaceModel, titles: [String: String], generation: UInt64, tracking: SingleArmedTracking) {
             self.model = model
             self.titles = titles
             self.generation = generation
+            self.tracking = tracking
         }
     }
 
@@ -28,6 +30,8 @@ public final class ControlTabTitleCache {
     private var order: [ObjectIdentifier] = []
     private var merged: [String: String] = [:]
     private var nextGeneration: UInt64 = 0
+    /// Workspaces whose titles were built (not reused) since the cache was made: tests read the delta of one publish.
+    private(set) var builds = 0
     /// Generations whose tracking fired; written inside the mutation.
     private nonisolated let stale = Mutex<Set<UInt64>>([])
     private nonisolated let onStale: @Sendable () -> Void
@@ -70,12 +74,16 @@ public final class ControlTabTitleCache {
 
     private func make(_ model: WorkspaceModel, build: (WorkspaceModel) -> [String: String]) -> Entry {
         nextGeneration &+= 1
+        builds += 1
         let generation = nextGeneration
-        let titles = withObservationTracking { build(model) } onChange: { [weak self] in
+        // One tracking per build, through the counted wrapper: a change that stales many workspaces' titles shows in
+        // a wake count as one wake per workspace (ActionWakesDoNotGrowWithSessionTests).
+        let tracking = SingleArmedTracking()
+        let titles = tracking.track(shape: []) { build(model) } onChange: { [weak self] in
             guard let self else { return }
             self.stale.withLock { _ = $0.insert(generation) }
             self.onStale()
         }
-        return Entry(model: model, titles: titles, generation: generation)
+        return Entry(model: model, titles: titles, generation: generation, tracking: tracking)
     }
 }

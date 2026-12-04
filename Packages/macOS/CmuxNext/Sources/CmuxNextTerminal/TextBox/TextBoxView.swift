@@ -2,6 +2,7 @@ package import AppKit
 package import CmuxNextDesign
 package import CmuxNextIcons
 package import Observation
+import CmuxNextCompat
 
 /// The TextBox strip under a terminal: the submit action button (click or Shift-Tab changes it),
 /// the multi-line editor with its placeholder, and Add Files. It grows with its lines up to
@@ -76,7 +77,7 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     /// Shows the model's text, action and visibility now and on every change.
     private func follow() {
-        let (text, action, visible) = withObservationTracking {
+        let (text, action, visible) = SingleArmedTracking().track(shape: []) {
             (model.text, model.action, model.isVisible)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
