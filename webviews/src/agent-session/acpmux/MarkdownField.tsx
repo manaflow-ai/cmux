@@ -551,6 +551,10 @@ const KEEP_CARET_MS = 100;
 /// How soon after `compositionend` a keyCode-229 Return is the commit key (WebKit sends it after
 /// the event); same window as ProseMirror's Safari guard.
 const COMMIT_RETURN_MS = 500;
+/// How long a composition goes with no sign of life (no composition event, input method key or
+/// composing input) before a line break input with no key behind it (Dictation's "new paragraph")
+/// reads it as lost. An input method's own paragraph input comes right after its key.
+const LOST_COMPOSITION_MS = 1_000;
 
 /// ProseMirror's after-composition guard (prosemirror-view 1.42 `inOrNearComposition`: on WebKit it
 /// drops any key within 500 ms of a composition's end), spent as ProseMirror spends it, for a key
@@ -1164,6 +1168,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       let pasting = false;
       // When the last composition ended (event timeStamp), for the Return that commits it.
       let compositionEndedAt = -Infinity;
+      // When the open composition last showed it is live (event timeStamp): its start or update, an input method's key, composing input.
+      let compositionActiveAt = -Infinity;
       // Set from a passed-on Return until its key comes up: a paragraph an input method may still insert for that key is the same Return.
       let returnTaken = false;
       // Whether a Return key is down: a paragraph input with no key behind it (Dictation, a voice tool) is a draft line, never a send.
@@ -1196,17 +1202,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         editorView.dispatch(editorView.state.tr.replaceSelection(slice).scrollIntoView());
         return true;
       };
-      // A key no input method took while the field still holds a composition means the composition
-      // ended and its `compositionend` never reached the field (WebKit ends one on a node the editor
-      // has replaced; macOS inline predictions). Left open, ProseMirror dropped every key into its
-      // keymaps (Shift-Return, Backspace) and `beforeinput` refused each line break, until the next
-      // composition (Lawrence, 2026-12-03: "shift enter in chat gui seems to be broken"). The field
-      // and ProseMirror end it here, as prosemirror-view 1.43 ends its own; no `compositionend` goes
-      // out, so input rules and Dictation's queue never see an end the browser did not send. Then
-      // the key is the person's: neither after-composition guard takes it. A script's key
-      // (`isTrusted` false, as a popup's dismiss Escape) proves nothing and ends nothing.
-      const endLostComposition = (editorView: EditorView, event: KeyboardEvent) => {
-        if (!event.isTrusted || isImeKeyEvent(event) || (!composing.current && !editorView.composing)) return;
+      // A composition whose `compositionend` never reached the field (WebKit ends one on a node the
+      // editor has replaced; macOS inline predictions) left the field composing: ProseMirror 1.42
+      // dropped every key into its keymaps (Shift-Return, Backspace) and `beforeinput` refused each
+      // line break, until the next composition (Lawrence, 2026-12-03: "shift enter in chat gui seems
+      // to be broken"). prosemirror-view 1.43 ends its own on a key or input the browser marks not
+      // composing; the field's flag, the composer's and the menus' must end with it. No
+      // `compositionend` goes out, so input rules and Dictation's queue never see an end the browser
+      // did not send, and neither after-composition guard takes the next key.
+      const endComposition = (editorView: EditorView) => {
         if (editorView.composing) {
           if (endProseComposition) endProseComposition(editorView, true);
           else (editorView as unknown as { input: { composing: boolean } }).input.composing = false;
@@ -1219,6 +1223,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         tellSlash(editorView.state);
         tellEmoji(editorView.state);
         tellMention(editorView.state);
+      };
+      // A key no input method took ends it. A script's key (`isTrusted` false, as a popup's dismiss
+      // Escape) proves nothing and ends nothing.
+      const endLostComposition = (editorView: EditorView, event: KeyboardEvent) => {
+        if (isImeKeyEvent(event)) {
+          compositionActiveAt = event.timeStamp;
+          return;
+        }
+        if (event.isTrusted && (composing.current || editorView.composing)) endComposition(editorView);
       };
       const composerKeys = $prose(
         () =>
@@ -1293,6 +1306,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 beforeinput: (_view, event) => {
                   const returnInput = latest.current.onReturnInput;
                   const input = event as InputEvent;
+                  if (input.isComposing) compositionActiveAt = event.timeStamp;
                   // Without a rich keymap, the browser can still do Cmd-B itself.
                   if (
                     plainInputNow.current &&
@@ -1305,6 +1319,9 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   }
                   if (!returnInput || (input.inputType !== "insertParagraph" && input.inputType !== "insertLineBreak"))
                     return false;
+                  // A line break with no key behind it (Dictation's "new paragraph") long after the composition last showed life: that composition was lost, not this input's.
+                  if (!input.isComposing && composing.current && event.timeStamp - compositionActiveAt > LOST_COMPOSITION_MS)
+                    endComposition(_view);
                   // An input method can emit paragraph input without a keydown; candidate confirmation is still composition even if isComposing is omitted.
                   if (input.isComposing || composing.current) {
                     event.preventDefault();
@@ -1337,9 +1354,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   returnKeyDown = false;
                   return false;
                 },
-                compositionstart: () => {
+                compositionstart: (_view, event) => {
+                  compositionActiveAt = event.timeStamp;
                   composing.current = true;
                   latest.current.onCompositionChange?.(true);
+                  return false;
+                },
+                compositionupdate: (_view, event) => {
+                  compositionActiveAt = event.timeStamp;
                   return false;
                 },
                 compositionend: (_view, event) => {
