@@ -59,6 +59,11 @@ public final class AgentPaneSpareReturns {
     /// came before its pane dropped it), which moves it there now, inside the window. It is sized with the parking
     /// view as every spare, and waits no more. False for a page of another window or of none: the pool holds no
     /// spare that a Cmd-T would attach to the window in the key's turn.
+    ///
+    /// It parks not hidden, as a spare the pool made: its pane hid it when it stopped showing it, and a hidden page
+    /// holds the pushes it is owed (the interface scale, the status look) until it shows, so the Cmd-T that takes it
+    /// sent them in the key's turn, and its first frame could have the old scale. Out of sight in the parking view, it
+    /// takes them as they come; a page there reports hidden to Chromium once it drew (``PageOffscreenParking``).
     public func arrived(_ view: AgentPaneView, in parking: NSView, of window: NSWindow?) -> Bool {
         waiting.removeAll { $0.view == nil || $0.view === view }
         if waiting.isEmpty { expiry.cancel() } // its release came: no deadline while nothing waits
@@ -69,6 +74,7 @@ public final class AgentPaneSpareReturns {
         }
         if view.frame != parking.bounds { view.frame = parking.bounds }
         view.autoresizingMask = [.width, .height]
+        view.isHidden = false
         return true
     }
 

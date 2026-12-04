@@ -17,9 +17,9 @@ extension PageWebView {
             backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
     }
 
-    /// Re-syncs every Chromium page in a view subtree with its AppKit state.
+    /// Re-syncs every page in a view subtree with its AppKit state: what it holds while hidden, then Chromium's view.
     public static func syncChromiumVisibility(in root: NSView) {
-        if let page = root as? PageWebView { page.setChromiumVisibility(true) }
+        if let page = root as? PageWebView { page.sightMayHaveChanged(); page.setChromiumVisibility(true) }
         for child in root.subviews { syncChromiumVisibility(in: child) }
     }
 

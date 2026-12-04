@@ -17,6 +17,17 @@ extension PageRouter {
         return stream.provider.keepsNewestOnly(stream: stream.name)
     }
 
+    /// Whether an event of `sub` waits for the page to show. The page may have come into sight with no callback of its
+    /// own (an ancestor moved from a hidden container into a shown one in the same window), so its view reads its sight
+    /// again first (``sightCheck``): a page found shown sends what it held, and this event goes at once. One walk up
+    /// the page's ancestors per event that would wait.
+    func holds(_ sub: UInt64) -> Bool {
+        guard holdsPushes, keepsNewestOnly(sub) else { return false }
+        held.removeValue(forKey: sub) // this event replaces it, held or sent
+        sightCheck?()
+        return holdsPushes
+    }
+
     /// Sends each held event once (the page shows).
     func releaseHeld() {
         let events = held

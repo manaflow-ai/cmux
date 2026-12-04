@@ -46,6 +46,8 @@ public final class PageRouter {
     public var holdsPushes = false { didSet { if oldValue, !holdsPushes { releaseHeld() } } }
     /// The newest event each whole-state subscription holds while the page is hidden.
     var held: [UInt64: (data: JSONValue, publicationID: UInt64?)] = [:]
+    /// Reads the page's sight again before an event waits (its view sets it, ``holds(_:)``).
+    var sightCheck: (@MainActor () -> Void)?
 
     public init(descriptor: PageDescriptor, routes: [PageRoute]) {
         self.descriptor = descriptor
@@ -59,32 +61,6 @@ public final class PageRouter {
         self.descriptor = descriptor
         self.routes = routes.sorted { $0.prefix.count > $1.prefix.count }
     }
-
-    /// The script that delivers `envelope` to the page.
-    /// One buffer: the envelope's JSON is appended in place, never built and copied.
-    public nonisolated static func receiveScript(_ envelope: JSONValue) -> String {
-        receiveScript(text: receiveText(envelope))
-    }
-
-    /// The same script from the envelope's JSON text (``receiveText(_:)``).
-    public nonisolated static func receiveScript(text: String) -> String {
-        "window.__cmuxPageReceive && window.__cmuxPageReceive(\(text));"
-    }
-
-    /// `envelope` as compact JSON text: the `envelope` argument of ``receiveBody``.
-    public nonisolated static func receiveText(_ envelope: JSONValue) -> String {
-        var text = ""
-        envelope.appendCompactText(to: &text)
-        return text
-    }
-
-    /// The push body WebKit runs with `callAsyncJavaScript`, the envelope's JSON text as its
-    /// `envelope` argument: one fixed text for every push. A new script text per push
-    /// (``receiveScript(_:)``) made WebKit's web process keep each one: +8.45 MB/min at 20 pushes a
-    /// second, -0.48 MB/min with the same data as an argument (RFD 0062, renderer idle growth;
-    /// webviews/bench/webkit-push-growth.bench.ts).
-    public nonisolated static let receiveBody =
-        "window.__cmuxPageReceive && window.__cmuxPageReceive(JSON.parse(envelope));"
 
     // MARK: Page to host
 
@@ -374,7 +350,7 @@ public final class PageRouter {
 
     func deliver(sub: UInt64, _ data: JSONValue, publicationID: UInt64? = nil) {
         guard subscriptions[sub] != nil || builtIn[sub] != nil || activeStreams.contains(sub) else { return }
-        if holdsPushes, keepsNewestOnly(sub) { held[sub] = (data, publicationID); return }
+        if holds(sub) { held[sub] = (data, publicationID); return }
         let seq = (sequences[sub] ?? 0) + 1
         sequences[sub] = seq
         let envelope: JSONValue = ["t": "ev", "sub": .number(Double(sub)), "seq": .number(Double(seq)), "data": data]

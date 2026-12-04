@@ -1,6 +1,13 @@
 import AppKit
 
 extension PageWebView {
+    /// Reads whether the page is hidden again, for a view that moved an ancestor of the page inside its window (a pane
+    /// took its content back from a parking, a tab came from another pane): AppKit may tell the page nothing then, and
+    /// what it held while hidden (``PageShownPushes``) goes once it shows. One walk up the page's ancestors.
+    public func sightMayHaveChanged() {
+        shownPushes.noteVisibility()
+    }
+
     /// The router's app health ops for this view: the page's heartbeat (``PageNativeOp/pageHeartbeat``)
     /// and its sight (``PageNativeOp/pageSight``).
     func wireHealthOps() {

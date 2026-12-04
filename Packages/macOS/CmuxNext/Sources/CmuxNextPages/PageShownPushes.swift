@@ -45,6 +45,7 @@ final class PageShownPushes {
     /// Starts following the settings the page's look reads; their first values are owed until the page shows.
     func follow() {
         page?.router.holdsPushes = hidden
+        page?.router.sightCheck = { [weak self] in self?.noteVisibility() }
         followUIScale()
         // task-owner: this page's status look; cancelled when this is released
         statusLook = Task { [weak self] in
@@ -98,16 +99,19 @@ final class PageShownPushes {
         push("theme") { $0.applyTheme() }
     }
 
-    /// Runs `send` now while the page shows; else owes it in place of an older push of the same name.
+    /// Runs `send` now while the page shows; else owes it in place of an older push of the same name. A page that
+    /// came into sight with no callback of its own (an ancestor moved from a hidden container into a shown one in the
+    /// same window) is found shown here (``noteVisibility()``, one walk up its ancestors), and what it owes goes now.
     func push(_ name: String, _ send: @escaping @MainActor (PageWebView) -> Void) {
         guard let page else { return }
         guard hidden else { return send(page) }
-        heldCount += 1
         if let index = owed.firstIndex(where: { $0.name == name }) {
             owed[index].send = send
         } else {
             owed.append((name, send))
         }
+        noteVisibility()
+        if hidden { heldCount += 1 }
     }
 
     /// Reads the page's visibility again: its view moved, or it or an ancestor hid or showed. When the page

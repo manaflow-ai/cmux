@@ -115,6 +115,10 @@ extension CEFTab {
             }
         case .address(_, let url):
             machine.apply(.urlChanged(URL(string: url)))
+            // Each main-frame commit reports its address, also one with no `loadStart` (a back/forward-cache restore, a
+            // prerender activation), which can show a renderer that never got this tab's color: the next apply (a show,
+            // a theme change) sends it again, as every show did before the memo. It sends nothing by itself.
+            backgroundSent.forgetDocument()
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }

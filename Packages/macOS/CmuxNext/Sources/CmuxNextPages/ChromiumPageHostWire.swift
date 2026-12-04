@@ -115,6 +115,9 @@ nonisolated struct ChromiumPageHostWire {
         return String(array.dropFirst().dropLast())
     }
 
+    /// The host's failure envelope for a reply that is not JSON: the page's promise settles with it.
+    static let invalidReply = #"{"ok":false,"error":{"code":"native.invalid_reply","userMessage":"Invalid reply"}}"#
+
     /// The reply call: the reply as JSON (`null` for none); a reply that is not JSON becomes the
     /// host's failure envelope, so the page's promise still settles.
     static func resolveExpression(seq: Int, reply: Any?) -> String {
@@ -125,7 +128,7 @@ nonisolated struct ChromiumPageHostWire {
             // `JSONSerialization` raises an Objective-C exception (it does not throw) for a value
             // that is not JSON, such as a `Date`: check first, wrapped in an array so a bare string
             // or number counts too.
-            let invalid = #"{"ok":false,"error":{"code":"native.invalid_reply","userMessage":"Invalid reply"}}"#
+            let invalid = invalidReply
             value = JSONSerialization.isValidJSONObject([reply])
                 ? (try? JSONSerialization.data(withJSONObject: reply, options: [.fragmentsAllowed]))
                     .flatMap { String(data: $0, encoding: .utf8) } ?? invalid
