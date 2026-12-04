@@ -345,7 +345,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
 /// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled and
 /// unavailable sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity is available in
 /// the same tab. Installed signed-out sibling routes stay visible so the person can switch to or
-/// sign in to them from the account card.
+/// sign in to them from the account card. A launch entry whose probe failed stays too: it keeps its
+/// one-click launch (`unavailable` above; hidden by #70391, model-menu-started-chat-fork.test.tsx).
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const hasWorkingAntigravity =
@@ -358,7 +359,7 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       route.id !== ownerId &&
       !route.notInstalled &&
       !route.setUp &&
-      !route.unavailable &&
+      (!route.unavailable || route.launch) &&
       !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
