@@ -32,6 +32,12 @@ public struct TerminalDemoRoot: View {
 
     public static var isRequested: Bool { CommandLine.arguments.contains("-CmuxMobileTerminalDemo") }
 
+    private static let proofScheme: ColorScheme? = switch UserDefaults.standard.string(forKey: "cmuxMobile.settings.appearance") {
+    case "dark": .dark
+    case "light": .light
+    default: nil
+    }
+
     /// `-CmuxMobileTerminalDemoMac`: the mock answers a resize as the Mac does
     /// (its grid, a mirror reset and a replay, a round trip later:
     /// `-CmuxMobileTerminalDemoMacMs`, default 60).
@@ -55,6 +61,9 @@ public struct TerminalDemoRoot: View {
                 }
             }
         }
+        // PROOF HARNESS (grids-mem-cap): the app's appearance setting (`-cmuxMobile.settings.appearance`), which
+        // RootView applies and this demo root does not.
+        .preferredColorScheme(Self.proofScheme)
         .overlay(alignment: .topLeading) {
             // The driver's last step, for UI tests (`kbtui`).
             Text(model.demoNote)
