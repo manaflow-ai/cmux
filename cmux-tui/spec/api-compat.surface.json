@@ -17360,6 +17360,12 @@
         "required": true
       }
     },
+    "request:program-resume-records": {
+      "/terminal_id": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:put-blob": {
       "/data": {
         "ty": "string",
@@ -19137,6 +19143,10 @@
       }
     },
     "request:update-frontend-browser-tab": {
+      "/engine": {
+        "ty": "string",
+        "nullable": true
+      },
       "/favicon_url": {
         "ty": "string",
         "nullable": true
@@ -27380,6 +27390,52 @@
         "ty": "uint32",
         "required": true,
         "nullable": true
+      }
+    },
+    "response:program-resume-records": {
+      "/data/records": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/records/*": {
+        "ty": "object"
+      },
+      "/data/records/*/accepted_at_ms": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/records/*/argv": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/records/*/argv/*": {
+        "ty": "string"
+      },
+      "/data/records/*/cwd": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/records/*/cwd_from_key": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/data/records/*/exited_at_ms": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/records/*/owner_pid": {
+        "ty": "uint32",
+        "required": true
+      },
+      "/data/records/*/state": {
+        "ty": "string",
+        "required": true
+      },
+      "/data/records/*/terminal_id": {
+        "ty": "string",
+        "required": true
       }
     },
     "response:put-blob": {

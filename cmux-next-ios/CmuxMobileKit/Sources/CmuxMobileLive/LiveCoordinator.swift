@@ -85,6 +85,14 @@ public final class LiveCoordinator {
     @ObservationIgnored private var blockUDP: Bool
     @ObservationIgnored private let dialer: any MacLinkDialer
     @ObservationIgnored let feedStore: FeedStore
+    /// Whether the Feed shows (``FeedGate``, read live; a test names it). While it is hidden
+    /// nothing reads what only the Feed shows: its saved copy on disk (read at sign-in), finished
+    /// turns' cards and their whole replies (`LiveFeed.cards`), and the Mac app's own Feed
+    /// requests (`MacNeedsYouFeed`, asked on each link). Asks and terminal agents' events still
+    /// reach `feedStore`: Workspaces' Needs-you marks, a notification's answer and voice mode
+    /// read them there.
+    @ObservationIgnored let feedOverride: Bool?
+    var feedEnabled: Bool { feedOverride ?? FeedGate.isEnabled() }
 
     /// One Mac's answer about this phone (verify/phone-approvals.md).
     public enum MacAccess: Equatable, Sendable {
@@ -312,8 +320,12 @@ public final class LiveCoordinator {
         pins: MacPins? = nil,
         push: PushKeys? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
-        watchesConnectivity: Bool = true
+        watchesConnectivity: Bool = true,
+        feedOverride: Bool? = nil
     ) {
+        self.feedOverride = feedOverride
+        // The init's own copy: `feedEnabled` reads self, which is not whole yet.
+        let feedShown = feedOverride ?? FeedGate.isEnabled()
         self.secrets = secrets
         ConnectTimeline.shared.mark("coordinator_start")
         self.snapshots = snapshots
@@ -348,22 +360,25 @@ public final class LiveCoordinator {
         idleSession = MacSession(
             macID: "", name: "", link: LinkController(transport: transport, dialer: dialer, clock: clock,
                                                      accessToken: { try await apiForLink.accessToken($0) }),
-            deviceID: identity.link, deviceName: deviceName, feedStore: feedStore)
+            deviceID: identity.link, deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         // The default Chief is the account's Cloud Chief (same sign-in);
         // the Mac Chief below stays reachable beside it.
         // In the same build space as the mobile service (a dev build's own cloud data).
         ChiefSources.shared.start(userID: userID, config: .current(buildSpace: api.buildSpace)) { try await apiForLink.accessToken($0) }
-        // The Feed as this phone last saw it; the Mac's history merges in on connect.
-        let archive = FeedArchive.forAccount(userID)
+        // The Feed as this phone last saw it; the Mac's history merges in on connect. While the
+        // Feed is hidden (FeedGate) none of it is read or kept.
+        let archive: FeedArchive? = feedShown ? FeedArchive.forAccount(userID) : nil
         feedStore.useReadMarks(readMarks ?? .forAccount(userID))
-        // Events past the Feed's window wait on disk while the app runs, not in memory.
-        feedStore.useSpill(.inCaches("feed", scope: userID))
-        feedStore.replaceAll(archive.load())
+        // Events past the Feed's window wait on disk while the app runs, not in memory. While the
+        // Feed is hidden no spill is set up: rows past the window (only asks reach the store then)
+        // are dropped, nothing goes to disk.
+        feedStore.useSpill(feedShown ? .inCaches("feed", scope: userID) : nil)
+        feedStore.replaceAll(archive?.load() ?? [])
         // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
         // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.
         feedStore.derivedScheduler = NextDisplayFrame.schedule
         feedStore.onItemsChange = { [weak self] items in
-            self?.scheduleFeedSave(archive)
+            if let archive { self?.scheduleFeedSave(archive) }
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
         }
         let feedActions = MultiMacFeedActions(coordinator: self)
@@ -909,7 +924,7 @@ public final class LiveCoordinator {
                                         accessToken: { try await apiForLink.accessToken($0) })
         if isBackgrounded { controller.send(.background) }
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
-                                 deviceName: deviceName, feedStore: feedStore)
+                                 deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }

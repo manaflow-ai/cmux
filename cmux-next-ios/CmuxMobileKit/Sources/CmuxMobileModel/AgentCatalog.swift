@@ -236,8 +236,10 @@ public struct AgentCatalog: Hashable, Sendable {
         guard let harness = start.harness.map({ harness($0) }) ?? defaultChoice, harness.canStart else { return nil }
         guard let model = start.model, model != "default" else {
             // Default on a named agent: the Mac's own pick for that agent (in `folder`, else
-            // anywhere), so a phone's chat runs the model the Mac's chats do (full verify D4).
+            // anywhere, else the model last picked on it, cmux#74125), so a phone's chat runs the
+            // model the Mac's chats do (full verify D4).
             let picked = lastPicks?.picks(in: folder).first { $0.harness == harness.id }?.model
+                ?? lastPicks?.harnesses[harness.id]
             return (harness, picked.flatMap { $0 == harness.defaultModel || $0 == "default" ? nil : $0 })
         }
         guard model != harness.defaultModel else { return (harness, nil) }
@@ -277,11 +279,15 @@ public struct AgentLastPicks: Hashable, Sendable {
     public var global: Pick?
     /// Keyed by absolute folder.
     public var folders: [String: Pick]
+    /// The model last picked on each harness, keyed by harness (cmux#74125): an agent picked here
+    /// starts on it even after another agent was picked on the Mac since.
+    public var harnesses: [String: String]
 
-    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:]) {
+    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:]) {
         self.lastAgent = lastAgent
         self.global = global
         self.folders = folders
+        self.harnesses = harnesses
     }
 
     /// The pick in `folder`, then the pick anywhere, then the agent picked last.

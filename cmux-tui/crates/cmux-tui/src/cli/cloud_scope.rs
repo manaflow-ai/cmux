@@ -81,6 +81,7 @@ mod tests {
         for ok in [
             "machine info",
             "machine request --vcpu 8 --for build",
+            "machine resize L --for build",
             "machine keep-warm --hours 2 --for x",
             "machine preview 3000",
             "chat move --on local",
@@ -95,7 +96,7 @@ mod tests {
         let (code, message) = refusal(&words("vm resize dev --size xl")).unwrap();
         assert_eq!(code, "cloud.not_available");
         assert!(message.starts_with("`cmux vm resize dev` is not available from a Cloud machine."));
-        assert!(message.contains("`cmux machine request`"), "{message}");
+        assert!(message.contains("`cmux machine resize`"), "{message}");
         let (code, message) = refusal(&words("machine pause")).unwrap();
         assert_eq!(code, "cloud.not_available_yet");
         assert!(message.contains("not available yet"), "{message}");
