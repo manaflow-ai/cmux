@@ -1,6 +1,5 @@
 import CmuxMobileTransport
 import enum CmuxMobileModel.UserFacingError
-import struct CmuxMobileModel.BoundedWait
 import Foundation
 import Observation
 import os
@@ -96,15 +95,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var canGoForward = false
     public private(set) var isLoading = false
     public var progress: Double { isLoading ? 0.5 : 1 }
-    public private(set) var phase: Phase = .connecting {
-        didSet {
-            if case .waiting = phase { waitingSince = waitingSince ?? Date() }
-            else if phase == .live || phase == .unavailable { waitingSince = nil }
-        }
-    }
-    /// When the page last lost its link (the first `.waiting` since it was live): the link
-    /// chip's quiet wait counts from here, not from when the chip appeared.
-    public private(set) var waitingSince: Date?
+    public private(set) var phase: Phase = .connecting
     /// Why the Mac did not load an address (the address bar's, or a link's inside the
     /// page): shown over the page until the next navigation or a tap.
     public private(set) var notice: String?
@@ -122,8 +113,6 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// The page holds the picture it showed (`freeze`).
     @ObservationIgnored public private(set) var isFrozen = false
     @ObservationIgnored private var closedForGood = false
-    /// A snapshot was taken (the tab's last-known picture is kept from it).
-    @ObservationIgnored public var onSnapshot: (@MainActor (CGImage) -> Void)?
     /// The page's open `<select>` popup (`rb.menu.show` of kind `select`): the page shows
     /// its options until the person picks or cancels, or the page closes it.
     public private(set) var selectMenu: OpenMenu?
@@ -199,9 +188,6 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// The stream closed and only ``reopen()`` (or showing the page again)
     /// opens it: the Mac stopped the page, or another viewer took it.
     public private(set) var canReopen = false
-    /// The last open failed for a reason that can pass (not a refusal, not a Mac without
-    /// the host): the page opens it again on its own (``reconnectAnswered()``), never Retry.
-    public private(set) var openFailed = false
     @ObservationIgnored private var samples: [Meter.Sample] = []
     /// A shown page that stopped (no picture after a keyframe was asked for):
     /// asks again, restarts the decoder, then opens the stream again.
@@ -295,7 +281,6 @@ public final class StreamedBrowserModel: BrowserTabState {
         guard connection == nil, !connecting, screen != nil else { return }
         connecting = true
         canReopen = false
-        openFailed = false
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
         let sink = Sink(model: self)
         self.sink = sink
@@ -315,7 +300,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 if LinkErrorText.noBrowserHost(error) {
                     self?.unavailable()
                 } else {
-                    self?.failed(LinkErrorText.describe(error), retries: LinkErrorText.retries(error))
+                    self?.failed(LinkErrorText.describe(error))
                 }
             }
         }
@@ -414,31 +399,12 @@ public final class StreamedBrowserModel: BrowserTabState {
         phase = .unavailable
     }
 
-    private func failed(_ reason: String, retries: Bool) {
+    private func failed(_ reason: String) {
         connecting = false
         reconnecting = false
         sink = nil
-        openFailed = retries
         phase = .waiting(reason)
     }
-
-    #if os(iOS)
-    /// One open again after a failed one, answered: returns once it failed again, went
-    /// live, or settled where only a person (Reopen) or the Mac can move it, at most
-    /// `bound` later. ``AutoRetry`` waits on this.
-    public func reconnectAnswered(within bound: Duration = .seconds(20)) async {
-        reconnect()
-        // The bound: an open that never answers lets the stall watchdog and the next retry run.
-        await BoundedWait(bound).run { @MainActor [weak self] in
-            // No strong reference across the wait: a page closed meanwhile goes away.
-            await BoundedWait.observing { self?.openAnswered == false }
-        }
-    }
-
-    /// Whether the last open answered: failed, went live, or settled where only a person
-    /// (Reopen) or the Mac can move it.
-    private var openAnswered: Bool { openFailed || canReopen || phase == .live || phase == .unavailable }
-    #endif
 
     fileprivate func received(_ json: [String: Any], from sink: Sink) {
         guard sink === self.sink else { return }
@@ -757,11 +723,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     public func takeSnapshot() {
         decoder.lastPicture { [weak self] pixels in
             guard let pixels, let image = CGImageBox(pixels) else { return }
-            Task { @MainActor in
-                guard let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image.image)
-            }
+            Task { @MainActor in self?.snapshot = image }
         }
     }
 
@@ -1120,12 +1082,7 @@ enum LinkErrorText {
             }
             return UserFacingError.message(error)
         }
-        return UserFacingError.message(error, fallback: "The page couldn't load.")
-    }
-
-    /// A failed open worth opening again on its own: not the Mac refusing the address.
-    static func retries(_ error: any Error) -> Bool {
-        (error as? LinkError)?.code != "forbidden"
+        return UserFacingError.message(error, fallback: "The page couldn't load. Try again.")
     }
 }
 

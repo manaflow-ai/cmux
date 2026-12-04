@@ -153,7 +153,8 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(needs.phones.outputs.apis) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 60
     environment:
       name: ${{ matrix.api == 'prod' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
@@ -173,7 +174,7 @@ jobs:
       - name: Install build tools
         run: |
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3 git
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: The commit the NEXT nightly was built from

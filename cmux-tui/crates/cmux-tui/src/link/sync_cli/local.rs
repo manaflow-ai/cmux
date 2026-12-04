@@ -270,7 +270,7 @@ pub(super) fn listed(
 
 #[path = "local_projection.rs"]
 mod projection;
-pub(super) use projection::listed_projection;
+pub(super) use projection::{harness, listed_projection};
 
 /// Whether `relative` is a repository's own state (`.git` or inside one, at any depth).
 pub(super) fn in_history(relative: &str) -> bool {

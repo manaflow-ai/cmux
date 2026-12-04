@@ -26,6 +26,10 @@ path = "tests/test_swift_package_execution.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_swift_static_suites.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_swift_test_coverage.py"
 lane = "linux-guard"
 

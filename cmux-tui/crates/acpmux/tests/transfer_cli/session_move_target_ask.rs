@@ -44,10 +44,12 @@ async fn assert_untouched(src: &mut Rpc, id: &str) {
     assert!(!kinds.iter().any(|k| k.starts_with("transfer")), "no move began: {kinds:?}");
 }
 
+/// `nobody-routed` runs an agent (`nobody`) the target has no profile for: a custom profile of an
+/// agent the target does run lands on it instead (`session_move_as.rs`).
 #[tokio::test]
-async fn a_target_without_the_chats_harness_refuses_the_dry_run_and_the_move_before_the_freeze() {
+async fn a_target_without_the_chats_agent_refuses_the_dry_run_and_the_move_before_the_freeze() {
     let target = Daemon::start("pfh-target").await;
-    let source = Daemon::with_harness("pfh-source", Some(&target), "fake-sr2").await;
+    let source = Daemon::with_harness("pfh-source", Some(&target), "nobody-routed").await;
     let cwd = source.home.join("project");
     std::fs::create_dir(&cwd).unwrap();
     let mut src = Rpc::connect(&source.socket).await;
@@ -60,8 +62,11 @@ async fn a_target_without_the_chats_harness_refuses_the_dry_run_and_the_move_bef
     assert!(!ok, "a dry run of a move the target refuses exits non-zero: {dry}");
     assert_eq!(dry["errorCode"], "transfer.harness", "{dry}");
     let said = dry["error"].as_str().unwrap_or_default();
-    assert!(said.contains("transfer.harness: agent \"fake-sr2\" is not configured here"), "{dry}");
-    assert!(said.contains("needs a harness profile named \"fake-sr2\""), "what to do: {dry}");
+    assert!(
+        said.contains("transfer.harness: agent \"nobody-routed\" is not configured here"),
+        "{dry}"
+    );
+    assert!(said.contains("needs a harness profile named \"nobody-routed\""), "what to do: {dry}");
     assert_ne!(dry["moved"], true, "{dry}");
     assert_untouched(&mut src, id).await;
 
