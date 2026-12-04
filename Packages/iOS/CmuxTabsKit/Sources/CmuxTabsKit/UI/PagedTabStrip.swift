@@ -47,8 +47,11 @@ struct PagedTabStrip: View {
     /// The strip is heading to `entries[index]` on the swipe spring (a release or a tapped chip);
     /// the active page itself when a drag springs back.
     var onRelease: (Int) -> Void
-    /// The active chip was tapped (the page menu, or the address field of a web page).
+    /// The active chip was tapped and its native menu could not come up: the host's own menu.
     var onActiveTap: () -> Void
+    /// The active tab's menu, opened natively from its chip by a tap (`ChipMenuAnchor`): the same
+    /// menu for every tab kind, never the address field (Aziz, 2026-12-03). Empty: `onActiveTap`.
+    var activeMenu: () -> [[TabsKitMenuItem]] = { [] }
     /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`); else a swipe stops at
     /// the last tab and the New Tab chip only takes a tap.
     var newTabIsPage = false
@@ -75,6 +78,8 @@ struct PagedTabStrip: View {
     @GestureState private var dragLive = false
     /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
+    /// Bumped by each tap on the active chip: its menu anchor presents the tab's menu.
+    @State private var menuRequest = 0
     /// The quick slide's hold-and-scrub gesture is live (reset when the system cancels it).
     @GestureState private var scrubLive = false
     /// The drag being tracked is the drawer's pull (`drop`), fixed on its first move.
@@ -378,8 +383,9 @@ struct PagedTabStrip: View {
         Button {
             guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
             if isActive {
-                // The New Tab chip the strip rests on opens its menu again.
-                if entry.isNewTab { go(to: index) } else { onActiveTap() }
+                // The New Tab chip the strip rests on opens its menu again; a tab's chip opens the
+                // tab's menu (natively, from the chip).
+                if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
             } else {
                 trace = "tap \(index) from \(activeIndex)"
                 go(to: index)
@@ -410,6 +416,18 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
+        .background {
+            if isActive, !entry.isNewTab {
+                // Under the chip, so the chip's own button keeps the touch (a swipe from it pages).
+                ChipMenuAnchor(request: menuRequest, groups: activeMenu) { native in
+                    trace = native ? "menu native" : "menu fallback"
+                    if !native { onActiveTap() }
+                }
+                // The chip's own button takes the tap; the anchor only presents (ChipMenuAnchor).
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not.
         .opacity(0.38 + 0.62 * Double(emphasis))
