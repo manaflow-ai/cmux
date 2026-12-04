@@ -801,7 +801,6 @@ function TranscriptView({
   promptCount,
   loadThrough,
   loadPromptIndex,
-  loadTurnPreview,
   sessionId,
   onToggleActivity,
   onLoadFold,
@@ -875,8 +874,6 @@ function TranscriptView({
   loadThrough?: (seq: number) => Promise<boolean>;
   /// Asks for the chat's prompt index (hover or click on a pending tick): true once it named them.
   loadPromptIndex?: () => Promise<boolean>;
-  /// Reads the start of the reply to the prompt at `seq` for the rail's card (direct.ts `loadTurnPreview`).
-  loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
   /// Where the transcript opens instead of the latest message, when that row is loaded.
   openAt?: ScrollAnchor;
@@ -8017,7 +8014,6 @@ function TranscriptView({
     promptCount,
     loadThrough,
     loadPromptIndex,
-    loadTurnPreview,
     sessionId,
     room,
     railBox,
