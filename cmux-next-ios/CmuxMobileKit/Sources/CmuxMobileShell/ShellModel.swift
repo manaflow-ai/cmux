@@ -56,6 +56,8 @@ final class ShellModel {
     #if DEBUG
     /// The mock backend (DEBUG demos make it refuse once).
     let mockCreation: MockWorkspaceCreationBackend
+    /// Mock mode's Mac terminals on the live attach path (`-cmux-mobile-mock-mac-terminals`).
+    @ObservationIgnored private var mockMacTerminals: MockMacTerminals?
     #endif
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
@@ -564,6 +566,17 @@ final class ShellModel {
             terminalTabs.uploaderProvider = nil
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
+            #if DEBUG
+            // `-cmux-mobile-mock-mac-terminals answers|silent` (mock mode): terminals attach to an
+            // in-process Mac through the live attach path, so a UI test sees New Tab's takeover
+            // attach and Retry start an attach (MockMacTerminals, cmux#74169).
+            if mockMode, let link = UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-terminals").flatMap(MockMacTerminals.Link.init) {
+                let mac = mockMacTerminals ?? MockMacTerminals(link: link)
+                mockMacTerminals = mac
+                terminalTabs.sessionProvider = { tab, _ in mac.session(tabID: tab.id, programName: tab.title) }
+                terminalTabs.hasLiveSession = { _, _ in true }
+            }
+            #endif
         }
     }
 
