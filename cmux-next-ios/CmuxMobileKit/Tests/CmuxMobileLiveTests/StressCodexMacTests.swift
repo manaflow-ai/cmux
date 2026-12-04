@@ -97,7 +97,8 @@ import Testing
         await settle { await reported.contains(tab.id, .waiting) }
         #expect(await reported.contains(tab.id, .opened))
 
-        let allow = try #require(ask.request.options.first(where: \.isAllow))
+        let firstAllow = ask.request.options.first { $0.isAllow }
+        let allow = try #require(firstAllow)
         store.respond(to: ask.request, option: allow)
         await settle { store.turns.last?.status != .running && store.turns.last?.status != nil }
         #expect(store.pendingPermission == nil)

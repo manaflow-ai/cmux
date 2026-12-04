@@ -63,10 +63,14 @@ final class StressMockAgentsUITests: XCTestCase {
         XCTAssertGreaterThan(seen.count, 60, "scrolling the list shows many seeded rows: \(note)")
         XCTAssertGreaterThan(seen.max() ?? 0, 250, "rows deep in the 500 show: \(note)")
 
-        // A row asking permission opens on its approval.
+        // A row asking permission opens on its approval. Waiting rows sit in Needs You at the top of
+        // the 35-page list: swipe back until one shows or the list is at its top (30 swipes from
+        // row 499 reached only about a third of the way, on the fleet's iPhone 17 Pro).
         let asking = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "is asking permission")).firstMatch
+        let scrollBar = list.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Vertical scroll bar")).firstMatch
         var tries = 0
-        while !(asking.exists && asking.isHittable), tries < 30 {
+        while !(asking.exists && asking.isHittable), tries < 120 {
+            if tries > 0, (scrollBar.value as? String) == "0%" { break }
             list.swipeDown(velocity: .fast)
             tries += 1
         }
