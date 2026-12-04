@@ -19,5 +19,6 @@ history reached the log 0.79 to 1.04 s after the open, and the client drew it at
 - A start that fails removes the session, and the early records with it. A client that selected the
   chat on the notice must handle that removal.
 - The start's records (`resumed`) now follow the past in the log, where they came before it.
-- Cost: none on any other path. Measured on a chat of 1,934 messages: the history is in the log 0.07 s after the
+- Cost: a Claude Code adopt whose transcript gives no turn reads its page twice (before and after
+  the start). None on any other path. Measured on a chat of 1,934 messages: the history is in the log 0.07 s after the
   open.

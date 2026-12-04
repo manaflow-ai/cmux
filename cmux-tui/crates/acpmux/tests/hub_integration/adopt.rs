@@ -795,7 +795,7 @@ async fn adopt_writes_a_claude_past_of_tool_calls_alone_once() {
 
 /// A Claude Code start that fails after the chat's past showed leaves no session behind: the
 /// connection was told the session's id, its `session/new` answers the error, and the session is
-/// removed with the records the early write logged.
+/// no longer one of the hub's.
 #[tokio::test]
 async fn adopt_of_a_claude_chat_whose_start_fails_after_it_showed_removes_the_session() {
     let (root, claude, chat) = claude_chat_of_one_turn();
@@ -826,7 +826,8 @@ async fn adopt_of_a_claude_chat_whose_start_fails_after_it_showed_removes_the_se
         }
     }
     let id = shown.expect("the chat showed before its start failed");
-    // The removal runs after the reply (`CreationGuard`): bounded, never a fixed wait.
+    // A spawn that fails removes the session before the reply (`discard_failed_creation`); the
+    // wait is bounded for a removal that ends later, never a fixed wait.
     let gone = tokio::time::timeout(Duration::from_secs(20), async {
         while hub.sessions().iter().any(|s| s.id == id) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -834,6 +835,50 @@ async fn adopt_of_a_claude_chat_whose_start_fails_after_it_showed_removes_the_se
     })
     .await;
     assert!(gone.is_ok(), "the session is removed: {:?}", hub.sessions().len());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Claude Code transcript that gives no turn (its one record is not a message) shows nothing
+/// before the start: nobody is told `_acpmux/adopt_shown`, and the chat opens as it did, with
+/// its `session/new` answer.
+#[tokio::test]
+async fn adopt_of_a_claude_chat_with_no_turn_tells_nobody_before_the_start() {
+    let root = std::path::PathBuf::from("/tmp")
+        .join(format!("acpmux-adopt-claude-no-turn-{}", uuid::Uuid::now_v7()));
+    let claude = root.join("claude");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let chat = session_id();
+    let record = json!({"type": "system", "subtype": "init", "isSidechain": false, "cwd": project,
+                        "sessionId": chat, "timestamp": "2026-10-02T10:00:00.000Z"});
+    let transcript = claude.join(format!("projects/p/{chat}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, format!("{record}\n")).unwrap();
+    let (hub, mut c) = super::fork_through::claude_setup(&claude, &[]).await;
+    c.next += 1;
+    let request = c.next;
+    let new = Message::request(request, method::SESSION_NEW, adopt("claude", &chat));
+    c.tx.send(new.to_line()).await.unwrap();
+    let reply = loop {
+        let line = tokio::time::timeout(Duration::from_secs(20), c.rx.recv())
+            .await
+            .expect("timeout waiting for the reply")
+            .expect("connection closed");
+        match Message::parse(&line).unwrap() {
+            Message::Notification { method: m, .. } => {
+                assert_ne!(m, acpmux::hub::AdoptShown::METHOD, "nothing showed")
+            }
+            Message::Response { id, result, error } if id == request => {
+                assert!(error.is_none(), "{:?}", error.map(|e| e.message));
+                break result.unwrap_or(Value::Null);
+            }
+            _ => {}
+        }
+    };
+    let id = reply["sessionId"].as_str().unwrap();
+    let kinds: Vec<String> =
+        hub.events(id, 0, 10_000).unwrap().into_iter().map(|e| e.kind).collect();
+    assert!(!kinds.iter().any(|k| k == "turn_started"), "no turn is logged: {kinds:?}");
     let _ = std::fs::remove_dir_all(root);
 }
 
