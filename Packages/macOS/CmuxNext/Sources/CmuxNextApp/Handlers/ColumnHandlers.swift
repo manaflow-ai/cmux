@@ -11,17 +11,9 @@ import CmuxNextWindowRules
 /// whole column (every pane in it) in one daemon commit.
 enum ColumnHandlers {
     static func bind(into registry: ActionRegistry, context ctx: AppActionContext) {
-        registry.bind("newColumn", invoke: { invocation in
-            guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return }
-            content.layoutModel.newColumn(after: pane.layoutPaneID)
-        })
+        registry.bind("newColumn", invoke: { _ = openColumn($0, left: false, ctx: ctx) })
         // New Column Left: disabled, with the reason, on a daemon without `column-left-v1`.
-        // The column shows in the key's turn (an optimistic intent, WorkspaceContentController.newColumn).
-        registry.bindEffect("newColumnLeft", unavailable: { newColumnLeftUnavailableReason(ctx) }, effect: { invocation in
-            guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return .done }
-            content.layoutModel.newColumn(before: pane.layoutPaneID)
-            return .done
-        })
+        registry.bindEffect("newColumnLeft", unavailable: { newColumnLeftUnavailableReason(ctx) }, effect: { openColumn($0, left: true, ctx: ctx) })
         // New Row (plans/cmux-next/rows.md): disabled while rows are off (O2)
         // or the daemon lacks rows-v1; the layout model checks both again.
         registry.bind("newRow", unavailable: { newRowUnavailableReason(ctx) }, invoke: { invocation in
@@ -35,6 +27,12 @@ enum ColumnHandlers {
         for id in WindowRules().columnActions()?.planned ?? [] {
             registry.bind(ActionID(rawValue: id), invoke: { run(id, $0, ctx) })
         }
+    }
+
+    @MainActor private static func openColumn(_ invocation: ActionInvocation, left: Bool, ctx: AppActionContext) -> ActionEffect {
+        guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return .done }
+        if !invocation.opensTerminal, pane.services.agentTabs.canHost(on: pane.daemon), NewTabPage.opensPage(for: pane, byPerson: invocation.origin == .user) { return NewAtPlacement.open("newTabPage", at: left ? "columnLeft" : "column", invocation, ctx) }
+        if left { content.layoutModel.newColumn(before: pane.layoutPaneID) } else { content.layoutModel.newColumn(after: pane.layoutPaneID) }; return .done
     }
 
     /// Why New Row cannot run now: rows off, or a daemon without rows-v1.

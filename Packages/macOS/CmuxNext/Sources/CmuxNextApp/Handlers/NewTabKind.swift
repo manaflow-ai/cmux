@@ -34,9 +34,9 @@ extension WindowRules.NewTabKind {
 
     /// The kind New <Kind> Tab opens next to tab `id`, as the user sees it:
     /// agent tabs and New Tab pages count (`newTabOfPaneKind`). A terminal when the FFI does not answer.
-    @MainActor static func of(_ id: String, tab: TabModel?, services: AppServices) -> NewTabKind {
-        let agent = services.agentTabs.isAgentTab(id)
-        let facts = facts(tab, id: id, agent: agent, newTabPage: agent && services.agentTabs.isNewTabPage(id))
+    @MainActor static func of(_ id: String, tab: TabModel?, services: AppServices, machine: String? = nil) -> NewTabKind {
+        let agent = services.agentTabs.isAgentTab(id, machine: machine)
+        let facts = facts(tab, id: id, agent: agent, newTabPage: agent && services.agentTabs.isNewTabPage(id, machine: machine))
         return WindowRules().newTabKind(facts)?.sameKind ?? .terminal
     }
 }

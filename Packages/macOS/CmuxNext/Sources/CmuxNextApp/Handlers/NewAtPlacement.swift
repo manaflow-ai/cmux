@@ -84,7 +84,7 @@ enum NewAtPlacement {
             terminal.opensTerminal = true
             PaneHandlers.split(ctx, terminal, direction: direction(edge))
             return true
-        case ("terminal", .column(let left)): return registry.perform(left ? "newColumnLeft" : "newColumn", invocation: aimed)
+        case ("terminal", .column(let left)): var terminal = aimed; terminal.opensTerminal = true; return registry.perform(left ? "newColumnLeft" : "newColumn", invocation: terminal)
         case ("terminal", .row): return registry.perform("newRow", invocation: aimed)
         case ("terminal", .tab):
             // In this pane, as asked: newSurface would follow `newTerminal.opensWorkspace`.

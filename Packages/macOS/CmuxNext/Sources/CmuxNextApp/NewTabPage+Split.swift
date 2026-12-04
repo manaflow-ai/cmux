@@ -12,12 +12,14 @@ import enum CmuxNextLayout.NewChatPlacement
 /// it hidden in the source pane and then moves it to a new split on `edge`, the way a new chat reaches
 /// its dock (NewChatPlacement.dock).
 extension NewTabPage {
-    /// Whether a person's split of `pane` opens the New Tab page: a browser tab, the page, a chat or Home (the Chief pane, NEXT is
-    /// GUI-first, cmux#36300). Terminal splits keep the terminal; with `tabs.newTabTemplate` Terminal every split does.
-    static func splitsToPage(_ pane: PaneController?, direction: PaneDirection, byPerson: Bool) -> Bool {
-        guard byPerson, direction == .right || direction == .down, let pane, let key = pane.currentTabKey, pane.services.settings?.snapshot.newTabTemplate != .terminal else { return false }
-        return pane.selectedTab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: pane.selectedTab, services: pane.services) != .terminal
+    /// Whether a person's split or new column opens the New Tab page (browser, page, chat, Home; terminal stays terminal).
+    static func opensPage(for pane: PaneController?, byPerson: Bool) -> Bool {
+        guard byPerson, let pane, pane.services.settings?.snapshot.newTabTemplate != .terminal,
+              let key = TabLifecycle.current(pane) ?? pane.currentTabKey ?? (pane.pane.tabs.indices.contains(pane.pane.defaultTabIndex) ? pane.pane.tabs[pane.pane.defaultTabIndex].id : pane.pane.tabs.first?.id) else { return false }
+        let tab = pane.pane.tabs.first { $0.id == key } ?? pane.selectedTab
+        return tab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: tab, services: pane.services, machine: pane.daemon.machineID) != .terminal
     }
+    static func splitsToPage(_ pane: PaneController?, direction: PaneDirection, byPerson: Bool) -> Bool { (direction == .right || direction == .down) && opensPage(for: pane, byPerson: byPerson) }
 
     /// `focusesPage` false (a tab dropped on its own pane's edge, #22287): the page neither takes the
     /// keys nor focus; the dropped tab keeps them. `swapsBack`: once the page's pane is placed on `edge`,

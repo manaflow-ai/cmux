@@ -9,8 +9,8 @@ public import CmuxNextDesignTokens
 /// again, so no page is ever in a mixed state: a change applies at the next launch.
 ///
 /// - ``isRequested``: the switch, from `CMUX_IN_TREE_PAGES` (`1` or `0`, for benches), else the Debug Settings file's
-///   `browser.inTreePages`, else off (awaits off-main compositor `cmux-page-thread=all`, fork API 41). A build without
-///   Debug Settings (Release, RC) reads no file, so only `CMUX_IN_TREE_PAGES=1` turns it on there.
+///   `browser.inTreePages`, else on. A build without Debug Settings (Release, RC) reads no file, so only
+///   `CMUX_IN_TREE_PAGES=0` turns it off there.
 /// - ``isActive``: requested, and the loaded engine reported the fork's in-tree API (API 39). Until it does, and with
 ///   an older engine, pages are child windows (``engine`` says why) and every window-side part takes today's path too.
 ///
@@ -40,18 +40,18 @@ public final class InTreePages {
     /// The switch's Debug Settings key, readable off the main actor (the launch reads the file before the store).
     public nonisolated static let key = "browser.inTreePages"
 
-    /// The switch's default is this build's own decision without a file override (the environment, else Off until
-    /// off-main compositor `cmux-page-thread=all`, fork API 41), so the row shows the mode the build runs in: Off,
-    /// or On under `CMUX_IN_TREE_PAGES=1`, and a file override still differs from it (the row's dot, Reset).
+    /// The switch's default is this build's own decision without a file override (the environment, else On), so the
+    /// row shows the mode the build runs in: On, or Off under `CMUX_IN_TREE_PAGES=0`, and a file override still differs
+    /// from it (the row's dot, Reset).
     public static let tunable = Tunable<Bool>(
         descriptor: TunableDescriptor(
             key: key, section: section, label: "Pages in the window's view tree",
-            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 39; an older engine keeps child-window pages. The default is Off pending off-main compositor support (fork API 41); CMUX_IN_TREE_PAGES=1 turns it on.",
+            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 39; an older engine keeps child-window pages. The default is On (the CMUX_IN_TREE_PAGES environment variable decides first: 0 turns it off).",
             kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable",
             // Latched once at launch (`latch`, which reads the file through `settledOverride`): Debug Settings shows
             // "Needs relaunch" and `debug.tunables` reports `applies: false` for a change this launch did not take.
             readCadence: .launch),
-        defaultValue: false)
+        defaultValue: true)
 
     public static var all: [TunableDescriptor] { [tunable.descriptor] }
 
@@ -60,8 +60,8 @@ public final class InTreePages {
 
     /// The latched switch; nil until ``latch(fileOverride:environment:)`` (or the first read) ran.
     private var latched: Bool?
-    /// What this build decides with no file override (the environment, else Off): the switch row's default.
-    public private(set) var buildDefault = false
+    /// What this build decides with no file override (the environment, else On): the switch row's default.
+    public private(set) var buildDefault = true
     /// Where the latched value came from: `environment`, `file` or `default`.
     public private(set) var source = "default"
     /// The engine's support, once Chromium loaded.
@@ -87,7 +87,7 @@ public final class InTreePages {
 
     /// The file override ``latch(fileOverride:environment:)`` takes at launch: the Debug Settings file's
     /// `browser.inTreePages`, read only with dev tools (DEV and NIGHTLY, ``DevTools``). A Release or RC build reads no
-    /// file, so it runs child-window pages unless `CMUX_IN_TREE_PAGES=1` is in its environment.
+    /// file, so it runs in-tree pages unless `CMUX_IN_TREE_PAGES=0` is in its environment.
     public nonisolated static func launchFileOverride(devTools: Bool, file: URL?) -> Bool? {
         devTools ? fileOverride(file) : nil
     }
@@ -108,15 +108,14 @@ public final class InTreePages {
         default: break
         }
         if let fileOverride { return (fileOverride, "file") }
-        // Default Off until off-main compositor (`cmux-page-thread=all`, fork API 41).
-        return (false, "default")
+        return (true, "default")
     }
 
     /// Whether the switch is on for this launch (latched at the first read when nothing latched it before).
     public var isRequested: Bool {
         if let latched { return latched }
         latch(fileOverride: nil)
-        return latched ?? false
+        return latched ?? true
     }
 
     /// Whether pages are in the tree in this process: requested, and the loaded engine has the calls. Until Chromium
@@ -162,7 +161,7 @@ public final class InTreePages {
     public func setForTesting(requested: Bool?, engine: Engine = .unknown) {
         let was = isActive
         latched = requested
-        buildDefault = false
+        buildDefault = true
         source = "test"
         self.engine = engine
         if was, !isActive { WindowOverlayHost.returnRootsLeftInWindow() }
