@@ -171,6 +171,29 @@ import UIKit
         #expect(store.subagentItemsOnDisk("s") + after.items.count == 2000)
     }
 
+    /// A finished subagent whose start is on disk opens on its end and stays exactly there while its
+    /// rows are measured: the 2026-12-04 parity stills (16e, Pro Max) showed it opening most of a
+    /// screen short of its end ("Done" off screen), because only a running subagent's end was held.
+    @Test func aFinishedSubagentWithItsStartOnDiskOpensExactlyOnItsEnd() async throws {
+        let (store, folder) = Self.windowed(running: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(store.subagentItemsOnDisk("s") > 0, "older items went to disk")
+        let (host, window) = await Self.open(store)
+        defer { window.isHidden = true }
+        let view = host.list.collectionView
+        for _ in 0..<30 { await ListWorkCountersTests.frame(window) }
+        let bottom = max(-view.adjustedContentInset.top, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+        #expect(abs(bottom - view.contentOffset.y) <= 0.5, "opened \(bottom - view.contentOffset.y) pt short of its end")
+        #expect(host.list.layout.top(of: "subagent-footer") != nil, "the footer (Done) is laid out")
+        // The reader's own scroll lets go of the end: nothing pulls them back.
+        host.scrollViewWillBeginDragging(view)
+        view.contentOffset.y = bottom - view.bounds.height * 2
+        for _ in 0..<10 { await ListWorkCountersTests.frame(window) }
+        // (A page read back above them moves both the offset and the end by the same amount.)
+        let end = view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
+        #expect(end - view.contentOffset.y > view.bounds.height, "a reader who scrolled up stays where they are")
+    }
+
     @Test func aReaderAwayFromTheEndHoldsTheWindow() async throws {
         let (store, folder) = Self.windowed(400, running: true)
         defer { try? FileManager.default.removeItem(at: folder) }
