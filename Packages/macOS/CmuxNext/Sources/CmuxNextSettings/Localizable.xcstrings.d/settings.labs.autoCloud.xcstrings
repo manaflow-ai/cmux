@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "elevation.timeout" : {
-      "comment" : "Agent pane: sudo card: the command's time limit. {seconds} is a number.",
+    "settings.labs.autoCloud" : {
+      "comment" : "Settings > Advanced > Labs: toggle that offers AutoCloud (the Auto place, which runs a chat on this Mac or in the Cloud). AutoCloud is a product name; keep it untranslated.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AutoCloud"
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يتوقف بعد {seconds} ث"
+            "value" : "AutoCloud"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prekida se nakon {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stopper efter {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stoppt nach {seconds} s"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stops after {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se detiene tras {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "S’arrête après {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Si ferma dopo {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} 秒で停止"
+            "value" : "AutoCloud"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ឈប់បន្ទាប់ពី {seconds} វិនាទី"
+            "value" : "AutoCloud"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds}초 후 중지"
+            "value" : "AutoCloud"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stopper etter {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zatrzyma się po {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para após {seconds} s"
+            "value" : "AutoCloud"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Остановится через {seconds} с"
+            "value" : "AutoCloud"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "หยุดหลัง {seconds} วินาที"
+            "value" : "AutoCloud"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} sn sonra durur"
+            "value" : "AutoCloud"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Зупиниться через {seconds} с"
+            "value" : "AutoCloud"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dừng sau {seconds} giây"
+            "value" : "AutoCloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} 秒后停止"
+            "value" : "AutoCloud"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} 秒後停止"
+            "value" : "AutoCloud"
           }
         }
       }
