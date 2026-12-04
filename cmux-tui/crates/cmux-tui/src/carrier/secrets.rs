@@ -427,6 +427,14 @@ fn for_role(op: Ready, sync: Option<Sync>, vmk: Option<contract::Vmk>) -> (Ready
     (op, Some(Sync { step: prepared.step, carried: prepared.carried }))
 }
 
+/// `use-github-login` on a teammate's machine (the grant's `vmk` is `team`):
+/// refused with `shared_machine` before anything is sealed, so a person's own
+/// login (gh's or git's) never lands where every member runs as one user.
+/// `sync-github-login` turns into a forget there instead (`for_role`).
+fn shared_machine_refusal(own_login: bool, vmk: Option<contract::Vmk>) -> Option<Value> {
+    (own_login && vmk == Some(contract::Vmk::Team)).then(|| failure("shared_machine", None, false))
+}
+
 /// Seal `op` to `daemon_key` for `machine`.
 fn sealed(daemon_key: &[u8; 32], machine: &str, op: Ready) -> Result<WorkspaceRequest, Value> {
     match op {
@@ -476,6 +484,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(request) => request,
         Err(line) => return print(&line),
     };
+    let own_login = matches!(request.op, Op::UseGithubLogin {});
     let (op, sync) = match ready_for(&args.machine, request.op) {
         Ok(ready) => ready,
         Err(line) => return print(&line),
@@ -541,6 +550,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             }
         };
         // A teammate's machine (the grant's `vmk`): never this person's login.
+        if let Some(refused) = shared_machine_refusal(own_login, dialed.vmk) {
+            return (refused, sync);
+        }
         let (op, sync) = for_role(op, sync, dialed.vmk);
         // The exchange and the shutdown stay inside the same deadline.
         (exchange(dialed, &machine, op, plan.deadline).await, sync)
