@@ -267,6 +267,17 @@ struct CloudFrontedChatsTests {
         ) == .signedOut)
     }
 
+    /// A Mac tab fronting a chat on a paused machine showed a blank New Tab composer (folder picker, This Mac, plain Mode)
+    /// under the chat's title, made from the machine's last kept record, instead of the paused notice with Resume.
+    @Test func aFrontedChatMakesItsPageOnlyOnceItsMachineListsIt() {
+        #expect(!CloudFrontedChatAvailability.pageReady(connected: false, liveTabListLoaded: true, chatListed: true), "paused: the kept record has no session")
+        #expect(!CloudFrontedChatAvailability.pageReady(connected: true, liveTabListLoaded: false, chatListed: false), "connected, tab list not loaded yet")
+        #expect(!CloudFrontedChatAvailability.pageReady(connected: true, liveTabListLoaded: true, chatListed: false), "the chat ended: its notice says so")
+        #expect(CloudFrontedChatAvailability.pageReady(connected: true, liveTabListLoaded: true, chatListed: true))
+        let fronts = CloudFrontedChats()
+        #expect(fronts.chatReady(front), "unwired (tests, previews): the page is made as before")
+    }
+
     @Test func noticeViewShowsMessageAndTriggersAction() {
         var clicked = 0
         let notice = CloudFrontedChatNoticeView(message: "cloud-chats-7 is paused", actionTitle: "Resume") {

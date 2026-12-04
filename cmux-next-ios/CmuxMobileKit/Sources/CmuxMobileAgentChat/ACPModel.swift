@@ -388,13 +388,19 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
     /// The plan a plan approval asks about, as Markdown (Claude Code's ExitPlanMode, Grok's and
     /// Cursor's plan modes; `plan(toolCall:)`). Nil for any other ask.
     public var plan: String?
+    /// The phone's own question before a chat starts ("Start in your home folder?"): the card's
+    /// headline in place of "<agent> wants to …", with the tool call's title as its plain body.
+    /// Nil for every ask from an agent.
+    public var heading: String?
 
-    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil) {
+    public init(id: String, toolCall: ACPToolCall, options: [ACPPermissionOption], cwd: String? = nil, plan: String? = nil,
+                heading: String? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
         self.cwd = cwd
         self.plan = plan
+        self.heading = heading
     }
 
     /// The plan of a `session/request_permission` tool call, as the Mac pane reads it (webviews

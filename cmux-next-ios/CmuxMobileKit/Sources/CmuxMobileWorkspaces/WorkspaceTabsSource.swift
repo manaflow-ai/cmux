@@ -91,6 +91,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var openingTerminalChats: Set<String> = []
     /// The Terminal and Chat toggle (`CmuxMobilePreferences.terminalChatToggle`, on by default); tests set it.
     @ObservationIgnored var terminalChatToggleOn: @MainActor () -> Bool = { CmuxMobilePreferences.terminalChatToggle() }
+    /// Whether a New Tab pick opens its tab here at once (`opensNewTabsNow`,
+    /// WorkspaceTabsSource+NewTabNow.swift): Settings › Horizontal Tabs and `tabs.newTabNow`, both
+    /// on by default. Tests set it, so a test names the path it covers instead of reading the
+    /// simulator's defaults.
+    @ObservationIgnored var newTabNowOn: @MainActor () -> Bool = { WorkspaceTabsSource.opensNewTabsNowInSettings() }
     /// Created with their tabs (never during a view update); each model is
     /// itself observable, so toolbar state follows the page.
     @ObservationIgnored private var browsers: [String: BrowserTabModel] = [:]
@@ -839,11 +844,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     #if DEBUG
-    /// `-cmux-mobile-toast-demo`: the live report's refusal as a toast that stays until dismissed
-    /// (placement and gesture captures).
+    /// `-cmux-mobile-toast-demo`: a workspace toast that stays until dismissed (placement and
+    /// gesture captures). Never a refusal: a refused tab shows no toast (I37).
     func showDemoToast() {
-        toastText = TabNotice(action: .open(optionTitle: "New Claude Chat"), macName: macName,
-                              reason: "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder").text
+        toastText = "Opened in a new tab."
     }
     #endif
 
@@ -851,6 +855,16 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func show(_ notice: TabNotice) {
         tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(notice.detail, privacy: .public)")
         show(notice.text)
+    }
+
+    /// A new tab the Mac would not open (New Tab beside a tab, Duplicate Tab, a page's or a
+    /// terminal's link, Open Address in New Tab): nothing is added and nothing is drawn, no
+    /// toast, card or alert (Aziz, I37 2026-12-03: "I don't like these designs and use of these
+    /// alerts"). The Mac's New Tab shows nothing either. The error haptic says it didn't
+    /// happen; the Mac's reason goes to the log.
+    func refusedTab(_ title: String, _ error: any Error) {
+        tabsLog.error("\(title, privacy: .public) refused on \(self.macName, privacy: .public): \(Self.message(error), privacy: .public)")
+        CmuxMobileTheme.standard.haptics.error()
     }
 
     /// "this Mac" / "your Mac" in a phone-written line, as the Mac's name.
@@ -1024,7 +1038,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // composer while the chat was starting (it said "send again in a moment") comes along.
             if !store.isPending(workspaceID), let early = surfaces[Self.placeholderTabID(of: workspaceID)], early !== surface,
                !early.text.isEmpty || !early.attachments.isEmpty {
-                if surface.text.isEmpty { surface.text = early.text }
+                surface.text = Self.carriedDraft(early.text, into: surface.text)
                 surface.attachments = early.attachments + surface.attachments
                 early.text = ""
                 early.attachments = []
@@ -1039,6 +1053,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
         case .browser, .simulator: break
         }
         if !store.isPending(workspaceID) { focusOnOpen = false }
+    }
+
+    /// The placeholder's draft carried into the Mac's tab's composer: both kept (the placeholder's
+    /// first), never one dropped. Before, a composer that already held text lost the placeholder's.
+    nonisolated static func carriedDraft(_ early: String, into current: String) -> String {
+        if current.isEmpty { return early }
+        if early.isEmpty || current == early { return current }
+        return early + "\n\n" + current
     }
 
     /// The opening tab of a workspace this phone is creating (`WorkspaceCreator.placeholder`).
@@ -1153,12 +1175,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 openedTab = opened.id
             }
             return opened.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: "New Browser Tab"), macName: macName, reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab("New Browser Tab", error)
         }
         return nil
     }
@@ -1416,6 +1434,21 @@ public final class WorkspaceTabsSource: TabsDataSource {
         terminal.attachAhead(for: tab, in: workspace)
     }
 
+    /// `id` was left while its page may still be drawn beside the strip's new tab: its card is
+    /// taken again from that page (a terminal's still off the main thread, a browser's snapshot)
+    /// and an agent card catches up with its chat, so the quick slide's frozen preview of it is
+    /// the tab as it was left, not as the grid last saw it.
+    public func refreshCardStill(for id: TabsKitTab.ID) {
+        guard let tab = workspaceTab(id) else { return }
+        switch tab.kind {
+        case .terminal: terminal.refreshCardStill(for: tab)
+        case .agent: cardFeeds[id]?.catchUp()
+        // Only a page that exists: a card never makes a web view or a stream.
+        case .browser: existingBrowser(id)?.takeSnapshot()
+        case .simulator: simulator(tab)?.takeSnapshot()
+        }
+    }
+
     /// The overview scrolled under the finger that touched a card: that tab is not opening.
     public func letGoWarmAhead() {
         terminal.letGoAttachAhead()
@@ -1656,12 +1689,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 placeNewBrowserTab(typed, announce: true)
             }
             return opened.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
         } catch {
-            show(TabNotice(action: .open(optionTitle: Self.openAddressTitle), macName: macName, reason: Self.message(error)))
+            refusedTab(Self.openAddressTitle, error)
         }
-        CmuxMobileTheme.standard.haptics.error()
         return nil
     }
 
@@ -1689,12 +1719,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if created.kind == .agent { surface(created.id).composerFocused = true }
             activate(created.id)
             openedTab = created.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: position.title), macName: macName, reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab(position.title, error)
         }
     }
 
@@ -1723,13 +1749,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             refreshTabs()
             activate(copy.id)
             openedTab = copy.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: "New \(tab.kind == .browser ? "Browser Tab" : "Terminal")"), macName: macName,
-                           reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab("Duplicate Tab", error)
         }
     }
 
@@ -1765,12 +1786,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             native.keepWhereItIs(tab: opened.id, macID: workspace.macID)
             activate(opened.id)
             openedTab = opened.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: title), macName: macName, reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab(title, error)
         }
     }
 
@@ -2123,5 +2140,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
 extension EnvironmentValues {
     /// The live page's insets, for a tab card laid out as its page is (`WorkspaceTabCard`).
     @Entry public var workspaceTabCardInsets: EdgeInsets?
+    /// The card is a frozen preview of its page (TabsKit's quick slide dock): a terminal shows its
+    /// page's own last frame where it has one, never the Mac's screen as plain text over it.
+    @Entry public var workspaceTabCardPrefersFrame = false
 }
 
