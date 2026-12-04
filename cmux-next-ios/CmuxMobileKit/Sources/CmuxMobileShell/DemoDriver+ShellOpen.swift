@@ -12,6 +12,8 @@ import Foundation
 /// ended." for it. `shell-ended` is the real end: "Process exited" by the composer with Restart Shell Here, no card.
 /// `agent-tab-closed` is an open agent chat whose tab closes on the Mac: it goes back, no card.
 extension DemoDriver {
+    /// Launched by `-cmux-mobile-demo` (the UI tests) only: not in `names`, the Developer settings'
+    /// demo list, whose one-line set every lane that adds a demo edits.
     nonisolated static let shellOpenNames: Set<String> = ["shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended",
                                                           "agent-tab-closed"]
 
