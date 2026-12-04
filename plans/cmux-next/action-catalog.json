@@ -31704,7 +31704,7 @@
       "surfaces" : [
         "contextMenu"
       ],
-      "symbol" : "display",
+      "symbol" : "eye",
       "targets" : [
         "machine"
       ],
@@ -92836,7 +92836,7 @@
         "palette",
         "contextMenu"
       ],
-      "symbol" : "link",
+      "symbol" : "link.icloud",
       "targets" : [
         "workspace",
         "tab"

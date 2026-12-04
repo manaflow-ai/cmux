@@ -18,7 +18,9 @@ struct TabStripMenuTests {
         #expect(rows == [
             "newTab.default", "reopenClosedBrowserPanel", "bookmark.addAllTabs", "pane.moveToNewWorkspace", "—",
             "tabs.verticalTabs.toggle", "tabs.verticalTabs.allWorkspaces", "tabs.verticalTabs.collapse", "tabs.verticalTabs.expandOnHover", "—",
-            "palette.openTaskManager",
+            "palette.openTaskManager", "—",
+            // Customize… ends each big part's menu (#43407).
+            "customize.open",
         ])
     }
 
@@ -29,7 +31,8 @@ struct TabStripMenuTests {
         #expect(menu.items.map { $0.isSeparatorItem ? "—" : $0.title } == [
             "New Tab", "Reopen Closed Tab", "Bookmark All Tabs…", "Move All Tabs to a New Workspace", "—",
             "Turn On Vertical Tabs", "Use Vertical Tabs for All Workspaces", "Collapse Tabs", "Auto-Expand Tabs on Hover", "—",
-            "Task Manager",
+            "Task Manager", "—",
+            "Customize…",
         ])
     }
 

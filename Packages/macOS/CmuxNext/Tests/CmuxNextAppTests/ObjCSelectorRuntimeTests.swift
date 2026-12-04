@@ -33,8 +33,10 @@ struct ObjCSelectorRuntimeTests {
         // NSTextViewDelegate's menu hook (the field editor's delegate): builds its own menu, no super call.
         "CmuxNextBrowser.AddressField.textView:menu:forEvent:atIndex:",
         // NSDraggingDestination's optional end (NSView has none): no super call.
+        "CmuxNextBookmarks.BookmarksBarView.draggingEnded:",
         "CmuxNextBrowser.CEFHostView.draggingEnded:",
         "CmuxNextHome.HomeNativeTranscriptView.draggingEnded:",
+        "CmuxNextLayout.LayoutRootView.draggingEnded:",
         // Forwards to its drop target, no super call.
         "CmuxNextHome.HomeSidebarSplitView.draggingEnded:",
         // Calls super only when WKWebView.instancesRespond(to: draggingEnded:) (WebKitDrag.ended).

@@ -677,3 +677,14 @@ fn an_answers_phases_and_its_sync_spans_read_flat() {
     let (none, _) = parse(&output(r#"{"ok":true}"#, "", 0));
     assert!(none.phases.is_empty());
 }
+
+/// An answer with no phases goes to the app without the key: the app's `phases` is optional, and
+/// an empty map read as `[:]` made every answer without phases unequal to the one it means
+/// (CloudLegacyMachineUpdateTests).
+#[test]
+fn an_answer_with_no_phases_carries_no_phases_key() {
+    let (none, _) = parse(&output(r#"{"ok":true,"updated":true}"#, "", 0));
+    assert!(serde_json::to_value(&none).unwrap().get("phases").is_none());
+    let (some, _) = parse(&output(r#"{"ok":true,"phases":{"state":3}}"#, "", 0));
+    assert_eq!(serde_json::to_value(&some).unwrap()["phases"], json!({"state": 3}));
+}
