@@ -21,10 +21,13 @@ struct CloudMoveDirectCreateTests {
     }
 
     @Test func nonPersonOrAgentNestedMovesStayOnRelay() {
-        let cli = ActionInvocation(origin: .cli, viaControlSocket: true)
+        var cli = ActionInvocation(origin: .cli)
+        cli.viaControlSocket = true
         let mcp = ActionInvocation(origin: .mcp)
-        let socketUser = ActionInvocation(origin: .user, viaControlSocket: true)
-        let agentCaller = ActionInvocation(origin: .user, callerAgentSession: "sess-1")
+        var socketUser = ActionInvocation(origin: .user)
+        socketUser.viaControlSocket = true
+        var agentCaller = ActionInvocation(origin: .user)
+        agentCaller.callerAgentSession = "sess-1"
         for invocation in [cli, mcp, socketUser, agentCaller] {
             let direct = CloudMoveCreatePolicy.usesDirectCreate(personsOwnRun: invocation.isPersonsOwnRun, personsAction: ActionRunScope.isPersonsAction())
             #expect(!direct, "\(invocation)")
