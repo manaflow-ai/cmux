@@ -852,7 +852,9 @@ public final class FeedStore {
     /// Every row this Feed holds in memory: the window, the head's rows not in it, the arrivals and
     /// strays waiting above it (tests: MEM-CAP's bound).
     func rowsHeld() -> Int {
-        items.count + head.count(where: { itemIndex[$0.id] == nil && !arrivalIDs.contains($0.id) }) + arrivals.count + strays.count
+        // Each event once: a jump's head puts arrivals and strays in the window while they still wait.
+        items.count + head.count(where: { itemIndex[$0.id] == nil && !arrivalIDs.contains($0.id) && !strayIDs.contains($0.id) })
+            + arrivals.count(where: { itemIndex[$0.id] == nil }) + strays.count(where: { itemIndex[$0.id] == nil })
     }
 
     /// The events read back from disk since the last call (the "N new" pill never counts them).

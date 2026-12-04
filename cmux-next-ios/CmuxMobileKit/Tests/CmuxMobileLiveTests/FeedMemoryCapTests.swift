@@ -67,8 +67,10 @@ import Testing
         #expect(store.items.last?.id == "e0", "the walk did not reach the oldest event")
         #expect(over == 0, "\(over) of \(steps) pages left more than \(Self.cap) events in memory (at most \(maxRows))")
         #expect(maxRows <= Self.cap)
-        // Flat: once the window is full, the reading moves by the ids on disk, never by rows.
-        #expect(atCapBytes > 0 && maxBytes <= atCapBytes + atCapBytes / 10, "memory grew past the cap: \(atCapBytes) at the cap, \(maxBytes) at most")
+        // Flat: once the window is full, the reading moves by the ids on disk and the newer spill's rows
+        // short of a page (empty when the window first slid), never by rows.
+        #expect(atCapBytes > 0 && maxBytes <= atCapBytes + atCapBytes / 10 + 100 * rowBytes,
+                "memory grew past the cap: \(atCapBytes) at the cap, \(maxBytes) at most")
         // The bound: the cap's rows, a page short on each spill, and 16 bytes per event's id.
         let bound = (Self.cap + 2 * 100) * rowBytes + Self.events * 16
         #expect(maxBytes <= bound, "\(maxBytes) bytes held, bound \(bound)")

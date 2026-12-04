@@ -1684,13 +1684,23 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let collectionView else { return }
         // Deep in history: the Feed's newest go in above the window first, the reader's row kept, so
         // the jump scrolls to them as it does at any depth.
-        showHeadNow()
+        let insertedHead = showHeadNow()
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
         let animates = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
         landingTries = 0
         jumpingToTop = true
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
         listPlaced = true
+        if animates, insertedHead {
+            // The head's table update ends a main-queue turn later by setting its offset again
+            // (``restoreAfterUpdate``), which stops a scroll begun with it: the scroll starts as that
+            // update ends, before the next frame is drawn.
+            afterTableUpdate { [weak self] in
+                guard let self, self.jumpingToTop, let view = self.collectionView else { return }
+                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: true)
+            }
+            return
+        }
         collectionView.setContentOffset(top, animated: animates)
         // The count clears once the top holds (finishJump), so the pill keeps it through the jump
         // and keeps it when a touch stops the jump on the way.
@@ -1725,11 +1735,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// head, in memory) above the window in this turn, with the reader's row kept where it is: nothing
     /// on screen moves, and the jump that follows scrolls to them. The return to the newest runs once
     /// it lands (`finishJump`, `scrollViewDidScrollToTop`), below the screen.
-    private func showHeadNow() {
-        guard store.newerOnDisk > 0, !store.showsHead, let view = collectionView else { return }
+    @discardableResult
+    private func showHeadNow() -> Bool {
+        guard store.newerOnDisk > 0, !store.showsHead, let view = collectionView else { return false }
         // A fling under way stops where it is, as the jump's own scroll would stop it.
         if view.isDecelerating { view.setContentOffset(view.contentOffset, animated: false) }
-        guard store.showHead() else { return }
+        guard store.showHead() else { return false }
         jumpReturn = true
         // Rows the reader has not seen are counted by the pill already (the arrivals); the rest are
         // the Feed's top they read before going deep: none counts again.
@@ -1746,6 +1757,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                headerContent: headerContent ?? AnyHashable(0))
         applyPending()
         trace("head in: \(store.headShownIDs.count) rows above the window")
+        return true
+    }
+
+    /// Runs `body` once the table's updates so far have ended (their end sets the offset again,
+    /// ``restoreAfterUpdate``), in the same frame.
+    private func afterTableUpdate(_ body: @escaping @MainActor () -> Void) {
+        guard let collectionView else { return }
+        UIView.performWithoutAnimation {
+            collectionView.performBatchUpdates(nil) { _ in MainActor.assumeIsolated { body() } }
+        }
     }
 
     /// Lands the jump: the top, laid out until it holds; only then is the jump over and the count cleared.
@@ -1870,6 +1891,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         animatingScroll = false
         defer { releaseHeld() }
         trace("animation end at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop) top=\(control.atTop)")
+        if statusBarScroll {
+            statusBarScroll = false
+            scrollViewDidScrollToTop(scrollView)
+        }
         // Land exactly at the top, whatever changed while the list moved.
         if jumpingToTop { finishJump() } else { syncAtTop() }
     }
@@ -2323,9 +2348,20 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// the Feed to its newest (UIKit's own scroll would stop at the window's first row).
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         // UIKit's own scroll to the top, to the Feed's top at any depth.
-        showHeadNow()
-        return true
+        guard showHeadNow() else { return true }
+        // The head's table update would stop UIKit's scroll begun now (``afterTableUpdate``): the same
+        // animated scroll to the top starts as that update ends, and lands as UIKit's does.
+        statusBarScroll = true
+        afterTableUpdate { [weak self] in
+            guard let self, let view = self.collectionView else { return }
+            view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: true)
+        }
+        return false
     }
+
+    /// A status-bar scroll the list started itself (``scrollViewShouldScrollToTop``): it lands as
+    /// UIKit's does (``scrollViewDidScrollToTop``).
+    private var statusBarScroll = false
 
     /// UIKit's scroll to the top landed: with the head shown, the return to the newest runs now.
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
@@ -2333,6 +2369,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        statusBarScroll = false
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         jumpReturn = false
         // The person took over: a jump to the top in flight ends where they caught it.

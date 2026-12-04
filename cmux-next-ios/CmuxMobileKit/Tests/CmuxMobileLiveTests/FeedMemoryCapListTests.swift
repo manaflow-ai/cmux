@@ -56,18 +56,28 @@ import UIKit
         try await rig.jump { rig.control.scrollToTop() }
     }
 
-    /// The status bar: UIKit's own scroll to the top (the list lets it run), to the Feed's newest.
+    /// The status bar from deep: the newest go in above the window, then the same animated scroll to
+    /// the top as UIKit's, which the list starts itself once the insert's table update has ended (an
+    /// update ending stops a scroll begun with it), to the Feed's newest.
     @Test func theStatusBarScrollsWithUIKitToTheNewest() async throws {
         let rig = try await Rig.deep()
         defer { rig.close() }
         let table = rig.table
         try await rig.jump {
-            #expect(rig.list.scrollViewShouldScrollToTop(table), "the list refused UIKit's scroll to the top")
-            // UIKit's scroll to the top, then its callback once it is there.
-            table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: true)
-        } landed: {
-            rig.list.scrollViewDidScrollToTop(table)
+            #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's scroll would start with the insert's update and stop")
         }
+    }
+
+    /// At the Feed's top the status bar is UIKit's own scroll, as shipped: the list lets it run.
+    @Test func theStatusBarAtTheTopIsUIKits() async throws {
+        let rig = try await Rig.make(events: 3000)
+        defer { rig.close() }
+        rig.table.contentOffset.y += 2000
+        rig.window.layoutIfNeeded()
+        await rig.quiet()
+        #expect(rig.store.newerOnDisk == 0)
+        #expect(rig.list.scrollViewShouldScrollToTop(rig.table))
+        #expect(!rig.store.showsHead)
     }
 
     /// Live events while the reader is deep: the reader's row stays, the pill counts each (as the
