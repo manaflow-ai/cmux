@@ -213,6 +213,10 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// A phone navigation in flight: the browser reports the old page (`about:blank` for a new
     /// tab) while it loads, which must not replace the address the person asked for.
     @ObservationIgnored private var navigating: (target: URL, from: URL?)?
+    /// An address asked for before the Mac's page session opened (a tab made on the phone took
+    /// the Mac's tab while its stream was still connecting): sent once the session is open, as
+    /// a message sent before then has no session to go to.
+    @ObservationIgnored private var navigateOnOpen: URL?
 
     struct PendingHistory {
         var op: String
@@ -425,6 +429,10 @@ public final class StreamedBrowserModel: BrowserTabState {
                 // transport) would stay hidden, blank, under this new viewer.
                 try? connection.send(message: wire.visibility(visible))
                 if !visible { openedHidden?() }
+                if let target = navigateOnOpen {
+                    navigateOnOpen = nil
+                    try? connection.send(message: wire.navigate(target.absoluteString))
+                }
                 resumeFind()
             }
         case "refused", "ended":
@@ -677,6 +685,11 @@ public final class StreamedBrowserModel: BrowserTabState {
         url = target
         history = nil
         queuedHistory = nil
+        guard connection != nil, welcomed else {
+            navigateOnOpen = target
+            return
+        }
+        navigateOnOpen = nil
         send(wire.navigate(target.absoluteString))
     }
 

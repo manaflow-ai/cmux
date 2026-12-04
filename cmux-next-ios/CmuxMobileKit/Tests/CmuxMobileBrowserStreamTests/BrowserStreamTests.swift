@@ -128,6 +128,38 @@ final class SinkBox: @unchecked Sendable {
         #expect(box.lock.withLock { box.sinks.count } == 2)
     }
 
+    /// A tab opened on the phone takes the Mac's tab while its page is still connecting, and the
+    /// address typed meanwhile is asked for then: it goes to the Mac once its page session opens
+    /// (before, it was sent to no session and the Mac's tab stayed on about:blank).
+    @Test func anAddressAskedForBeforeThePageOpensIsSentWhenItOpens() async throws {
+        let stream = FakeStream()
+        let box = SinkBox()
+        let model = StreamedBrowserModel(tab: "s13", url: nil) { sink in
+            box.lock.withLock { box.sinks.append(sink) }
+            return stream
+        }
+        model.navigate(to: "example.com")
+        #expect(model.url?.absoluteString == "https://example.com")
+        model.setVisible(true)
+        model.layout(points: CGSize(width: 402, height: 700), screenScale: 3)
+        for _ in 0..<200 where box.last == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        let sink = try #require(box.last)
+        #expect(stream.sent.isEmpty)
+        sink.browserMessage(Data(#"{"t":"welcome","caps":[]}"#.utf8))
+        await settle()
+        #expect(stream.sent == ["rb.open", "rb.visibility", "rb.navigate"])
+        #expect(stream.lock.withLock { stream.messages[2]["url"] as? String } == "https://example.com")
+        // Once: a later session (the link dropped and came back) does not ask again.
+        sink.browserClosed(code: "link_closed", reason: "")
+        await settle()
+        model.reconnect()
+        for _ in 0..<200 where box.lock.withLock({ box.sinks.count }) < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        let again = try #require(box.last)
+        again.browserMessage(Data(#"{"t":"welcome","caps":[]}"#.utf8))
+        await settle()
+        #expect(stream.sent.filter { $0 == "rb.navigate" }.count == 1)
+    }
+
     @Test func aRefusedOpenSaysWhy() async {
         let model = StreamedBrowserModel(tab: "s4", url: nil) { _ in throw LinkError(code: "unavailable", message: "browser host: exited") }
         model.setVisible(true)
