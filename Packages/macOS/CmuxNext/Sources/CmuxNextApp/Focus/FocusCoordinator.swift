@@ -21,8 +21,7 @@ final class FocusCoordinator {
     private var pendingTopologies: [(owner: ObjectIdentifier, build: @MainActor () -> FocusTopology?)] = []
     /// The state and rules (`cmux-focus-core`, in the app's one input router); the view above mirrors it.
     private let machine: FocusMachine
-    /// The input event in dispatch (`sendEvent`'s, a person's held key run again, a debug build's stand-in key); a tool (CLI, MCP, script,
-    /// agent, remote) dispatches none. `inputSource`: its device, else programmatic; `intent` (an action's change): its device, else the CLI.
+    /// The input event in dispatch (`sendEvent`'s, a replayed held key, a debug key; a tool's: none). `inputSource`: its device, else programmatic; `intent`: else the CLI.
     let input: InputDispatchContext?
     init(machine: FocusMachine, input: InputDispatchContext? = nil) { (self.machine, self.input) = (machine, input) }
     var inputSource: FocusEvent.Source { FocusEvent.Source(dispatching: input?.event) }
