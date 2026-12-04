@@ -44,6 +44,10 @@ const FAST_TTL: Duration = Duration::from_secs(60);
 const SLOW_TTL: Duration = Duration::from_secs(10 * 60);
 /// Build-time threshold separating fast and slow cache TTLs.
 const SLOW_BUILD_MS: u64 = 5_000;
+/// Minimum build time before a live `serve_head` miss automatically persists a cache generation.
+/// Fast folders (< 1 s) walk in milliseconds and don't benefit from writing disk cache files on
+/// every miss; explicit `prewarm` calls always persist regardless of build time.
+const AUTO_CACHE_MIN_BUILD_MS: u64 = 1_000;
 /// Maximum number of distinct folders retained in the cache directory.
 const MAX_CACHED_FOLDERS: usize = 6;
 
@@ -87,64 +91,123 @@ pub(super) fn enabled_by(value: Option<&str>) -> bool {
     !matches!(value.map(str::trim), Some("0" | "false" | "off"))
 }
 
+/// Deferred cache write returned on a slow `serve_head` miss so `extend`, Bring Back base commit,
+/// and listing registration never wait on copying cache files to disk. Dropping or committing this
+/// handle releases the folder's single-flight `build.lock`.
+pub(super) struct PendingPersist {
+    _lock: Option<File>,
+    folder: PathBuf,
+    root_dir: PathBuf,
+    fingerprint: FolderFingerprint,
+    build_ms: u64,
+    base_stage: Option<BaseStage>,
+}
+
+impl PendingPersist {
+    pub(super) fn commit(self, built: &BuiltProjection, carry_dir: Option<&Path>) {
+        if let Err(error) = persist_generation(
+            &self.folder,
+            &self.root_dir,
+            built,
+            self.base_stage.as_ref(),
+            carry_dir,
+            self.fingerprint,
+            self.build_ms,
+        ) {
+            eprintln!("cmux link project: cache save skipped: {error:#}");
+        }
+    }
+}
+
+/// Removes `current.txt` for `folder` so subsequent chats rebuild fresh (used when `--whole-folder`
+/// re-projects a frozen folder after local edits).
+pub(super) fn invalidate(folder: &Path) {
+    let Some(root_dir) = cache_dir_for(folder) else {
+        return;
+    };
+    let _ = std::fs::remove_file(root_dir.join("current.txt"));
+}
+
 /// Loads a fresh cached full projection for `folder`, or builds one under a per-folder
-/// single-flight lock and persists it atomically.
+/// single-flight lock.
 ///
-/// Returns `(built, carry, cache_hit)`.
+/// When `persist_now` is true (explicit `prewarm`), the built generation is persisted before
+/// returning. When `persist_now` is false (`serve_head`), fast builds (< [`AUTO_CACHE_MIN_BUILD_MS`])
+/// skip cache writes entirely and slow builds return a [`PendingPersist`] handle so callers can
+/// persist after `extend`, Bring Back base commit, and listing registration finish.
+///
+/// Returns `(built, carry, cache_hit, pending_persist)`.
 pub(super) fn load_or_build(
     folder: &Path,
     extra_dirs: &[String],
     want_base: bool,
     max_age_override: Option<Duration>,
-) -> anyhow::Result<(BuiltProjection, Option<CarryFiles>, bool)> {
+    persist_now: bool,
+) -> anyhow::Result<(BuiltProjection, Option<CarryFiles>, bool, Option<PendingPersist>)> {
     if !enabled() {
         let carry = projection_carry(folder);
         let built = build::build(folder, false, extra_dirs, carry.as_ref(), want_base)?;
-        return Ok((built, carry, false));
+        return Ok((built, carry, false, None));
     }
 
     let Some(root_dir) = cache_dir_for(folder) else {
         let carry = projection_carry(folder);
         let built = build::build(folder, false, extra_dirs, carry.as_ref(), want_base)?;
-        return Ok((built, carry, false));
+        return Ok((built, carry, false, None));
     };
 
     // Lock-free fast path: return immediately when a fresh generation already exists.
     if let Some(hit) = try_load_fresh(folder, &root_dir, extra_dirs, want_base, max_age_override) {
-        return Ok((hit, None, true));
+        return Ok((hit, None, true, None));
     }
 
     // Single-flight build lock per canonical folder: concurrent chats or composer prewarm never
     // run competing multi-million-entry walks on the same disk.
-    let _guard = acquire_build_lock(&root_dir);
+    let lock = acquire_build_lock(&root_dir);
 
     // Re-check after acquiring the lock: an in-flight builder or prewarm may have just finished.
     if let Some(hit) = try_load_fresh(folder, &root_dir, extra_dirs, want_base, max_age_override) {
-        return Ok((hit, None, true));
+        return Ok((hit, None, true, None));
     }
 
     let fingerprint = capture_fingerprint(folder).ok();
     let build_started = Instant::now();
     let carry = projection_carry(folder);
-    // Always stage the Bring Back base when caching so any subsequent chat can commit its base
-    // straight from cache.
-    let built = build::build(folder, false, extra_dirs, carry.as_ref(), true)?;
+    // Stage the Bring Back base when caching or when requested so any subsequent chat can commit
+    // its base straight from cache.
+    let built = build::build(folder, false, extra_dirs, carry.as_ref(), want_base || persist_now)?;
     let build_ms = u64::try_from(build_started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
-    if let Some(fingerprint) = fingerprint
-        && let Err(error) = persist_generation(
-            folder,
-            &root_dir,
-            &built,
-            carry.as_ref().map(|c| c.folder.as_path()),
-            fingerprint,
-            build_ms,
-        )
-    {
-        eprintln!("cmux link project: cache save skipped: {error:#}");
+    if persist_now {
+        if let Some(fingerprint) = fingerprint
+            && let Err(error) = persist_generation(
+                folder,
+                &root_dir,
+                &built,
+                built.base_stage.as_ref(),
+                carry.as_ref().map(|c| c.folder.as_path()),
+                fingerprint,
+                build_ms,
+            )
+        {
+            eprintln!("cmux link project: cache save skipped: {error:#}");
+        }
+        return Ok((built, carry, false, None));
     }
 
-    Ok((built, carry, false))
+    if build_ms < AUTO_CACHE_MIN_BUILD_MS {
+        return Ok((built, carry, false, None));
+    }
+
+    let pending = fingerprint.map(|fingerprint| PendingPersist {
+        _lock: lock,
+        folder: folder.to_path_buf(),
+        root_dir,
+        fingerprint,
+        build_ms,
+        base_stage: built.base_stage.as_ref().and_then(|stage| stage.try_clone().ok()),
+    });
+    Ok((built, carry, false, pending))
 }
 
 /// Pre-warms `folder`'s full projection cache (no VM socket required).
@@ -155,7 +218,8 @@ pub(super) fn prewarm(
     let started = Instant::now();
     let canonical = std::fs::canonicalize(folder)
         .with_context(|| format!("cannot open {}", folder.display()))?;
-    let (built, _carry, cached) = load_or_build(&canonical, &[], true, max_age_override)?;
+    let (built, _carry, cached, _pending) =
+        load_or_build(&canonical, &[], true, max_age_override, true)?;
     let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(serde_json::json!({
         "ok": true,
@@ -200,13 +264,14 @@ fn now_epoch_ms() -> u64 {
 fn capture_fingerprint(folder: &Path) -> anyhow::Result<FolderFingerprint> {
     let meta = std::fs::metadata(folder)?;
     let root_mtime_ns = mtime_ns(&meta);
-    let mut entries: Vec<(String, u8)> = Vec::new();
+    let mut entries: Vec<(String, u8, u64, i64)> = Vec::new();
     for entry in std::fs::read_dir(folder)?.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        let kind = entry.file_type().ok().map_or(0, |ft| {
+        let ft = entry.file_type().ok();
+        let kind = ft.map_or(0, |ft| {
             if ft.is_dir() {
                 1
             } else if ft.is_symlink() {
@@ -215,13 +280,20 @@ fn capture_fingerprint(folder: &Path) -> anyhow::Result<FolderFingerprint> {
                 3
             }
         });
-        entries.push((name_str.to_owned(), kind));
+        let (size, entry_mtime_ns) = if kind == 1 {
+            (0, 0)
+        } else {
+            entry.metadata().ok().map_or((0, 0), |m| (m.len(), mtime_ns(&m)))
+        };
+        entries.push((name_str.to_owned(), kind, size, entry_mtime_ns));
     }
     entries.sort();
     let mut hasher = Sha256::new();
-    for (name, kind) in entries {
+    for (name, kind, size, entry_mtime_ns) in entries {
         hasher.update(name.as_bytes());
         hasher.update([0, kind]);
+        hasher.update(size.to_le_bytes());
+        hasher.update(entry_mtime_ns.to_le_bytes());
     }
     let root_entries_sha256 = format!("{:x}", hasher.finalize());
 
@@ -317,6 +389,7 @@ fn persist_generation(
     folder: &Path,
     cache_dir: &Path,
     built: &BuiltProjection,
+    base_stage: Option<&BaseStage>,
     carry_dir: Option<&Path>,
     fingerprint: FolderFingerprint,
     build_ms: u64,
@@ -330,7 +403,7 @@ fn persist_generation(
     let write_res = (|| -> anyhow::Result<()> {
         built.snapshot.copy_to(&gen_dir.join("snapshot.zst"))?;
         let catalog_meta = built.catalog.persist_to(&gen_dir, carry_dir)?;
-        let (has_base, nested_git_heads) = match built.base_stage.as_ref() {
+        let (has_base, nested_git_heads) = match base_stage {
             Some(stage) => (true, stage.persist_to(&gen_dir)?),
             None => (false, Vec::new()),
         };
