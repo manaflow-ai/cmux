@@ -510,6 +510,8 @@ public struct AgentChatTranscript: View {
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
+    /// `chat.engine` (``DevSwitch/chatEngine``): which transcript engine draws the chat; live, no relaunch.
+    @AppStorage(DevSwitch.chatEngine.key) private var chatEngine = DevSwitch.chatEngine.defaultValue
     /// A file the agent named (a link in an answer, a tool call's path, a diff's
     /// file), previewed full screen from the Mac.
     @State private var filePreview: FilePreviewRequest?
@@ -545,26 +547,43 @@ public struct AgentChatTranscript: View {
     private var transcript: some View {
         let surface = surface
         let openFile = openFile
-        return ChatTranscriptRepresentable(
-            placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
-            isEmpty: !store.hasTurns,
-            store: store,
-            configureRows: { context in
-                context.openDiff = OpenDiffAction { changes, file in surface.diffRoute = AgentChatSurface.DiffRoute(changes: changes, fileID: file) }
-                context.openFile = openFile
-                context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
-                    await source?.attachmentData(attachment)
-                }, files: store.source.artifactSource)
-            },
-            empty: AnyView(AgentChatEmptyState(store: store)),
-            dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
-            // Both placements: the controller hosts the circle at a fixed
-            // size, 4 pt above the stack's top (verify/jump-button.md).
-            jump: AnyView(AgentChatJumpButton(store: store, surface: surface))
-        )
-        // UIKit owns the safe areas and the keyboard (the controller docks
-        // the stack to the keyboard layout guide).
-        .ignoresSafeArea()
+        let store = store
+        let configureRows: (ChatRowContext) -> Void = { context in
+            context.openDiff = OpenDiffAction { changes, file in surface.diffRoute = AgentChatSurface.DiffRoute(changes: changes, fileID: file) }
+            context.openFile = openFile
+            context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
+                await source?.attachmentData(attachment)
+            }, files: store.source.artifactSource)
+        }
+        let empty = AnyView(AgentChatEmptyState(store: store))
+        let dock = placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil
+        // Both placements: the controller hosts the circle at a fixed
+        // size, 4 pt above the stack's top (verify/jump-button.md).
+        let jump = AnyView(AgentChatJumpButton(store: store, surface: surface))
+        // `chat.engine` (DEBUG builds): a candidate engine of the chat engines bench, else the current one.
+        let engine = ChatEngines.transcript(chatEngine, ChatEngineContext(
+            store: store, surface: surface, placement: placement, topInset: topInset, onUserScroll: onUserScroll,
+            configureRows: configureRows, empty: empty, dock: dock, jump: jump))
+        return Group {
+            if let engine {
+                // A candidate engine owns its safe areas and the keyboard (a SwiftUI engine docks
+                // its composer with the keyboard safe area).
+                engine
+            } else {
+                ChatTranscriptRepresentable(
+                    placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
+                    isEmpty: !store.hasTurns,
+                    store: store,
+                    configureRows: configureRows,
+                    empty: empty,
+                    dock: dock,
+                    jump: jump
+                )
+                // UIKit owns the safe areas and the keyboard (the controller docks
+                // the stack to the keyboard layout guide).
+                .ignoresSafeArea()
+            }
+        }
         // Find in Chat's bar, under the header (a tab's status bar inset, or the pushed bar).
         .overlay(alignment: .top) {
             if let find = surface.find {
