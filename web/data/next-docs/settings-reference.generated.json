@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 897,
+  "count": 898,
   "sections": [
     {
       "id": "general",
@@ -678,6 +678,14 @@
           "help": "A model id such as gpt-6.2-sol. Empty starts on the last model you picked.",
           "kind": "text",
           "default": "",
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agents.desktopSessions.enabled",
+          "title": "Show Desktop App Chats",
+          "help": "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+          "kind": "toggle",
+          "default": true,
           "group": "Agent Chat"
         },
         {
