@@ -65,8 +65,14 @@ mkdir -p "$TMP/bin" "$TMP/precheck"
 # missing object, 500 for a path listed in $cdn/FAIL (or, for -w reads only, $cdn/FAILW). A tree-commit marker is
 # served for every commit whose tree is published (the writer marks every ready
 # commit), unless $cdn/unmarked lists the commit or $cdn/NOAUTO exists (the writer's own test).
+# The app FFI releases (nightly-app-ffi-tip-pin.sh --probe): a file:// store the stub hands to the real curl.
+ffi_releases="$TMP/ffi-releases"
+mkdir -p "$ffi_releases"
+export CMUX_APP_FFI_RELEASE_BASE="file://$ffi_releases"
+real_curl="$(command -v curl)"
 cat > "$TMP/bin/curl" <<STUB
 #!/usr/bin/env bash
+for a in "\$@"; do [[ "\$a" == file://* ]] && exec "$real_curl" "\$@"; done
 out="" url="" fmt="" ua="" failflag=0
 while [[ \$# -gt 0 ]]; do
   case "\$1" in
@@ -672,6 +678,29 @@ git_q -C "$src" checkout -q --detach "$ffi_repinned"
 RUN_ID=42 request --sha "$ffi_repinned" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
   || fail "the re-pinned commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# A nightly that pins itself (app-build-release.sh runs nightly-app-ffi-tip-pin.sh) links the published release of
+# its own FFI sources, so a commit whose committed pin lags is promoted once that release is published, without
+# waiting on the committed re-pin's pull request (cmux#73892 waited on a person's approval; Leo, 2026-12-03: "this
+# should be autofixed without needing my approval"). Before the release is published it is refused as above.
+git_q -C "$src" checkout -q ffi-pin
+cp "$ROOT/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" "$ROOT/scripts/cmux-next/check-app-ffi-pin.sh" "$src/scripts/cmux-next/"
+ffi_put scripts/ci/nightly-steps/app-build-release.sh 'bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh'
+ffi_put cmux-tui/crates/cmux-cloud-start-core/src/create_flow.rs 'pub fn params() -> String { "v3".into() }'
+git_q -C "$src" add -A; git_q -C "$src" commit -m "ffi v3 with the self-pinning nightly, the pin still on v2"
+ffi_v3=$(git -C "$src" rev-parse HEAD)
+publish "$ffi_v3"
+git_q -C "$src" checkout -q --detach "$ffi_v3"
+RUN_ID=43 request --sha "$ffi_v3" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$ffi_v3" \
+  || fail "a self-pinning commit whose FFI release is not published must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+grep -q "not promoting ${ffi_v3:0:12}: its app FFI pin" < <(printf '%s\n' "$out") || fail "the refusal must name the lagging app FFI pin:" "$out"
+mkdir -p "$ffi_releases/cmux-app-ffi-$ffi_v3"
+echo "$ffi_v3" > "$ffi_releases/cmux-app-ffi-$ffi_v3/SOURCE_SHA"
+printf '%s  CCmuxAppFFI.xcframework.zip\n' "$(printf 'c%.0s' {1..64})" > "$ffi_releases/cmux-app-ffi-$ffi_v3/SHA256SUMS"
+RUN_ID=44 request --sha "$ffi_v3" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$ffi_v3" \
+  || fail "a self-pinning commit whose FFI release is published must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+grep -q "its nightly links cmux-app-ffi-${ffi_v3:0:12}" < <(printf '%s\n' "$out") || fail "the promotion must name the release the nightly links:" "$out"
 git_q -C "$src" checkout -q --detach "$head"
 
 # A tree published before its daemon tests ended (source.json daemonTests

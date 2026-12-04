@@ -576,6 +576,20 @@ ffi_pin_current() { # <sha>
   [[ -f "$checker" ]] || return 0
   git cat-file -e "$1:Packages/macOS/CmuxNext/app-ffi-pin.json" 2>/dev/null || return 0
   out="$(python3 -I "$checker" --repo "$repo_root" --rev "$1" --check-modified --report --max-findings 1 2>&1)" && return 0
+  # A commit whose nightly build pins itself (app-build-release.sh runs nightly-app-ffi-tip-pin.sh when this check
+  # fails) is promotable once the release of its own FFI sources is published: the build links that release, so the
+  # nightly never waits on the committed re-pin, whose pull request can sit on a person's approval (cmux#73892 held
+  # the feed until Leo merged it, 2026-12-03: "this should be autofixed without needing my approval/should jsut be
+  # (re)generated fine on its own"). Not published yet: refused as below, and a later tick promotes it.
+  local tip_pin="$repo_root/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" release=""
+  if [[ -f "$tip_pin" ]] && git cat-file -e "$1:scripts/cmux-next/nightly-app-ffi-tip-pin.sh" 2>/dev/null \
+      && git grep -q -F nightly-app-ffi-tip-pin.sh "$1" -- scripts/ci/nightly-steps/app-build-release.sh 2>/dev/null; then
+    release="$(bash "$tip_pin" --probe "$1" 2>/dev/null | sed -n 's/^release=//p')" || release=""
+    if [[ "$release" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "${1:0:12}: its committed app FFI pin lags its FFI sources; its nightly links cmux-app-ffi-${release:0:12}, the published release of those sources (nightly-app-ffi-tip-pin.sh)"
+      return 0
+    fi
+  fi
   ffi_pin_reason="its app FFI pin lags its FFI sources ($(grep -m1 '^app-ffi-op-pin: pin=' < <(printf '%s\n' "$out") || echo 'check_app_ffi_ops.py --check-modified failed'); first: $(grep -m1 -E '^red: |^app-ffi-op-pin: [a-z]' < <(printf '%s\n' "$out") | grep -v '^app-ffi-op-pin: pin=' || echo none))"
   return 1
 }
