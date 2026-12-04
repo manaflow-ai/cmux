@@ -1,14 +1,22 @@
 public import Foundation
+import Observation
 
 /// A pending question from a page: a permission request or a JavaScript
-/// dialog. The chrome shows the first pending prompt of the selected tab.
+/// dialog. The chrome shows the first pending prompt of the selected tab
+/// that no agent holds (`shown(in:)`).
 /// A prompt is answered exactly once; closing the tab denies every pending one.
+@Observable
 public final class BrowserPrompt: Identifiable {
     public let id = UUID()
     public let kind: BrowserPromptKind
     /// Origin shown to the user ("https://meet.example.com").
     public let origin: String
-    private var completion: ((BrowserPromptResponse) -> Void)?
+    @ObservationIgnored private var completion: ((BrowserPromptResponse) -> Void)?
+    /// An agent drives the tab and was told of this prompt (`dialog.opened`): the agent answers it, so the
+    /// person's screen does not show it. Cleared when the agent lets the tab go (its lease ends, or the person
+    /// takes over), and the prompt shows to the person. Lawrence, 2026-12-04: an agent's "… wants to open"
+    /// prompt waited on his screen while the agent could not see it.
+    public var heldForAgent = false
 
     public init(kind: BrowserPromptKind, origin: String, completion: @escaping (BrowserPromptResponse) -> Void) {
         self.kind = kind
@@ -52,6 +60,11 @@ extension BrowserPrompt {
         case block
     }
 
+    /// The prompt the person's screen shows: the first that no agent holds.
+    public static func shown(in prompts: [BrowserPrompt]) -> BrowserPrompt? {
+        prompts.first { !$0.heldForAgent }
+    }
+
     /// Answers the first of `prompts` (the one the prompt bar shows) when it
     /// is a permission question. False when it is not, or none is pending.
     @discardableResult
@@ -63,7 +76,7 @@ extension BrowserPrompt {
 
     /// The first of `prompts` when it is an open permission question.
     public static func firstPermission(in prompts: [BrowserPrompt]) -> BrowserPrompt? {
-        guard let first = prompts.first, !first.isResolved, case .permission = first.kind else { return nil }
+        guard let first = shown(in: prompts), !first.isResolved, case .permission = first.kind else { return nil }
         return first
     }
 }

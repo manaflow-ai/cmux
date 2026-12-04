@@ -825,6 +825,7 @@
       route("tab.navigated", (p) => this._forward(p, "_onNavigated"));
       route("tab.loadState", (p) => this._forward(p, "_onLoadState"));
       route("dialog.opened", (p) => this._forward(p, "_onDialog"));
+      route("dialog.closed", (p) => this._forward(p, "_onDialogClosed"));
       route("filechooser.opened", (p) => this._forward(p, "_onFileChooser"));
       route("download.started", (p) => this._forward(p, "_onDownload"));
       route("download.finished", (p) => this._forward(p, "_onDownloadFinished"));
@@ -2189,6 +2190,7 @@
       this._handled = true;
       if (this._page._heldDialog === this) this._page._heldDialog = null;
       if (this._page._listenedDialog === this) this._page._listenedDialog = null;
+      this._page._heldPrompts = this._page._heldPrompts.filter((d) => d !== this);
       await this._page._session.call("dialog.respond", { targetId: this._page._targetId, dialogId: this._p.dialogId, accept, promptText });
     }
     accept(promptText) {
@@ -2456,6 +2458,9 @@
       this._refMax = new WeakMap();
       this._heldDialog = null;
       this._listenedDialog = null;
+      // The app's prompts that leave the page running (another app, a
+      // permission, a sign-in): listed by page.dialog(), never blocking.
+      this._heldPrompts = [];
       this._dismissedDialogs = [];
       this._heldChooser = null;
       this._dialogWatchers = new Set();
@@ -2634,7 +2639,7 @@
       return this._prefixFor(frame) + r.ref;
     }
     _pendingDialog() {
-      const d = this._heldDialog || this._listenedDialog;
+      const d = this._heldDialog || this._listenedDialog || this._heldPrompts.find((p) => !p._handled);
       return d && !d._handled ? d : null;
     }
     _pendingChooser() {
@@ -2852,12 +2857,27 @@
         return;
       }
       if (this.listenerCount("dialog")) {
-        this._listenedDialog = dialog;
+        if (p.blocking !== false) this._listenedDialog = dialog;
+        else this._heldPrompts.push(dialog);
         this.emit("dialog", dialog);
+        return;
+      }
+      // The app's prompt that leaves the page running: listed, never blocking.
+      if (p.blocking === false) {
+        this._heldPrompts.push(dialog);
         return;
       }
       this._heldDialog = dialog;
       for (const watcher of [...this._dialogWatchers]) watcher(dialog);
+    }
+    // The person or the page answered a dialog first: it is no longer pending.
+    _onDialogClosed(p) {
+      for (const d of [this._heldDialog, this._listenedDialog, ...this._heldPrompts]) {
+        if (d && d._p.dialogId === p.dialogId) d._handled = true;
+      }
+      if (this._heldDialog && this._heldDialog._handled) this._heldDialog = null;
+      if (this._listenedDialog && this._listenedDialog._handled) this._listenedDialog = null;
+      this._heldPrompts = this._heldPrompts.filter((d) => !d._handled);
     }
     _onFileChooser(p) {
       const chooser = new FileChooser(this, p);
@@ -2932,6 +2952,8 @@
         type: d.type(),
         message: d.message(),
         defaultValue: d.defaultValue(),
+        // The app's prompts say who may answer and what each answer does.
+        ...(d._p.needsPerson !== undefined ? { needsPerson: d._p.needsPerson, onAccept: d._p.accept, onDismiss: d._p.dismiss } : {}),
         accept: (text) => d.accept(text),
         dismiss: () => d.dismiss(),
       };

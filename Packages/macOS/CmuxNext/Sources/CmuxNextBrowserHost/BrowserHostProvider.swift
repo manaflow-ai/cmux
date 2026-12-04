@@ -89,6 +89,10 @@ public final class BrowserHostProvider {
     @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
     @ObservationIgnored var observation = 0
     @ObservationIgnored var calledTargets: Set<String> = []
+    // Prompts of the tabs agents drive (`+Prompts`).
+    @ObservationIgnored var promptWatches: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var promptsSent: [String: [UUID: BrowserPrompt]] = [:]
+    @ObservationIgnored var promptsHeld: [String: [BrowserPrompt]] = [:]
     // CDP relays of the current connection (`+Relay`).
     @ObservationIgnored var relays: [String: RelaySession] = [:]
     @ObservationIgnored var relayGeneration = 0
@@ -295,6 +299,7 @@ public final class BrowserHostProvider {
         accessSent = [:]
         createdWaiting = []
         calledTargets = []
+        for targetID in Array(promptWatches.keys) { stopPrompts(targetID) }
         let ended = leases.keys
         leases = [:]
         for targetID in ended { notifyLease(targetID, nil) }

@@ -334,6 +334,21 @@ impl TabSource for ProviderSource {
         let mut agent_tabs = self.0.agent_tabs.lock().unwrap_or_else(PoisonError::into_inner);
         agent_tabs.insert(call.target_id.to_owned());
         drop(agent_tabs);
+        // An app prompt (another app, a permission, a sign-in...) is the
+        // app's on either engine: answered there, by the prompts' policy.
+        if call.method == "dialog.respond"
+            && call
+                .params
+                .get("dialogId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(crate::provider_prompts::DIALOG_PREFIX))
+        {
+            let mut params = call.params.clone();
+            params.set("targetId", Value::String(call.target_id.to_owned()));
+            let respond = self.0.prompts.respond(&params)?;
+            return Driver::call(&*self.0, "prompt.respond", &respond)
+                .map(|_| Reply::Value(Value::Null));
+        }
         if call.engine == "cef"
             && !matches!(call.method, "tabs.close" | "tabs.activate" | "tab.bringToFront")
         {
