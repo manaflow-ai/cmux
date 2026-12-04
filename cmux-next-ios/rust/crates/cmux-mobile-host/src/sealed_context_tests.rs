@@ -19,12 +19,6 @@ const SECRET: &str = "SECRET-DETAIL rm -rf";
 /// An event as the notifiers make it: content, ids and the sealed-only context.
 fn event() -> Value {
     serde_json::to_value(NotifyEvent {
-        event_id: "p-ctx".into(),
-        kind: "permission".into(),
-        agent: Some("Claude Code".into()),
-        session_id: Some("s1".into()),
-        permission_id: Some("perm1".into()),
-        title: Some("Bash".into()),
         context: Some(NotifyContext {
             action: Some("command".into()),
             detail: Some(format!("{SECRET} /var/data")),
@@ -33,9 +27,24 @@ fn event() -> Value {
             folder: Some("SECRET-FOLDER".into()),
             branch: Some("SECRET-BRANCH".into()),
         }),
-        ..NotifyEvent::default()
+        ..base_event()
     })
     .unwrap()
+}
+
+/// The same event as the host made it before `context` existed: content and ids only.
+fn base_event() -> NotifyEvent {
+    NotifyEvent {
+        event_id: "p-ctx".into(),
+        kind: "permission".into(),
+        agent: Some("Claude Code".into()),
+        session_id: Some("s1".into()),
+        permission_id: Some("perm1".into()),
+        title: Some("Bash".into()),
+        tail: vec!["Running the migration".into(), "3 of 4 done".into()],
+        state: Some("waiting".into()),
+        ..NotifyEvent::default()
+    }
 }
 
 /// No sealed-only text in `body`, by key and by value.
@@ -178,6 +187,65 @@ async fn the_sealer_never_sends_the_context_in_clear() {
         assert!(!bodies.is_empty(), "{what}");
         for (index, body) in bodies.iter().enumerate() {
             assert_clear(body, &format!("{what}, body {index}"));
+        }
+    }
+}
+
+/// `body` without its boxes (their ciphertext is random): what a reader without a push key sees.
+fn without_boxes(body: &Value) -> String {
+    let mut body = body.clone();
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("sealed");
+    }
+    body.to_string()
+}
+
+/// Everything that can be read in clear is byte for byte what the host sent before `context`
+/// existed (the same event without it): the whole body when nothing is sealed, the plain fields
+/// beside the boxes for a phone without a push key, and the ids alone when every phone seals.
+#[tokio::test]
+async fn clear_bodies_are_byte_for_byte_what_they_were_without_a_context() {
+    let with = event();
+    let without = serde_json::to_value(base_event()).unwrap();
+    // A NotifyEvent without a context serializes with no `context` key at all.
+    assert!(without.get("context").is_none());
+    assert_eq!(clear_body(&with).to_string(), without.to_string());
+    let identity = MacIdentity::generate().unwrap();
+    let (_, key) = phone_key();
+    let one: Vec<(String, String)> = vec![("p1".into(), key.clone())];
+    let many: Vec<(String, String)> =
+        (0..25).map(|i| (format!("00000000-0000-4000-8000-{i:012}"), key.clone())).collect();
+    for (what, phones, all_sealed) in
+        [("no phones", &[][..], true), ("one keyed of two", &one[..], false), ("all keyed", &one[..], true)]
+            .into_iter()
+            .chain([("25 phones, not all", &many[..], false), ("25 phones, all", &many[..], true)])
+    {
+        let a = sealed_bodies(&with, "m", &identity, phones, all_sealed, None);
+        let b = sealed_bodies(&without, "m", &identity, phones, all_sealed, None);
+        assert_eq!(a.len(), b.len(), "{what}");
+        for (index, (a, b)) in a.iter().zip(&b).enumerate() {
+            assert_eq!(without_boxes(a), without_boxes(b), "{what}, body {index}");
+        }
+    }
+    // The sealer's own paths (`completed`: no ask, so no acpmux round trip).
+    let mut done = with.clone();
+    done["kind"] = json!("completed");
+    let mut done_without = without.clone();
+    done_without["kind"] = json!("completed");
+    for (what, make) in [
+        ("no trust yet", (1, 1, true, false)),
+        ("no phone gave a push key", (2, 0, true, true)),
+        ("no identity key, every phone keyed", (2, 2, false, true)),
+        ("no identity key, one phone without a key", (2, 1, false, true)),
+        ("one phone without a key", (2, 1, true, true)),
+        ("every phone keyed", (2, 2, true, true)),
+    ] {
+        let s = sealer(make.0, make.1, make.2, make.3);
+        let a = s.bodies(done.clone()).await;
+        let b = s.bodies(done_without.clone()).await;
+        assert_eq!(a.len(), b.len(), "{what}");
+        for (index, (a, b)) in a.iter().zip(&b).enumerate() {
+            assert_eq!(without_boxes(a), without_boxes(b), "{what}, body {index}");
         }
     }
 }
