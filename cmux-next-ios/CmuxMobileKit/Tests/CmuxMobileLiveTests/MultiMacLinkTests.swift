@@ -582,6 +582,40 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(live.focusedMacID == "m2")
     }
 
+    /// A dropped link says so at once ("Reconnecting…", no quiet wait), and its return flashes
+    /// "Connected" for 1.5 s before the banner goes. Restored at Aziz's request (2026-12-04): the
+    /// redundant-UI audit's removal of both (#74342) needs his approval first.
+    @Test func aDropShowsItsBannerAtOnceAndAReturnFlashesConnected() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let live = coordinator(store: store, dialer: PerMacDialer())
+        defer { live.stop() }
+        await settle { store.macConnection["m1"] == .connected }
+        let session = try #require(live.sessions["m1"])
+        live.focusedMacID = "m1"
+        let link = session.link
+        live.phaseChanged(session)
+        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
+        link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        live.phaseChanged(session)
+        #expect(!link.phase.isConnected)
+        #expect(live.banner?.text == "Reconnecting…", "a drop shows its banner at once: \(String(describing: live.banner))")
+        #expect(live.banner?.identity == "m1")
+
+        // Back: "Connected" for a moment, then nothing.
+        live.retryConnection()
+        await settle { link.phase.isConnected }
+        // The coordinator's own link observation may publish the phase first; publish it here only
+        // if it has not (a second publish of the same connected phase ends the flash at once).
+        await drain()
+        if live.banner != .connected { live.phaseChanged(session) }
+        #expect(live.banner == .connected, "a return flashes Connected: \(String(describing: live.banner))")
+        await settle { live.banner == nil }
+        #expect(live.banner == nil)
+    }
+
     @Test(arguments: [false, true])
     func bannerRetryRestartsDiscoveryWithoutATarget(hasSession: Bool) async throws {
         let key = "cmuxMobile.live.mac.t-multimac"
