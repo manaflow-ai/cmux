@@ -41,10 +41,18 @@ always-shown drawer variant): 8 ticks, 30 pt across, that fill in clockwise as t
 pulled, and a refresh at 186 pt of pull. VoiceOver's three-finger scroll at the top still
 refreshes.
 
-The refresh never moves the rows. Once it starts, the wheel turns on a 40 pt glass circle,
-`overlayCenter` (30 pt) under the search field, over the rows. When the finger lifts, the rows spring
-back to their own top under it. It stays there while the list scrolls, then shrinks away where
-it is.
+The refresh never moves the rows. Once it starts, the wheel turns `overlayCenter` (30 pt) under the
+search field, over the rows. When the finger lifts, the rows spring back to their own top under it.
+It stays there while the list scrolls, then shrinks away where it is.
+
+The wheel is all it draws, as `UIRefreshControl`: no glass, blur, fill or shadow behind it, pulled,
+turning or shrinking. Until 2026-12-04 a 40 pt Liquid Glass circle (`UIGlassEffect`) faded in under
+the turning wheel. Aziz's iPhone recording (build 72af8318, 2026-12-03: "a weird glass circle
+background somewhere behind the spinner") shows it for the first 15 frames (0.25 s at 60 fps) of each
+refresh, then gone in one frame while the wheel kept turning: a second refresh had started under the
+same held finger, and its glass was still fading in. One pull now starts one refresh; a refresh that
+ends while the finger still holds the list past 186 pt shows nothing more until the finger lifts or
+the list is back at its top.
 
 Until 2026-12-03 the refresh held a 60 pt slot open above the rows while it ran, as UIKit's own
 control does. That moved every row down 60 pt when the finger lifted, and back up, on a spring,
@@ -73,10 +81,14 @@ xcrun simctl spawn "$UDID" log show --last 1m --info --predicate 'category == "f
 
 Pass: `search=` never changes during a pull or a refresh, the wheel's centre is below the field
 (field top + field height + 30 while refreshing), and the list's top inset (`inset=`) is the same
-before, during and after the refresh.
+before, during and after the refresh. In the recording, no frame has anything but the ticks
+around the wheel (crop the wheel's 40 pt and compare each frame with the last frame before the
+refresh starts).
 
 The regression tests are `WorkspacesPullToRefreshTests` (CmuxMobileWorkspacesTests). In a
 navigation controller with an inline title and a collapsible search drawer, the list's refresh
 UI is in the list and none of it is in the navigation bar. A refresh never changes the list's
-inset or offset. The wheel stays at one place on screen while the rows spring back under it.
+inset or offset. The wheel stays at one place on screen while the rows spring back under it. Nothing draws behind
+the wheel at the start of a pull, at the threshold, while it turns, while it shrinks away, after a
+cancelled pull, or on a second pull. One held pull starts one refresh.
 `HomePullToRefreshUITests` checks the same on Home's Chiefs list.
