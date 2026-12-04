@@ -44,3 +44,18 @@ fn an_action_without_a_description_keeps_the_generic_text() {
         assert!(text.starts_with("Run Command on Cloud Machine. cmux app action"), "{text}");
     }
 }
+
+// Chief computers are out of scope for now (local chiefs only); revisit later.
+/// The app's `cloud.chiefComputer` (a Chief drives its own computer) is never an MCP tool, even
+/// when the app offers it to MCP.
+#[test]
+fn the_chief_computer_action_is_no_tool() {
+    let (tools, excluded) = from_list(&json!({"actions": [{
+        "id": "cloud.chiefComputer", "title": "Use Chief’s Own Computer…",
+        "cli_name": "cloud chief-computer",
+        (crate::app_identity::ACTION_SURFACE_PLAN): {"cli": "offered", "mcp": "offered"},
+        "arguments": [{"name": "chief", "title": "Chief", "kind": "string", "required": true}],
+    }]}));
+    assert!(tools.is_empty());
+    assert_eq!(excluded.len(), 1);
+}

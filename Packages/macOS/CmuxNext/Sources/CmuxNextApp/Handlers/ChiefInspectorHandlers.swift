@@ -39,7 +39,7 @@ enum ChiefInspectorHandlers {
         context.services.pages.register(remotePage)
         let memory = ChiefMemoryPageService(services: context.services)
         context.services.pages.register(memory)
-        ChiefComputerPages.bind(into: registry, context: context)
+        // ChiefComputerPages.bind(into: registry, context: context)  // No Chief computer page or chief.toggleComputer. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
         // Not offered when the web fallback has no Chief to read here or on a paired server (as `chief.openUsage`).
         registry.bind(actionID, unavailable: { opensWebPage && !HomeBrainHost.canStart() && remoteChief(context) == nil ? ChiefInspectorStrings.noLocalChief : nil }, run: { invocation in
             if opensWebPage {

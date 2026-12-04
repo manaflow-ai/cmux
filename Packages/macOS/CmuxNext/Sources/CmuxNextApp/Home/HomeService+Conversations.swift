@@ -18,7 +18,8 @@ extension HomeService {
         return HomeComposer(perform: { try await store.perform($0) }, describe: { RefusalStrings.describe($0) }, peopleMessagingEnabled: { HomeTunables.peopleMessaging.value })
     }
 
-    func visibleHomeRows(_ rows: [InboxRow]) -> [InboxRow] { ChiefProfilePagePolicy.visibleRows(rows, archived: directory.archivedChiefs, me: homeStore.me?.id, mainChief: TopHomePageView.chief(self).map(ConversationID.init(rawValue:)) ?? chiefRoster.main) }
+    /// Hides every cloud Chief too (`hiddenChiefs`): Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+    func visibleHomeRows(_ rows: [InboxRow]) -> [InboxRow] { ChiefProfilePagePolicy.visibleRows(rows, archived: directory.hiddenChiefs, me: homeStore.me?.id, mainChief: TopHomePageView.chief(self).map(ConversationID.init(rawValue:)) ?? chiefRoster.main) }
 
     /// The people New Message offers: team members, then people of the
     /// user's DMs, then the user's Chiefs (not archived ones, which the list
@@ -69,7 +70,7 @@ extension HomeService {
     /// It makes the Chief where ``createChief(named:backend:onThisMac:)`` does.
     func createChiefForAction(named name: String, backend: ChiefBackend, onThisMac: Bool = false) async -> HomeActionChiefResult {
         guard HomeTunables.multipleChiefs.value else { return .failure(.refused(HomeMessagingPolicy.multipleChiefsDisabledMessage)) }
-        if backend.createsOnThisMac || onThisMac {
+        // if backend.createsOnThisMac || onThisMac {  // Every new Chief is made on this Mac, whatever the engine. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
             guard let creator = localChiefCreator() else { return .failure(.offline) }
             do {
                 let made = try await creator.create(name: name, backend: backend)
@@ -80,24 +81,24 @@ extension HomeService {
             } catch {
                 return .failed(error, onThisMac: true)
             }
-        }
-        do {
-            let record = try await cloudChiefCreate(name)
-            if !record.placed { turnOnBrain(of: record.id) }
-            pendingSelection = record.mainConversation.map { ConversationID($0) }
-            return .success(record)
-        } catch {
-            return .failed(error, onThisMac: false)
-        }
+        // }
+        // do {
+            // let record = try await cloudChiefCreate(name)
+            // if !record.placed { turnOnBrain(of: record.id) }
+            // pendingSelection = record.mainConversation.map { ConversationID($0) }
+            // return .success(record)
+        // } catch {
+            // return .failed(error, onThisMac: false)
+        // }
     }
 
-    /// A new Chief's brain starts off: turn it on, or it never answers. Not awaited by the create:
-    /// the Chief exists once `chief.create` answers, and the brain's two requests (up to 60 s each)
-    /// held New Chief's Create greyed with nothing said.
-    private func turnOnBrain(of chief: String) {
-        // task-owner: two bounded HTTP requests; enableBrain logs a failure and ends
-        Task { [hostedChief] in _ = await hostedChief.enableBrain(of: chief) }
-    }
+    // /// A new Chief's brain starts off: turn it on, or it never answers. Not awaited by the create:  // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+    // /// the Chief exists once `chief.create` answers, and the brain's two requests (up to 60 s each)
+    // /// held New Chief's Create greyed with nothing said.
+    // private func turnOnBrain(of chief: String) {
+        // // task-owner: two bounded HTTP requests; enableBrain logs a failure and ends
+        // Task { [hostedChief] in _ = await hostedChief.enableBrain(of: chief) }
+    // }
 
     /// The Chief record behind a conversation row, when the row is a DM
     /// with one of my cloud Chiefs (this Mac's Chiefs are not archived here).

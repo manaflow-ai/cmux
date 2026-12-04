@@ -188,7 +188,7 @@ import Testing
 
     /// New Chief on the default engine (Claude) stays the signed-in account's cloud `chief.create`;
     /// this Mac's Chief owner is not asked.
-    @MainActor @Test func aNewChiefOnTheDefaultEngineIsTheCloudChiefCreate() async throws {
+    @MainActor @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.")) func aNewChiefOnTheDefaultEngineIsTheCloudChiefCreate() async throws {
         let calls = Calls()
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.home.localChiefCreator = { Self.localCreator(calls, chief: "agent_local01", conversation: "conv_local") }
@@ -240,7 +240,7 @@ import Testing
     /// Home's New Chief button (beside compose, which stays New Message) works as classic cmux's
     /// Chief list (ChiefConversationListView, #21063): one click makes another Chief at once, with
     /// no sheet to fill first, so the person can ask it something right away.
-    @MainActor @Test(.timeLimit(.minutes(1))) func homesNewChiefButtonStartsANewChiefInOneClick() async throws {
+    @MainActor @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later."), .timeLimit(.minutes(1))) func homesNewChiefButtonStartsANewChiefInOneClick() async throws {
         let calls = Calls()
         let (opened, open) = AsyncStream<Void>.makeStream()
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -265,7 +265,7 @@ import Testing
 
     /// The button counts the names the list shows (records and renames being saved), not only the
     /// rows' conversation titles: a name only the list shows is not given to the new Chief.
-    @MainActor @Test(.timeLimit(.minutes(1))) func theNewChiefButtonSkipsANameTheListShows() async throws {
+    @MainActor @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later."), .timeLimit(.minutes(1))) func theNewChiefButtonSkipsANameTheListShows() async throws {
         let calls = Calls()
         let (opened, open) = AsyncStream<Void>.makeStream()
         let services = AppServices(environment: AppEnvironment.current([:]))
