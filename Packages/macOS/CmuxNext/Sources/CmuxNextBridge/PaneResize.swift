@@ -2,24 +2,27 @@ public import CmuxNextLayout
 
 /// Keyboard pane resizing and column navigation over one screen's layout.
 ///
-/// Two rules (plans/cmux-next/pane-keys.md):
-/// - A split, inside a screen or a column, and a rows-v1 row edge: the divider moves in the arrow's direction, as tmux,
-///   Ghostty's `resize_split` and the divider a person sees suggest (Lawrence 2026-11-11: "ctrl shift hl behavior is
-///   unintuitive when i'm in a column, i think it sizes things the wrong way"). The nearest split along the arrow's axis
-///   around the focused pane takes the press, on whichever side of it the pane is; H / L never move a stacked split and
-///   K / J never a side-by-side one. A divider at its limit refuses the press: no other edge moves instead.
-/// - A strip column or a dock with no such split around the pane: Resize Right / Down (Ctrl-Shift-L / J) make it one step
-///   wider / taller and Left / Up narrower / shorter (niri's column width +/-; Lawrence 2026-11-07: "ctrl shift hjkl is
-///   still unintuitive to me, with regards to splits and columns"). A strip column trades width with the next column
-///   across its right edge, or the previous one across its left edge for the last column; the columns after them and
-///   the strip's camera stay. The last column with nothing to trade (beside a full-width column) gets wider or narrower
-///   on its own and the camera keeps it at the window's edge. One column alone beside a docked side dock moves the
-///   dock's inner edge in the arrow's direction, as a split's divider does (2026-11-23); with no docked dock it gets
-///   wider or narrower on its own. A dock moves its inner edge.
-/// Between 2026-11-08 and 2026-11-11 splits grew or shrank the focused pane too, so H on the right pane of a split moved
-/// the divider right. A press steps from the size the screen shows and stops at the size it can show (`shown`): one
-/// equal step, the part step that reaches a pane's minimum or the edge of the strip the window shows, or no change at
-/// all; never a model change that moves nothing.
+/// One rule (plans/cmux-next/pane-keys.md, "One edge", 2026-12-04): Resize Pane Left / Right / Up / Down
+/// (Ctrl-Shift-H / L / K / J, Ctrl-Cmd arrows) moves the focused pane's edge on the arrow's side outward, one step,
+/// whatever that edge is: a split divider, a strip column's edge, a row edge, a dock's inner edge. The focused pane
+/// grows; the pane across that edge shrinks; every other pane keeps its size (``ShownResizeRange/ratiosKeepingOtherPanes``).
+/// So the rightmost pane of a split inside a column widens the column, and the split's divider stays where it is
+/// (Lawrence 2026-12-04: "perhaps if you are on the right most one or left most one, we should make it resize the split
+/// and the column at the same time, with same logic extrapolated to rows").
+/// - The window's own edge on the arrow's side: the pane still grows, across its other edge (Lawrence 2026-12-04, at
+///   the window's edge: "maybe make it bigger"). Its own key never makes the focused pane smaller; to shrink it, grow
+///   its neighbor.
+/// - A free edge, with no pane across it (a lone strip column's open end, an overlay dock's inner edge), moves out on
+///   its own key and follows the arrow from the window's edge: Ctrl-Shift-H narrows a lone column, as before.
+/// - A docked side dock is the pane across the strip's end, and a top or bottom dock across the strip's top or bottom:
+///   the column beside it shrinks it.
+/// - An edge at its limit refuses the press: no other edge moves instead.
+/// History: 2026-11-08 every key grew (L, J) or shrank (H, K) the pane, so H on the right pane of a split moved its
+/// divider right; 2026-11-11 to 2026-12-03 a split's divider and a row edge followed the arrow and a strip column grew on
+/// L and shrank on H, so L on the rightmost pane of a split inside a column shrank that pane ("i do cmd ctrl l and it
+/// gets smaller which feels unintuitive"). A press steps from the size the screen shows and stops at the size it can
+/// show (`shown`): one equal step, the part step that reaches a pane's minimum or the edge of the strip the window shows,
+/// or no change at all; never a model change that moves nothing.
 public nonisolated enum PaneResize {
     public enum Change: Equatable, Sendable {
         case splitRatio(LayoutSplitID, Double)
@@ -33,82 +36,130 @@ public nonisolated enum PaneResize {
     /// Default keyboard step: 5% of the split or of the viewport width.
     public static let step = 0.05
 
+    /// What one side of the focused pane offers a press.
+    enum Edge {
+        /// This change moves the edge outward: the pane grows.
+        case moves(Change)
+        /// An edge that cannot move that way (at its limit): the press is refused.
+        case stops
+        /// The window's own edge: nothing to move on this side.
+        case wall
+        /// An edge with no pane across it: a lone strip column's open end, an overlay dock's inner edge. The container
+        /// grows across it on its own key and narrows across it from the window's edge.
+        case free(LayoutColumn)
+    }
+
     /// The change one press makes. `shown`: the sizes the screen can show (``ShownResizeRange``).
     public static func change(for pane: LayoutPaneID, direction: LayoutDirection, in layout: ScreenLayout,
                               shown: ShownResizeRange? = nil, step: Double = PaneResize.step) -> Change? {
-        let axis: SplitAxis = direction == .left || direction == .right ? .horizontal : .vertical
-        // A divider follows the arrow: Right and Down move it right / down.
-        let arrow = direction == .right || direction == .down ? step : -step
+        let parts = DockStripGeometry.docks(layout.columns)
+        switch edge(of: pane, on: direction, in: layout, parts: parts, shown: shown, step: step) {
+        case .moves(let change): return change
+        case .stops: return nil
+        case .free(let column):
+            if let change = width(of: column, by: step, parts: parts, shown: shown) { return change }
+            // A free end already as wide as the screen shows it is the window's edge.
+            return growAcrossTheOtherEdge(of: pane, from: direction, in: layout, parts: parts, shown: shown, step: step)
+        case .wall:
+            return growAcrossTheOtherEdge(of: pane, from: direction, in: layout, parts: parts, shown: shown, step: step)
+        }
+    }
+
+    /// The press toward the window's edge: the pane grows across its other edge, or a free other edge follows the arrow.
+    private static func growAcrossTheOtherEdge(of pane: LayoutPaneID, from direction: LayoutDirection, in layout: ScreenLayout,
+                                               parts: DockStripGeometry.Parts, shown: ShownResizeRange?, step: Double) -> Change? {
+        switch edge(of: pane, on: direction.opposite, in: layout, parts: parts, shown: shown, step: step) {
+        case .moves(let change): change
+        case .free(let column): width(of: column, by: -step, parts: parts, shown: shown)
+        case .stops, .wall: nil
+        }
+    }
+
+    /// The pane's edge on `side` and what moves it outward by `step`.
+    static func edge(of pane: LayoutPaneID, on side: LayoutDirection, in layout: ScreenLayout, parts: DockStripGeometry.Parts,
+                     shown: ShownResizeRange?, step: Double) -> Edge {
+        let axis = side.axis
+        // Outward along the axis: right and down are positive.
+        let out = side.isTrailing ? step : -step
         let tree: SplitNode?
         switch layout {
         case .splits(let root): tree = root
         case .columns: tree = layout.column(containing: pane)?.tree(containing: pane)
         }
-        // The nearest split along the arrow's axis around the pane: its divider moves in the arrow's direction, whichever
-        // side the pane is on. At its limit the press is refused: no other edge moves instead.
-        if let tree, let (split, ratio) = nearestSplit(containing: pane, axis: axis, in: tree) {
-            return stepped(ratio, by: arrow, within: SplitRatio.range, shown: shown?.ratio(of: split)).map { .splitRatio(split, $0) }
+        // A split divider on that side, the nearest one.
+        if let tree, let (split, ratio) = splitBeside(pane, on: side, in: tree) {
+            return stepped(ratio, by: out, within: SplitRatio.range, shown: shown?.ratio(of: split)).map { .moves(.splitRatio(split, $0)) } ?? .stops
         }
-        // Rows (rows-v1) read as stacked splits: the row edge follows the arrow too.
-        if axis == .vertical, let column = layout.column(containing: pane), column.hasRows, column.dock?.edge.isBand != true {
-            return shown?.rowHeights(moving: pane, in: column, by: arrow).map { .rowHeights(column.id, $0) }
+        guard case .columns = layout, let column = layout.column(containing: pane) else { return .wall }
+        let strip = parts.scrolling
+        let index = strip.firstIndex { $0.id == column.id }
+        // A screen whose only column is a dock shows it full width whatever its width (`DockStripGeometry.docks`): no
+        // press moves it.
+        if let index, strip.count == 1, strip[index].dock != nil { return .stops }
+        // Rows (rows-v1) read as stacked splits: the row edge on that side, when there is a row across it.
+        if axis == .vertical, column.hasRows, column.dock?.edge.isBand != true,
+           let row = column.rows.firstIndex(where: { $0.root.contains(pane) }),
+           column.rows.indices.contains(side == .down ? row + 1 : row - 1) {
+            let upper = side == .down ? row : row - 1
+            return shown?.rowHeights(movingEdgeBelow: upper, in: column, by: out).map { .moves(.rowHeights(column.id, $0)) } ?? .stops
         }
-        // A strip column or a dock with no split along the axis: Right / Down grow it, Left / Up shrink it.
-        let grow = direction == .right || direction == .down ? step : -step
-        return containerEdge(of: pane, axis: axis, grow: grow, in: layout, shown: shown)
+        // A placed dock: its inner edge grows it (a docked dock trades with the strip; an overlay one has the strip under
+        // it, nothing across); its outer edge is the window's.
+        if index == nil, let dock = column.dock, [parts.left, parts.right, parts.top, parts.bottom].contains(where: { $0?.id == column.id }) {
+            guard side == dock.edge.innerSide else { return .wall }
+            if !dock.edge.isBand, dock.mode == .overlay { return .free(column) }
+            return width(of: column, by: step, parts: parts, shown: shown).map(Edge.moves) ?? .stops
+        }
+        if axis == .vertical {
+            // The strip's top or bottom: a top or bottom dock across it shrinks.
+            guard index != nil, let band = side == .up ? parts.top : parts.bottom else { return .wall }
+            return width(of: band, by: -step, parts: parts, shown: shown).map(Edge.moves) ?? .stops
+        }
+        guard let index else { return .wall }
+        let neighbor = side == .right ? index + 1 : index - 1
+        if strip.indices.contains(neighbor) {
+            let (left, right) = side == .right ? (strip[index], strip[neighbor]) : (strip[neighbor], strip[index])
+            return trade(left, right, by: out, in: layout, strip: strip, shown: shown).map(Edge.moves) ?? .stops
+        }
+        // The strip's end: a docked side dock across it shrinks.
+        if let dock = side == .right ? parts.right : parts.left, dock.dock?.mode == .docked {
+            return width(of: dock, by: -step, parts: parts, shown: shown).map(Edge.moves) ?? .stops
+        }
+        // A lone column's right end has nothing across it.
+        return strip.count == 1 && side == .right ? .free(column) : .wall
     }
 
-    /// The change that grows `pane`'s strip column or dock by `grow` along `axis` (columns mode): across its right edge,
-    /// or its left edge for the last strip column, or a dock's inner edge. Nil at its limit, or when the container has no
-    /// edge there (a split screen, a full-height column, a lone dock).
-    private static func containerEdge(of pane: LayoutPaneID, axis: SplitAxis, grow: Double, in layout: ScreenLayout,
-                                      shown: ShownResizeRange?) -> Change? {
-        guard let column = layout.column(containing: pane) else { return nil }
-        let range = ColumnWidthPreset.widthRange
-        // A top or bottom dock's extent is its height; its inner edge is a top dock's bottom and a bottom dock's top.
-        if let edge = column.dock?.edge, edge.isBand {
-            guard axis == .vertical else { return nil }
-            let extent = min(max(column.width + grow, range.lowerBound), range.upperBound)
-            return extent == column.width ? nil : .columnWidth(column.id, extent)
-        }
-        guard axis == .horizontal else { return nil }
-        let parts = DockStripGeometry.docks(layout.columns)
-        // A side dock's inner edge, inside the widths it shows: a left dock's right edge, a right dock's left edge.
-        if parts.left?.id == column.id || parts.right?.id == column.id {
-            return stepped(column.width, by: grow, within: range, shown: shown?.dockWidth(of: column)).map { .columnWidth(column.id, $0) }
-        }
-        let strip = parts.scrolling
-        guard let index = strip.firstIndex(where: { $0.id == column.id }) else { return nil }
-        guard strip.count > 1 else {
-            // A screen whose only column is a dock shows it full width whatever its width (`DockStripGeometry.docks`): no
-            // press moves it.
-            guard strip[index].dock == nil else { return nil }
-            // A lone column beside a docked side dock: the dock's inner edge is the column's one divider, and it follows
-            // the arrow, as a split's divider does (beside a left dock, as the dock focused does). The column keeps its
-            // far edge at the window's edge, so no press leaves an empty area beside it (Lawrence 2026-11-23, "gotta fix
-            // columns stuff": the browser narrowed across its far edge beside Chief's docked chat). A left dock is the
-            // one when both are docked.
-            if let dock = [parts.left, parts.right].compactMap({ $0 }).first(where: { $0.dock?.mode == .docked }) {
-                let delta = parts.left?.id == dock.id ? grow : -grow
-                return stepped(dock.width, by: delta, within: range, shown: shown?.dockWidth(of: dock)).map { .columnWidth(dock.id, $0) }
-            }
-            // A lone column with no docked dock has no neighbor across its edge: it gets wider or narrower on its own.
-            return stepped(column.width, by: grow, within: range, shown: shown?.width(of: column)).map { .columnWidth(column.id, $0) }
-        }
-        // The divider moves right by `delta` in a trade: right for a column that grows across its right edge, left for the
-        // last column, which grows across its left edge.
-        let isFar = index + 1 < strip.count
-        let (left, right) = isFar ? (strip[index], strip[index + 1]) : (strip[index - 1], strip[index])
+    /// The divider between neighbor strip columns `left` and `right` moved right by `delta`: `left` takes what `right`
+    /// gives, or gives what it takes. A column at its widest share beside the last column (a full-width screen) has no
+    /// width to take, so the last column narrows on its own instead: the strip keeps it at the window's right edge, so
+    /// its left edge, the divider a person sees, still moves right (the camera moves).
+    private static func trade(_ left: LayoutColumn, _ right: LayoutColumn, by delta: Double, in layout: ScreenLayout,
+                              strip: [LayoutColumn], shown: ShownResizeRange?) -> Change? {
         guard let shown else { return nil }
-        if let widths = shown.trade(left, right, by: isFar ? grow : -grow, in: layout) {
+        if let widths = shown.trade(left, right, by: delta, in: layout) {
             return .columnTrade(left.id, widths.left, right.id, widths.right)
         }
-        // The last column narrowing beside a column at its widest share (a full-width screen): the trade has no width
-        // to give it, so the last column narrows on its own. The strip keeps it at the window's right edge, so its left
-        // edge, the divider a person sees, still moves right (the camera moves). A column at its own minimum stays
-        // refused: the trade above already stopped there.
-        guard !isFar, grow < 0, stepped(left.width, by: -grow, within: range, shown: shown.width(of: left)) == nil else { return nil }
-        return stepped(column.width, by: grow, within: range, shown: shown.width(of: column)).map { .columnWidth(column.id, $0) }
+        let range = ColumnWidthPreset.widthRange
+        guard delta > 0, right.id == strip.last?.id,
+              stepped(left.width, by: delta, within: range, shown: shown.width(of: left)) == nil else { return nil }
+        return stepped(right.width, by: -delta, within: range, shown: shown.width(of: right)).map { .columnWidth(right.id, $0) }
+    }
+
+    /// `column` (a strip column, a side dock or a band) made `delta` wider or taller, inside the sizes it shows.
+    private static func width(of column: LayoutColumn, by delta: Double, parts: DockStripGeometry.Parts,
+                              shown: ShownResizeRange?) -> Change? {
+        let range = ColumnWidthPreset.widthRange
+        let limit: ClosedRange<Double>?
+        if column.dock?.edge.isBand == true, parts.top?.id == column.id || parts.bottom?.id == column.id {
+            // A band's extent is its height, inside the width range.
+            let extent = min(max(column.width + delta, range.lowerBound), range.upperBound)
+            return extent == column.width ? nil : .columnWidth(column.id, extent)
+        } else if parts.left?.id == column.id || parts.right?.id == column.id {
+            limit = shown?.dockWidth(of: column)
+        } else {
+            limit = shown?.width(of: column)
+        }
+        return stepped(column.width, by: delta, within: range, shown: limit).map { .columnWidth(column.id, $0) }
     }
 
     /// `value` moved by `delta` inside `range` cut to `shown`, from where the screen shows it: a value past what the
@@ -130,16 +181,22 @@ public nonisolated enum PaneResize {
     @MainActor
     public static func press(_ pane: LayoutPaneID, _ direction: LayoutDirection, model: LayoutModel, view: LayoutRootView) -> Bool {
         guard let screen = model.screen(containing: pane) else { return true }
-        guard let change = change(for: pane, direction: direction, in: screen.layout, shown: view.shownResizeRange(ofScreenContaining: pane)) else {
+        let shown = view.shownResizeRange(ofScreenContaining: pane)
+        guard let change = change(for: pane, direction: direction, in: screen.layout, shown: shown) else {
             return false
         }
-        // A split ratio, a width or a trade is one change, all or nothing (`EndedValues`): refused before anything moves
-        // when the app cannot send all of it now (a column the daemon has not made yet).
-        let values: EndedValues? = switch change {
-        case .splitRatio(let split, let ratio): EndedValues([.ratio(split, ratio)])
-        case .columnWidth(let column, let width): EndedValues([.width(column, width)])
-        case .columnTrade(let left, let leftWidth, let right, let rightWidth): EndedValues([.width(left, leftWidth), .width(right, rightWidth)])
+        // A split ratio, a width or a trade is one change, all or nothing (`EndedValues`), with the ratios that keep
+        // every other pane at its size: refused before anything moves when the app cannot send all of it now (a column
+        // the daemon has not made yet).
+        let moved: [DividerDragValue]? = switch change {
+        case .splitRatio(let split, let ratio): [.ratio(split, ratio)]
+        case .columnWidth(let column, let width): [.width(column, width)]
+        case .columnTrade(let left, let leftWidth, let right, let rightWidth): [.width(left, leftWidth), .width(right, rightWidth)]
         case .rowHeights: nil
+        }
+        let values = moved.map { moved in
+            guard let shown, !movesTheCamera(change, in: screen.layout) else { return EndedValues(moved) }
+            return EndedValues(moved + shown.ratiosKeepingOtherPanes(after: moved, in: screen.layout, axis: direction.axis))
         }
         if let values, !values.canSend(in: model) { return false }
         // Every pane of the screen is on the key hold through the spring (its content follows it in every frame; a
@@ -172,12 +229,47 @@ public nonisolated enum PaneResize {
         return columns.indices.contains(next) ? columns[next] : nil
     }
 
-    /// The deepest split along `axis` with `pane` on either side of its divider.
-    static func nearestSplit(containing pane: LayoutPaneID, axis: SplitAxis, in node: SplitNode) -> (LayoutSplitID, Double)? {
+    /// The deepest split whose divider is `pane`'s edge on `side`: along that side's axis, with `pane` before the
+    /// divider for Right and Down and after it for Left and Up.
+    static func splitBeside(_ pane: LayoutPaneID, on side: LayoutDirection, in node: SplitNode) -> (LayoutSplitID, Double)? {
         guard case let .split(id, nodeAxis, ratio, a, b) = node else { return nil }
         let inA = a.contains(pane)
         guard inA || b.contains(pane) else { return nil }
-        if let deeper = nearestSplit(containing: pane, axis: axis, in: inA ? a : b) { return deeper }
-        return nodeAxis == axis ? (id, ratio) : nil
+        if let deeper = splitBeside(pane, on: side, in: inA ? a : b) { return deeper }
+        return nodeAxis == side.axis && inA == side.isTrailing ? (id, ratio) : nil
+    }
+
+    /// Whether a press's change sizes a strip column on its own beside others, so the strip's camera moves for it: its
+    /// panes keep their split ratios (which of its edges a person sees move depends on the camera).
+    private static func movesTheCamera(_ change: Change, in layout: ScreenLayout) -> Bool {
+        guard case let .columnWidth(id, _) = change else { return false }
+        let strip = DockStripGeometry.docks(layout.columns).scrolling
+        return strip.count > 1 && strip.contains { $0.id == id }
+    }
+}
+
+extension LayoutDirection {
+    nonisolated var axis: SplitAxis { self == .left || self == .right ? .horizontal : .vertical }
+    /// Right and down: the far side along the axis.
+    nonisolated var isTrailing: Bool { self == .right || self == .down }
+    nonisolated var opposite: LayoutDirection {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .up: .down
+        case .down: .up
+        }
+    }
+}
+
+extension DockEdge {
+    /// The side of a dock that faces the strip.
+    nonisolated var innerSide: LayoutDirection {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .top: .down
+        case .bottom: .up
+        }
     }
 }

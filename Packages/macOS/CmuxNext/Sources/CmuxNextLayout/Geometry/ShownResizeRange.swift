@@ -103,8 +103,14 @@ public nonisolated struct ShownResizeRange {
     /// `(height + gap) * delta` points, snapped once to the pixel grid. Each row keeps 100 permille and the height its
     /// tree needs; a press at that limit is nil (nothing moves).
     public func rowHeights(moving pane: PaneID, in column: LayoutColumn, by delta: Double) -> [RowHeight]? {
-        guard column.hasRows, let stack = geometry.rowStacks[column.id],
-              let index = column.rows.firstIndex(where: { $0.root.contains(pane) }) else { return nil }
+        guard let index = column.rows.firstIndex(where: { $0.root.contains(pane) }) else { return nil }
+        return rowHeights(movingEdgeBelow: index, in: column, by: delta)
+    }
+
+    /// Every row height of `column` after a keyboard press moves the edge below row `index` by `delta` (the edge above
+    /// it for the last row), as ``rowHeights(moving:in:by:)`` does for the row that holds a pane.
+    public func rowHeights(movingEdgeBelow index: Int, in column: LayoutColumn, by delta: Double) -> [RowHeight]? {
+        guard column.hasRows, let stack = geometry.rowStacks[column.id], column.rows.indices.contains(index) else { return nil }
         let rows = column.rows
         let input = RowInput(
             heights: rows.map(\.height),
@@ -113,5 +119,61 @@ public nonisolated struct ShownResizeRange {
             delta: delta)
         guard let heights = Self.rowHeightsRule(input) else { return nil }
         return zip(rows, heights).map { RowHeight(row: $0.id, height: $1) }
+    }
+
+    /// The split ratios that, with `values` set on `layout`, keep every pane at the extent along `axis` it shows now
+    /// except the panes along the edge the values move (pane keys, plans/cmux-next/pane-keys.md, 2026-12-04: "only the
+    /// pane across that edge gets smaller"). A split whose container moves only its trailing edge keeps its leading
+    /// child's extent, one that moves only its leading edge keeps its trailing child's; a split whose container keeps
+    /// both edges, or moves both (a strip that scales or scrolls), keeps its ratio. Each ratio stays inside the
+    /// children's minimum extents and ``SplitRatio/range``. The same math as an Option-drag's push (``PushResize``),
+    /// placed as ``SplitGeometry`` places a split, so a kept child keeps its pixels.
+    public func ratiosKeepingOtherPanes(after values: [DividerDragValue], in layout: ScreenLayout,
+                                        axis: SplitAxis) -> [DividerDragValue] {
+        let candidate = values.reduce(layout) { layout, value in
+            switch value {
+            case let .ratio(split, ratio): layout.settingRatio(ratio, for: split)
+            case let .width(column, width): layout.settingWidth(width, for: column)
+            }
+        }
+        let placed = ScreenGeometry.compute(candidate, viewport: geometry.viewport, style: style, scale: scale)
+        let before = Dictionary(geometry.dividers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let after = Dictionary(placed.dividers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let horizontal = axis == .horizontal
+        func span(_ rect: CGRect) -> (lo: CGFloat, hi: CGFloat) { horizontal ? (rect.minX, rect.maxX) : (rect.minY, rect.maxY) }
+        let thickness = style.dividerThickness, tolerance = 0.5 / max(scale, 1)
+        var kept: [DividerDragValue] = []
+        func walk(_ node: SplitNode, in container: (lo: CGFloat, hi: CGFloat)) {
+            guard case let .split(id, nodeAxis, ratio, a, b) = node, let start = before[id] else { return }
+            guard nodeAxis == axis else {
+                walk(a, in: container)
+                walk(b, in: container)
+                return
+            }
+            let was = span(start.container), line = span(start.frame)
+            let available = max(0, container.hi - container.lo - thickness)
+            let keepsLeading = abs(container.lo - was.lo) < tolerance, keepsTrailing = abs(container.hi - was.hi) < tolerance
+            var next = ratio
+            if available > 0, keepsLeading != keepsTrailing {
+                next = keepsLeading ? Double((line.lo - was.lo) / available) : Double((available - (was.hi - line.hi)) / available)
+                let lower = max(SplitRatio.range.lowerBound, Double(start.minimumA / available))
+                let upper = min(SplitRatio.range.upperBound, 1 - Double(start.minimumB / available))
+                if lower <= upper { next = min(max(next, lower), upper) }
+                if abs(next - ratio) > 1e-9 { kept.append(.ratio(id, next)) }
+            }
+            let first = SplitGeometry.firstExtent(ratio: next, available: available, minimumA: start.minimumA,
+                                                  minimumB: start.minimumB, scale: scale)
+            walk(a, in: (container.lo, container.lo + first))
+            walk(b, in: (container.lo + first + thickness, container.hi))
+        }
+        let trees: [SplitNode] = switch candidate {
+        case let .splits(root): [root]
+        case let .columns(columns): columns.flatMap(\.trees)
+        }
+        for tree in trees {
+            guard case let .split(id, _, _, _, _) = tree, let root = after[id] else { continue }
+            walk(tree, in: span(root.container))
+        }
+        return kept
     }
 }
