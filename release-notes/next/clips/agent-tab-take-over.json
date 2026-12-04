@@ -1,15 +1,24 @@
 {
-  "caption": "A tab an agent drives shows its name and border, keeps your clicks off the page, and gives the tab to you when you choose Take Over.",
+  "caption": "A tab an agent drives shows the agent's name and color, and your clicks stay off the page until you choose Take Over.",
   "frameInterval": 0.25,
   "steps": [
     {"title": "Launch", "wait": 2},
     {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
-    {"title": "A public page", "cmux": ["tab", "new-browser", "--url", "https://example.org", "--focus"], "wait": 3},
-    {"title": "An agent clicks on the page: it holds the tab", "cmux": ["browser", "page", "click", "body", "--agent", "a12"], "wait": 1.5, "clip": true},
-    {"title": "Its border and name stay on the page while it drives", "wait": 1.5, "clip": true},
+    {"title": "New workspace", "cmux": ["workspace", "new", "--name", "Tour"], "shot": false},
+    {"title": "Show the Tour workspace", "cmux": ["workspace", "name:Tour", "focus"], "shot": false},
+    {
+      "title": "An agent waits for the page (scripts/cmux-next/media/fixtures/agent-browser-lease.py)",
+      "daemon": true,
+      "cmux": ["workspace", "name:Tour", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+               "write", "--text", "clear; python3 {repo}/scripts/cmux-next/media/fixtures/agent-browser-lease.py --url-contains agent=a12 --agent a12\r"],
+      "wait": 1
+    },
+    {"title": "A public page", "cmux": ["tab", "new-browser", "--url", "https://example.org/", "--focus"], "wait": 4},
+    {"title": "The agent takes the tab: its border and name show on the page", "cmux": ["browser", "page", "navigate", "https://example.org/?agent=a12"], "wait": 4, "clip": true},
+    {"title": "The agent keeps the tab", "wait": 1.5, "clip": true},
     {"title": "End", "wait": 0.3}
   ],
-  "crop": [0.2, 0.0, 0.8, 0.45],
+  "crop": [0.15, 0.0, 0.85, 0.45],
   "lead": 0.6,
-  "hold": 1.2
+  "hold": 1.5
 }
