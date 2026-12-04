@@ -474,10 +474,15 @@ async fn no_sign_in_says_so_and_how_to_fix_it() {
     let d = start(&dir, json!({"claude": claude(json!({}))}), &[]).await;
     let (reply, turn) = ask(&d, "claude").await;
     let Err(text) = reply else { panic!("signed in without a sign-in: {reply:?}") };
+    let terminal_sign_in = if cfg!(target_os = "macos") {
+        "Your terminal's Claude sign-in may be in the macOS Keychain, which acpmux does not read."
+    } else {
+        "Your terminal has no Claude sign-in either."
+    };
     for part in [
         "Claude is not signed in here.",
         "This agent found no sign-in (Claude home ~/.claude).",
-        "Your terminal has no Claude sign-in either.",
+        terminal_sign_in,
         "Click Sign in (or run `claude auth login` in a terminal)",
         "(Claude said: Not logged in · Please run /login)",
     ] {

@@ -1030,7 +1030,11 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     program(&home.join(".local/share/claude/versions/2.0.5"), &claude, "2.0.5 (Claude Code)");
     let signed = root.join("claude-signed");
     std::fs::create_dir_all(&signed).unwrap();
-    std::fs::write(signed.join(".credentials.json"), "{}").unwrap();
+    std::fs::write(
+        signed.join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+    )
+    .unwrap();
     let empty = root.join("claude-empty");
     std::fs::create_dir_all(&empty).unwrap();
     // A gateway token in the Claude home's settings env (sr's layout).
