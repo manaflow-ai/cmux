@@ -322,6 +322,14 @@ public final class CmuxMobileAuthModel {
         return state
     }
 
+    /// Where the shown team list came from, for the log: this model's Stack fetch and the auth
+    /// coordinator's list (ids shortened); `teamList` takes the coordinator's when it is non-empty.
+    public var teamSources: String {
+        let ids = { (teams: [String]) in teams.map { String($0.prefix(8)) }.joined(separator: ",") }
+        return "fetched \(fetchedTeams.isLoaded ? ids(fetchedTeams.teams.map(\.id)) : "not loaded"); "
+            + "coordinator \(ids(coordinator?.availableTeams.map(\.id) ?? []))"
+    }
+
     /// This model's own team fetch: the coordinator's list starts empty and
     /// tolerates a failed fetch silently, so it cannot tell "no teams" from
     /// "not loaded".

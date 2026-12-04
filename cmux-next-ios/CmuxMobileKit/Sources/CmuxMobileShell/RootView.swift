@@ -501,7 +501,7 @@ public struct RootView: View {
 
     private func syncTeams() {
         let teams = auth.teams
-        log.info("Stack teams: \(teams.count, privacy: .public)")
+        log.info("Stack teams: \(teams.count, privacy: .public) (\(auth.teamSources, privacy: .public))")
         // The review demo account keeps its demo space (accountChanged).
         guard !auth.isReviewDemo else { return }
         if let live {
