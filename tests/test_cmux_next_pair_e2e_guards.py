@@ -104,8 +104,17 @@ class SharedSessionKept(unittest.TestCase):
         self.assertRegex(host, r'signin_env=\("CMUX_CI_SIGNIN_FILE=\$signin_file" "CMUX_CI_SIGNIN_SHARED=1"\)')
         text = PAIR_E2E.read_text()
         teardown = text[text.index("if app and app.poll() is None and (a.hold"):]
-        keep, sign_out = teardown.index("CMUX_CI_SIGNIN_SHARED"), teardown.index("debug.cloud.end_session")
+        keep, sign_out = teardown.index("signin_is_shared()"), teardown.index("debug.cloud.end_session")
         self.assertLess(keep, sign_out)  # the keep branch comes first; end_session only runs without it
+        env = {"CMUX_CI_SIGNIN_FILE": "/x/ios-live/signin/agent.json"}
+        with patch.dict(PAIR.os.environ, {**env, "CMUX_CI_STEP_KEY": "ios-live-1"}, clear=True):
+            self.assertTrue(PAIR.signin_is_shared())  # the host.sh slots run today (no SHARED flag yet)
+        with patch.dict(PAIR.os.environ, {**env, "CMUX_CI_SIGNIN_SHARED": "1"}, clear=True):
+            self.assertTrue(PAIR.signin_is_shared())
+        with patch.dict(PAIR.os.environ, {**env, "CMUX_CI_STEP_KEY": "fleet-abc"}, clear=True):
+            self.assertFalse(PAIR.signin_is_shared())  # a cmux-ci step's own session is signed out as before
+        with patch.dict(PAIR.os.environ, {"CMUX_CI_STEP_KEY": "ios-live-1"}, clear=True):
+            self.assertFalse(PAIR.signin_is_shared())
         self.assertTrue(re.search(r'if app and app\.poll\(\) is None:\s*\n\s*#[^\n]*\n\s*#[^\n]*\n\s*rpc\("debug\.cloud\.end_session"',
                                   teardown), "end_session runs only when the app is still up after the keep branch")
 

@@ -338,6 +338,15 @@ def sha256(path):
     return total, digest.hexdigest()
 
 
+def signin_is_shared():
+    """The step's agent session is a host's shared one, not the step's own: an ios-live slot run (host.sh's
+    _test-run sets CMUX_CI_STEP_KEY=ios-live-SLOT and CMUX_CI_SIGNIN_FILE to the host's signin/agent.json;
+    newer host.sh also CMUX_CI_SIGNIN_SHARED=1). Its teardown must not sign it out."""
+    if not os.environ.get("CMUX_CI_SIGNIN_FILE"):
+        return False
+    return os.environ.get("CMUX_CI_SIGNIN_SHARED") == "1" or os.environ.get("CMUX_CI_STEP_KEY", "").startswith("ios-live-")
+
+
 def signin_session():
     """The step's own agent session ({email, project, refresh_token}) from `cmux-ci run --sign-in agent`
     (CMUX_CI_SIGNIN_FILE), with the checks of scripts/lib/fleet-signin-session.sh; None when the step has
@@ -932,11 +941,11 @@ def main():
                           shot=phone_shot, note=note)
             cloud_ok = True
     finally:
-        if app and app.poll() is None and (a.hold or os.environ.get("CMUX_CI_SIGNIN_SHARED") == "1"):
+        if app and app.poll() is None and (a.hold or signin_is_shared()):
             # A held pair keeps its session: the next hold signs in with it again. So does a run on an
-            # ios-live slot (CMUX_CI_SIGNIN_SHARED, host.sh): its session is the host's one agent session,
-            # which every slot's phone and the host's pairs use, and signing out revokes it for all of them
-            # (2026-12-04: a terminal bench run's teardown left cmux11s with REFRESH_TOKEN_NOT_FOUND).
+            # ios-live slot: its session is the host's one agent session, which every slot's phone and the
+            # host's pairs use, and signing out revokes it for all of them (2026-12-04: a terminal bench
+            # run's teardown left cmux11s with REFRESH_TOKEN_NOT_FOUND).
             app.terminate()
             try:
                 app.wait(15)
