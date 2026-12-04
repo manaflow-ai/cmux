@@ -22,9 +22,21 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs. Exactly four; there is no Search tab.
+/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
+/// while ``FeedGate`` allows it (a DEV build's `features.feed` switch); otherwise the other three.
 enum RootTab: String, Hashable, CaseIterable {
     case home, workspaces, feed, settings
+
+    /// The tabs the bar shows, in order.
+    static func shown(feedEnabled: Bool) -> [RootTab] {
+        feedEnabled ? allCases : allCases.filter { $0 != .feed }
+    }
+
+    /// `tab`, or Home (the first tab) where the bar has no such tab: a saved or requested Feed
+    /// while it is hidden.
+    static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
+        tab == .feed && !feedEnabled ? .home : tab
+    }
 }
 
 /// Shell-level state and actions shared by the tabs and the sidebar.
@@ -48,8 +60,21 @@ final class ShellModel {
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
 
+    /// Whether the Feed tab shows (``FeedGate``; `ShellTabs` follows the DEV switch live, a test
+    /// names it). Turned off while on the Feed: Home, and no chat is kept on the Feed's stack.
+    var feedEnabled: Bool {
+        didSet {
+            guard !feedEnabled else { return }
+            feedPath.removeAll()
+            if tab == .feed { tab = .home }
+        }
+    }
+
     var tab: RootTab = .home {
         didSet {
+            // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
+            // a saved or launch tab): Home instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .home; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -91,17 +116,14 @@ final class ShellModel {
     var sizingService: (any TerminalSizingService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
+    /// Whether Screen Sharing would run for the account (signed in, or DEBUG mock mode); the
+    /// feature's gate decides whether it does (`refreshScreenSharing`).
+    @ObservationIgnored var screenSharingSignedIn = false
     /// DEBUG mock mode (Settings → Developer → Mock): sample content only.
     let mockMode: Bool
     /// The App Review demo account (server-flagged, any build): demo terminals
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
-    /// Send Message… on a workspace or a tab: the message to the Chief being written.
-    var messagingChief: ChiefMessageAbout?
-    /// Message Chief (an App Intent, the Mac's Message the Chief from Any App): its draft.
-    var messagingChiefText: ChiefTextDraft?
-    /// That message is on its way (the sheet's Send waits, disabled).
-    var sendingToChief = false
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team?
     var isFetchingInvite = false
@@ -109,7 +131,11 @@ final class ShellModel {
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
+        didSet {
+            // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
+            if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
+            if cloudChats == nil { cloudMacID = nil }
+        }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
 
@@ -141,7 +167,9 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard,
+         feedEnabled: Bool = FeedGate.isEnabled()) {
+        self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
         self.auth = auth
@@ -196,8 +224,6 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
-        // `-cmux-mobile-refuse-next-tab`: the next tab request is refused like the live report's
-        // (the Mac's cwd policy), for the new-tab captures.
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode
@@ -232,9 +258,6 @@ final class ShellModel {
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
-        }
-        if CommandLine.arguments.contains("-cmux-mobile-refuse-next-tab") {
-            mock.failNext = "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder"
         }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
@@ -420,6 +443,14 @@ final class ShellModel {
         }
     }
 
+    /// ``attach(live:)`` when `live` is not the coordinator this shell already has: each new
+    /// ShellView (the kept model outlives it) hands its coordinator over on appearing, and the
+    /// same one is never wired twice.
+    func follow(live: LiveCoordinator?) {
+        guard self.live !== live else { return }
+        attach(live: live)
+    }
+
     /// Points terminal tabs and new workspaces at `live`, or back at the
     /// offline fallbacks when it is nil (the mocks only in DEBUG mock mode). RootView creates the coordinator when the account
     /// resolves, which can be after this shell was built (a restored session,
@@ -434,10 +465,11 @@ final class ShellModel {
         live?.onMacRemoved = { [weak self] macID in self?.macRemoved(macID) }
         #if DEBUG
         // Mock mode shows Screen Sharing's entries too (its hub can't be reached there).
-        attachScreenSharing(signedIn: live != nil || mockMode)
+        screenSharingSignedIn = live != nil || mockMode
         #else
-        attachScreenSharing(signedIn: live != nil)
+        screenSharingSignedIn = live != nil
         #endif
+        refreshScreenSharing()
         updateShownMacs()
         if let live {
             // Tab ids repeat across Macs: every call names the tab's Mac, and
@@ -697,6 +729,15 @@ final class ShellModel {
         lastOpen.save(location)
     }
 
+    #if DEBUG
+    /// A DEBUG demo, rig or launch that drives the Feed (`-CmuxMobileDemo chat-feed`, the list
+    /// stress rig's Feed screen) shows it for this process, as the `features.feed` switch does.
+    func showFeedForDemo() {
+        feedEnabled = true
+        tab = .feed
+    }
+    #endif
+
     /// How many screens are pushed on `tab`'s stack.
     private func depth(of tab: RootTab) -> Int {
         switch tab {
@@ -757,9 +798,10 @@ final class ShellModel {
     /// The banner over Workspaces: no network first, then the live link (SPEC 7.4).
     var banner: ConnectionBannerState? {
         #if DEBUG
+        // `-cmux-mobile-demo link-*`: the link demo's banner, from the coordinator's own rule.
+        if linkBannerDemo.active { return linkBannerDemo.state }
         // Layout captures only: `-cmux-mobile-banner-demo pairing|pairing-reset|reconnecting|signed-out`.
         switch Self.bannerDemo {
-        case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
@@ -781,13 +823,16 @@ final class ShellModel {
 
     #if DEBUG
     static var bannerDemo: String? { UserDefaults.standard.string(forKey: "cmux-mobile-banner-demo") }
+    /// The banner a `-cmux-mobile-demo link-*` run drives through ``LiveCoordinator/bannerStep``
+    /// (DemoDriver+LinkBanner.swift), in place of the live coordinator's while `active`.
+    var linkBannerDemo: (active: Bool, state: ConnectionBannerState?) = (false, nil)
     #endif
 
     /// The banner has a button: live mode, or the DEBUG signed-out demo (its Sign in
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" { return true }
+        if Self.bannerDemo == "signed-out" || linkBannerDemo.active { return true }
         #endif
         return live != nil
     }
@@ -839,58 +884,36 @@ final class ShellModel {
     /// Call Chief from anywhere: the live call to `chief` (nil: the default
     /// Chief), or Settings → Chief Calls when this account has no OpenAI API key yet.
     func callChief(_ chief: ChiefSession? = nil) {
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no call, no microphone prompt, no Settings page.
+        guard UnfinishedFeature.chiefCalls.isEnabled() else { return }
         guard !ChiefLiveCall.shared.start(chief: chief) else { return }
         openChiefCallSettings()
     }
 
-    /// Sends Send Message…'s message to the Chief of the workspace's Mac (Chief follows the
-    /// focused Mac, as a Chief notification moves it), then shows that conversation on Home.
-    func sendToChief(_ text: String, about subject: ChiefMessageAbout) {
-        sendToChief(text, macID: subject.macID)
+    /// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
+    /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
+    /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
+    /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
+    func messageChief(about subject: ChiefMessageAbout) {
+        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID {
+            live.select(macID: subject.macID)
+        }
+        openChiefComposer(with: subject.mention)
     }
 
-    /// Message Chief's Send: to the Chief of the Mac this phone shows (Chief follows it).
-    func sendToChief(_ text: String) {
-        guard live != nil else {
-            ChiefSources.shared.mac.sendKeepingDraft(text: text)
-            messagingChiefText = nil
-            return
-        }
-        // No Mac shown yet: the sheet stays with the text, and says why.
-        guard let mac = live?.focusedMacID else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Choose a Mac first. Nothing was sent.")
-            theme.haptics.error()
-            return
-        }
-        sendToChief(text, macID: mac)
+    /// Message Chief (an App Intent, the Mac's Message the Chief from Any App): the Chief of the
+    /// Mac this phone shows opens with `text` in its message box, ready to send. Nothing is
+    /// sent until the person sends it there.
+    func messageChief(text: String) {
+        openChiefComposer(with: text)
     }
 
-    private func sendToChief(_ text: String, macID: String) {
-        // One send at a time: Send waits while the phone switches to the subject's Mac.
-        guard !sendingToChief else { return }
-        guard let live else {
-            ChiefSources.shared.mac.sendKeepingDraft(text: text)
-            messagingChief = nil
-            messagingChiefText = nil
-            return
-        }
-        // task-owner: one send to the subject Mac's Chief, then Home shows it (or the toast says why not)
-        sendingToChief = true
-        Task { @MainActor [weak self] in
-            let sent = await live.sendToChief(text, on: macID)
-            guard let self else { return }
-            self.sendingToChief = false
-            guard sent else {
-                let mac = self.macName(macID) ?? "the Mac"
-                self.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't reach Chief on \(mac). Nothing was sent.")
-                theme.haptics.error()
-                return
-            }
-            self.messagingChief = nil
-            self.messagingChiefText = nil
-            self.tab = .home
-            self.homePath = NavigationPath(chiefConversation: nil)
-        }
+    /// Home's Chief conversation, its message box holding `text` (the screen takes it as it
+    /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
+    private func openChiefComposer(with text: String) {
+        ChiefSources.shared.mac.carryComposerText(text, focused: true)
+        tab = .home
+        homePath = NavigationPath(chiefConversation: nil)
     }
 
     func openChiefCallSettings() {
@@ -976,6 +999,14 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 extension ShellModel {
+    /// Builds or ends the Screen Sharing service for the sign-in state and the feature's gate
+    /// (``UnfinishedFeature/screenSharing``, hidden for v1): with the gate off there is no service,
+    /// so no Settings row, + entry, sheet or tab draws and nothing reaches the device hub. Called on
+    /// every sign-in change and when the DEV switch flips (`ShellView`).
+    func refreshScreenSharing(enabled: Bool = UnfinishedFeature.screenSharing.isEnabled()) {
+        attachScreenSharing(signedIn: screenSharingSignedIn && enabled)
+    }
+
     /// Signed in: one Screen Sharing service for the account (it opens the
     /// device hub when its page first shows). Signed out: it ends and forgets the hub.
     func attachScreenSharing(signedIn: Bool) {

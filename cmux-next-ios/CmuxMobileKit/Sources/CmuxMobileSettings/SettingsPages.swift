@@ -525,7 +525,8 @@ struct TransportPage: View {
         @Bindable var settings = settings
         List {
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
@@ -798,7 +799,7 @@ struct Acknowledgement: Sendable {
         self.url = URL(string: url)!
     }
 
-    static let groups: [Group] = [
+    static var groups: [Group] { [
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
@@ -822,11 +823,11 @@ struct Acknowledgement: Sendable {
             Acknowledgement("swift-asn1", "Apache 2.0", "Used by swift-crypto", "https://github.com/apple/swift-asn1"),
         ]),
         Group(title: "Rendering", items: [
-            Acknowledgement("marked", "MIT", "Markdown in the Feed", "https://github.com/markedjs/marked"),
+            Acknowledgement("marked", "MIT", FeedGate.isEnabled() ? LocalizedStringResource("Markdown in the Feed") : LocalizedStringResource("Markdown"), "https://github.com/markedjs/marked"),
             Acknowledgement("Temml", "MIT", "Math", "https://github.com/ronkok/Temml"),
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
             Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ]
+    ] }
 }
 #endif

@@ -10,6 +10,11 @@ A dev build also sets CMUX_BUILD_SPACE=dev:<slug> (sent as X-Cmux-Build-Space; t
 CMUX_MOBILE_BUILD_SPACE still works). A malformed value stops the host at start.
 
   --print-device-id   print this Mac's device id and exit
+  links [--state-dir DIR] [--all] [--json]
+                      print each connected phone's link: transport, path (direct-lan,
+                      direct-internet, direct-tailnet, turn, turn-tls, https-relay), candidate
+                      types, round trip and throughput, from <state dir>/links.json (with no
+                      directory: every cmux app's host under ~/Library/Application Support)
 
 CMUX_MOBILE_CONTROL=stdio runs supervised by an app: access tokens and the acpmux
 endpoint arrive as JSON lines on stdin, status events leave as JSON lines on
@@ -37,6 +42,16 @@ async fn main() -> Result<()> {
                 )?,
             };
             println!("{id}");
+            return Ok(());
+        }
+        Some("links") => {
+            // Which path each connected phone's link takes, from the running host's links.json.
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            let env_dir = std::env::var_os("CMUX_MOBILE_STATE_DIR").map(std::path::PathBuf::from);
+            let root = std::env::var_os("HOME")
+                .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from)
+                .join("Library/Application Support");
+            print!("{}", cmux_mobile_host::link_board::cli(&args, env_dir, &root)?);
             return Ok(());
         }
         Some(other) => anyhow::bail!("unknown argument {other}\n\n{HELP}"),

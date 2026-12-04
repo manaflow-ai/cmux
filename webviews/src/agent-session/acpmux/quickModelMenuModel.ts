@@ -200,6 +200,10 @@ export type QuickFamily = {
   /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
   /// serves Cloud.
   connect?: ClaudeConnectRowProps;
+  /// The level a new chat of this harness starts on (`_acpmux/harnesses` `start.effort`: the one
+  /// picked last on it, else the catalog's): a pick of its model from another harness lands it,
+  /// never the other harness's level (cmux#74125).
+  startEffort?: string;
   /// A distinctly named launch configuration; choosing it changes the harness.
   launch?: boolean;
   /// The harness's probe failed (its catalog entry is unavailable): its catalog rows are stale, so
@@ -526,8 +530,15 @@ export function useAccountList(open: boolean, account: QuickMenu["account"]) {
           }
         : old,
     );
+    // The account picked last on a harness is the one its next chat starts on (cmux#74125: a New
+    // Tab, a switch back from another harness, a relaunch): acpmux's family binding, once this chat
+    // moved. Back on the default needs no binding.
+    const family = list?.family;
     accounts.set(sessionId, routeId).then(
-      () => pickFor.current === forSession && setSwitchFailed(false),
+      () => {
+        if (routeId && family) void accounts.setDefault?.(family, routeId).catch(() => undefined);
+        if (pickFor.current === forSession) setSwitchFailed(false);
+      },
       () => {
         if (pickFor.current !== forSession) return;
         setSwitchFailed(true);

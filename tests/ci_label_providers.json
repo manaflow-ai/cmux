@@ -22,9 +22,9 @@
     },
     "vm-host-runner": {
       "kind": "runner-set",
-      "serves": ["cmux-lawrence-2"],
-      "what": "The macOS VM matrix host's persistent runner registration (nightly.yml macos-matrix-nightly); the host details are kept in the maintainers' notes.",
-      "runs_on": ["owned Mac: the runner's launchd agent on the VM host"]
+      "serves": ["cmux-lawrence-2", "cmux-macos-vm-*"],
+      "what": "The macOS VM pool's persistent runner registrations (.github/macos-vm-pool.json; nightly.yml macos-matrix-vm and macos-matrix-vm-fallback); the host details are kept in the maintainers' notes.",
+      "runs_on": ["owned Macs: the runners' launchd agents on the VM pool hosts (cmuxterm-hq build-fleet/mini-fleet.json)"]
     },
     "glaeda-minis": {
       "kind": "runner-set",
