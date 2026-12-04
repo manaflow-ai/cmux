@@ -469,3 +469,30 @@ fn change(hub: &Hub, random: &mut u64, step: &mut u64) {
         _ => hub.submit(row(&id, "idle", at)).unwrap(),
     }
 }
+
+/// The list futures hold no read buffer. A future's state is copied whole onto the stack of the
+/// thread that polls it, and cmux-tui-core polls these under `block_on` on 256 KiB threads (the
+/// agent-tab attach): the 16 KiB buffers `upgrade` and `next_change` held across their reads,
+/// copied through the runtime's frames, overflowed a Cloud machine's attach thread and aborted
+/// its session host on every attach (cmux#74023).
+#[tokio::test]
+async fn the_list_futures_hold_no_read_buffer() {
+    use std::mem::size_of_val;
+    // Well under one 16 KiB buffer; what the futures hold besides is a few hundred bytes.
+    const MOST: usize = 4 * 1024;
+    let (hub, _writer) = Hub::new(SummaryIndex::new());
+    let (reader, writer) = daemon(Arc::new(hub), true);
+    let opening = tokio_list::open(reader, writer);
+    assert!(size_of_val(&opening) < MOST, "the open's future: {} bytes", size_of_val(&opening));
+    let mut connection = match tokio::time::timeout(WAIT, opening).await.unwrap().unwrap() {
+        Opened::List(connection) => *connection,
+        Opened::Fallback { .. } => panic!("the daemon upgraded"),
+    };
+    let read = connection.read(Read::Walk { view: ListView::Live, filter: None });
+    assert!(size_of_val(&read) < MOST, "a read's future: {} bytes", size_of_val(&read));
+    let mut reading = tokio::time::timeout(WAIT, read).await.unwrap().unwrap();
+    let next = reading.next();
+    assert!(size_of_val(&next) < MOST, "a page's future: {} bytes", size_of_val(&next));
+    let page = tokio::time::timeout(WAIT, next).await.unwrap().unwrap();
+    assert!(page.is_none_or(|page| page.rows.is_empty()), "an empty hub's walk has no rows");
+}

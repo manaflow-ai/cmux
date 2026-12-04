@@ -78,6 +78,14 @@ pub struct Rows {
     pub deeper: Vec<ListKey>,
 }
 
+/// The most bytes one read of the transport takes. Never a buffer inside a future: a future's
+/// state is copied whole onto the stack of the thread that polls it, and this crate's list
+/// futures run under `block_on` on 256 KiB threads (cmux-tui-core `agent_session_list_source`).
+/// Two inline 16 KiB buffers, copied through the runtime's frames, overflowed a Cloud machine's
+/// `mux-agent-attach` thread and aborted its session host on every agent-tab attach (cmux#74023;
+/// `the_list_futures_hold_no_read_buffer`).
+const READ_BYTES: usize = 16 * 1024;
+
 /// A connection upgraded to the list surface.
 pub struct ListConnection<R, W> {
     client: Client<Summary>,
@@ -139,7 +147,9 @@ where
     async fn upgrade(&mut self) -> io::Result<Option<Vec<u8>>> {
         self.client.connected();
         self.flush().await?;
-        let mut buf = [0_u8; 16 * 1024];
+        // On the heap: a buffer held across an await is part of the future, and its callers
+        // run it on small thread stacks ([`READ_BYTES`]).
+        let mut buf = vec![0_u8; READ_BYTES];
         loop {
             let n = self.reader.read(&mut buf).await?;
             if n == 0 {
@@ -184,7 +194,6 @@ where
     /// The next change of any subscription on this connection, reading the transport as needed.
     /// Origin records are kept as they pass.
     async fn next_change(&mut self) -> io::Result<Change<Summary>> {
-        let mut buf = [0_u8; 16 * 1024];
         loop {
             self.flush().await?;
             if let Some(change) = self.client.next_change() {
@@ -217,7 +226,9 @@ where
                     continue;
                 }
             }
-            let n = self.reader.read(&mut buf).await?;
+            // Straight into `pending`'s spare room: no buffer in the future ([`READ_BYTES`]).
+            self.pending.reserve(READ_BYTES);
+            let n = self.reader.read_buf(&mut self.pending).await?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -225,7 +236,6 @@ where
                 ));
             }
             self.bytes_received = self.bytes_received.saturating_add(n as u64);
-            self.pending.extend_from_slice(buf.get(..n).unwrap_or_default());
         }
     }
 
