@@ -63,13 +63,20 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 ToolbarItem(placement: .topBarTrailing) { FeedFilterMenu(store: store, clearFailure: $clearFailure, markFailure: $markFailure) }
             }
             .agentChatDestinations()
+            // The next step is the alert's own button: Try Again runs the same request (I37).
             .alert("Couldn't clear notifications", isPresented: Binding(get: { clearFailure != nil }, set: { if !$0 { clearFailure = nil } })) {
-                Button("OK", role: .cancel) {}
+                // retry-prompt-ok: clearing the Mac's notifications again is the person's call (it removes what arrived since).
+                Button("Try Again") { FeedNotificationActions.clearAll(failure: $clearFailure) }
+                    .accessibilityIdentifier("feed.clearAllNotifications.tryAgain")
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(clearFailure ?? "")
             }
             .alert("Couldn't mark notifications as read", isPresented: Binding(get: { markFailure != nil }, set: { if !$0 { markFailure = nil } })) {
-                Button("OK", role: .cancel) {}
+                // retry-prompt-ok: marking every Mac's tabs read again is the person's call (it reads what arrived since).
+                Button("Try Again") { FeedNotificationActions.markAllRead(store, failure: $markFailure) }
+                    .accessibilityIdentifier("feed.markAllRead.tryAgain")
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(markFailure ?? "")
             }
@@ -96,9 +103,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                       let tab = workspace.tabs.first(where: { $0.id == item.tabID }) else {
                     // A chat with no tab in a workspace on the Mac (one the Mac started on its own):
                     // the reply was never sent, so it must not read as sent.
-                    #if DEBUG
-                    if let refused = FeedScreenRig.refusedLater() { return refused }
-                    #endif
                     return .failed("Open this chat in cmux on the Mac to answer it.")
                 }
                 let mac = appStore.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
@@ -140,11 +144,12 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             if let refreshError = store.refreshError {
                 refreshErrorRow(refreshError)
             }
-            switch FeedEmptyBody.resolve(isEmpty: store.visibleItems.isEmpty, sync: store.syncState,
-                                         filter: store.filter, known: store.hasKnownData) {
-            case .connecting: connectingState
-            case .noEvents: noEventsState
-            case nil: EmptyView()
+            if store.visibleItems.isEmpty {
+                if store.syncState == .connecting {
+                    connectingState
+                } else {
+                    emptyState
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -253,10 +258,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         }
         .padding(.top, 160)
         .accessibilityIdentifier("feed.connecting")
-        .placeholderBound("feed.connecting", .milliseconds(0))
     }
 
-    private var noEventsState: some View {
+    private var emptyState: some View {
         VStack(spacing: 6) {
             Image(systemName: store.filter == .all ? "bubble.left.and.text.bubble.right" : "line.3.horizontal.decrease")
                 .font(.system(size: 28))
@@ -324,15 +328,11 @@ struct FeedFilterMenu: View {
             Section {
                 FeedMarkAllReadButton(store: store, markFailure: $markFailure)
             }
-            if let clear = FeedRouting.shared.clearAllNotifications {
+            if FeedRouting.shared.clearAllNotifications != nil {
                 // The Mac's Clear All Notifications: its notification ledger, as its panel's Clear All.
                 Section {
                     Button("Clear All Notifications", systemImage: "clear", role: .destructive) {
-                        Task {
-                            do { try await clear() } catch {
-                                clearFailure = UserFacingError.message(error)
-                            }
-                        }
+                        FeedNotificationActions.clearAll(failure: $clearFailure)
                     }
                     .accessibilityIdentifier("feed.clearAllNotifications")
                 }
@@ -347,6 +347,33 @@ struct FeedFilterMenu: View {
     }
 }
 
+/// Clear All Notifications and Mark All Notifications as Read on the Macs: one path for the
+/// Filter menu's rows and their failure alerts' Try Again. A failure sets `failure`, which the
+/// screen shows as an alert with Try Again (I37: a failure says the next step).
+@MainActor
+enum FeedNotificationActions {
+    @discardableResult
+    static func clearAll(failure: Binding<String?>) -> Task<Void, Never>? {
+        guard let clear = FeedRouting.shared.clearAllNotifications else { return nil }
+        return Task {
+            do { try await clear() } catch {
+                failure.wrappedValue = UserFacingError.message(error)
+            }
+        }
+    }
+
+    @discardableResult
+    static func markAllRead(_ store: FeedStore, failure: Binding<String?>) -> Task<Void, Never>? {
+        store.markAllRead()
+        guard let mark = FeedRouting.shared.markAllNotificationsRead else { return nil }
+        return Task {
+            do { _ = try await mark() } catch {
+                failure.wrappedValue = UserFacingError.message(error)
+            }
+        }
+    }
+}
+
 /// Mark All Notifications as Read, disabled with nothing unread: its own view, reading the
 /// store's `hasUnread` flag (kept with the derived lists), never a scan of every event.
 struct FeedMarkAllReadButton: View {
@@ -358,13 +385,7 @@ struct FeedMarkAllReadButton: View {
         let _ = FeedMenuProbe.shared.markAllBodies += 1
         #endif
         Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
-            store.markAllRead()
-            guard let mark = FeedRouting.shared.markAllNotificationsRead else { return }
-            Task {
-                do { _ = try await mark() } catch {
-                    markFailure = UserFacingError.message(error)
-                }
-            }
+            FeedNotificationActions.markAllRead(store, failure: $markFailure)
         }
         .disabled(!store.hasUnread && FeedRouting.shared.markAllNotificationsRead == nil)
         .accessibilityIdentifier("feed.markAllRead")
@@ -402,52 +423,6 @@ final class FeedMenuProbe {
 @MainActor
 enum FeedScreenRig {
     static let scroller = FeedAutoScroller(config: FeedStressRig.shared.config)
-    /// UI tests: CMUX_MOBILE_FEED_REPLY_REFUSAL takes a reply to an event with no chat on a Mac and refuses it
-    /// later, as a Mac's refusal arrives after the send (``refusedLater()``): `<seconds>` after the send, or
-    /// `signal` when the test posts the Darwin notification ``refuseSignal`` (`RigSignal` in the UI tests).
-    /// A test reads the closed row first and then refuses: a timer from the send raced the close, and on a
-    /// slow simulator (654cd906, 5.1 s from Send to the read) the line had come before the row was read.
-    static let replyRefusal = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_REPLY_REFUSAL"]
-    static let refuseSignal = "dev.cmux.mobile.rig.feed-reply-refuse"
-    /// The chats waiting for ``refuseSignal``.
-    private static var waitingRefusal: [AgentChatStore] = []
-    private static let signalToken = NSObject()
-    private static let listening: Void = {
-        // The callback may come on any thread; it hops to the main actor.
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(signalToken).toOpaque(),
-                                        { _, _, _, _, _ in
-                                            DispatchQueue.main.async {
-                                                MainActor.assumeIsolated {
-                                                    for chat in FeedScreenRig.waitingRefusal { FeedScreenRig.refuse(chat) }
-                                                    FeedScreenRig.waitingRefusal = []
-                                                }
-                                            }
-                                        },
-                                        refuseSignal as CFString, nil, .deliverImmediately)
-    }()
-
-    /// A reply sent to a chat that refuses it later (``replyRefusal``): its refusal line comes under the
-    /// reply after the row has closed its field. Nil without the rig.
-    static func refusedLater() -> FeedRouting.ReplyOutcome? {
-        guard let refusal = replyRefusal, refusal == "signal" || Double(refusal) != nil else { return nil }
-        let summary = AgentSessionSummary(id: "feed-refusal", name: "Refusal", harness: "codex", agentName: "Codex", cwd: "~",
-                                          workspaceTitle: "cmux", macName: "Mac")
-        let chat = AgentChatStore(source: StartingAgentSource(summary: summary))
-        if refusal == "signal" {
-            _ = listening
-            waitingRefusal.append(chat)
-        } else if let delay = Double(refusal) {
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(delay))
-                refuse(chat)
-            }
-        }
-        return .sent(chat)
-    }
-
-    private static func refuse(_ chat: AgentChatStore) {
-        chat.clientError = "The Mac did not take this reply."
-    }
 }
 #endif
 
@@ -483,18 +458,3 @@ private struct DoneUndoBar: View {
     }
 }
 #endif
-
-/// What an empty Feed shows under its chips: before the Mac has answered, a spinner and
-/// "Connecting to your Mac…", not "Nothing yet".
-enum FeedEmptyBody: Equatable {
-    case connecting, noEvents
-
-    /// `known`: the account's cached snapshot or a live result already said what the Feed holds,
-    /// so an empty Feed is truly empty even while the Mac reconnects.
-    static func resolve(isEmpty: Bool, sync: FeedStore.SyncState, filter: FeedFilter,
-                        known: Bool = false) -> FeedEmptyBody? {
-        guard isEmpty else { return nil }
-        if sync == .connecting, !known { return .connecting }
-        return .noEvents
-    }
-}

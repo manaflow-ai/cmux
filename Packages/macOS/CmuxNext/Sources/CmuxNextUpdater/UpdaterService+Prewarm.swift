@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 
@@ -124,8 +125,6 @@ extension UpdaterService {
     /// The app's pre-warm marker; nil in a test process, so no test writes the person's marker. The build's first
     /// launch records what it says (`cmux app launch-times`' `prewarmed` and `prewarm_reason`).
     private func prewarmMarker(bundleIdentifier: String) -> URL? {
-        let process = ProcessInfo.processInfo
-        return UpdateLogFile.isTestProcess(name: process.processName, environment: process.environment)
-            ? nil : StagedUpdatePrewarm.launchMarkerURL(bundleIdentifier: bundleIdentifier)
+        TestProcess.isCurrent ? nil : StagedUpdatePrewarm.launchMarkerURL(bundleIdentifier: bundleIdentifier)
     }
 }

@@ -29,8 +29,10 @@
 #   -DCMUX_BENCH_HOOKS -DCMUX_BLOCKING_CHECKS and no DEBUG (lib/bench-swift-defines.sh, shared with
 #   reload.sh), so code under `#if DEBUG || CMUX_BENCH_HOOKS` or `#if DEBUG || CMUX_BLOCKING_CHECKS`
 #   that reaches a DEBUG-only symbol fails here instead of in a perf sweep's build (or a Nightly's).
-#   default derived data: a new directory in $TMPDIR (per fleet step), removed
-#   when the script ends. Never a host-shared fixed path: explicit precompiled
+#   default derived data: a new directory, removed when the script ends: in a
+#   fleet step in the step's own job directory on the work volume, elsewhere in
+#   $TMPDIR (lib/build-scratch.sh; a fleet step's TMPDIR is a small disk image,
+#   which a Release DerivedData outgrew). Never a host-shared fixed path: explicit precompiled
 #   modules (SwiftExplicitPrecompiledModules/*.pcm) are keyed by the compile
 #   arguments, not by header content, so a kept DerivedData reused a CCmuxRdFFI
 #   module built from an older CCmuxAppFFI xcframework header and failed with
@@ -105,6 +107,8 @@ if (( $# > 1 )); then
   echo "check-release-compile: usage: check-release-compile.sh [--archs arm64|x86_64] [--bench-hooks | --nightly] [derived-data-path]" >&2
   exit 2
 fi
+# shellcheck source=lib/build-scratch.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/build-scratch.sh"
 kept_path=0
 if [[ -n "${1:-}" ]]; then
   derived_data="$1"
@@ -114,8 +118,9 @@ elif [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
   derived_data="$CMUX_DERIVED_DATA_SLOT"
   kept_path=1
 else
-  derived_data="$(mktemp -d "${TMPDIR:-/tmp}/cmux-next-release-compile.XXXXXX")"
+  derived_data="$(cmux_next_build_scratch_dir cmux-next-release-compile)"
 fi
+echo "check-release-compile: DerivedData $derived_data ($(cmux_next_free_space_line "$derived_data"))"
 metrics_dir="${CMUX_BUILD_METRICS_DIR:-}"
 if [[ -n "$metrics_dir" ]]; then
   if mkdir -p "$metrics_dir"; then
@@ -146,7 +151,7 @@ while IFS= read -r setting; do
     exit 2
   fi
   extra_settings+=("$setting")
-done <<< "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}"
+done < <(printf '%s\n' "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}")
 
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   xcode_app="${CMUX_RELEASE_COMPILE_XCODE:-}"

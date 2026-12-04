@@ -5,7 +5,6 @@ import CmuxMobileBrowserStream
 import CmuxMobileDesign
 import CmuxMobileLinkFFI
 import CmuxMobileModel
-import CmuxMobileTransport
 import CmuxMobileScreenSharing
 import Observation
 import QuartzCore
@@ -13,7 +12,7 @@ import OSLog
 import SwiftUI
 import UIKit
 
-private let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
+let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 
 /// Drives one workspace's `TabsView`: the workspace's tabs (agent chats,
 /// terminals, browsers) as TabsKit tabs, opening on the tab the open asked for, else
@@ -24,11 +23,6 @@ private let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 @MainActor
 @Observable
 public final class WorkspaceTabsSource: TabsDataSource {
-    /// Schedules work for the next main-actor turn. Tests inject a queue so
-    /// they can drain the exact deferred callback instead of guessing at
-    /// scheduler order with an unrelated task.
-    typealias MainActorEnqueuer = @MainActor (_ work: @escaping @MainActor () -> Void) -> Void
-
     public let workspaceID: String
     /// The tab chosen on this screen. When it disappears (a new workspace
     /// whose placeholder tab became the Mac's real tab), the active tab
@@ -55,6 +49,23 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Tabs this screen itself removed (closed, moved, archived, closed by the Mac's group close):
     /// never held.
     @ObservationIgnored var removedHere: Set<String> = []
+    /// New tabs opened here before their Mac made them (WorkspaceTabsSource+NewTabNow.swift), by
+    /// local id, in the order they opened.
+    @ObservationIgnored var newTabsNow: [String: NewTabNow] = [:]
+    @ObservationIgnored var newTabsNowOrder: [String] = []
+    /// The workspace's tabs when the first of them opened: a tab the Mac lists that is not here
+    /// is one of theirs, hidden until its answer says which.
+    @ObservationIgnored var newTabsNowBaseline: Set<String>?
+    /// The Mac's tab id to the local tab it took over: its views keep the local identity.
+    @ObservationIgnored var newTabViewIDs: [String: String] = [:]
+    /// The Mac's tab id to the tab it was picked over, until the Mac lists it in a pane.
+    @ObservationIgnored var newTabPanes: [String: String] = [:]
+    /// Local tabs the Mac refused, with why: the tab shows Try Again (observed).
+    var newTabNowFailures: [String: String] = [:]
+    /// A browser tab opened here whose address field opens for typing once it shows.
+    @ObservationIgnored var addressEditingRequest: String?
+    /// Mac tabs logged as hidden until their answer (once each).
+    @ObservationIgnored var newTabsHiddenLogged: Set<String> = []
     @ObservationIgnored let store: AppStore
     @ObservationIgnored let terminal: any TerminalTabContent
     @ObservationIgnored let sessions: AgentSessionDirectory
@@ -80,16 +91,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var openingTerminalChats: Set<String> = []
     /// The Terminal and Chat toggle (`CmuxMobilePreferences.terminalChatToggle`, on by default); tests set it.
     @ObservationIgnored var terminalChatToggleOn: @MainActor () -> Bool = { CmuxMobilePreferences.terminalChatToggle() }
+    /// Whether a New Tab pick opens its tab here at once (`opensNewTabsNow`,
+    /// WorkspaceTabsSource+NewTabNow.swift): Settings › Horizontal Tabs and `tabs.newTabNow`, both
+    /// on by default. Tests set it, so a test names the path it covers instead of reading the
+    /// simulator's defaults.
+    @ObservationIgnored var newTabNowOn: @MainActor () -> Bool = { WorkspaceTabsSource.opensNewTabsNowInSettings() }
     /// Created with their tabs (never during a view update); each model is
     /// itself observable, so toolbar state follows the page.
-    /// Maximum live local browser tab models held per workspace.
-    static let browserModelCap = 8
     @ObservationIgnored private var browsers: [String: BrowserTabModel] = [:]
-    @ObservationIgnored private var browserUseOrder: [String: UInt64] = [:]
-    @ObservationIgnored private var browserClock: UInt64 = 0
-    @ObservationIgnored nonisolated(unsafe) private var browserMemoryObserver: NSObjectProtocol?
-    var liveBrowserCount: Int { browsers.count }
-    @ObservationIgnored private let enqueueMainActor: MainActorEnqueuer
     /// Streamed browser tabs while linked to a Mac.
     @ObservationIgnored let streamed: StreamedBrowserDirectory
     /// Browser tabs this iPhone shows itself instead of the Mac's page (Open on iPhone).
@@ -107,23 +116,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// vanished (a new workspace's first tab, once the Mac creates it; `refreshTabs`).
     @ObservationIgnored private var hasAppeared = false
 
-    public convenience init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
-                            sessions: AgentSessionDirectory = .shared, creator: WorkspaceCreator? = nil,
-                            native: NativeBrowserTabs = .shared, streamed: StreamedBrowserDirectory = .shared,
-                            clock: any Clock<Duration> = ContinuousClock()) {
-        self.init(store: store, workspaceID: workspaceID, terminal: terminal, sessions: sessions, creator: creator,
-                  native: native, streamed: streamed, clock: clock,
-                  enqueueMainActor: { work in Task { @MainActor in work() } })
-    }
-
-    init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
-         sessions: AgentSessionDirectory = .shared, creator: WorkspaceCreator? = nil,
-         native: NativeBrowserTabs = .shared, streamed: StreamedBrowserDirectory = .shared,
-         clock: any Clock<Duration> = ContinuousClock(),
-         enqueueMainActor: @escaping MainActorEnqueuer) {
+    public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
+                sessions: AgentSessionDirectory = .shared, creator: WorkspaceCreator? = nil,
+                native: NativeBrowserTabs = .shared, streamed: StreamedBrowserDirectory = .shared,
+                clock: any Clock<Duration> = ContinuousClock()) {
         self.store = store
         self.clock = clock
-        self.enqueueMainActor = enqueueMainActor
         self.native = native
         self.streamed = streamed
         self.creator = creator
@@ -156,19 +154,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         refreshTabs(preparingCards: false)
         Task { @MainActor [weak self] in self?.prepareTerminalCards(self?.workspaceSnapshot?.tabs ?? []) }
         terminal.observeOutput(self) { [weak self] tab, macID in self?.terminalOutput(tab, macID: macID) }
-        browserMemoryObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trimInactiveBrowsers() }
-        }
-    }
-
-    deinit {
-        if let browserMemoryObserver {
-            NotificationCenter.default.removeObserver(browserMemoryObserver)
-        }
     }
 
     public var workspace: Workspace? { store.workspace(id: workspaceID) }
@@ -188,6 +173,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // `init` already opened on the requested tab: the next open starts where this screen is left.
         store.takeRequestedTab(workspaceID)
         _ = store.takeFocusOnOpen(workspaceID)
+        #if DEBUG
+        runNewTabProbe()
+        #endif
     }
 
     var macName: String {
@@ -325,7 +313,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Taken outside this rebuild (an action), so the next open starts where this screen is left.
             Task { @MainActor [store] in store.takeRequestedTab(published.id) }
         }
-        let workspace = holdSelectedTab(in: published, linked: linked)
+        let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
                                                          screens: $0.screens) }
@@ -359,12 +347,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             tabGenerations[id] = nil
             preparedCards.remove(id)
         }
-        for id in Array(browsers.keys) where !open.contains(id) {
-            dropLocalBrowser(id)
-        }
         // The phone-side Screen Sharing tab (Open as Tab), after the Mac's tabs.
         if isScreenSharingTabListed { next.append(screenSharingKitTab) }
         if next != listedTabs { listedTabs = next }
+        if isSingleTab != (next.count == 1) { isSingleTab = next.count == 1 }
         if preparingCards { prepareTerminalCards(workspace.tabs) }
     }
 
@@ -512,6 +498,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
+        var kit = kitFields(tab, in: workspace)
+        // A Mac tab that took over a tab opened here keeps that tab's views: nothing moves.
+        if let viewID = newTabViewIDs[tab.id] { kit.viewID = viewID }
+        return kit
+    }
+
+    private func kitFields(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
             // A new session takes its title from the agent, or its first prompt, after a turn.
@@ -522,7 +515,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
-                features: [.history, .pageMenu]
+                features: [.history, .pageMenu],
+                pageColor: CmuxMobileChatBackdrop.topColor()
             )
         case .terminal:
             let directory = tab.subtitle ?? workspace.directory
@@ -534,17 +528,19 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
-                statusBarStyle: .lightContent
+                statusBarStyle: .lightContent,
+                // Its chat face (Show Chat) is the chat's backdrop.
+                pageColor: showsChatFace(tab, in: workspace) ? CmuxMobileChatBackdrop.topColor()
+                    : terminal.pageBackground(for: tab, in: workspace)
             )
         case .browser:
-            let isNative = native.isNative(tab: tab.id, macID: workspace.macID)
-            let model: (any BrowserTabState)? = isNative
-                ? native.existingModel(tab: tab.id, macID: workspace.macID)
-                : (streamed.model(tab: tab.id, url: tab.url, macID: workspace.macID) ?? browsers[tab.id])
+            // A tab opened here before its Mac made it (+NewTabNow) has only its local page.
+            let model: (any BrowserTabState)? = tab.isProvisional ? browsers[tab.id]
+                : native.model(tab: tab.id, macID: workspace.macID)
+                ?? streamed.model(tab: tab.id, url: tab.url, macID: workspace.macID) ?? browsers[tab.id]
             // A new tab's about:blank is no address: the field reads "Search or enter website",
             // never "about:blank" (VoiceOver read it after a navigation, parity finding 4).
-            let url = (model?.url ?? (isNative ? native.savedURL(tab: tab.id, macID: workspace.macID) : nil) ?? tab.url)
-                .flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
+            let url = (model?.url ?? tab.url).flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
             // Safari's short label: the host, or a local file's name (a file: URL has no host,
             // and its full path overflowed the collapsed pill).
             let host = url.map(TabsKitAddress.displayLabel(for:)) ?? ""
@@ -556,7 +552,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 navigation: TabsKitNavigationState(canGoBack: true, canGoForward: model?.canGoForward ?? false,
                                                    isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1,
                                                    canGoBackInPage: model?.canGoBack ?? false),
-                features: .web
+                features: .web,
+                // The page's own top color runs up under the horizontal tabs' bar.
+                pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -566,7 +564,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(tab.title, subtitle: "Simulator on \(macName)"),
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
-                statusBarStyle: .lightContent
+                statusBarStyle: .lightContent,
+                pageColor: .black
             )
         }
     }
@@ -592,8 +591,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard workspaceTab(id) != nil else { return }
         // verify/e2e: the touch that switches tabs (the rig's tab_switch t0).
         ConnectTimeline.shared.event("tab_activate", detail: id)
-        // The page left takes its card's picture while it is still on screen (#58411).
-        if id != activeTabID { snapshotPage(activeTabID) }
         selectedTabID = id
         store.noteOpened(tabID: id, in: workspaceID)
         if heldTranscriptTab != nil { holdActiveTranscript(true) }
@@ -631,12 +628,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // A working agent or a program running in the tab: a phone close ends
         // its terminal with no way back. Ask first, exactly as the Mac's tab
         // close does (TabCloseGuard), from the Mac's own process state.
-        // One trace per Close Tab (PhoneTrace): its question's read and the close, against the
-        // one round trip a close needs.
-        return (try? await PhoneTrace.action("close-tab", floorRoundTrips: 1) {
-            guard await confirmClose([tab], in: workspace) else { return false }
-            return await closeConfirmed(tab, in: workspace)
-        }) ?? false
+        guard await confirmClose([tab], in: workspace) else { return false }
+        return await closeConfirmed(tab, in: workspace)
     }
 
     /// The tabs Close Tabs to the Left (`left`) or to the Right closes for `tab`, in order: the
@@ -667,34 +660,27 @@ public final class WorkspaceTabsSource: TabsDataSource {
             CmuxMobileTheme.standard.haptics.error()
             return false
         }
-        // The tab leaves the grid at once, as on the Mac; the Mac's answer only confirms it. A
-        // refusal puts it back where it was, still selected if it was.
-        let position = store.workspace(id: workspaceID)?.tabs.firstIndex { $0.id == id }
-        let wasSelected = selectedTabID == id
-        let movesSelection = wasSelected || selectedTabID == nil
-        let next = removeTabHere(id)
-        // The kit reads `tabs` as soon as this returns (Safari's timing).
-        refreshTabs()
-        // Only the closed tab moves the choice: one that is only missing for now (a partial
-        // list) comes back on screen when it is listed again.
-        if movesSelection { selectedTabID = next?.id }
         do {
             try await creator.backend.closeTab(tab, in: workspace)
         } catch {
-            removedHere.remove(id)
-            if let position { store.insertTab(tab, at: position, in: workspaceID) }
-            if wasSelected { selectedTabID = id }
-            refreshTabs()
             show(TabNotice(action: .close(title: tab.title), macName: macName, reason: Self.message(error)))
             CmuxMobileTheme.standard.haptics.error()
             return false
         }
+        let next = removeTabHere(id)
+        // The kit reads `tabs` as soon as this returns (Safari's timing).
+        refreshTabs()
         dropDraft(id)
         surfaces[id] = nil
-        dropLocalBrowser(id)
+        browsers[id] = nil
         streamed.drop(tab: id, macID: store.workspace(id: workspaceID)?.macID)
         native.drop(tab: id, macID: store.workspace(id: workspaceID)?.macID)
-        if movesSelection, let next { store.noteOpened(tabID: next.id, in: workspaceID) }
+        // Only the closed tab moves the choice: one that is only missing for now (a partial
+        // list) comes back on screen when it is listed again.
+        if selectedTabID == id || selectedTabID == nil {
+            selectedTabID = next?.id
+            if let next { store.noteOpened(tabID: next.id, in: workspaceID) }
+        }
         if heldTranscriptTab != nil { holdActiveTranscript(true) }
         return true
     }
@@ -857,18 +843,27 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     #if DEBUG
-    /// `-cmux-mobile-toast-demo`: the live report's refusal as a toast that stays until dismissed
-    /// (placement and gesture captures).
+    /// `-cmux-mobile-toast-demo`: a workspace toast that stays until dismissed (placement and
+    /// gesture captures). Never a refusal: a refused tab shows no toast (I37).
     func showDemoToast() {
-        toastText = TabNotice(action: .open(optionTitle: "New Claude Chat"), macName: macName,
-                              reason: "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder").text
+        toastText = "Opened in a new tab."
     }
     #endif
 
     /// The short line in the toast; the Mac's reason goes to the log only.
-    private func show(_ notice: TabNotice) {
+    func show(_ notice: TabNotice) {
         tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(notice.detail, privacy: .public)")
         show(notice.text)
+    }
+
+    /// A new tab the Mac would not open (New Tab beside a tab, Duplicate Tab, a page's or a
+    /// terminal's link, Open Address in New Tab): nothing is added and nothing is drawn, no
+    /// toast, card or alert (Aziz, I37 2026-12-03: "I don't like these designs and use of these
+    /// alerts"). The Mac's New Tab shows nothing either. The error haptic says it didn't
+    /// happen; the Mac's reason goes to the log.
+    func refusedTab(_ title: String, _ error: any Error) {
+        tabsLog.error("\(title, privacy: .public) refused on \(self.macName, privacy: .public): \(Self.message(error), privacy: .public)")
+        CmuxMobileTheme.standard.haptics.error()
     }
 
     /// "this Mac" / "your Mac" in a phone-written line, as the Mac's name.
@@ -905,7 +900,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     @discardableResult
-    private func beginTab(_ option: TabsKitNewTabOption) -> TabsKitTab.ID? {
+    func beginTab(_ option: TabsKitNewTabOption) -> TabsKitTab.ID? {
         if option.id == Self.chooseAgentOption.id {
             choosingAgent = true
             return nil
@@ -922,6 +917,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if option.id.hasPrefix(Self.teamsPrefix),
            let teams = AgentTeamsLaunch(rawValue: String(option.id.dropFirst(Self.teamsPrefix.count))) {
             Task { await launchAgentTeams(teams) }
+            return nil
+        }
+        // The paged strip's pick opens its tab here now; the Mac's takes it over (+NewTabNow).
+        if opensNewTabsNow, let kind = Self.openableNow(option), creator != nil {
+            if let id = openNewTabNow(option, kind: kind) { openedTab = id }
             return nil
         }
         // One tab at a time; a second request says so instead of doing nothing (full verify D8).
@@ -949,13 +949,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// Asks the Mac for the tab and waits for it. Nothing is added here before the Mac
     /// answers; a refusal shows a toast and changes nothing.
-    func requestTab(_ option: TabsKitNewTabOption) async -> TabsKitTab.ID? {
-        guard let workspace else {
-            show("This workspace is no longer on \(macName).")
+    /// `provisional`: the local tab (+NewTabNow) the Mac's tab takes over; a refusal shows on it,
+    /// not as a toast.
+    func requestTab(_ option: TabsKitNewTabOption, openingAs provisional: String? = nil) async -> TabsKitTab.ID? {
+        func refuse(_ text: String) {
+            if let provisional { newTabNowFailures[provisional] = text } else { show(text) }
+        }
+        guard let workspace = store.workspace(id: workspaceID) else {
+            refuse("This workspace is no longer on \(macName).")
             return nil
         }
         guard let creator, !creator.backend.tabKinds(on: workspace.macID).isEmpty else {
-            show("Connect to \(macName) first.")
+            refuse("Connect to \(macName) first.")
             return nil
         }
         let kind = Self.kind(of: option)
@@ -963,16 +968,28 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let asked = Self.uptime
         do {
             tab = try await creator.backend.createTab(kind, in: workspace)
+            #if DEBUG
+            // The live rig holds the answer, so the Mac's list names the tab first (+NewTabNow).
+            if provisional != nil, let delay = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_ANSWER_DELAY"] ?? "") {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            #endif
             // T-TABS-06 timing: the Mac's create and list (the page's attach
             // and first output follow in the terminal log).
             tabsLog.notice("new tab \(tab.id, privacy: .public) (\(option.id, privacy: .public)) listed by the Mac \(Int((Self.uptime - asked) * 1000), privacy: .public) ms after the pick")
         } catch let error as WorkspaceCreationError where error.isForPerson {
             tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(error.message, privacy: .public)")
-            show(named(error.message))
+            refuse(named(error.message))
             CmuxMobileTheme.standard.haptics.error()
             return nil
         } catch {
-            show(TabNotice(action: .open(optionTitle: option.title), macName: macName, reason: Self.message(error)))
+            let notice = TabNotice(action: .open(optionTitle: option.title), macName: macName, reason: Self.message(error))
+            if provisional != nil {
+                tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(notice.detail, privacy: .public)")
+                refuse(notice.text)
+            } else {
+                show(notice)
+            }
             CmuxMobileTheme.standard.haptics.error()
             return nil
         }
@@ -981,7 +998,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
             store.appendTab(tab, to: workspaceID)
         }
         let id = tab.id
-        if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { _ = storeLocalBrowser(id, url: tab.url) }
+        if let provisional {
+            // Gone meanwhile (the person closed it): the Mac's tab stays a tab like any other.
+            guard newTabsNow[provisional] != nil else { refreshTabs(); return id }
+            if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: false) }
+            bindNewTabNow(provisional, to: tab)
+            return id
+        }
+        if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { browsers[id] = BrowserTabModel(url: tab.url) }
         if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: true) }
         refreshTabs()
         // A new chat opens ready to type (SPEC 6.2; ChatGPT, Claude and Grok
@@ -1013,7 +1037,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // composer while the chat was starting (it said "send again in a moment") comes along.
             if !store.isPending(workspaceID), let early = surfaces[Self.placeholderTabID(of: workspaceID)], early !== surface,
                !early.text.isEmpty || !early.attachments.isEmpty {
-                if surface.text.isEmpty { surface.text = early.text }
+                surface.text = Self.carriedDraft(early.text, into: surface.text)
                 surface.attachments = early.attachments + surface.attachments
                 early.text = ""
                 early.attachments = []
@@ -1028,6 +1052,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
         case .browser, .simulator: break
         }
         if !store.isPending(workspaceID) { focusOnOpen = false }
+    }
+
+    /// The placeholder's draft carried into the Mac's tab's composer: both kept (the placeholder's
+    /// first), never one dropped. Before, a composer that already held text lost the placeholder's.
+    nonisolated static func carriedDraft(_ early: String, into current: String) -> String {
+        if current.isEmpty { return early }
+        if early.isEmpty || current == early { return current }
+        return early + "\n\n" + current
     }
 
     /// The opening tab of a workspace this phone is creating (`WorkspaceCreator.placeholder`).
@@ -1078,12 +1110,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored private var heldTabRefreshes: Set<String> = []
     @ObservationIgnored private var gridIdle = false
 
-    func scheduleTabRefresh(_ id: String) {
+    private func scheduleTabRefresh(_ id: String) {
         if gridShown, !gridIdle {
             heldTabRefreshes.insert(id)
             return
         }
-        enqueueMainActor { [weak self] in self?.refreshTab(id) }
+        Task { @MainActor [weak self] in self?.refreshTab(id) }
     }
 
     /// The grid rests or was covered: held title changes apply, in one turn.
@@ -1103,6 +1135,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// streamed from the Mac while linked, else a local web view.
     func browser(_ tab: WorkspaceTab) -> any BrowserTabState {
         let macID = store.workspace(id: workspaceID)?.macID
+        if tab.isProvisional { return localBrowser(tab) }
         if let model = native.model(tab: tab.id, macID: macID) { return model }
         if let model = streamed.model(tab: tab.id, url: tab.url, macID: macID) {
             // The page's links that open a new tab or window open one beside it (the model
@@ -1132,7 +1165,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            if !streamed.isLive, !request.opensInBackground, browsers[opened.id] == nil { _ = storeLocalBrowser(opened.id, url: opened.url) }
+            if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
             if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
                 show("Opened in a new tab.")
@@ -1141,12 +1174,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 openedTab = opened.id
             }
             return opened.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: "New Browser Tab"), macName: macName, reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab("New Browser Tab", error)
         }
         return nil
     }
@@ -1159,52 +1188,50 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func existingBrowser(_ id: String) -> BrowserTabModel? { browsers[id] }
 
     func localBrowser(_ tab: WorkspaceTab) -> BrowserTabModel {
-        if let model = browsers[tab.id] {
-            touchBrowser(tab.id)
-            return model
-        }
-        let model = storeLocalBrowser(tab.id, url: tab.url)
+        if let model = browsers[tab.id] { return model }
+        let model = BrowserTabModel(url: tab.url)
+        browsers[tab.id] = model
         // Its title and progress feed the tab (`kitTab`), which was built without it.
         scheduleTabRefresh(tab.id)
         return model
     }
 
-    private func touchBrowser(_ id: String) {
-        browserClock &+= 1
-        browserUseOrder[id] = browserClock
-    }
-
-    private func storeLocalBrowser(_ id: String, url: URL?) -> BrowserTabModel {
-        let model = BrowserTabModel(url: url)
-        browsers[id] = model
-        touchBrowser(id)
-        enforceBrowserCap(sparing: id)
-        return model
-    }
-
     private func dropLocalBrowser(_ id: String) {
-        browsers.removeValue(forKey: id)?.tearDown()
-        browserUseOrder.removeValue(forKey: id)
+        browsers.removeValue(forKey: id)?.pause()
     }
 
-    private func enforceBrowserCap(sparing protectedID: String?) {
-        while browsers.count > Self.browserModelCap {
-            let candidates = browsers.keys.filter { $0 != protectedID && $0 != selectedTabID }
-            let pool = candidates.isEmpty ? browsers.keys.filter { $0 != protectedID } : candidates
-            guard let victim = pool.min(by: { lhs, rhs in
-                let lhsOffscreen = browsers[lhs]?.webView.window == nil
-                let rhsOffscreen = browsers[rhs]?.webView.window == nil
-                if lhsOffscreen != rhsOffscreen { return lhsOffscreen }
-                return (browserUseOrder[lhs] ?? 0) < (browserUseOrder[rhs] ?? 0)
-            }) else { break }
-            dropLocalBrowser(victim)
-        }
+    /// A browser tab opened here (+NewTabNow): its page, blank, ready for an address.
+    func openLocalBrowser(_ id: String) { browsers[id] = BrowserTabModel(url: nil) }
+
+    /// The local tab `from`'s page is the Mac's tab `to`'s: kept when the page is this phone's,
+    /// let go when the Mac streams it.
+    func moveLocalBrowser(from: String, to: String) {
+        guard browsers[from] != nil else { return }
+        if streamed.isLive { return dropLocalBrowser(from) }
+        browsers[to] = browsers.removeValue(forKey: from)
     }
 
-    func trimInactiveBrowsers() {
-        for (id, model) in Array(browsers) where id != selectedTabID && model.webView.window == nil {
-            dropLocalBrowser(id)
-        }
+    /// The local tab `from`'s chat composer (text, focus, attachments) is the Mac's tab `to`'s,
+    /// and so is its draft.
+    func moveSurface(from: String, to: String) {
+        guard let surface = surfaces.removeValue(forKey: from) else { return }
+        surfaces[to] = surface
+        guard let drafts, let macID = store.workspace(id: workspaceID)?.macID else { return }
+        let old = ComposerDraftStore.key(macID: macID, tabID: from)
+        let key = ComposerDraftStore.key(macID: macID, tabID: to)
+        drafts.clear(old)
+        drafts.save(surface.text, for: key)
+        surface.onTextChange = { [weak drafts] text in drafts?.save(text, for: key) }
+        // The local chat goes; the Mac's chat is made for the tab on its next read.
+        sessions.invalidate(id: from, macID: macID)
+    }
+
+    /// A local tab closed before its Mac made it: its composer, page and chat go.
+    func surfacesDrop(_ id: String) {
+        surfaces.removeValue(forKey: id)
+        dropLocalBrowser(id)
+        dropDraft(id)
+        if let macID = store.workspace(id: workspaceID)?.macID { sessions.invalidate(id: id, macID: macID) }
     }
 
     // MARK: Content
@@ -1215,17 +1242,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     public func card(for kit: TabsKitTab) -> some View {
         WorkspaceTabCard(source: self, tabID: kit.id, insets: lastInsets)
-            // The layout-shift count: a drawn card must not move or resize while the grid settles.
-            // Measured in the grid's visible bounds, so the grid's zoom scale is not a shift; the
-            // live page's stand-in and the context-menu preview sit outside the grid and report nothing.
-            .layoutShiftTracked("tabcard.\(kit.id)", in: .window)
-    }
-
-    /// A card is one accessibility element ("build, tab"), so its split map's
-    /// "Pane 1 of 2 in a split" is the card's value, not the badge's own label.
-    public func cardAccessibilityValue(for id: TabsKitTab.ID) -> String? {
-        guard TabSplitMapBadge.isEnabled, let map = listedWorkspace?.layout?.splitMap(ofTab: id) else { return nil }
-        return TabSplitMapBadge.label(map)
     }
 
     public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
@@ -1253,20 +1269,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// catch up once the grid shows or stops.
     @ObservationIgnored private var cardFeeds: [String: AgentCardFeed] = [:]
     @ObservationIgnored let rasterizer = AgentCardRasterizer()
-    /// A grid card's width over the page's (TabsKit's column card, or a
+    /// A grid card's width over the page's (TabsKit's two-column card, or a
     /// lone tab's larger card): the resolution an agent card's picture is drawn at.
-    /// TabsKit's own geometry decides it (`TabsKitOverviewGeometry`), from the tabs the grid
-    /// lists and its column count: a fixed two-column guess drew an unfolded screen's three-
-    /// and four-column cards too large, and a lone card on a wide page past TabsKit's cap.
     var cardScale: CGFloat {
         let w = max(1, pageWidth)
-        let shown = tabs
-        let pins = pinnedTabIDs
-        let pinned = pins.isEmpty ? 0 : (shown.firstIndex { !pins.contains($0.id) } ?? shown.count)
-        return TabsKitOverviewGeometry.cardWidth(pageWidth: w, columns: overviewColumns, cards: shown.count, pinned: pinned) / w
+        return isSingleTab ? (w * 2 / 3).rounded() / w : ((w - 48) / 2).rounded(.down) / w
     }
-    /// The grid's columns (the page's `overview_columns`, set by `WorkspaceScreen`).
-    var overviewColumns = 2
+    /// One tab listed (TabsKit draws its card larger).
+    private(set) var isSingleTab = false
     @ObservationIgnored private var gridShown = false
     @ObservationIgnored private var gridScrolling = false
     /// Cards follow their chats only while the grid rests (settled and still,
@@ -1356,25 +1366,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let inactive = (workspace?.tabs ?? []).filter { $0.kind == .terminal && $0.id != activeTabID }
         if !inactive.isEmpty { terminal.overviewWillAppear(inactive: inactive) }
         guard let id = activeTabID else { freezeStreams(true); return }
+        let active = workspaceTab(id)
         // A streamed page holds still from the first shrinking frame; its snapshot
-        // is the held frame.
-        snapshotPage(id, freezingStreams: true)
+        // below is the held frame.
         freezeStreams(true)
+        if let tab = active, tab.kind == .browser { browser(tab).takeSnapshot() }
+        if let tab = active, tab.kind == .simulator, let model = simulator(tab) { model.takeSnapshot() }
         if let tab = workspaceTab(id), tab.kind == .terminal { terminal.overviewWillAppear(active: tab) }
-    }
-
-    /// A browser or simulator page takes the picture its card shows while it is still on screen:
-    /// when the grid opens on it, and when a swipe or tap leaves it for another tab. Taken only at
-    /// the grid's opening, a page left by a swipe kept the blank globe (or the picture of an
-    /// older visit) on its card, since an off-screen web view takes no snapshot. At the grid's
-    /// opening the streams freeze between keeping and taking, so the picture is the held frame.
-    func snapshotPage(_ id: String?, freezingStreams: Bool = false) {
-        guard let id, let tab = workspaceTab(id) else { return }
-        let model: (any BrowserTabState)?
-        if tab.kind == .browser { model = browser(tab) } else if tab.kind == .simulator { model = simulator(tab) } else { model = nil }
-        guard let model else { return }
-        if freezingStreams { freezeStreams(true) }
-        model.takeSnapshot()
     }
 
     /// The streamed pages held on one frame while the grid shows.
@@ -1424,6 +1422,20 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool {
         guard let tab = workspaceTab(id), tab.kind == .browser, let model = streamModel(tab) else { return true }
         return !model.coversWithSnapshot
+    }
+
+    /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its
+    /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
+    /// in its first frames. A tab that shows its chat face needs no terminal attach.
+    public func warmAhead(_ id: TabsKitTab.ID) {
+        guard let workspace, let tab = workspaceTab(id), tab.kind == .terminal,
+              !showsChatFace(tab, in: workspace) else { return }
+        terminal.attachAhead(for: tab, in: workspace)
+    }
+
+    /// The overview scrolled under the finger that touched a card: that tab is not opening.
+    public func letGoWarmAhead() {
+        terminal.letGoAttachAhead()
     }
 
     public func overviewVisibilityChanged(_ visible: Bool) {
@@ -1505,9 +1517,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             followCards(cardsFollowChats)
         } else {
             prefetchPrograms(false)
-            // Programs may change unheard while away: what is known stays, marked
-            // stale, until the grid reads the Mac again on return.
-            programCache.markStale(at: Self.uptime)
+            // Programs may change unheard while away: only the Mac's answer counts after.
+            programCache = TabProgramCache()
             followCards(false)
         }
     }
@@ -1545,6 +1556,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             heldTranscriptTab = nil
         }
         guard hold, let id = activeTabID, workspaceTab(id)?.kind == .agent else { return }
+        surface(id).zoomCardScale = cardScale
         surface(id).holdsTranscript = true
         surface(id).onHeldChange = { [weak self] in self?.chatChanged() }
         heldTranscriptTab = id
@@ -1595,6 +1607,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     public func navigate(_ id: TabsKitTab.ID, to text: String) {
         guard let tab = workspaceTab(id), tab.kind == .browser else { return }
+        if tab.isProvisional { noteNewTabAddress(id, text) }
         browser(tab).navigate(to: text)
     }
 
@@ -1653,19 +1666,16 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            if !streamed.isLive, browsers[opened.id] == nil { _ = storeLocalBrowser(opened.id, url: url) }
+            if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: url) }
             if streamed.isLive {
                 var typed = opened
                 if typed.url == nil { typed.url = url }
                 placeNewBrowserTab(typed, announce: true)
             }
             return opened.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
         } catch {
-            show(TabNotice(action: .open(optionTitle: Self.openAddressTitle), macName: macName, reason: Self.message(error)))
+            refusedTab(Self.openAddressTitle, error)
         }
-        CmuxMobileTheme.standard.haptics.error()
         return nil
     }
 
@@ -1687,18 +1697,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }
-            if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { _ = storeLocalBrowser(created.id, url: created.url) }
+            if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { browsers[created.id] = BrowserTabModel(url: created.url) }
             if created.kind == .browser, streamed.isLive { placeNewBrowserTab(created, announce: true) }
             refreshTabs()
             if created.kind == .agent { surface(created.id).composerFocused = true }
             activate(created.id)
             openedTab = created.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: position.title), macName: macName, reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab(position.title, error)
         }
     }
 
@@ -1727,13 +1733,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             refreshTabs()
             activate(copy.id)
             openedTab = copy.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: "New \(tab.kind == .browser ? "Browser Tab" : "Terminal")"), macName: macName,
-                           reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab("Duplicate Tab", error)
         }
     }
 
@@ -1769,12 +1770,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             native.keepWhereItIs(tab: opened.id, macID: workspace.macID)
             activate(opened.id)
             openedTab = opened.id
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            show(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
         } catch {
-            show(TabNotice(action: .open(optionTitle: title), macName: macName, reason: Self.message(error)))
-            CmuxMobileTheme.standard.haptics.error()
+            refusedTab(title, error)
         }
     }
 
@@ -1966,7 +1963,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             _ = removeTabHere(id)
             dropDraft(id)
             surfaces[id] = nil
-            dropLocalBrowser(id)
+            browsers[id] = nil
             streamed.drop(tab: id)
             native.drop(tab: id, macID: workspace?.macID)
         }
@@ -2015,7 +2012,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     /// The chat menu's Fork and Archive (the Mac's agent pane labels).
-    private func chatItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
+    func chatItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs else { return [] }
         return [
             // The Mac's Fork Conversation destinations (AgentActionCatalog): beside the chat,
@@ -2117,836 +2114,15 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Opens another workspace (the Chats list's Open in New Workspace); set by the screen.
     @ObservationIgnored public var openWorkspace: (@MainActor (Workspace) -> Void)?
 
-    /// The Chats list's Open: the chat as a tab here (the tab already showing it, else a new
-    /// one), made active once the Mac lists it. Nil on success, else what to tell the person.
-    public func openAgentChat(_ chat: AgentChatListing) async -> String? {
-        guard let workspace, let chatsBackend else { return "Connect to \(macName) first." }
-        do {
-            let tab = try await chatsBackend.openAgentChat(chat, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
-                store.appendTab(tab, to: workspaceID)
-            }
-            activate(tab.id)
-            openedTab = tab.id
-            return nil
-        } catch {
-            CmuxMobileTheme.standard.haptics.error()
-            return Self.personMessage(error, macName: macName)
-        }
-    }
-
-    /// The Chats list's Open in New Workspace: a new workspace whose only tab is the chat,
-    /// shown once the Mac lists it. Nil on success, else what to tell the person.
-    public func openAgentChatInNewWorkspace(_ chat: AgentChatListing) async -> String? {
-        guard let workspace, let chatsBackend else { return "Connect to \(macName) first." }
-        do {
-            let created = try await chatsBackend.openAgentChatInNewWorkspace(chat, on: workspace.macID)
-            if let tab = created.tabs.first { store.requestOpen(tabID: tab.id, in: created.id) }
-            openWorkspace?(created)
-            return nil
-        } catch {
-            CmuxMobileTheme.standard.haptics.error()
-            return Self.personMessage(error, macName: macName)
-        }
-    }
-
-    /// A refusal in the person's words: the phone's or the Mac's own sentence, else the
-    /// Mac's reason after a plain lead-in.
-    static func personMessage(_ error: any Error, macName: String) -> String {
-        if let error = error as? WorkspaceCreationError, error.isForPerson {
-            return error.message.replacingOccurrences(of: "your Mac", with: macName).replacingOccurrences(of: "this Mac", with: macName)
-        }
-        return "\(macName) couldn't do that: \(message(error))"
-    }
-
-    /// The Mac's Open Chat Folder in Terminal (`agentPane.openCwdInTerminal`): a new terminal
-    /// tab beside the chat, in the chat's folder, which then comes to the front.
-    public func openChatFolderInTerminal(_ id: TabsKitTab.ID) async {
-        guard let workspace, let chatsBackend, let tab = workspaceTab(id), tab.kind == .agent, pendingTabTitle == nil else { return }
-        pendingTabTitle = "New Terminal"
-        defer { pendingTabTitle = nil }
-        do {
-            let terminalTab = try await chatsBackend.openChatFolderInTerminal(tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == terminalTab.id }) != true {
-                store.appendTab(terminalTab, to: workspaceID)
-            }
-            activate(terminalTab.id)
-            openedTab = terminalTab.id
-        } catch {
-            show(error, doing: "open a terminal for", tab.title)
-        }
-    }
-
-    /// Launch Claude Teams / Launch Codex Teams: a new terminal beside the tab shown, in its
-    /// folder (the Mac's focused tab's), that runs the team's line.
-    public func launchAgentTeams(_ teams: AgentTeamsLaunch) async {
-        guard let workspace, let chatsBackend, pendingTabTitle == nil else {
-            if let pending = pendingTabTitle { show("Still opening \(pending). Try again once it's open.") }
-            return
-        }
-        let current = selectedTabID.flatMap { workspaceTab($0) }
-        let shown: String? = switch current?.kind {
-        case .terminal: current?.subtitle
-        case .agent: AgentSessionDirectory.shared.existingStore(id: current?.id ?? "", macID: workspace.macID)?.summary.cwd
-        default: nil
-        }
-        // The shown tab's folder when it is one on this Mac, else the workspace's.
-        let folder = [shown, workspace.directory].compactMap { $0 }.first { $0.hasPrefix("/") || $0.hasPrefix("~/") }
-        pendingTabTitle = teams.title
-        defer { pendingTabTitle = nil }
-        do {
-            let terminalTab = try await chatsBackend.launchAgentTeams(teams, beside: current, folder: folder, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == terminalTab.id }) != true {
-                store.appendTab(terminalTab, to: workspaceID)
-            }
-            activate(terminalTab.id)
-            openedTab = terminalTab.id
-        } catch {
-            show(error, doing: "open a terminal for", teams.title)
-        }
-    }
-
-    /// The page menu's Search Agent Chats (the Mac's `agentPane.searchChats`).
-    private var chatsItems: [TabsKitMenuItem] {
-        guard canListAgentChats else { return [] }
-        return [TabsKitMenuItem(title: "Search Agent Chats", systemImage: "bubble.left.and.text.bubble.right") { [weak self] in
-            self?.showsAgentChats = true
-        }]
-    }
-
-    // MARK: Saved tab groups (Reopen / Delete Saved Tab Group…)
-
-    /// Reopen Saved Tab Group… or Delete Saved Tab Group…: the chooser that is open, with the
-    /// Mac's saved groups and the tab whose pane a reopened group goes to.
-    public struct SavedGroupsChooser: Identifiable {
-        public let action: SavedTabGroupAction
-        public let tab: WorkspaceTab
-        public var groups: [SavedTabGroup]
-        public var id: String { action.rawValue }
-    }
-
     public var savedGroupsChooser: SavedGroupsChooser?
 
-    /// Reads the Mac's saved groups and opens the chooser (a line instead when it has none).
-    public func openSavedGroups(_ action: SavedTabGroupAction, from id: TabsKitTab.ID) async {
-        guard let workspace, let creator, let tab = workspaceTab(id) else { return }
-        do {
-            let groups = try await creator.backend.savedTabGroups(on: workspace.macID)
-            if groups.isEmpty { return show("No saved tab groups on \(macName). Pin Group saves one.") }
-            savedGroupsChooser = SavedGroupsChooser(action: action, tab: tab, groups: groups)
-        } catch {
-            savedGroupFailed(error, action)
-        }
-    }
-
-    /// Reopen Saved Tab Group…: the Mac reopens it in this tab's pane; its tabs arrive with
-    /// the Mac's list.
-    public func reopenSaved(_ saved: SavedTabGroup, besides id: TabsKitTab.ID) async {
-        savedGroupsChooser = nil
-        guard let workspace, let creator, let tab = workspaceTab(id) else { return }
-        if saved.isOpen { return show(SavedTabGroupAction.alreadyOpen) }
-        do {
-            try await creator.backend.reopenSavedTabGroup(saved, besides: tab, in: workspace)
-            show("Reopened \(saved.displayName).")
-            CmuxMobileTheme.standard.haptics.success()
-        } catch {
-            savedGroupFailed(error, .reopen)
-        }
-    }
-
-    /// Delete Saved Tab Group…: the record goes on the Mac; an open group stays, unpinned (the
-    /// Mac's list says so).
-    public func deleteSaved(_ saved: SavedTabGroup) async {
-        savedGroupsChooser = nil
-        guard let workspace, let creator else { return }
-        do {
-            try await creator.backend.deleteSavedTabGroup(saved, on: workspace.macID)
-            show("Deleted \(saved.displayName).")
-        } catch {
-            savedGroupFailed(error, .delete)
-        }
-    }
-
-    private func savedGroupFailed(_ error: any Error, _ action: SavedTabGroupAction) {
-        if let error = error as? WorkspaceCreationError, error.isForPerson {
-            show(named(error.message))
-        } else if TabNotice.cause(of: Self.message(error)) == .gone {
-            show(SavedTabGroupAction.gone)
-        } else {
-            show(TabNotice(action: .group(action.title), macName: macName, reason: Self.message(error)))
-        }
-        CmuxMobileTheme.standard.haptics.error()
-    }
-
-    /// The Mac's palette rows for saved groups, in the page menu (the Mac targets the pane).
-    private func savedGroupItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        guard canEditTabs else { return [] }
-        return [
-            TabsKitMenuItem(title: SavedTabGroupAction.reopen.title, systemImage: "bookmark.fill") { [weak self] in
-                Task { await self?.openSavedGroups(.reopen, from: tab.id) }
-            },
-            TabsKitMenuItem(title: SavedTabGroupAction.delete.title, systemImage: "trash") { [weak self] in
-                Task { await self?.openSavedGroups(.delete, from: tab.id) }
-            },
-        ]
-    }
-
-    /// A refusal: the phone's or the Mac's own sentence when it is written for the person,
-    /// else one short line ("Couldn't fork Claude.").
-    func show(_ error: any Error, doing verb: String, _ title: String) {
-        if let error = error as? WorkspaceCreationError, error.isForPerson {
-            show(named(error.message))
-        } else {
-            show(TabNotice(action: .other(verb: verb, title: title), macName: macName, reason: Self.message(error)))
-        }
-        CmuxMobileTheme.standard.haptics.error()
-    }
-
-    /// The Mac's New Tab rows on a tab: New Tab to the Right and of the Same Kind (its tab
-    /// menu), at Start and at End (its palette). A phone tab is the Mac's to open.
-    private func newTabItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        guard canEditTabs, tab.kind != .simulator else { return [] }
-        let symbols: [NewTabPosition: String] = [.afterCurrent: "plus.square", .sameKind: "square.on.square.dashed",
-                                                 .start: "backward.end", .end: "forward.end"]
-        return [NewTabPosition.afterCurrent, .sameKind, .start, .end].map { position in
-            TabsKitMenuItem(id: "tab.new.\(position.rawValue)", title: position.title, systemImage: symbols[position] ?? "plus") { [weak self] in
-                Task { await self?.newTab(besides: tab.id, at: position) }
-            }
-        }
-    }
-
-    /// The Mac's Copy rows on a tab: Copy Tab Link, Copy Tab ID, Copy Pane Link, Copy Pane ID
-    /// and Copy IDs, each only when the Mac sent the id it writes.
-    private func copyItems(_ tab: WorkspaceTab, in workspace: Workspace) -> [TabsKitMenuItem] {
-        let rows: [(title: String, symbol: String, text: String?)] = [
-            ("Copy Tab Link", "link", tab.copyLinkText),
-            ("Copy Tab ID", "number", tab.copyIDText),
-            ("Copy Pane Link", "link.circle", tab.copyPaneLinkText),
-            ("Copy Pane ID", "number.square", tab.copyPaneIDText),
-            ("Copy IDs", "number.circle", tab.copyIDsText(in: workspace)),
-        ]
-        return rows.compactMap { row -> TabsKitMenuItem? in
-            guard let text = row.text else { return nil }
-            return TabsKitMenuItem(title: row.title, systemImage: row.symbol) { UIPasteboard.general.string = text }
-        }
-    }
-
-    /// The Mac's tab menu, top rows: Rename Tab…, Clear Tab Name (a named tab), Pin Tab or
-    /// Unpin Tab, Duplicate Tab.
-    private func editItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        guard canEditTabs else { return [] }
-        let clear = tab.hasCustomName == true
-            ? [TabsKitMenuItem(title: "Clear Tab Name", systemImage: "pencil.slash") { [weak self] in Task { await self?.clearName(tab.id) } }]
-            : []
-        return [
-            TabsKitMenuItem(title: "Rename Tab…", systemImage: "pencil") { [weak self] in self?.startRename(tab.id) },
-        ] + clear + [
-            TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin") { [weak self] in
-                Task { await self?.setPinned(tab.id, !tab.isPinned) }
-            },
-            TabsKitMenuItem(title: "Duplicate Tab", systemImage: "plus.square.on.square") { [weak self] in
-                Task { await self?.duplicate(tab.id) }
-            },
-        ]
-    }
-
-    /// The Mac's group section (New Tab Group, Add Tab to Group…, Remove Tab from Group),
-    /// then the tab's group itself, whose actions the Mac puts on the group's chip.
-    private func groupItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        guard canEditTabs else { return [] }
-        var items: [TabsKitMenuItem] = []
-        if let group = tab.group {
-            items.append(TabsKitMenuItem(title: TabGroupEdit.remove.title, systemImage: "rectangle.badge.minus") { [weak self] in
-                Task { await self?.editGroup(.remove, tab.id) }
-            })
-            items.append(TabsKitMenuItem(id: "tab-group-actions", title: "Tab Group: \(group.displayName)…", systemImage: "folder") { [weak self] in
-                self?.route = .tabGroup(group.id)
-            })
-        } else if !tab.isPinned {
-            items.append(TabsKitMenuItem(title: TabGroupEdit.create.title, systemImage: "rectangle.badge.plus") { [weak self] in
-                Task { await self?.editGroup(.create, tab.id) }
-            })
-            if !groups(besides: tab).isEmpty {
-                items.append(TabsKitMenuItem(title: TabGroupEdit.add(group: "").title, systemImage: "rectangle.stack.badge.plus") { [weak self] in
-                    self?.addingToGroupTab = tab
-                })
-            }
-        }
-        return items
-    }
-
-    /// Move Tab to Workspace… (another workspace on this Mac) and Move Tab to New Workspace.
-    /// Home's tabs stay in Home: as the Mac (`TabPromotion`), a Home tab's menu leaves out the
-    /// promotion Move Tab to New Workspace, and keeps Move Tab to Workspace….
-    private func moveItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        guard canEditTabs else { return [] }
-        var items: [TabsKitMenuItem] = []
-        if !otherWorkspaces.isEmpty {
-            items.append(TabsKitMenuItem(title: "Move Tab to Workspace…", systemImage: "arrow.right.square") { [weak self] in
-                self?.movingTab = tab
-            })
-        }
-        if workspace?.isHome == true { return items }
-        items.append(TabsKitMenuItem(title: "Move Tab to New Workspace", systemImage: "rectangle.portrait.and.arrow.right") { [weak self] in
-            Task { await self?.move(tab.id, to: nil) }
-        })
-        return items
-    }
-
-    /// The card's long-press menu: the Mac's top tab rows and its group rows. TabsKit adds
-    /// Close Tab and Close Other Tabs itself; the moves (the Mac's More) are in the page menu,
-    /// which has room for them.
-    public func cardMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
-        guard let tab = workspaceTab(kit.id) else { return [] }
-        return [editItems(tab), groupItems(tab), sideCloseItems(tab)].filter { !$0.isEmpty }
-    }
-
-    /// Close Tabs to the Left / to the Right (the Mac's tab menu), each only when it has a tab
-    /// to close.
-    private func sideCloseItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        // Home's tabs never close (the Mac's `isClosable`).
-        guard canEditTabs, let workspace, !workspace.isHome else { return [] }
-        return [true, false].compactMap { left in
-            guard !Self.closedBySide(of: tab, left: left, in: workspace.tabs).isEmpty else { return nil }
-            return TabsKitMenuItem(title: left ? Self.closeLeftTitle : Self.closeRightTitle,
-                                   systemImage: left ? "arrow.left.to.line.compact" : "arrow.right.to.line.compact",
-                                   isDestructive: true) { [weak self] in
-                Task { await self?.closeSide(of: tab.id, left: left) }
-            }
-        }
-    }
-
-    /// The Mac's Toggle Prompt Queueing: on, a message sent while the agent works waits for the
-    /// turn; off, it steers the turn now (acpmux `_meta.acpmux.steer`). One choice for every chat,
-    /// as on the Mac (Settings → Composer shows it too).
-    static func queueingItem(_ defaults: UserDefaults = .standard) -> TabsKitMenuItem {
-        let queueing = !CmuxMobilePreferences.steersFollowUps(defaults)
-        return TabsKitMenuItem(id: "chat.toggleQueueing", title: queueing ? "Turn Off Prompt Queueing" : "Turn On Prompt Queueing",
-                               systemImage: queueing ? "tray.full" : "tray") {
-            CmuxMobilePreferences.setQueueing(!queueing, defaults)
-            CmuxMobileTheme.standard.haptics.selection()
-        }
-    }
-
-    /// The Mac's titles (`action.closeTabsToLeft`, `action.closeTabsToRight`).
-    public static let closeLeftTitle = "Close Tabs to the Left"
-    public static let closeRightTitle = "Close Tabs to the Right"
-
-    /// Send Message… for `tab`, while the shell can message the Chief and the Mac named the tab.
-    private func messageItems(_ tab: WorkspaceTab, in workspace: Workspace) -> [TabsKitMenuItem] {
-        guard ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(tab: tab, in: workspace) else { return [] }
-        return [TabsKitMenuItem(id: "tab.messageAbout", title: "Send Message…", systemImage: "paperplane") {
-            ChiefMessenger.shared.messageAbout(subject)
-        }]
-    }
-
-    public func pageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
-        if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
-        guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
-        let edit = editItems(tab) + newTabItems(tab) + groupItems(tab) + moveItems(tab) + savedGroupItems(tab)
-        // Panes and Screens: the workspace's layout pages; Send Message… (the Mac's tab and
-        // chat row action): a message to the Chief with a link to this tab; the Copy rows.
-        // Command Palette…: every row of these menus, searchable (Cmd-Shift-P, Cmd-K).
-        let layoutPages = paletteItems + panesItems() + screensItems(tab) + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
-        let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
-        let closes = [close] + sideCloseItems(tab)
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
-        // The Mac's Reveal Workspace in Sidebar: back to the list, this workspace's row shown and flashed.
-        let reveal = TabsKitMenuItem(id: "workspace.reveal", title: "Reveal in Workspaces List", systemImage: "scope") { [weak self] in
-            guard let self else { return }
-            self.store.requestReveal(self.workspaceID)
-            self.exit()
-        }
-        switch tab.kind {
-        case .agent:
-            let store = chatStore(tab, workspace)
-            let surface = surface(tab.id)
-            return [
-                terminalChatItems(tab, in: workspace),
-                [
-                    TabsKitMenuItem(title: "Agent Edits", systemImage: "plus.forwardslash.minus",
-                                    isEnabled: AgentChatSurface.hasAgentEdits(store)) { surface.openAllChanges(of: store) },
-                    TabsKitMenuItem(title: "Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true },
-                    TabsKitMenuItem(id: "chat.sessionInfo", title: "Session Info", systemImage: "info.circle") { surface.parityRoute = .sessionInfo },
-                    // The Mac's Copy rows (Agent Name, Session ID, Harness Session ID, Conversation as
-                    // Markdown, Session Details, Working Directory, Chat Host), one sheet for the menu.
-                    TabsKitMenuItem(id: "chat.copy", title: "Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true },
-                ],
-                [
-                    TabsKitMenuItem(title: store.subagents.isEmpty ? "Subagents" : "Subagents (\(store.subagents.count))",
-                                    systemImage: "person.2.wave.2") { surface.parityRoute = .subagents },
-                ] + (store.source.supportsCheckpoints
-                    ? [TabsKitMenuItem(title: "Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
-                    : []) + [
-                    TabsKitMenuItem(title: "Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff },
-                ] + chatItems(tab) + muteItems(tab),
-                [
-                    TabsKitMenuItem(title: "Find in Chat…", systemImage: "magnifyingglass", isEnabled: !store.turns.isEmpty) {
-                        surface.openFind()
-                    },
-                    TabsKitMenuItem(id: "chat.jumpToTurn", title: "Jump to Turn…", systemImage: "arrow.up.arrow.down", isEnabled: !store.turns.isEmpty) {
-                        surface.openTurnNavigator()
-                    },
-                    TabsKitMenuItem(id: "chat.textAndWidth", title: "Text and Width…", systemImage: "textformat.size") {
-                        surface.showDisplaySettings = true
-                    },
-                    Self.queueingItem(),
-                ] + (canEditTabs && chatsBackend != nil
-                    ? [TabsKitMenuItem(title: "Open Chat Folder in Terminal", systemImage: "apple.terminal") { [weak self] in
-                        Task { await self?.openChatFolderInTerminal(tab.id) }
-                    }] : []) + chatsItems,
-                layoutPages,
-                edit,
-                [leave, reveal],
-                [
-                    TabsKitMenuItem(title: "Stop Agent", systemImage: "stop.circle", isEnabled: store.isRunning, isDestructive: true) { store.cancel() },
-                ] + closes,
-            ].filter { !$0.isEmpty }
-        case .terminal:
-            let own = terminal.actions(for: tab, in: workspace).map { action in
-                TabsKitMenuItem(title: action.title, systemImage: action.systemImage, isEnabled: action.isEnabled,
-                                isDestructive: action.isDestructive) { action.perform() }
-            }
-            let copy = TabsKitMenuItem(title: "Copy Directory", systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.subtitle ?? workspace.directory }
-            // The Mac shows Restart Shell Here only on a tab whose shell ended.
-            let restart = tab.hasEndedShell && canEditTabs
-                ? [TabsKitMenuItem(title: Self.restartShellTitle, systemImage: "arrow.counterclockwise") { [weak self] in
-                    Task { await self?.restartShell(tab.id) }
-                }] : []
-            // Files and Links, Paste, Find, Clear, Scroll to Bottom | Copy Directory | chats,
-            // Panes and Screens, edit rows | the close rows: no
-            // "All Workspaces" (Back leaves the workspace; design/terminal P1). Show Chat / Show
-            // Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.
-            return [terminalChatItems(tab, in: workspace), restart, own, [copy], chatsItems, layoutPages, edit, [reveal], closes]
-                .filter { !$0.isEmpty }
-        case .browser:
-            let model = browser(tab)
-            let streamedPage = model as? StreamedBrowserModel
-            // Open in Safari: the page's web address on this iPhone (the Mac's Open in Default Browser).
-            let web = model.url.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
-            // Linked: the page is the Mac's, mirrored; Open on iPhone loads it here instead.
-            let placement: [TabsKitMenuItem] = nativeBrowser(tab) != nil
-                ? !canMirror(tab) ? [] : [TabsKitMenuItem(id: "browser.mirrorFromMac", title: "Mirror from \(macName)", systemImage: "macbook") { [weak self] in
-                    self?.mirrorFromMac(tab.id)
-                }]
-                : canOpenOnPhone(tab)
-                ? [TabsKitMenuItem(id: "browser.openOnPhone", title: "Open on iPhone", systemImage: "iphone") { [weak self] in
-                    self?.openOnPhone(tab.id)
-                }]
-                : []
-            return [
-                [
-                    TabsKitMenuItem(title: "Copy Link", systemImage: "link", isEnabled: model.url != nil) { UIPasteboard.general.url = model.url },
-                    // retry-prompt-ok: a browser's deliberate Reload (it may resubmit a form or lose page state)
-                    TabsKitMenuItem(title: "Reload", systemImage: "arrow.clockwise") { model.reloadOrStop() },
-                ] + (streamedPage.map { page in
-                    [
-                        TabsKitMenuItem(title: "Hard Reload", systemImage: "arrow.clockwise.circle") { page.hardReload() },
-                        // The Mac's Find… (Cmd-F): the find bar over the page; the Mac's browser finds.
-                        TabsKitMenuItem(id: "browser.find", title: "Find…", systemImage: "magnifyingglass") { page.showFind() },
-                    ]
-                } ?? []) + [
-                    TabsKitMenuItem(title: "Open in Safari", systemImage: "safari", isEnabled: web != nil) {
-                        if let web { UIApplication.shared.open(web) }
-                    },
-                ],
-                placement,
-                chatsItems,
-                layoutPages,
-                edit,
-                [leave, reveal],
-                closes,
-            ].filter { !$0.isEmpty }
-        case .simulator:
-            let model = simulator(tab)
-            return [
-                [
-                    TabsKitMenuItem(title: "Home", systemImage: "circle", isEnabled: model != nil) { model?.pressButton("home") },
-                    TabsKitMenuItem(title: "Lock", systemImage: "lock", isEnabled: model != nil) { model?.pressButton("lock") },
-                ],
-                layoutPages,
-                edit,
-                [leave, reveal],
-                closes,
-            ].filter { !$0.isEmpty }
-        }
-    }
-}
-
-/// A tab's live page, by kind.
-struct WorkspaceTabPage: View {
-    let source: WorkspaceTabsSource
-    let tabID: String
-    let context: TabsKitContentContext
-
-    var body: some View {
-        // The tab's own entry, not the workspace: a Mac publish re-runs the
-        // page only when this tab changed.
-        if tabID == WorkspaceTabsSource.screenSharingTabID {
-            ScreenSharingTabPage(source: source, context: context)
-        } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
-            page(tab, workspace)
-                .onAppear {
-                    source.remember(context.safeAreaInsets, pageSize: context.pageSize)
-                    source.pageAppeared(tabID)
-                }
-        }
-    }
-
-    @ViewBuilder
-    private func page(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-        let insets = context.safeAreaInsets
-        switch tab.kind {
-        case .agent:
-            let surface = source.surface(tab.id)
-            AgentChatTranscript(
-                store: source.chatStore(tab, workspace), surface: surface,
-                topInset: insets.top + 8,
-                onUserScroll: { context.reportScroll(fingerDelta: $0) }
-            )
-            .background(CmuxMobileChatBackdrop())
-            // A page built during a zoom or swipe is laid out before its
-            // composer is measured; once it settles, a following chat lands
-            // on its newest turn above the composer.
-            .onChange(of: context.isInteractive) { _, interactive in
-                if interactive, surface.following { surface.scrollToBottom(animated: false) }
-            }
-        case .terminal:
-            // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
-            // the page menu's Show Chat / Show Terminal row swaps them.
-            TerminalChatPage(source: source, tab: tab, workspace: workspace, topInset: insets.top,
-                             reportScroll: { context.reportScroll(fingerDelta: $0) }) {
-                terminalPage(tab, workspace)
-            }
-        case .browser:
-            if let model = source.nativeBrowser(tab) {
-                NativeBrowserPage(model: model, macName: source.macName, insets: insets,
-                                  isZoomGestureActive: context.isZoomGestureActive,
-                                  reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
-            } else if let model = source.browser(tab) as? StreamedBrowserModel {
-                StreamedBrowserPage(model: model, insets: insets, reportScroll: { context.reportScroll(fingerDelta: $0) })
-            } else {
-                BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
-                            reportScroll: { context.reportScroll(fingerDelta: $0) })
-            }
-        case .simulator:
-            if let model = source.simulator(tab) {
-                StreamedSimulatorPage(model: model, insets: insets)
-            } else {
-                Text("Connect to \(source.macName) to see this simulator.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
-                    .environment(\.colorScheme, .dark)
-            }
-        }
-    }
-
-    /// A terminal tab's terminal face.
-    private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-        source.terminal.page(for: tab, in: workspace, context: terminalContext)
-            .overlay {
-                // The Mac's dead-tab overlay: the shell ended; its button restarts it.
-                if tab.hasEndedShell {
-                    VStack(spacing: 12) {
-                        Text("The shell ended.").font(.headline)
-                        Button(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise") {
-                            Task { await source.restartShell(tab.id) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!source.canEditTabs)
-                    }
-                    .padding(20)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
-                }
-            }
-    }
-
-    /// A card's space under its newest turn: the page's own at rest, above the composer
-    /// (`AgentChatSurface.restingTranscriptBottomInset`), so the card opens into its page
-    /// without a jump (Leo 2026-11-17: the card had 4 pt more, and 66 pt less for a tab
-    /// whose composer was not measured yet).
-    static func bottomInset(surface: AgentChatSurface) -> CGFloat {
-        surface.restingTranscriptBottomInset
-    }
-
-    private var terminalContext: TerminalTabContext {
-        let context = context
-        let tabID = tabID
-        return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
-                                  isZoomGestureActive: context.isZoomGestureActive,
-                                  reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } })
-    }
-}
-
-/// The row above the toolbar: the agent's composer (or permission bar), the
-/// terminal's key bar. Browser tabs have none.
-struct WorkspaceTabAccessory: View {
-    let source: WorkspaceTabsSource
-    let tabID: String
-    let context: TabsKitContentContext
-
-    var body: some View {
-        row.modifier(AccessoryFloor(context: context))
-    }
-
-    @ViewBuilder private var row: some View {
-        if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
-            switch tab.kind {
-            case .agent:
-                AgentChatBottomStack(store: source.chatStore(tab, workspace), surface: source.surface(tab.id))
-            case .terminal where source.showsChatFace(tab, in: workspace):
-                // A View Only chat takes no prompt: no key bar over it (the terminal face has it).
-                EmptyView()
-            case .terminal:
-                let context = context
-                source.terminal.accessory(for: tab, in: workspace, context: TerminalTabContext(
-                    safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
-                    isZoomGestureActive: context.isZoomGestureActive, reportScroll: { context.reportScroll(fingerDelta: $0) }))
-            case .browser:
-                EmptyView()
-            case .simulator:
-                if let model = source.simulator(tab) { StreamedSimulatorAccessory(model: model) }
-            }
-        }
-    }
-}
-
-/// Keeps the accessory row from going below its resting place above the
-/// expanded toolbar. TabsKit places the row at the keyboard's height while
-/// the keyboard is up; an interactive dismissal drags the keyboard under the
-/// toolbar before it reports 0, so the row followed it down, then jumped
-/// back up. This lifts the row by however far it would sink, as a render
-/// effect (no layout feedback). A collapsed toolbar rests lower, so the
-/// floor applies only with the toolbar expanded.
-struct AccessoryFloor: ViewModifier {
-    let context: TabsKitContentContext
-
-    func body(content: Content) -> some View {
-        let floor = context.pageSize.height - context.safeAreaInsets.bottom
-        let applies = !context.isToolbarCollapsed && floor > 0
-        content.visualEffect { effect, proxy in
-            effect.offset(y: applies ? -Self.overshoot(maxY: proxy.frame(in: .global).maxY, floor: floor) : 0)
-        }
-    }
-
-    /// Points the row's bottom sits below the floor (0 when above it).
-    nonisolated static func overshoot(maxY: CGFloat, floor: CGFloat) -> CGFloat {
-        max(0, maxY - floor)
-    }
-}
-
-/// A tab's card in the grid: the page as it looks at rest.
-struct WorkspaceTabCard: View {
-    let source: WorkspaceTabsSource
-    @Environment(\.tabsKitCardPageSize) private var kitPageSize
-    let tabID: String
-    let insets: EdgeInsets
-    @AppStorage(CmuxMobilePreferences.Key.tabCardMonograms) private var monograms = CmuxMobilePreferences.defaultTabCardMonograms
-
-    var body: some View {
-        // Its own tab's entry (one card re-runs when its tab changes), and
-        // values only: no host or store is made here.
-        if tabID == WorkspaceTabsSource.screenSharingTabID {
-            ScreenSharingTabCard(insets: insets)
-        } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
-            #if DEBUG
-            if ListStressSettings.shared.plainCards.contains(tab.kind.rawValue) {
-                Color.cmuxMobileBackground
-            } else {
-                card(tab, workspace)
-            }
-            #else
-            card(tab, workspace)
-            #endif
-        } else {
-            Color.cmuxMobileBackground
-        }
-    }
-
-    @ViewBuilder
-    private func card(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-            preview(tab, workspace)
-                // The card shows the top of the page, scaled down: the chip sits there, sized
-                // in page points so it reads like the card's title.
-                // Under the group chip: which of the Mac's screens the tab is on, when the workspace
-                // has more than one (the card shows only the top of the page).
-                // Under those, gallery variant (off by default): where the tab sits among its screen's
-                // splits. Here, not top-trailing: the kit's close button covers that corner.
-                .overlay(alignment: .topLeading) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let group = tab.group { TabGroupChip(group: group) }
-                        if let screen = workspace.screenLabel(ofTab: tab.id) { ScreenChip(title: screen) }
-                        if TabSplitMapBadge.isEnabled, let map = workspace.layout?.splitMap(ofTab: tab.id) {
-                            TabSplitMapBadge(map: map)
-                        }
-                    }
-                    .padding(.leading, 16).padding(.top, 14)
-                }
-                // The page size the kit lays the grid's cards out at (the full page, scaled down):
-                // a grid shown before any page, or rotated with the grid up, gives it. Never the
-                // card's own size, which its long-press and drag previews lay it out at (nil there).
-                .onChange(of: kitPageSize, initial: true) { _, size in if let size { source.rememberPageSize(size) } }
-    }
-
-    @ViewBuilder
-    private func preview(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-            switch tab.kind {
-            case .agent:
-                let surface = source.surface(tab.id)
-                // A picture of the preview once drawn (`AgentCardRasterizer`), the live preview until then.
-                AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
-                             page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
-                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
-            case .terminal:
-                source.terminal.card(for: tab, in: workspace)
-            case .browser:
-                if source.isNativeBrowser(tab) {
-                    // Only reuse an already-instantiated phone web view: a card never makes a web view.
-                    let model = source.existingNativeBrowser(tab)
-                    let url = model?.url ?? source.native.savedURL(tab: tab.id, macID: workspace.macID) ?? tab.url
-                    BrowserCard(model: model, insets: insets, tabID: tab.id, host: url?.host())
-                } else if let model = source.streamedBrowser(tab) {
-                    // Site monograms (off by default) stand in for the globe until the first frame.
-                    if model.snapshot == nil, monograms, SiteMonogram.letter(tab.url?.host()) != nil {
-                        SiteMonogramFace(host: tab.url?.host())
-                            .modifier(TabCardFaceRecord(tabID: tab.id, face: "placeholder"))
-                    } else {
-                        // Laid out as its page is: the card covers an opening page (`isContentReady`).
-                        StreamedBrowserCard(model: model, insets: insets)
-                            .modifier(TabCardFaceRecord(tabID: tab.id, face: model.snapshot != nil ? "snapshot" : "placeholder"))
-                    }
-                } else {
-                    // The tab's model only if its page was shown: a card never makes a web view.
-                    let model = source.existingBrowser(tab.id)
-                    BrowserCard(model: model, insets: insets, tabID: tab.id, host: (model?.url ?? tab.url)?.host())
-                }
-            case .simulator:
-                if let model = source.simulator(tab) {
-                    StreamedBrowserCard(model: model, placeholder: "iphone", fit: true)
-                } else {
-                    Image(systemName: "iphone").font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .modifier(TabCardFaceRecord(tabID: tab.id, face: "placeholder"))
-                }
-            }
-    }
-}
-
-/// Calls `step` once per display frame until it returns false.
-@MainActor
-final class FrameStepper: NSObject {
-    private var link: CADisplayLink?
-    private let step: @MainActor () -> Bool
-
-    init(step: @escaping @MainActor () -> Bool) {
-        self.step = step
-    }
-
-    func start() {
-        guard link == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(frame))
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    func stop() {
-        link?.invalidate()
-        link = nil
-    }
-
-    @objc private func frame() {
-        if !step() { stop() }
-    }
-}
-
-/// An agent card's turns: the chat's last two, copied when they change
-/// while the card may follow (`follows`), else marked stale and copied on
-/// `catchUp()`. Changes coalesce to one copy per main-queue turn.
-@MainActor
-@Observable
-final class AgentCardFeed {
-    private(set) var turns: [AgentTurn] = []
-    /// The card's picture and what it was drawn from (`AgentCardRasterizer`).
-    var raster: (key: AgentCardRasterKey, image: UIImage)?
-    @ObservationIgnored let store: AgentChatStore
-    /// The chat changed since the last copy.
-    @ObservationIgnored private(set) var stale = false
-    @ObservationIgnored private var generation = 0
-    /// Copies made (tests).
-    @ObservationIgnored private(set) var pulls = 0
-    /// The chat went stale (once per copy): the source schedules a catch-up.
-    @ObservationIgnored var onStale: (@MainActor () -> Void)?
-
-    init(store: AgentChatStore) {
-        self.store = store
-        pull()
-    }
-
-    /// Copies the chat's turns if they changed since the last copy. The
-    /// source calls this at most once a second after a change while the grid
-    /// rests (`WorkspaceTabsSource.chatChanged`): a card is a still of its page,
-    /// like a terminal's, not a live view of a streaming chat.
-    func catchUp() {
-        if stale { pull() }
-    }
-
-    private func pull() {
-        generation += 1
-        let generation = generation
-        pulls += 1
-        stale = false
-        let latest = withObservationTracking {
-            Array(store.turns.suffix(2))
-        } onChange: { [weak self] in
-            // Only a flag: no work per streamed token.
-            MainActor.assumeIsolated {
-                guard let self, self.generation == generation, !self.stale else { return }
-                self.stale = true
-                self.onStale?()
-            }
-        }
-        if latest != turns { turns = latest }
-    }
-}
-
-/// A tab group's name on its member's card, in the group's color (the Mac's group chip).
-struct TabGroupChip: View {
-    let group: WorkspaceTab.TabGroupRef
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let icon = group.icon { TabGroupIcon(icon: icon) }
-            Text(group.displayName)
-        }
-            .font(.system(size: 26, weight: .semibold))
-            .lineLimit(1)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(Self.color(group.color), in: .capsule)
-            .accessibilityLabel("In tab group \(group.displayName)")
-    }
-
-    /// The nine Mac group colors, or a custom `#RRGGBB`.
-    static func color(_ token: String) -> Color {
-        switch token {
-        case "blue": return Color.blue
-        case "red": return Color.red
-        case "yellow": return Color.yellow
-        case "green": return Color.green
-        case "pink": return Color.pink
-        case "purple": return Color.purple
-        case "cyan": return Color.cyan
-        case "orange": return Color.orange
-        default:
-            if token.hasPrefix("#"), token.count == 7, let value = UInt32(token.dropFirst(), radix: 16) {
-                return Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
-            }
-            return Color.gray
-        }
-    }
+    // Agent chats' actions: WorkspaceTabsSource+AgentChats.swift. Saved tab groups and the menus:
+    // WorkspaceTabsSource+Menus.swift.
 }
 #endif
+
+extension EnvironmentValues {
+    /// The live page's insets, for a tab card laid out as its page is (`WorkspaceTabCard`).
+    @Entry public var workspaceTabCardInsets: EdgeInsets?
+}
+
