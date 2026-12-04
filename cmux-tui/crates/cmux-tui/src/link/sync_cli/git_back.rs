@@ -61,7 +61,12 @@ pub(super) fn base_of(folder: &Path) -> anyhow::Result<GitBase> {
     };
     let head = match bounded(folder, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])? {
         (0, out) => Some(text(out)?),
-        (1, _) => None,
+        // No commit: before the first one, or HEAD names one this repository lacks (a partial
+        // clone's, never fetched here), which is no base at all.
+        (1, _) => match bounded(folder, &["rev-parse", "-q", "--verify", "HEAD"])? {
+            (0, out) => bail!("HEAD's commit {} is not in this repository", text(out)?),
+            _ => None,
+        },
         (_, err) => bail!("git rev-parse: {}", text(err)?),
     };
     let mut staged_file = match bounded(folder, &["ls-files", "--stage", "-z"])? {
