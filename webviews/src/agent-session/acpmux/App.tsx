@@ -588,6 +588,7 @@ import {
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
+  useAutoCloudLab,
   useChangesPillOn,
   useChatDisplay,
   useChatMinimap,
@@ -604,8 +605,9 @@ import { ChangesPill, EnvironmentCard } from "./session-info/EnvironmentCard";
 import { environmentCardFits, useCardBranch, usePaneWidth } from "./session-info/environmentCardModel";
 import { useChangeCounts } from "./session-info/changeCounts";
 import { usePullRequestAction } from "../../diff-viewer/PullRequestAction";
-import { useChatDetail } from "./conversation/chatDetailChoice";
-import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
+import { useChatDetail, useVerboseToggleCommand } from "./conversation/chatDetailChoice";
+import { presentationOfDetail, showsHooks, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
+import { withHookRuns } from "./conversation/hookRun";
 import { PresentationContext } from "./conversation/presentationContextModel";
 import { thinkingVerbsFor, ThinkingVerbsContext } from "./conversation/thinkingVerbs";
 import { useStatusVerbConfig } from "./statusVerbs";
@@ -642,7 +644,11 @@ import {
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
 import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
-import { LiveReconnectingContext, useLiveReconnectingLabel } from "./conversation/reconnectingLine";
+import {
+  LiveLinkProgressContext,
+  LiveReconnectingContext,
+  useLiveReconnectingLabel,
+} from "./conversation/reconnectingLine";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
@@ -775,6 +781,7 @@ import { evacuateActions } from "./place/usePlace";
 import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
+  chatSnapshotAnswered,
   copyShowsRunningTurn,
   noteDraftWaitEnd,
   promptMatchesChatSnapshot,
@@ -798,6 +805,7 @@ import { defaultRegistry } from "./rows/registry";
 import { chatRowsState } from "./rows/chatSource";
 import { ReadOnlyRecapRow } from "./rows/RecapRow";
 import { oneRecap } from "./conversation/oneRecap";
+import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/recapDismissed";
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
 import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
@@ -1480,11 +1488,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       : undefined;
   const catalogCwd = isCloneFolder(catalogFolder) ? undefined : catalogFolder;
   const catalog = useHarnessCatalog(catalogSource, clientSnapshot.catalog, undefined, catalogCwd);
-  // A Cmd-T adoption re-reads the folder's harnesses (the parked spare had no roots); the catalog keeps drawing until the answer lands.
+  // A Cmd-T adoption re-reads the folder's harnesses when the adopted folder differs from the last one
+  // (the parked spare had no roots); when adopting into the same folder, skip the redundant re-fetch.
   const adoptedCatalog = useRef(newTabAdoptions);
+  const adoptedCatalogCwd = useRef(catalogCwd);
   useEffect(() => {
     if (adoptedCatalog.current === newTabAdoptions || !catalogSource) return;
+    const prevCwd = adoptedCatalogCwd.current;
     adoptedCatalog.current = newTabAdoptions;
+    adoptedCatalogCwd.current = catalogCwd;
+    if (prevCwd === catalogCwd) return;
     void queryClient.invalidateQueries({ queryKey: harnessCatalogKey(catalogSource.id, catalogCwd), exact: true });
   }, [newTabAdoptions, catalogSource, catalogCwd, queryClient]);
   // For host actions that read it when they run (`chat.new`'s remembered model).
@@ -2258,6 +2271,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               return readChatAccounts(await client.routes(sessionId));
             },
             set: switchRoute,
+            setDefault: async (family, routeId) => {
+              const client = directClient.current;
+              if (!client) throw new Error("acpmux.notConnected");
+              await client.setFamilyRoute(family, routeId);
+            },
             add: async (account) => {
               await postNative("account.add", account);
               // A new route can serve other models: acpmux reads the harnesses again (cmux#68911).
@@ -2532,9 +2550,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's detail level (chatDetail.ts): Messages draws bubbles only; Normal, Thinking and
   // Verbose draw the transcript, opening more.
   const chatDetail = useChatDetail(shownSessionId);
+  // Show Verbose Transcript (palette): this chat to Verbose and back.
+  useVerboseToggleCommand(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
   // Normal (default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
   const chatThoughts = showsThoughts(chatDetail);
+  // Verbose draws each hook's run (conversation/hookRun.ts); the other levels leave them out.
+  const chatHooks = showsHooks(chatDetail);
   // Leo's alternate -ing verbs need the explicit Rotate setting; otherwise this context stays
   // empty and the live line is the bare translated Thinking label.
   const statusVerbConfig = useStatusVerbConfig();
@@ -2724,6 +2746,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // as running until acpmux says whether it runs (direct.ts `tailMidTurn`), so the attach moves no
   // row. Composer, Stop and clock read `isWorking`.
   const rowsWorking = snapshot.isWorking || snapshot.tailMidTurn === true;
+  // A recap dismissed with no client to drop its row (a sleeping Cloud chat) leaves the list here.
+  const recapsDismissed = useSyncExternalStore(subscribeRecapDismissed, dismissedRecapKeys, dismissedRecapKeys);
   const allSourceRows = useMemo(() => {
     const groups = snapshot.permissionGroups;
     const groupedIds = new Set(groups?.groups.flatMap((group) => group.items.map((item) => item.permissionId)));
@@ -2741,8 +2765,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
-    return shapeThoughts(oneRecap(rows), rowsWorking, chatThoughts);
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts]);
+    return shapeThoughts(
+      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
+      rowsWorking,
+      chatThoughts,
+    );
+  }, [
+    snapshot.rows,
+    snapshot.permissionGroups,
+    individualPermission,
+    rowsWorking,
+    chatThoughts,
+    recapsDismissed,
+    chatHooks,
+  ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
@@ -2935,6 +2971,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnRowsShownFrom({
         chatPresentation,
         chatThoughts,
+        chatHooks,
         childRows,
         sourceRows,
         panelAsks,
@@ -2970,6 +3007,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [
       chatPresentation,
       chatThoughts,
+      chatHooks,
       childRows,
       sourceRows,
       started,
@@ -3231,8 +3269,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [shell, setShell] = useState<HTMLElement | null>(null);
   /// The chat's bottom stack (bottomStack.css): the transcript runs under it, its end kept above.
   const [dock, setDock] = useState<HTMLElement | null>(null);
-  // Toasts lift above this stack, never move it (toastAvoidance.ts).
-  useEffect(() => (dock ? reportToastAvoidance(dock) : undefined), [dock]);
   // A focused composer lifts every part of the stack's edge (composerStates.css) via the dock's
   // `data-focused`, set when the composer reports focus-visible while its prompt isn't the shell's
   // (Composer.tsx `onFocusEdge`); not a `.acpmux-dock:has(... :focus-visible)` rechecked per inserted
@@ -4697,7 +4733,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  const autoOffered = cloudOfferable && !onOtherMachinePage;
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
+  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  const autoCloudLab = useAutoCloudLab();
+  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage;
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);
@@ -7834,6 +7873,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // settle, at most OPEN_SETTLE_MAX_MS: the host shows the page at its final layout, not one that
   // moves under the reader (https://github.com/manaflow-ai/cmux/issues/48498).
   const heightsSettled = useHeightsSettledFor(showsWhatItIs);
+  // The chat under the copy is drawn from acpmux's answer (or the open failed, or the chat is gone): the
+  // copy's takeover, which waits for it when the page drew only what it kept, may end (live.ts
+  // `swapChatSnapshot`).
+  const chatAnswered =
+    clientSnapshot.chatAttached === true ||
+    clientSnapshot.connection === "failed" ||
+    (clientSnapshot.unavailable !== undefined && clientSnapshot.unavailable.reason !== "connecting");
+  const chatAnsweredRef = useRef(chatAnswered);
+  useLayoutEffect(() => {
+    chatAnsweredRef.current = chatAnswered;
+  });
+  useEffect(() => {
+    if (chatAnswered) chatSnapshotAnswered();
+  }, [chatAnswered]);
   useEffect(() => {
     if (!showsWhatItIs || (!paintReported.current && !heightsSettled())) return;
     const settledNow = settledSession !== undefined && settledReported.current !== settledSession;
@@ -7847,7 +7900,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (liveNow) liveReported.current = liveSession;
     // The page drew what it is under the chat's snapshot (chatSnapshot/boot.ts): it takes over at
     // the next frame in one step.
-    if (first) swapChatSnapshot();
+    if (first) swapChatSnapshot(document, () => chatAnsweredRef.current);
     // A chat's first paint, unless its saved copy drew first: what moves from here is the launch's
     // settle, reported once (launchSettle.ts). Not a New Tab page's.
     if (first && newTab === undefined) watchLaunchSettle(callNative);
@@ -9483,6 +9536,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A parked view's tools are unseen, so they take no room in the tab row (header/tabRow.ts `useTabRowTools`).
   const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools, parked);
   const parkStyle = parked ? PARKED_STYLE : undefined;
+  // Toasts lift above the chat's bottom stack only while the chat view is shown, never while parked
+  // under a New Tab page (`visibility: hidden`, `inert`; toastAvoidance.ts).
+  useEffect(() => (dock && showsChatView ? reportToastAvoidance(dock) : undefined), [dock, showsChatView]);
   if (newTab !== undefined && !handshaken && hostError !== undefined) composerStoodIn.current = true;
   /// The one-time Cloud hint shows on a new chat this Mac starts while Cloud is offered and not its
   /// mode (cloudChatHintModel.ts); never in a quick chat or on another machine. At most once per
@@ -10032,7 +10088,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // A paused machine's chat never handshakes, so the prewarm below never ran: its first key hints
       // the machine (the host's rules debounce and re-pause an unused wake).
       if (!handshaken || reconnectingRef.current) {
-        cloudWakeHint.signal(cloudWakeTarget.current());
+        // `typing`, not the default `focus`: a chat read from the daemon's copy skips `focus` as a read,
+        // so the first key of a paused chat never woke its machine (cmux-cloud-handlers `wake_hint`).
+        cloudWakeHint.signal(cloudWakeTarget.current(), "typing");
         return;
       }
       // An explicit picker choice wins over a previous Cloud chat's identity until the selected
@@ -10374,11 +10432,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cards: toolCards,
   });
   // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
-  // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
-  // instead of a stale "Waiting on the model" timer.
-  const liveReconnecting = useLiveReconnectingLabel(
+  // awaiting attach or a dropped Cloud link), show "Reconnecting to <machine>… <why>" past
+  // LINK_DOWN_SAID_MS (10 s) instead of a stale "Waiting on the model" timer; a chat on this Mac only
+  // when its acpmux is really down.
+  const { label: liveReconnecting, progress: liveLinkProgress } = useLiveReconnectingLabel(
     {
       cloudAsleep,
+      // A send or a keystroke woke the paused machine, or the recovery resumes it: "<machine> is asleep. Waking it…".
+      waking: cloudWaking || cloudTypeWaking || cloudRecovery.resuming,
       linkDown,
       connection: clientSnapshot.connection,
       sessionId: clientSnapshot.sessionId,
@@ -10387,6 +10448,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       tailMidTurn: clientSnapshot.tailMidTurn,
       daemonWaitingSince: clientSnapshot.daemonWaitingSince,
       machineLink: paneMachineLink,
+      // A chat on this Mac reconnects only when its acpmux connect failed (reconnectingLine.ts).
+      onThisMac: !onOtherMachine,
       machineName,
     },
     t,
@@ -10477,6 +10540,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                           Promise.resolve(false)
                                                                       : undefined
                                                                   }
+                                                                  loadTurnPreview={
+                                                                    !childRows
+                                                                      ? (seq) =>
+                                                                          directClient.current?.loadTurnPreview(seq) ??
+                                                                          Promise.resolve(undefined)
+                                                                      : undefined
+                                                                  }
                                                                   sourceRows={childRows ? undefined : sourceRows}
                                                                   minimapBeside={chatMinimapBeside}
                                                                   working={snapshot.isWorking}
@@ -10525,12 +10595,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.loadOlder
                                                                       : !childRows
-                                                                        ? (fill: boolean, rising: boolean) =>
+                                                                        ? (
+                                                                            fill: boolean,
+                                                                            rising: boolean,
+                                                                            near: boolean,
+                                                                          ) =>
                                                                             directClient.current?.loadOlder(
                                                                               undefined,
                                                                               fill,
                                                                               rising,
-                                                                              true,
+                                                                              !near,
                                                                             ) ?? Promise.resolve()
                                                                         : undefined
                                                                   }
@@ -10709,7 +10783,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           <CapacityWaitContext.Provider value={snapshot.capacityWait}>
             <CloudAgentStartContext.Provider value={cloudAgentStart}>
               <LiveReconnectingContext.Provider value={liveReconnecting}>
-                {transcriptContent}
+                <LiveLinkProgressContext.Provider value={liveLinkProgress}>
+                  {transcriptContent}
+                </LiveLinkProgressContext.Provider>
               </LiveReconnectingContext.Provider>
             </CloudAgentStartContext.Provider>
           </CapacityWaitContext.Provider>

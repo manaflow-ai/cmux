@@ -63,6 +63,7 @@ import { JUMP_CURVE, jumpDuration, jumpGlideStart } from "./threadMinimap/model"
 import { cssTimeMs, foldMotion, foldMs } from "./conversation/fold";
 import { threadTransaction, transactionOn } from "./conversation/motionTransaction";
 import { drawTranscriptShell } from "./transcript/transcriptShell";
+import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
 import type { RowsChange } from "./threadMinimap/model";
@@ -78,7 +79,8 @@ import {
   writeAnchorScrollTop,
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
-import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
+import { AnchoredList } from "./list/AnchoredList";
+import { anchoredListEnabled } from "./list/listFlag";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
 import {
@@ -109,10 +111,7 @@ import { transition, type MotionList, registerListScroll, runningTransition } fr
 import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
 import { useCountedRender } from "./perfRender";
-import { drewStreamingRow, useStreamingRowCatchUp } from "./streamingRow";
-import { drewThoughts, lineHeardNow, liveThoughtHeard, rowsDrawnNow } from "./liveThought";
-import { drewLiveLine, liveCallLineHeard } from "./liveCallLine";
-import { drewHiddenRows } from "./hiddenReply";
+import { rowsDrawnNow } from "./liveThought";
 import { followTrace } from "./followTrace";
 import {
   FIELD_GROWTH_EVENT,
@@ -196,14 +195,12 @@ import {
 } from "./conversation/chatFind";
 import {
   LIVE_THINKING,
-  THINKING,
   foldCovers,
   turnFooterFrom,
   retryScanOf,
   type RetryScan,
   NEXT_STEP,
 } from "./conversation/turns";
-import { createLiveLinePulse } from "./conversation/liveLinePulse";
 import { installWheelGlide } from "./wheelGlide";
 import { installDockWheelHold, installWheelPassThrough } from "./wheelPassThrough";
 import { type TranscriptNeedsYou } from "./needsYou/JumpPill";
@@ -331,7 +328,6 @@ import { useStreamAppendDeclaration } from "./devMotionAudit";
 export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
 export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
-import { JumpToLatest } from "./transcript/JumpButtons";
 import { cssEscape } from "../../cssEscape";
 
 /// The live-resize window and the width hold before a whole-chat measure live in
@@ -776,27 +772,9 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
-  // The anchored list (clean slate step 4) draws a live chat's transcript behind its flag.
-  if (props.streams && anchoredListEnabled()) {
-    const given = stable as VirtualTranscriptProps;
-    return (
-      <AnchoredTranscript
-        rows={given.rows}
-        sessionId={given.sessionId}
-        expanded={given.expanded}
-        onToggleActivity={given.onToggleActivity}
-        onOpenDiff={given.onOpenDiff}
-        registry={given.registry}
-        githubRepository={given.githubRepository}
-        canLoadOlder={given.canLoadOlder}
-        onLoadOlder={given.onLoadOlder}
-        dock={given.dock}
-        jumpButton={given.jumpButton}
-        working={given.working}
-        JumpButton={JumpToLatest}
-      />
-    );
-  }
+  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws a live chat's transcript behind its flag.
+  if (props.streams && anchoredListEnabled())
+    return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
 }
 
@@ -823,6 +801,7 @@ function TranscriptView({
   promptCount,
   loadThrough,
   loadPromptIndex,
+  loadTurnPreview,
   sessionId,
   onToggleActivity,
   onLoadFold,
@@ -896,6 +875,8 @@ function TranscriptView({
   loadThrough?: (seq: number) => Promise<boolean>;
   /// Asks for the chat's prompt index (hover or click on a pending tick): true once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Reads the start of the reply to the prompt at `seq` for the rail's card (direct.ts `loadTurnPreview`).
+  loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
   /// Where the transcript opens instead of the latest message, when that row is loaded.
   openAt?: ScrollAnchor;
@@ -967,7 +948,9 @@ function TranscriptView({
   /// Pages older history in (canLoadOlder): asked once per loaded page near the top.
   /// `fill`: loaded rows do not reach the view's top, so the first page drawn above lands at once.
   /// `rising`: the reader scrolls up as it asks (OlderAhead), so the page is big, with more ahead.
-  onLoadOlder?: (fill: boolean, rising: boolean) => Promise<void>;
+  /// `near`: the loaded rows' top is under the view's top (the band above them is in sight): the page is for
+  /// rows in sight, not read-ahead, so a chat that shed while following still reads it (direct.ts `loadOlder`).
+  onLoadOlder?: (fill: boolean, rising: boolean, near: boolean) => Promise<void>;
   /// The chat continues past the rows (AcpmuxSnapshot.canLoadNewer): a reader scrolled far up holds a
   /// window. Rows that left are room under the last row (conversation/newerReserve.ts); the view is
   /// never at latest there.
@@ -1060,70 +1043,10 @@ function TranscriptView({
   // Debug measurement (acpmuxPerf): committed transcript renders (perf.ts `renders`); tests count
   // them (test/composer-smooth-grow.test.ts).
   useCountedRender("transcript");
-  // The streaming reply's newer text when the pane has not redrawn (streamingRow.ts): that row only,
-  // in place, version advanced by the chunks it is ahead. `catchUpLive` places a grown row (`observer`).
-  const { live, catchUp: catchUpLive } = useStreamingRowCatchUp(Boolean(streams));
-  const rows = useMemo(() => {
-    if (!streams || !live) return paneRows;
-    for (let index = paneRows.length - 1; index >= 0; index -= 1) {
-      const row = paneRows[index]!;
-      if (row.id !== live.row.id) continue;
-      if (row.text !== live.drawnText) return paneRows;
-      const next = paneRows.slice();
-      const version = row.version + live.ahead;
-      next[index] = { ...row, text: live.row.text, version };
-      // The live line stays quiet while the reply's text moves (turns.ts `quietKey`: reply id and version);
-      // it moves with the newer version here.
-      const stale = `${row.id}:${row.version}`;
-      for (let below = index + 1; below < next.length; below += 1) {
-        const line = next[below]!;
-        if (line.kind === THINKING && line.quietKey === stale)
-          next[below] = {
-            ...line,
-            quietKey: `${row.id}:${version}`,
-            version: line.version + live.ahead,
-          };
-      }
-      return next;
-    }
-    return paneRows;
-  }, [paneRows, live, streams]);
-  // The live line hears each pass's chunk and event; its frame draws only when what it shows changes
-  // (conversation/liveLinePulse.ts). After the line's own effects, so a line mounted this pass listens.
-  const [livePulse] = useState(createLiveLinePulse);
-  // A thought's chunk drawn without the pane renders neither pane nor transcript (liveThought.ts):
-  // the line hears it from that store (`lineHeardNow`).
-  useLayoutEffect(() => livePulse.note(rows, streams ? lineHeardNow : undefined), [livePulse, rows, streams]);
-  useEffect(() => {
-    if (!streams) return;
-    const thoughts = liveThoughtHeard.subscribe(() => livePulse.heardChunk());
-    const calls = liveCallLineHeard.subscribe(() => livePulse.heardChunk());
-    return () => {
-      thoughts();
-      calls();
-    };
-  }, [livePulse, streams]);
-  // What this transcript drew of the streaming reply and running turn's thoughts: the pane takes its
-  // fast paths only while those match what the client holds.
-  useLayoutEffect(() => {
-    if (!streams) return;
-    drewThoughts(paneRows);
-    drewHiddenRows(paneRows);
-    for (let index = paneRows.length - 1; index >= 0; index -= 1) {
-      const row = paneRows[index]!;
-      if (row.kind === "assistant" && row.streaming) {
-        drewStreamingRow(row.id, row.text);
-        return;
-      }
-      if (row.kind === "user") break;
-    }
-    drewStreamingRow(undefined, undefined);
-  }, [paneRows, streams]);
-  // The live line this transcript drew (`rows`): the pane keeps its hidden-call snapshot only while
-  // the line is drawn from the pane's rows (liveCallLine.ts).
-  useLayoutEffect(() => {
-    if (streams) drewLiveLine(rows);
-  }, [rows, streams]);
+  // The rows drawn: the streaming reply's newer text when the pane has not redrawn, the live line's
+  // pulse, and what the pane hears this transcript drew (transcript/useLiveRows.ts). `catchUpLive`
+  // places a grown row (`observer`).
+  const { rows, livePulse, catchUp: catchUpLive } = useLiveRows(paneRows, Boolean(streams));
   const registry = givenRegistry ?? (readOnly ? readOnlyRegistry : defaultRegistry);
   const t = useT();
   // Debug measurement (acpmuxPerf): off until the first debug call.
@@ -7644,10 +7567,10 @@ function TranscriptView({
     };
     // Rows not reaching the view's top leave a blank band above until the page lands
     // (Leo's NIGHTLY, 2026-11-12: the top ~40% empty above "Received 3 messages").
-    onLoadOlder(
-      openIsHeld || node.scrollHeight - (layout.origin ?? 0) <= node.clientHeight,
-      olderAhead.rising(askedAt),
-    ).then(() => {
+    // A fold (a turn's end, a send that closes its steps) can draw the held rows in less than a screen: the
+    // view then reaches above them, and their page is for rows in sight (https://github.com/manaflow-ai/cmux/issues/73317).
+    const fill = openIsHeld || node.scrollHeight - (layout.origin ?? 0) <= node.clientHeight;
+    onLoadOlder(fill, olderAhead.rising(askedAt), fill || view.top < (layout.origin ?? 0)).then(() => {
       if (ask === olderAsk.current) olderAhead.read(performance.now() - askedAt);
       settled();
     }, settled);
@@ -8094,6 +8017,7 @@ function TranscriptView({
     promptCount,
     loadThrough,
     loadPromptIndex,
+    loadTurnPreview,
     sessionId,
     room,
     railBox,
@@ -8129,3 +8053,4 @@ function TranscriptView({
 }
 
 const TranscriptViewMemo = React.memo(TranscriptView);
+const AnchoredListMemo = React.memo(AnchoredList);

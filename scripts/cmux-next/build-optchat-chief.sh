@@ -196,6 +196,8 @@ if [[ "${CMUX_FLEET_WORKER_TRUSTED:-0}" == 1 ]]; then
   # shellcheck disable=SC1090
   source "$fleet_target_helper"
 fi
+# shellcheck source=scripts/lib/cargo-heal.sh
+source "$repo_root/scripts/lib/cargo-heal.sh"
 targets=()
 for arch in $archs; do targets+=("$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin"); done
 if command -v rustup >/dev/null 2>&1; then
@@ -227,7 +229,10 @@ for target in "${targets[@]}"; do
   fi
   # An app build never ships the inspector's placeholder page: build.rs fails
   # when the page was not built (build-web-bundles.sh runs before this).
-  (cd "$crate" && OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
+  # A kept target dir that lost a build script's output fails every later
+  # build the same way; it is wiped and built once more (scripts/lib/cargo-heal.sh).
+  (cd "$crate" && cargo_build_healing "$target_dir" "$target_dir/$target" -- \
+    env OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
     cargo "+$toolchain" build --locked --release --bin optchat-chief --target "$target")
   slice="$target_dir/$target/release/optchat-chief"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }

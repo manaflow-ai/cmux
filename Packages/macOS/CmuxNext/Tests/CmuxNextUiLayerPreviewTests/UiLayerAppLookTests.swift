@@ -20,10 +20,11 @@ import Testing
         let home = FileManager.default.temporaryDirectory.appending(path: "ui-layer-look-\(UUID().uuidString)")
         let config = home.appending(path: ".config")
         let themes = home.appending(path: "themes")
-        try FileManager.default.createDirectory(at: config.appending(path: "cmux"), withIntermediateDirectories: true)
+        // NEXT's settings live in ~/.config/cmux-next (CmuxConfigFile.defaultURL), not Classic's ~/.config/cmux.
+        try FileManager.default.createDirectory(at: config.appending(path: "cmux-next"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: config.appending(path: "ghostty"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
-        try settings.write(to: config.appending(path: "cmux/cmux-next.json"), atomically: true, encoding: .utf8)
+        try settings.write(to: config.appending(path: "cmux-next/cmux-next.json"), atomically: true, encoding: .utf8)
         if let ghostty { try ghostty.write(to: config.appending(path: "ghostty/config"), atomically: true, encoding: .utf8) }
         try theme.write(to: themes.appending(path: "Harbor Night"), atomically: true, encoding: .utf8)
         return (home, themes)

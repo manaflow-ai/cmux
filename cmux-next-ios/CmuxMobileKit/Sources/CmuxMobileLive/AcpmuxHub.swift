@@ -19,7 +19,34 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 public final class AcpmuxHub {
     /// Every chat the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
     /// with the first page, the rest read after it.
-    public internal(set) var sessions: [String: AcpmuxSession] = [:]
+    public internal(set) var sessions: [String: AcpmuxSession] = [:] {
+        didSet {
+            listRevision &+= 1
+            sessionChanges.note(listRevision, noting)
+            noting = nil
+        }
+    }
+    /// Moves on every change of `sessions`: a list of the hub's chats (Agent Chats) asks
+    /// ``changedSessions(since:)`` which ones changed.
+    public private(set) var listRevision = 0
+    /// Which chat each `listRevision` was about (``changedSessions(since:)``).
+    @ObservationIgnored private var sessionChanges = AcpmuxSessionChanges()
+    /// The one chat the write of `sessions` under way is about (``setSession(_:_:)``); nil: a page
+    /// or a whole list.
+    @ObservationIgnored private var noting: String?
+
+    /// Writes one chat's row (nil: lets it go), noted as a change of that chat alone.
+    func setSession(_ id: String, _ session: AcpmuxSession?) {
+        noting = id
+        sessions[id] = session
+    }
+
+    /// The chats `sessions` changed for after `revision` (a past ``listRevision``): what a list that
+    /// shows them patches by id. Nil when that can't be said (a page or a whole list landed since,
+    /// or it is older than what is kept): the list takes every row it shows again.
+    public func changedSessions(since revision: Int) -> Set<String>? {
+        sessionChanges.since(revision)
+    }
     public private(set) var isReady = false
     /// A failure binding the channel (shown in diagnostics).
     public private(set) var lastError: String?
@@ -540,14 +567,17 @@ public final class AcpmuxHub {
             }
         case "_acpmux/session_changed":
             guard let value = params["session"], let session = AcpmuxSession(value) else { return }
-            sessions[session.id] = session
+            let changed = sessions[session.id] != session
+            setSession(session.id, session)
             toldSinceWatch.insert(session.id)
             let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
             let seq = Int(params["seq"]?.numberValue ?? 0)
+            // A title generated after the chat opened names it in the open chat too.
+            if changed, let name = session.chatName { emitLocal(.update(.sessionInfo(title: name)), sessionID: session.id) }
             onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
             if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
             if params["kind"]?.stringValue == "purged" {
-                sessions[session.id] = nil
+                setSession(session.id, nil)
                 purgedSinceWatch.insert(session.id)
             }
         case "_acpmux/permission_pending":
@@ -591,6 +621,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var readers = 0
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
+    /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
+    /// title events never rename it here, as acpmux never takes them for it.
+    private var keepsName = false
     private var attached = false
     /// The phone started this session moments ago (``AcpmuxHub/noteStartedHere(_:)``).
     public var isStarting: Bool { hub?.startedHere.contains(sessionID) == true }
@@ -1030,7 +1063,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let dropped = heldPrompts
         heldPrompts = []
         let seconds = max(1, Int(window.components.seconds))
-        let reason = "Not sent: \(summary.macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+        let reason = AgentChatStore.unreachableNotSentReason(macName: summary.macName, seconds: seconds)
         log.notice("\(dropped.count, privacy: .public) held prompt(s) of \(self.sessionID, privacy: .public) not sent: the link was down past the window")
         for prompt in dropped {
             emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason))
@@ -2038,7 +2071,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if let detail = result["session"], let session = AcpmuxSession(detail) {
             summary.status = session.summaryStatus
+            keepsName = session.titleSource == "kept"
             if let name = session.shownName { summary.name = name }
+            // The chat's real name (never its prompt) for the header and the composer.
+            if let name = session.chatName { emit(.update(.sessionInfo(title: name))) }
         }
         // The replay boundary is the attach reply: its page (and the session state it
         // carries) is history, applied as one change, so the chat opens on the whole
@@ -2399,6 +2435,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         journal.record(record)
         for event in records.map(record) {
             switch event {
+            case .update(.sessionInfo) where keepsName:
+                continue
             case .permissionRequest, .question:
                 if applyingKept { continue }
                 emitPermission(event)

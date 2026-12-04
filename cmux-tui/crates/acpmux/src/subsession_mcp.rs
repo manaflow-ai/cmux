@@ -66,13 +66,15 @@ pub(crate) fn tools() -> Value {
                 "required": ["prompt"]
             }
         },
+        // AutoCloud (`on: "auto"`) is behind the `labs.autoCloud` flag, not ready for launch: the
+        // tool offers local and cloud; the daemon refuses auto while the flag is off.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac), Cloud (runs in cmux Cloud and stays there) and AutoCloud (here while the Mac is up, in the Cloud while it sleeps). You may move your own chat off the Mac (to cloud or auto) only while the person's AutoCloud setting is on, and back to local at any time, also from the Cloud machine it runs on (it arrives on the Mac as auto). A move you may not make changes nothing and returns status needs_person with the command the person runs (cmux chat move ID --on PLACE): tell them, do not retry. Say why in reason.",
+            "description": "Move this chat between Local (this Mac) and Cloud (runs in cmux Cloud and stays there). You may move your own chat back to local at any time, also from the Cloud machine it runs on; a move to cloud is asked of the person. A move you may not make changes nothing and returns status needs_person with the command the person runs (cmux chat move ID --on PLACE): tell them, do not retry. Say why in reason.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "on": {"type": "string", "enum": ["local", "cloud", "auto"], "description": "Where the chat should run."},
+                    "on": {"type": "string", "enum": ["local", "cloud"], "description": "Where the chat should run."},
                     "reason": {"type": "string", "description": "One line on why, shown to the person and logged."}
                 },
                 "required": ["on"]

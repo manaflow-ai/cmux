@@ -154,7 +154,8 @@ final class NewTabInputCoordinator {
                 ready.readyPage = view
                 return true
             }
-            return FocusRoute(.person, "the new tab the person opened: its page").moveKeyboard(in: window, to: view.webView)
+            guard !view.waitsForChromium, let webView = view.webKitViewIfLoaded else { return false }
+            return FocusRoute(.person, "the new tab the person opened: its page").moveKeyboard(in: window, to: webView)
         }, deliver: { [weak router, weak window] event in
             guard let router, let window else { return }
             Self.replay(NewTabInputBuffer.retarget(event, to: window), held: event, in: window, router: router, keyboard: keyboard, readyPage: ready.readyPage)
@@ -192,7 +193,8 @@ final class NewTabInputCoordinator {
                 target.readyPage = view
                 return true
             }
-            return FocusRoute(.system, "an incoming new tab: its page").moveKeyboard(in: shown, to: view.webView)
+            guard !view.waitsForChromium, let webView = view.webKitViewIfLoaded else { return false }
+            return FocusRoute(.system, "an incoming new tab: its page").moveKeyboard(in: shown, to: webView)
         }, deliver: { [weak router, weak window] event in
             // Ready: the page's window. Not ready (the limit, a failed creation): the key window.
             guard let router, let to = target.pageWindow ?? (target.followsNewWindow ? NSApp.keyWindow : nil) ?? window else { return }

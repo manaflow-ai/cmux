@@ -161,8 +161,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.closeGoneLocalTabs(in: daemon.store)
         currentTabKey = nil
         DebugTabSwitch.forget(self)
-        view.dropParked()
-        view.detachContent()
+        view.dropParked(keepsClosed: true)
+        view.detachContent(keepsClosed: true)
         view.browserChrome.drop()
         services.surfaceInvariant.noteChange()
     }
@@ -326,7 +326,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 // The room's browser profile, not the room: a room switch wakes no tab item (space-switch-fast).
                 item.profileBadge = state.map { services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, roomBrowserProfile: $0.roomBrowserProfileID) }
                     ?? services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, room: nil)
-                if services.cache.pageRequests.titleAttention.marks(tab, selected: stripSelection == tab.id, in: services.cache) { item.isUnread = true }
+                let cache = services.cache, requests = cache.pageRequests, loading = { cache.existingBrowser(tab.id)?.tab.state.isLoading == true }
+                if requests.titleAttention.marks(tab.id, url: tab.url, title: tab.titleText, selected: stripSelection == tab.id, loading: loading) { item.isUnread = true }
+                if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
             item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
