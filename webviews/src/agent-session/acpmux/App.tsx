@@ -254,13 +254,7 @@ import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from
 import { droppedPaths } from "./composer/intakeFiles";
 import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
-import {
-  useComputerUsePreviewReserve,
-  useComputerUsePreview,
-  computerUsePreviewDocked,
-  useComputerUsePreviewControls,
-  useComputerUsePreviewRoom,
-} from "./computerUse/computerUsePreview";
+import { useComputerUsePreview, useComputerUsePreviewRoom } from "./computerUse/computerUsePreview";
 import {
   computerUseGate,
   computerUseHold,
@@ -781,6 +775,7 @@ import { evacuateActions } from "./place/usePlace";
 import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
+  chatSnapshotAnswered,
   copyShowsRunningTurn,
   noteDraftWaitEnd,
   promptMatchesChatSnapshot,
@@ -3237,8 +3232,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [shell, setShell] = useState<HTMLElement | null>(null);
   /// The chat's bottom stack (bottomStack.css): the transcript runs under it, its end kept above.
   const [dock, setDock] = useState<HTMLElement | null>(null);
-  // Toasts lift above this stack, never move it (toastAvoidance.ts).
-  useEffect(() => (dock ? reportToastAvoidance(dock) : undefined), [dock]);
   // A focused composer lifts every part of the stack's edge (composerStates.css) via the dock's
   // `data-focused`, set when the composer reports focus-visible while its prompt isn't the shell's
   // (Composer.tsx `onFocusEdge`); not a `.acpmux-dock:has(... :focus-visible)` rechecked per inserted
@@ -5640,7 +5633,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
-  const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools);
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -7841,6 +7833,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // settle, at most OPEN_SETTLE_MAX_MS: the host shows the page at its final layout, not one that
   // moves under the reader (https://github.com/manaflow-ai/cmux/issues/48498).
   const heightsSettled = useHeightsSettledFor(showsWhatItIs);
+  // The chat under the copy is drawn from acpmux's answer (or the open failed, or the chat is gone): the
+  // copy's takeover, which waits for it when the page drew only what it kept, may end (live.ts
+  // `swapChatSnapshot`).
+  const chatAnswered =
+    clientSnapshot.chatAttached === true ||
+    clientSnapshot.connection === "failed" ||
+    (clientSnapshot.unavailable !== undefined && clientSnapshot.unavailable.reason !== "connecting");
+  const chatAnsweredRef = useRef(chatAnswered);
+  useLayoutEffect(() => {
+    chatAnsweredRef.current = chatAnswered;
+  });
+  useEffect(() => {
+    if (chatAnswered) chatSnapshotAnswered();
+  }, [chatAnswered]);
   useEffect(() => {
     if (!showsWhatItIs || (!paintReported.current && !heightsSettled())) return;
     const settledNow = settledSession !== undefined && settledReported.current !== settledSession;
@@ -7854,7 +7860,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (liveNow) liveReported.current = liveSession;
     // The page drew what it is under the chat's snapshot (chatSnapshot/boot.ts): it takes over at
     // the next frame in one step.
-    if (first) swapChatSnapshot();
+    if (first) swapChatSnapshot(document, () => chatAnsweredRef.current);
     // A chat's first paint, unless its saved copy drew first: what moves from here is the launch's
     // settle, reported once (launchSettle.ts). Not a New Tab page's.
     if (first && newTab === undefined) watchLaunchSettle(callNative);
@@ -9487,7 +9493,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// there; 120 vs 127 ms p50, 142 vs 163 ms p95 at 10 turns, run 43931907760). Menus and keys stay
   /// off (pickerOpeners.ts `ChatViewParked`), as does its composer's keyboard claim (useComposerKeyboard).
   const parked = premountsChatView && !showsChatView;
+  // A parked view's tools are unseen, so they take no room in the tab row (header/tabRow.ts `useTabRowTools`).
+  const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools, parked);
   const parkStyle = parked ? PARKED_STYLE : undefined;
+  // Toasts lift above the chat's bottom stack only while the chat view is shown, never while parked
+  // under a New Tab page (`visibility: hidden`, `inert`; toastAvoidance.ts).
+  useEffect(() => (dock && showsChatView ? reportToastAvoidance(dock) : undefined), [dock, showsChatView]);
   if (newTab !== undefined && !handshaken && hostError !== undefined) composerStoodIn.current = true;
   /// The one-time Cloud hint shows on a new chat this Mac starts while Cloud is offered and not its
   /// mode (cloudChatHintModel.ts); never in a quick chat or on another machine. At most once per
@@ -10037,7 +10048,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // A paused machine's chat never handshakes, so the prewarm below never ran: its first key hints
       // the machine (the host's rules debounce and re-pause an unused wake).
       if (!handshaken || reconnectingRef.current) {
-        cloudWakeHint.signal(cloudWakeTarget.current());
+        // `typing`, not the default `focus`: a chat read from the daemon's copy skips `focus` as a read,
+        // so the first key of a paused chat never woke its machine (cmux-cloud-handlers `wake_hint`).
+        cloudWakeHint.signal(cloudWakeTarget.current(), "typing");
         return;
       }
       // An explicit picker choice wins over a previous Cloud chat's identity until the selected
@@ -10308,21 +10321,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const toolCards = useToolCards();
   const computerUsePreview = useComputerUsePreview();
-  // The live preview card shows beside the column, which keeps its room, in a pane wide enough. With
-  // Session Info open it sits under Session Info's card instead (session-info/underSessionInfo.ts). Floating,
-  // the column keeps its room, so opening or closing Session Info never reflows the chat (Leo,
-  // 2026-10-31: "why is the session info thing still pushing my layout when it doesnt need to???");
-  // only Settings Push always, whose column already keeps the chat clear of both, gives it back.
+  // The live preview card floats over the chat's top right in a pane wide enough; it never moves or
+  // narrows the chat (the person, 2026-12-02: "i dont want it to shift my chat, it can be overlayed on
+  // top of it"). With Session Info open it sits under Session Info's card (session-info/underSessionInfo.ts).
   const previewRoom = useComputerUsePreviewRoom();
   const previewShown = computerUsePreview !== null && previewRoom && !quick && !inspectorOpen;
-  const sessionInfoPushes = useChatDisplay().sessionInfo === "push";
-  const previewMovable = useComputerUsePreviewControls();
-  // Moved, larger or hidden, the card is no longer beside the column: the column takes its room back.
-  const previewBeside =
-    previewShown &&
-    computerUsePreview !== null &&
-    computerUsePreviewDocked(computerUsePreview, previewMovable) &&
-    !(sessionInfo.shown && sessionInfoPushes);
   // The Environment card and changes pill (session-info/EnvironmentCard.tsx), off by default: a look
   // enables them. The card takes the chat's top right only when the gutter holds it, yielding to
   // Session Info and the computer use preview.
@@ -10374,12 +10377,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pullRequest={environmentPullRequest}
     />
   ) : null;
-  // The Minimap's room at the column's right (chatMinimap/paint.ts minimapReserve), on the preview's
-  // terms: Session Info's push pins the column. The transcript keeps it only in a wide enough chat.
+  // The Minimap's room at the column's right (chatMinimap/paint.ts minimapReserve): Session Info's push
+  // pins the column. The transcript keeps it only in a wide enough chat.
+  const sessionInfoPushes = useChatDisplay().sessionInfo === "push";
   const chatMinimapOn = useChatMinimap();
   const chatMinimapBeside = chatMinimapOn && !quick && !inspectorOpen && !(sessionInfo.shown && sessionInfoPushes);
-  const previewReserve = useComputerUsePreviewReserve();
-  const columnEndReserve = previewBeside ? previewReserve : 0;
   // What the chat waits on the person for: the running turn's line says it, never "Thinking".
   const waiting = chatWaitsOn({
     trust: trustAsk.ask,
@@ -10390,8 +10392,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cards: toolCards,
   });
   // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
-  // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
-  // instead of a stale "Waiting on the model" timer.
+  // awaiting attach or a dropped Cloud link), show "Reconnecting to <machine>… <why>" past
+  // LINK_DOWN_SAID_MS (10 s) instead of a stale "Waiting on the model" timer; a chat on this Mac only
+  // when its acpmux is really down.
   const liveReconnecting = useLiveReconnectingLabel(
     {
       cloudAsleep,
@@ -10403,6 +10406,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       tailMidTurn: clientSnapshot.tailMidTurn,
       daemonWaitingSince: clientSnapshot.daemonWaitingSince,
       machineLink: paneMachineLink,
+      // A chat on this Mac reconnects only when its acpmux connect failed (reconnectingLine.ts).
+      onThisMac: !onOtherMachine,
       machineName,
     },
     t,
@@ -10493,8 +10498,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                           Promise.resolve(false)
                                                                       : undefined
                                                                   }
+                                                                  loadTurnPreview={
+                                                                    !childRows
+                                                                      ? (seq) =>
+                                                                          directClient.current?.loadTurnPreview(seq) ??
+                                                                          Promise.resolve(undefined)
+                                                                      : undefined
+                                                                  }
                                                                   sourceRows={childRows ? undefined : sourceRows}
-                                                                  endReserve={columnEndReserve}
                                                                   minimapBeside={chatMinimapBeside}
                                                                   working={snapshot.isWorking}
                                                                   // Its stage positions Jump to latest; the Quick Composer has no room for it.
@@ -10542,12 +10553,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.loadOlder
                                                                       : !childRows
-                                                                        ? (fill: boolean, rising: boolean) =>
+                                                                        ? (
+                                                                            fill: boolean,
+                                                                            rising: boolean,
+                                                                            near: boolean,
+                                                                          ) =>
                                                                             directClient.current?.loadOlder(
                                                                               undefined,
                                                                               fill,
                                                                               rising,
-                                                                              true,
+                                                                              !near,
                                                                             ) ?? Promise.resolve()
                                                                         : undefined
                                                                   }
@@ -11818,7 +11833,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     reviewing,
     inspectorOpen,
     summaryCard,
-    previewBeside,
     jumpPlaceArm,
     composerPlaceArm,
     trayHandle,
@@ -11923,7 +11937,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setReplaying,
     folds,
     minimapVisible,
-    columnEndReserve,
     noDismissRegistry,
     toggleActivity,
     showsChatView,

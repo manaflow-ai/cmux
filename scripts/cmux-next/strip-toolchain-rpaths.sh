@@ -115,7 +115,7 @@ strip_binary() {
 
   archs="$("$LIPO_TOOL" -archs "$binary")"
   mode="$(stat -f '%Lp' "$binary")"
-  read -r -a arch_list <<<"$archs"
+  read -r -a arch_list < <(printf '%s\n' "$archs")
   if [[ "${#arch_list[@]}" -le 1 ]]; then
     strip_thin_binary "$binary" "$binary"
     return 0

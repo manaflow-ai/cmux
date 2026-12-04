@@ -21,8 +21,7 @@ fn parked_read_of(name: &str, workspaces: usize) -> (usize, usize) {
         mux.with_state(|state| state.resource_indexes.content_ids.keys().copied().collect());
     let parked = mux.park_terminal_tabs(&tabs).unwrap();
     assert_eq!(parked.len(), tabs.len(), "setup: each tab of the session is parked");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux(name, &root);
     let live = reopened.workspace_registry.lock().unwrap().live_terminal_public_ids().unwrap();
@@ -98,8 +97,7 @@ fn a_failed_read_of_the_kept_tabs_names_no_parked_terminal() {
         mux.with_state(|state| state.resource_indexes.content_ids.keys().copied().collect());
     let parked = mux.park_terminal_tabs(&tabs).unwrap();
     assert_eq!(parked.len(), tabs.len(), "setup: each tab of the session is parked");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux(name, &root);
     let live = reopened.workspace_registry.lock().unwrap().live_terminal_public_ids().unwrap();

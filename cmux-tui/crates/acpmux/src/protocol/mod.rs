@@ -682,6 +682,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/place_set", Request),
         untyped("_acpmux/place_undo", Request),
         untyped("_acpmux/place_get", Request),
+        untyped("_acpmux/place_cancel", Request),
         untyped("_acpmux/chat_place", Request),
         untyped("_acpmux/chat_place_set", Request),
         untyped(method::MUX_PLACE_CHAT, Request),

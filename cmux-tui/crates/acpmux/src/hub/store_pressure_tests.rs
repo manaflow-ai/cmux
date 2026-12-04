@@ -27,6 +27,24 @@ fn over_and_relieved_follow_the_cap_and_the_floor() {
 }
 
 #[test]
+fn wakes_measure_at_most_once_a_wake_gap_while_the_store_is_not_stuck() {
+    use super::store_pressure::{CHECK_EVERY, PressureClock, WAKE_GAP};
+    let at = std::time::Instant::now();
+    let mut clock = PressureClock::default();
+    // No pressure, or a pass that relieved it: a wake measures again after WAKE_GAP.
+    clock.measured(at, false);
+    assert!(!clock.due(at + WAKE_GAP / 2));
+    assert!(clock.due(at + WAKE_GAP));
+    // A wake that came too soon waits for the rest of the gap; with none, CHECK_EVERY.
+    assert_eq!(clock.wait(at + WAKE_GAP / 2, true), WAKE_GAP / 2);
+    assert_eq!(clock.wait(at + WAKE_GAP / 2, false), CHECK_EVERY);
+    // A pass that failed (a panic) backs off as a stuck one does.
+    clock.measured(at, true);
+    assert!(!clock.due(at + WAKE_GAP));
+    assert!(clock.due(at + CHECK_EVERY));
+}
+
+#[test]
 fn the_settings_default_to_a_quarter_of_the_disk_and_15_percent() {
     let mut store = crate::config::StoreConfig::default();
     assert_eq!(store.store_cap(4000), Some(1000));
@@ -90,6 +108,20 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     let after = report["after"]["storeBytes"].as_u64().unwrap();
     assert!(after < before.store_bytes.unwrap(), "{report}");
     assert_eq!(report["stillOver"], json!(true), "a one-byte cap stays over: {report}");
+    // A pass that leaves the store still over waits CHECK_EVERY for the next, whatever wakes
+    // (chats closing) come before it: no more walks of every chat folder each few seconds.
+    let at = std::time::Instant::now();
+    let mut clock = super::store_pressure::PressureClock::default();
+    assert!(clock.due(at), "the first wake measures at once");
+    clock.measured(at, report["stillOver"] == json!(true));
+    assert!(!clock.due(at + super::store_pressure::WAKE_GAP));
+    assert!(!clock.due(at + super::store_pressure::CHECK_EVERY / 2));
+    assert!(clock.due(at + super::store_pressure::CHECK_EVERY));
+    let later = at + std::time::Duration::from_secs(10);
+    assert_eq!(
+        clock.wait(later, true),
+        super::store_pressure::CHECK_EVERY - std::time::Duration::from_secs(10)
+    );
     // The open chat is left whole; both closed chats still read back their messages.
     assert_eq!(
         super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap()),

@@ -103,7 +103,7 @@ finish() {
   echo "=== feat-parity-check summary (mode $mode${workspace:+, root $workspace})"
   printf '%-36s %-16s %s\n' step result seconds
   for row in ${step_rows[@]+"${step_rows[@]}"}; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-36s %-16s %s\n' "$a" "$b" "$c"
   done
   if [[ "$first_rc" -ne 0 ]]; then
@@ -165,7 +165,7 @@ if j is None:
     raise SystemExit(1)
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
-  IFS=$'\t' read -r uses_ghostty apt <<<"$needs"
+  IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -434,7 +434,7 @@ if [[ "$mode" == clippy-changed ]]; then
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
-        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host <<<"$changed"; then
+        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi
