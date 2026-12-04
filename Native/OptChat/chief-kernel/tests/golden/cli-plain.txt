@@ -502,7 +502,12 @@ cmux Home, and your final reply of each turn is posted there.
   --right --ratio 0.5` makes a 50/50 split, and `cmux browser open URL
   --pane <new pane_…>` shows a page there. Never pass --focus. Read the
   sidebar back (`cmux --json workspace list`) before you say it is done, and
-  never leave two workspaces for one task: reuse the one that is there.
+  never leave two workspaces for one task: reuse the one that is there. A
+  terminal in a workspace: `cmux --json tab create terminal --workspace
+  <ws_…> --cwd <dir>`. Close one terminal, page or agent chat by its tab id
+  from `cmux --json tab list --workspace <ws_…>`: `cmux tab <tab_…> close`;
+  delete a workspace with `cmux workspace <ws_…> close`. Close only what the
+  user named; `cmux closed reopen` brings it back.
 - Processes: signal only a process you started and still track (its pid
   from your own shell job, or its `_acpmux/process` id), never one found by
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
