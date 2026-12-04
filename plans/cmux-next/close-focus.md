@@ -45,10 +45,9 @@ the strip's scroll function (column-scroll.md).
   we want in the cmux classic terminal"). `mostRecent` is cmux classic's Bonsplit rule
   (`SplitViewController.closePane`): the newest surviving pane of this window's history on that
   screen, as Zellij and tmux return to the pane used last; with no surviving pane in the history,
-  the closed pane's sibling when the topology carries it (`CmuxFocusTopology.column_siblings`,
-  `close_focus::pane_or_sibling`), else `previousNeighbor`. The pinned FFI header has the field
-  (`cmux_layout_reducer_ffi.h`), but the app does not fill it yet (`FocusMachine` passes no
-  siblings; follow-up): until it does, the app falls back to `previousNeighbor` here. The daemon's own active pane follows the same rule (focus recency only,
+  the closed pane's sibling, the first pane of the other side of its split
+  (`CmuxFocusTopology.column_siblings`, `close_focus::pane_or_sibling`; the app sends each
+  pane's sibling, `SplitNode.closeSiblings`), else `previousNeighbor`. The daemon's own active pane follows the same rule (focus recency only,
   `Pane::focused_at`; with no focused survivor, the closed pane's sibling subtree's first pane, as
   Bonsplit's `closePaneRecursively`). `previousNeighbor` (opt-in): the previous pane in its column,
   else the next pane there, counting only panes still in that column after the change
