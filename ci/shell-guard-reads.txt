@@ -427,6 +427,7 @@ scripts/ios-live/host.sh
 scripts/ios-live/ios-live
 scripts/ios-live/measure-slots.py
 scripts/lib/bun-options.sh
+scripts/lib/cargo-heal.sh
 scripts/lib/cmux-dev-shim-install
 scripts/lib/dev-backend-origin.sh
 scripts/lib/dev-secrets.sh

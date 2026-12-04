@@ -1008,10 +1008,17 @@ impl Hub {
         // The agent program its harness runs here: a receiver with no harness of that name
         // checks `--as` against it and names its own one for the same agent (`transfer_in.rs`).
         let meta = session.meta();
-        let family = self.config.read().await.family(&meta.harness).or(meta.family);
+        let cfg = self.config.read().await;
+        let family = cfg.family(&meta.harness).or(meta.family);
         if let Some(family) = family {
             answer.set("harnessFamily", json!(family));
         }
+        // The agent program itself, whatever family a custom profile declares (`claude-router`
+        // runs Claude Code): a receiver without the profile lands the chat on its own for it.
+        if let Some(profile) = cfg.harnesses.get(&meta.harness) {
+            answer.set("harnessAgent", json!(crate::config::base_agent(&meta.harness, profile)));
+        }
+        drop(cfg);
         if let Some(p) = prefix {
             let named =
                 json!({"prepareId": p.prepare_id, "afterSeq": p.after_seq, "token": p.token});

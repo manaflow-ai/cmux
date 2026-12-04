@@ -94,3 +94,40 @@ fn cmux_next_frontend_browser_history_commands_round_trip() {
             .is_err()
     );
 }
+
+/// `frontend-browser-tab-engine-v1`: `update-frontend-browser-tab` moves a
+/// tab's engine in place; a bad engine is a bad request that writes nothing,
+/// not even the location sent beside it.
+#[test]
+fn cmux_next_update_frontend_browser_tab_moves_the_engine() {
+    let mux = test_mux();
+    assert!(advertised_capabilities(false).contains(&FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY));
+    let terminal = mux.new_workspace(None, None).unwrap().id;
+    let pane = mux.with_state(|state| state.pane_of(terminal)).unwrap();
+    let created = run_json_command(
+        &mux,
+        json!({"cmd":"new-frontend-browser-tab","pane": pane,"url":"https://listen.tidal.com","engine":"cef"}),
+    )
+    .unwrap();
+    let surface = created["surface"].as_u64().unwrap();
+    let error = run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":surface,"url":"https://x.example","engine":"gecko"}),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("bad request"), "{error}");
+    let moved = run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":surface,"engine":"webkit"}),
+    )
+    .unwrap();
+    assert_eq!(moved["engine"], "webkit");
+    assert_ne!(moved["url"], "https://x.example");
+    assert_eq!(moved["changed"], true);
+    let again = run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":surface,"engine":"webkit"}),
+    )
+    .unwrap();
+    assert_eq!(again["changed"], false);
+}

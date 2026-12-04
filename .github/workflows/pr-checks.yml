@@ -256,6 +256,7 @@ jobs:
           [ "$ACTION" = synchronize ] || decide false "A $ACTION event, not a push: every check runs."
           case "$BEFORE" in ""|0000000000000000000000000000000000000000) decide false "No previous head: every check runs.";; esac
           repo="$RUNNER_TEMP/base-only"
+          rm -rf "$repo"  # a reused runner's RUNNER_TEMP: `remote add origin` fails "already exists" otherwise
           git init -q "$repo"
           git -C "$repo" remote add origin "$REMOTE"
           # Commits and trees only, back far enough to find where the previous head
@@ -442,6 +443,7 @@ jobs:
         run: |
           set -euo pipefail
           repo="$RUNNER_TEMP/body-paths"
+          rm -rf "$repo"  # a reused runner's RUNNER_TEMP: `remote add origin` fails "already exists" otherwise
           git init -q "$repo"
           git -C "$repo" remote add origin "$URL"
           timeout 90 git -C "$repo" fetch --no-tags --no-recurse-submodules --quiet --depth=2 --filter=blob:none origin "$MERGE_SHA"
