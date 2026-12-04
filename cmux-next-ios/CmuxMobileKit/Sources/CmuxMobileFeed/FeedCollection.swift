@@ -2287,9 +2287,20 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // on screen (a page with no match shows no row and asks for none), up to `filteredReachLimit`
         // events back; its window slides as the whole Feed's does. A request skipped while the list
         // was behind asks again.
-        let nearEnd = store.filter == .all ? end >= rows - Self.readAhead
-            : end >= rows - Self.loadOlderLead && (!atRest || edgeSkipped)
-        // A page that grows the window without sliding it moves nothing above the reader.
+        // The end is the rows the list shows or is about to (`pending`), whichever is further: rows
+        // still on screen from before a shrink (the return to the newest shows only the head while it
+        // runs) are not the window's end, and a page read for them made the window at the Feed's top
+        // larger than the shipped one (a filter chosen there then read past the shipped end).
+        let shownEnd = max(rows, pending?.count ?? rows)
+        let nearEnd = store.filter == .all ? end >= shownEnd - Self.readAhead
+            : end >= shownEnd - Self.loadOlderLead && (!atRest || edgeSkipped)
+        // A page that grows the window without sliding it moves nothing above the reader. Not while the
+        // list has yet to take the store's rows: their end is not known yet (asked again once it has).
+        let behindStore = latest.first?.id != store.visibleItems.first?.id || latest.last?.id != store.visibleItems.last?.id
+        if nearEnd, behindStore {
+            edgeSkipped = true
+            return
+        }
         if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
             if store.loadOlder() {
                 #if DEBUG

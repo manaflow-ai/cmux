@@ -95,6 +95,54 @@ import UIKit
         #expect(rig.control.newAbove + rig.store.unseenNewIDs.count == 0, "the pill's count stayed after the jump")
     }
 
+    /// A filter chosen at the top after a jump from deep shows exactly what the shipped Feed showed there:
+    /// the return leaves the shipped window (`memoryLimit` newest events, no page read for rows the list
+    /// still showed from before), and the filter read to its end through the list reaches the same last
+    /// event with the same count. Shipped read a page (the spill's partial page first, then whole pages)
+    /// while it held fewer than `filteredReachLimit` events.
+    @Test func aFilterAfterAJumpFromDeepReadsToTheShippedEnd() async throws {
+        let rig = try await Rig.deep()
+        defer { rig.close() }
+        for index in 3000..<3005 { rig.store.insert(FeedReadBackPillTests.item(index), atTop: true) }
+        rig.update()
+        await rig.quiet()
+        try await rig.jump(newest: "e3004") { rig.control.scrollToTop() }
+        // A few more frames at the top: nothing reads a page for rows the return took away.
+        for _ in 0..<30 {
+            try? await Task.sleep(for: .milliseconds(16))
+            rig.window.layoutIfNeeded()
+            rig.update()
+        }
+        await rig.quiet()
+        #expect(rig.store.items.count == FeedStore.memoryLimit, "the window at the top after the return holds \(rig.store.items.count) events, shipped \(FeedStore.memoryLimit)")
+        #expect(rig.store.newerOnDisk == 0)
+        // Shipped from here: the spill's partial page, then whole pages, while under the reach limit.
+        let total = 3005, onDisk = rig.store.olderOnDisk
+        var shippedCount = rig.store.items.count + onDisk % 100
+        while shippedCount < FeedStore.filteredReachLimit { shippedCount += 100 }
+        shippedCount = min(shippedCount, total)
+        let shippedLast = "e\(total - shippedCount)"
+
+        rig.store.filter = .finished
+        rig.update()
+        await rig.quiet()
+        var seen = Set(rig.store.visibleItems.map(\.id)), last = "", same = 0, steps = 0
+        while same < 3, steps < 300 {
+            steps += 1
+            let top = -rig.table.adjustedContentInset.top
+            rig.table.contentOffset.y = max(top, rig.table.contentSize.height - rig.table.bounds.height + rig.table.adjustedContentInset.bottom)
+            rig.window.layoutIfNeeded()
+            await rig.quiet()
+            seen.formUnion(rig.store.visibleItems.map(\.id))
+            let now = rig.store.visibleItems.last?.id ?? ""
+            same = now == last ? same + 1 : 0
+            last = now
+        }
+        #expect(last == shippedLast, "the filter ended at \(last), shipped at \(shippedLast)")
+        #expect(seen.count == shippedCount, "the filter showed \(seen.count) events, shipped \(shippedCount)")
+        #expect(rig.store.rowsHeld() <= FeedStore.memoryCap)
+    }
+
     /// A list over a store of `events`, and what a reader sees of it.
     @MainActor struct Rig {
         let store: FeedStore
