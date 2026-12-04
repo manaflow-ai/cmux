@@ -60,12 +60,17 @@ def expand(text: str) -> str:
         body = "\n".join(f"{indent}  {line}" if line else "" for line in step_body(match.group("path") or match.group("signing_path")).split("\n"))
         return f"{indent}run: |\n{body}"
 
+    return inline_scripts(STEP_CALL.sub(inline, text))
+
+
+def inline_scripts(text: str) -> str:
+    """TEXT with only its moved github-script modules put back inline (moved `run:` steps stay calls)."""
     def inline_script(match: re.Match[str]) -> str:
         indent = match.group("indent")
         body = "\n".join(f"{indent}  {line}" if line else "" for line in script_body(match.group("path")).split("\n"))
         return f"{indent}script: |\n{body}"
 
-    return SCRIPT_CALL.sub(inline_script, STEP_CALL.sub(inline, text))
+    return SCRIPT_CALL.sub(inline_script, text)
 
 
 def nightly_text() -> str:
