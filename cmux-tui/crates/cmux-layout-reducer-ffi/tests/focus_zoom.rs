@@ -1,0 +1,318 @@
+//! A zoomed screen through the C topology (`cmux_focus_set_topology`): a column with
+//! `reserved = 1` is not a column of the layout but the screen's panes that exist and are not
+//! shown. The focus history keeps them; they are never a focus target. A topology whose columns
+//! all have `reserved = 0` (what the app sends today) decodes to the same state as before. The
+//! rules themselves are tested in cmux-focus-core's zoomed_panes.rs; these prove the C structs
+//! carry them.
+
+use cmux_focus_core::state::FocusState;
+use cmux_focus_core::topology::{Kind, Topology};
+use cmux_layout_reducer_ffi::focus::{
+    CmuxFocusColumn, CmuxFocusEvent, CmuxFocusPane, CmuxFocusReply, CmuxFocusStr, CmuxFocusTab,
+    CmuxFocusTopology, Focus, cmux_focus_free, cmux_focus_import_json, cmux_focus_new,
+    cmux_focus_send, cmux_focus_set_topology,
+};
+use serde_json::Value;
+
+/// A C topology and the arrays and string bytes it points into.
+#[derive(Default)]
+struct Wire {
+    bytes: Vec<u8>,
+    panes: Vec<CmuxFocusPane>,
+    tabs: Vec<CmuxFocusTab>,
+    columns: Vec<CmuxFocusColumn>,
+    column_panes: Vec<CmuxFocusStr>,
+    siblings: Vec<CmuxFocusStr>,
+    workspace: Option<CmuxFocusStr>,
+    screens: u32,
+}
+
+fn kind_code(kind: Kind) -> u32 {
+    match kind {
+        Kind::Terminal => 0,
+        Kind::Browser => 1,
+        Kind::Agent => 2,
+        Kind::Page => 3,
+        Kind::Conversation => 4,
+        Kind::Other => 5,
+    }
+}
+
+impl Wire {
+    fn put(&mut self, text: &str) -> CmuxFocusStr {
+        let offset = self.bytes.len() as u32;
+        self.bytes.extend_from_slice(text.as_bytes());
+        CmuxFocusStr { offset, len: text.len() as u32 }
+    }
+
+    fn put_opt(&mut self, text: Option<&str>) -> CmuxFocusStr {
+        text.map_or(CmuxFocusStr::ABSENT, |text| self.put(text))
+    }
+
+    /// `topology` as the app encodes it, every column with `reserved = 0`.
+    fn of(topology: &Topology) -> Wire {
+        let mut wire = Wire::default();
+        wire.workspace = Some(wire.put_opt(topology.workspace.as_deref()));
+        for pane in &topology.panes {
+            let tab_start = wire.tabs.len() as u32;
+            for tab in &pane.tabs {
+                let (id, surface) = (wire.put(&tab.id), wire.put_opt(tab.surface.as_deref()));
+                wire.tabs.push(CmuxFocusTab {
+                    id,
+                    surface,
+                    kind: kind_code(tab.kind),
+                    reserved: 0,
+                });
+            }
+            let (id, selected) = (wire.put(&pane.id), wire.put_opt(pane.selected.as_deref()));
+            let tab_count = wire.tabs.len() as u32 - tab_start;
+            wire.panes.push(CmuxFocusPane { id, selected, tab_start, tab_count });
+        }
+        for (screen, columns) in topology.screens.iter().enumerate() {
+            for column in columns {
+                let panes: Vec<&str> = column.panes.iter().map(String::as_str).collect();
+                let siblings: Vec<Option<&str>> = column
+                    .panes
+                    .iter()
+                    .map(|p| column.siblings.get(p).map(String::as_str))
+                    .collect();
+                wire.column(&column.id, screen as u32, &panes, &siblings, 0);
+            }
+        }
+        wire.screens = topology.screens.len() as u32;
+        wire
+    }
+
+    fn column(
+        &mut self,
+        id: &str,
+        screen: u32,
+        panes: &[&str],
+        siblings: &[Option<&str>],
+        flag: u32,
+    ) {
+        let pane_start = self.column_panes.len() as u32;
+        for (pane, sibling) in panes.iter().zip(siblings) {
+            let (pane, sibling) = (self.put(pane), self.put(sibling.unwrap_or("")));
+            self.column_panes.push(pane);
+            self.siblings.push(sibling);
+        }
+        let id = self.put(id);
+        let pane_count = panes.len() as u32;
+        self.columns.push(CmuxFocusColumn { id, screen, pane_start, pane_count, reserved: flag });
+    }
+
+    /// Adds a column flagged `reserved` (1: screen `screen`'s hidden panes).
+    fn flagged(mut self, id: &str, screen: u32, panes: &[&str], reserved: u32) -> Wire {
+        self.column(id, screen, panes, &vec![None; panes.len()], reserved);
+        self
+    }
+
+    fn send_to(&self, focus: *mut Focus) -> &CmuxFocusReply {
+        let topology = CmuxFocusTopology {
+            workspace: self.workspace.unwrap_or(CmuxFocusStr::ABSENT),
+            panes: self.panes.as_ptr(),
+            tabs: self.tabs.as_ptr(),
+            columns: self.columns.as_ptr(),
+            column_panes: self.column_panes.as_ptr(),
+            pane_count: self.panes.len() as u32,
+            tab_count: self.tabs.len() as u32,
+            column_count: self.columns.len() as u32,
+            column_pane_count: self.column_panes.len() as u32,
+            screen_count: self.screens,
+            reserved: 0,
+            column_siblings: self.siblings.as_ptr(),
+        };
+        unsafe {
+            &*cmux_focus_set_topology(focus, &topology, self.bytes.as_ptr(), self.bytes.len())
+        }
+    }
+}
+
+fn pane(id: &str) -> Value {
+    serde_json::json!({"id": id, "tabs": [{"id": format!("{id}-t"), "kind": "terminal"}], "selected": format!("{id}-t")})
+}
+
+/// Panes `shown`, one column each, of workspace `w`.
+fn shown(panes: &[&str]) -> Topology {
+    let columns: Vec<Value> = panes
+        .iter()
+        .map(|id| serde_json::json!({"id": format!("col-{id}"), "panes": [id]}))
+        .collect();
+    let listed: Vec<Value> = panes.iter().map(|id| pane(id)).collect();
+    serde_json::from_value(
+        serde_json::json!({"workspace": "w", "panes": listed, "screens": [columns]}),
+    )
+    .unwrap()
+}
+
+/// `zoomed` shown alone; `hidden` sent as its screen's flagged column.
+fn zoomed(zoomed: &str, hidden: &[&str]) -> Wire {
+    Wire::of(&shown(&[zoomed])).flagged("screen", 0, hidden, 1)
+}
+
+struct Handle(*mut Focus);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe { cmux_focus_free(self.0) }
+    }
+}
+
+impl Handle {
+    fn new() -> Handle {
+        Handle(cmux_focus_new())
+    }
+
+    fn state(&self) -> &FocusState {
+        unsafe { &*self.0 }.state()
+    }
+
+    fn focused(&self) -> Option<&str> {
+        self.state().pane.as_deref()
+    }
+
+    /// `kind` 0 FocusPane (keyboard), 1 SelectTab (CLI) of `pane`'s one tab.
+    fn event(&self, kind: u8, pane: &str) -> &CmuxFocusReply {
+        let mut bytes = pane.as_bytes().to_vec();
+        let a = CmuxFocusStr { offset: 0, len: pane.len() as u32 };
+        bytes.extend_from_slice(format!("{pane}-t").as_bytes());
+        let b = CmuxFocusStr { offset: pane.len() as u32, len: pane.len() as u32 + 2 };
+        let event = CmuxFocusEvent {
+            kind,
+            source: if kind == 0 { 1 } else { 2 },
+            target: 0,
+            target_keyboard: 0,
+            value: 0,
+            reserved: [0; 3],
+            list_count: 0,
+            reserved2: 0,
+            generation: 0,
+            a,
+            b: if kind == 0 { CmuxFocusStr::ABSENT } else { b },
+            c: CmuxFocusStr::ABSENT,
+            list: std::ptr::null(),
+        };
+        unsafe { &*cmux_focus_send(self.0, &event, bytes.as_ptr(), bytes.len()) }
+    }
+
+    fn walked(walk: &[&str]) -> Handle {
+        let handle = Handle::new();
+        Wire::of(&shown(&["a", "b", "c", "d"])).send_to(handle.0);
+        for pane in walk {
+            handle.event(0, pane);
+        }
+        handle
+    }
+}
+
+const WALK: [&str; 7] = ["c", "b", "a", "b", "c", "d", "c"];
+
+/// V3 and b1 through the C topology: the walk, C zoomed, then the close of C goes to D.
+#[test]
+fn a_zoomed_pane_closes_to_the_pane_used_last() {
+    let handle = Handle::walked(&WALK);
+    assert_eq!(zoomed("c", &["a", "b", "d"]).send_to(handle.0).ok, 1);
+    assert_eq!(handle.focused(), Some("c"));
+    assert_eq!(
+        handle.state().recent_panes(),
+        ["c", "d", "b", "a"],
+        "the zoom dropped hidden panes"
+    );
+    Wire::of(&shown(&["a", "b", "d"])).send_to(handle.0);
+    assert_eq!(handle.focused(), Some("d"));
+}
+
+/// b2: zoom, unzoom, close.
+#[test]
+fn a_pane_closes_to_the_pane_used_last_after_a_zoom_and_an_unzoom() {
+    let handle = Handle::walked(&WALK);
+    zoomed("c", &["a", "b", "d"]).send_to(handle.0);
+    Wire::of(&shown(&["a", "b", "c", "d"])).send_to(handle.0);
+    Wire::of(&shown(&["a", "b", "d"])).send_to(handle.0);
+    assert_eq!(handle.focused(), Some("d"));
+}
+
+/// b3: a hidden pane closes during the zoom: it leaves the history; the zoomed pane keeps the focus.
+#[test]
+fn a_hidden_pane_that_closes_leaves_the_history() {
+    let handle = Handle::walked(&["a", "c", "b"]);
+    zoomed("b", &["a", "c", "d"]).send_to(handle.0);
+    zoomed("b", &["a", "d"]).send_to(handle.0);
+    assert_eq!(handle.focused(), Some("b"));
+    assert_eq!(handle.state().recent_panes(), ["b", "a"]);
+}
+
+/// A hidden pane is no focus target: FocusPane is ignored, SelectTab is remembered only.
+#[test]
+fn a_hidden_pane_is_not_a_focus_target() {
+    let handle = Handle::walked(&["d", "b"]);
+    zoomed("b", &["a", "c", "d"]).send_to(handle.0);
+    handle.event(0, "d");
+    assert_eq!(handle.focused(), Some("b"), "a focus request reached a hidden pane");
+    let reply = handle.event(1, "d");
+    assert_eq!(handle.focused(), Some("b"), "a tab selection moved the focus to a hidden pane");
+    assert_eq!(reply.effect_count, 1, "only the remembered selection");
+}
+
+/// A floating pane (listed, in no column) is a focus target as before.
+#[test]
+fn a_floating_pane_is_still_a_focus_target() {
+    let handle = Handle::new();
+    let floating: Topology = serde_json::from_value(serde_json::json!({"workspace": "w",
+        "panes": [pane("a"), pane("f")], "screens": [[{"id": "col-a", "panes": ["a"]}]]}))
+    .unwrap();
+    Wire::of(&floating).send_to(handle.0);
+    handle.event(0, "f");
+    assert_eq!(handle.focused(), Some("f"));
+}
+
+/// The decode refuses a `reserved` other than 0 or 1, a hidden pane that is also listed or
+/// shown, and a pane hidden two times.
+#[test]
+fn a_flagged_column_that_breaks_the_encoding_is_refused() {
+    let cases = [
+        ("reserved 2", zoomed("c", &[]).flagged("x", 0, &["a"], 2)),
+        ("hidden and listed", zoomed("c", &["c"])),
+        ("hidden two times", zoomed("c", &["a"]).flagged("again", 0, &["a"], 1)),
+        ("hidden on no screen", Wire::of(&shown(&["c"])).flagged("screen", 4, &["a"], 1)),
+    ];
+    for (case, wire) in cases {
+        let handle = Handle::walked(&["a"]);
+        assert_eq!(wire.send_to(handle.0).ok, 0, "{case}");
+        assert_eq!(handle.focused(), Some("a"), "{case}: the state changed");
+    }
+}
+
+/// Every topology of the recorded focus corpus, sent through the C topology with every column
+/// at `reserved = 0`, gives the state byte for byte that the decoded JSON topology gives.
+#[test]
+fn reserved_zero_everywhere_gives_the_same_state_as_before() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/focus/corpus.json");
+    let corpus: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut checked = 0;
+    for sequence in corpus["sequences"].as_array().unwrap() {
+        let initial = serde_json::to_vec(&sequence["initial"]).unwrap();
+        let (c_path, rust_path) = (Handle::new(), Handle::new());
+        for handle in [&c_path, &rust_path] {
+            assert_eq!(
+                unsafe { cmux_focus_import_json(handle.0, initial.as_ptr(), initial.len()) },
+                0
+            );
+        }
+        for step in sequence["steps"].as_array().unwrap() {
+            let Some(topology) = step["event"].get("topology") else { continue };
+            let topology: Topology = serde_json::from_value(topology["_0"].clone()).unwrap();
+            assert_eq!(Wire::of(&topology).send_to(c_path.0).ok, 1);
+            unsafe { &mut *rust_path.0 }.set_topology(topology);
+            assert_eq!(
+                c_path.state().export().to_string(),
+                rust_path.state().export().to_string(),
+                "seed {}",
+                sequence["seed"]
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 300, "only {checked} topologies");
+}

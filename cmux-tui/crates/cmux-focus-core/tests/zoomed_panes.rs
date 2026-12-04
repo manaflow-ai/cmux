@@ -1,0 +1,175 @@
+//! A zoom is a view state (plans/cmux-next/close-focus.md, "Zoom"): Toggle Pane Zoom shows one
+//! pane of a screen alone and hides the others; it closes none of them. The topology lists the
+//! shown panes in `panes` and the columns, and the panes that exist and are not shown in
+//! `hidden`. The focus history keeps a hidden pane; nothing else reads `hidden`, so a hidden pane
+//! is never a focus target.
+//!
+//! Driven at the reducer's own boundary: events in, state and effects out. The same cases run
+//! through the C topology in cmux-layout-reducer-ffi's focus_zoom.rs.
+
+use cmux_focus_core::event::FocusEffect;
+use cmux_focus_core::reducer;
+use cmux_focus_core::state::FocusState;
+use cmux_focus_core::topology::Topology;
+use serde_json::{Value, json};
+
+fn send(state: &mut FocusState, event: Value) -> Vec<FocusEffect> {
+    let mut effects = Vec::new();
+    reducer::reduce(state, &serde_json::from_value(event).unwrap(), &mut effects);
+    effects
+}
+
+fn pane(id: &str) -> Value {
+    json!({"id": id, "tabs": [{"id": format!("{id}-t"), "kind": "terminal"}], "selected": format!("{id}-t")})
+}
+
+/// Workspace `workspace` with panes `all`, one column each; with `zoomed`, only that pane is
+/// shown and the others are hidden.
+fn layout(workspace: &str, all: &[&str], zoomed: Option<&str>) -> Topology {
+    let shown: Vec<&str> = match zoomed {
+        Some(id) => vec![id],
+        None => all.to_vec(),
+    };
+    let hidden: Vec<&str> = all.iter().copied().filter(|id| !shown.contains(id)).collect();
+    let columns: Vec<Value> =
+        shown.iter().map(|id| json!({"id": format!("col-{id}"), "panes": [id]})).collect();
+    let panes: Vec<Value> = shown.iter().map(|id| pane(id)).collect();
+    serde_json::from_value(
+        json!({"workspace": workspace, "panes": panes, "screens": [columns], "hidden": hidden}),
+    )
+    .unwrap()
+}
+
+/// What the app sends: `set_topology`, which returns false for a topology the state is settled on.
+fn show(state: &mut FocusState, topology: Topology) -> (bool, Vec<FocusEffect>) {
+    let mut effects = Vec::new();
+    let changed = reducer::set_topology(state, topology, &mut effects);
+    (changed, effects)
+}
+
+fn focus(state: &mut FocusState, pane: &str) -> Vec<FocusEffect> {
+    send(state, json!({"focusPane": {"_0": pane, "source": "keyboard"}}))
+}
+
+fn focused(state: &FocusState) -> Option<&str> {
+    state.pane.as_deref()
+}
+
+/// Columns A B C D shown, the keys visit `walk` in order.
+fn walked(walk: &[&str]) -> FocusState {
+    let mut state = FocusState::default();
+    show(&mut state, layout("w", &["a", "b", "c", "d"], None));
+    for pane in walk {
+        focus(&mut state, pane);
+    }
+    state
+}
+
+const WALK: [&str; 7] = ["c", "b", "a", "b", "c", "d", "c"];
+
+/// V3 and b1: the keys visit C B A B C D C, C is zoomed, then Cmd-W closes C. The pane used
+/// last before C is D.
+#[test]
+fn closing_a_zoomed_pane_focuses_the_pane_used_last() {
+    let mut state = walked(&WALK);
+    show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
+    assert_eq!(focused(&state), Some("c"), "set-up: the zoom moved the focus");
+    assert_eq!(state.recent_panes(), ["c", "d", "b", "a"], "the zoom dropped hidden panes");
+    show(&mut state, layout("w", &["a", "b", "d"], None));
+    assert_eq!(focused(&state), Some("d"), "the pane used last before the zoomed pane");
+}
+
+/// b2: a zoom and an unzoom leave the history as it was; Cmd-W on C afterwards goes to D.
+#[test]
+fn closing_a_pane_after_a_zoom_and_an_unzoom_focuses_the_pane_used_last() {
+    let mut state = walked(&WALK);
+    show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
+    show(&mut state, layout("w", &["a", "b", "c", "d"], None));
+    assert_eq!(state.recent_panes(), ["c", "d", "b", "a"]);
+    show(&mut state, layout("w", &["a", "b", "d"], None));
+    assert_eq!(focused(&state), Some("d"));
+}
+
+/// b3: the shell of a hidden pane exits while another pane is zoomed. The closed pane leaves
+/// the history, the other hidden pane stays, and the zoomed pane keeps the focus, before and
+/// after the unzoom.
+#[test]
+fn a_hidden_pane_that_closes_leaves_the_history_and_the_focus_stays() {
+    let mut state = walked(&["a", "c", "b"]);
+    show(&mut state, layout("w", &["a", "b", "c"], Some("b")));
+    let (_, effects) = show(&mut state, layout("w", &["a", "b"], Some("b")));
+    assert_eq!(focused(&state), Some("b"));
+    assert!(!effects.iter().any(|e| matches!(e, FocusEffect::RevealPane { .. })), "{effects:?}");
+    assert_eq!(state.recent_panes(), ["b", "a"]);
+    show(&mut state, layout("w", &["a", "b"], None));
+    assert_eq!(focused(&state), Some("b"));
+}
+
+/// The same zoomed topology again changes nothing: a hidden pane in the history does not make
+/// the state look unsettled.
+#[test]
+fn an_equal_zoomed_topology_changes_nothing() {
+    let mut state = walked(&WALK);
+    show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
+    let (changed, effects) = show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
+    assert!(!changed, "{effects:?}");
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+/// A focus request for a hidden pane is ignored, and a tab selection in one is a remembered
+/// selection only: the zoomed pane keeps the focus.
+#[test]
+fn a_hidden_pane_is_not_a_focus_target() {
+    let mut state = walked(&["b", "d"]);
+    focus(&mut state, "b");
+    show(&mut state, layout("w", &["a", "b", "c", "d"], Some("b")));
+    let effects = focus(&mut state, "d");
+    assert_eq!(focused(&state), Some("b"), "a focus request reached a hidden pane");
+    let moved = |e: &FocusEffect| {
+        matches!(e, FocusEffect::RevealPane { .. } | FocusEffect::MoveResponder { .. })
+    };
+    assert!(!effects.iter().any(moved), "{effects:?}");
+    let effects =
+        send(&mut state, json!({"selectTab": {"pane": "d", "tab": "d-t", "source": "cli"}}));
+    assert_eq!(focused(&state), Some("b"), "a tab selection moved the focus to a hidden pane");
+    assert_eq!(effects, [FocusEffect::Select { pane: "d".into(), tab: "d-t".into() }]);
+}
+
+/// No fallback picks a hidden pane: the first show of a zoomed workspace focuses the zoomed
+/// pane, and a close that leaves no history pane on the screen goes to a shown pane.
+#[test]
+fn no_fallback_picks_a_hidden_pane() {
+    let mut state = FocusState::default();
+    show(&mut state, layout("w", &["a", "b", "c"], Some("c")));
+    assert_eq!(focused(&state), Some("c"));
+    show(&mut state, layout("v", &["x", "y"], Some("y")));
+    assert_eq!(focused(&state), Some("y"));
+    // Two screens: the focused one closes while the other shows only its zoomed pane.
+    let mut state = FocusState::default();
+    let two: Topology = serde_json::from_value(json!({"workspace": "w",
+        "panes": [pane("s"), pane("z")],
+        "screens": [[{"id": "one", "panes": ["s"]}], [{"id": "two", "panes": ["z"]}]],
+        "hidden": ["a"]}))
+    .unwrap();
+    show(&mut state, two);
+    assert_eq!(focused(&state), Some("s"));
+    let one: Topology = serde_json::from_value(json!({"workspace": "w", "panes": [pane("z")],
+        "screens": [[{"id": "two", "panes": ["z"]}]], "hidden": ["a"]}))
+    .unwrap();
+    show(&mut state, one);
+    assert_eq!(focused(&state), Some("z"), "the fallback picked a pane the zoom hides");
+}
+
+/// A floating pane (listed, in no column) is a focus target exactly as before.
+#[test]
+fn a_floating_pane_is_still_a_focus_target() {
+    let mut state = FocusState::default();
+    let floating: Topology = serde_json::from_value(json!({"workspace": "w",
+        "panes": [pane("a"), pane("f")], "screens": [[{"id": "col-a", "panes": ["a"]}]]}))
+    .unwrap();
+    show(&mut state, floating.clone());
+    focus(&mut state, "f");
+    assert_eq!(focused(&state), Some("f"));
+    focus(&mut state, "a");
+    assert_eq!(state.recent_panes(), ["a", "f"]);
+}
