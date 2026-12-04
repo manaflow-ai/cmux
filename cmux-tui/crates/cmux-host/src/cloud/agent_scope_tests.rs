@@ -97,6 +97,8 @@ fn the_named_verbs_are_all_there() {
         "rename-workspace",
         "preview",
         "message-agent",
+        "wait-ci",
+        "worktree",
     ] {
         assert!(VERBS.iter().any(|v| v.id == id), "{id}");
     }
@@ -115,6 +117,12 @@ fn the_cli_routes_by_the_table() {
     assert_eq!(cli_route(&["chat", "move", "--on", "local"]), CliRoute::Verb("move-chat"));
     assert!(matches!(cli_route(&["machine", "pause"]), CliRoute::Missing(_)));
     assert!(matches!(cli_route(&["workspace", "rename", "x"]), CliRoute::Missing(_)));
+    assert_eq!(cli_route(&["wait", "pr", "12"]), CliRoute::Verb("wait-ci"));
+    assert_eq!(cli_route(&["wait", "run", "987", "--timeout", "600"]), CliRoute::Verb("wait-ci"));
+    assert_eq!(cli_route(&["pr-wait", "12"]), CliRoute::Verb("wait-ci"));
+    assert_eq!(cli_route(&["worktree", "add", "fix-a"]), CliRoute::Verb("worktree"));
+    // Cleaning other chats' worktrees is not an agent's verb here.
+    assert_eq!(cli_route(&["worktree", "clean"]), CliRoute::Refused);
     assert_eq!(cli_route(&["github", "credential", "get"]), CliRoute::Plumbing);
     assert_eq!(cli_route(&["agent", "hook", "emit"]), CliRoute::Plumbing);
     assert_eq!(cli_route(&[]), CliRoute::Plumbing);
