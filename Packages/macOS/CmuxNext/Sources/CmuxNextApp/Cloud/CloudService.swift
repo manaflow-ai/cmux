@@ -712,12 +712,12 @@ final class CloudService {
     /// `creation` moves to its `creating` stage when the request is sent.
     /// `startedByPerson`: the person's own gesture in this app (`ownCreate`: one no agent, script or socket run started, sent as the person); any other
     /// create goes out at once on a paid plan (a person's create at the cap gets the cap card, ``CloudMachineCap``; ``agentCreatePolicy`` or the legacy opt-in `cloud.askBeforeAgentCreate` asks first) (``CloudMachineCreateFlow``); `askedBy` names the agent chat that asked.
-    /// `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
+    /// `folder`: a chat's folder, which names an unnamed machine. `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
     /// not store the idle pause gets it through `PUT /api/vm/{id}/idle-pause` right after.
     /// `proceed` checks that the same account still owns the request before a create or a pause
     /// at the cap, and after the server answers before the machine joins this Mac's list.
     func createMachine(name: String?, creation: CloudMachineCreation? = nil, startedByPerson: Bool, ownCreate: Bool = false, capCard: Bool = true, askedBy: String? = nil,
-                       request: CloudMachineRequest = CloudMachineRequest(),
+                       folder: String? = nil, request: CloudMachineRequest = CloudMachineRequest(),
                        onAppServerSent: (@MainActor @Sendable (String, CloudCreateRoute) async throws -> Void)? = nil,
                        proceed: () throws -> Void = {}) async throws -> CloudMachineSession {
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
@@ -733,7 +733,7 @@ final class CloudService {
         } else if name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             name = CloudMachine.defaultName(
                 taken: machines.cloud.map(\.machine.title) + creations.all.compactMap(\.pinnedMachineName) + machineNamesInFlight,
-                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:))
+                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:), folder: folder)
         }
         creation?.pinnedMachineName = name
         // Held until this create ends, typed names included, so a default picked meanwhile is another one.
