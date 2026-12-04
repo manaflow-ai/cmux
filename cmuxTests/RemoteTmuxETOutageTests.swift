@@ -53,7 +53,7 @@ import Testing
         let pendingAfterTimeouts = host.connection.pendingCommandKindsForTesting.count
 
         // Ten more minutes of silence. Nothing is sent and nothing is replaced in that time.
-        await host.clock.advance(by: 600)
+        host.clock.advance(by: 600)
         #expect(host.connection.connectionState == .connected)
         #expect(host.connection.processGeneration == generation)
         #expect(
@@ -63,7 +63,7 @@ import Testing
 
         // et reconnects: everything sent during the outage is answered, in order.
         host.resume()
-        await host.settle()
+        await host.settle(until: { host.view.workspaces.map(\.windowIds) == [["@1", "@7"]] })
 
         #expect(host.connection.connectionState == .connected)
         #expect(host.connection.processGeneration == generation)
@@ -93,8 +93,9 @@ import Testing
                 "display-message -p first", timeout: 30, reconnectOnTimeout: true)
         }
         await host.clock.waitForSleepers(1)
-        await host.clock.advance(by: 30)
-        #expect(first.isUnanswered, "a timed-out query must still report back to its caller")
+        host.clock.advance(by: 30)
+        #expect(await first.waitForOutcome(), "a timed-out query must still report back to its caller")
+        #expect(first.isUnanswered)
         #expect(host.connection.connectionState == .connected)
 
         let second = OutcomeBox()
@@ -105,7 +106,7 @@ import Testing
         await host.clock.waitForSleepers(1)
 
         host.resume()
-        await host.settle()
+        await host.settle(until: { second.outcome != nil })
 
         #expect(second.outcome?.lines == ["reply to display-message -p second"])
         #expect(host.connection.pendingCommandKindsForTesting.isEmpty)
@@ -132,14 +133,98 @@ import Testing
     }
 }
 
+/// How long a wait in these tests may take before it counts as a failure. It bounds only the
+/// failure path: every wait returns the moment its condition holds, so load can make a pass slower
+/// but cannot turn it into a failure.
+private let failureDeadlineSeconds = 10
+
+/// Waiters on conditions the test can name, each resumed by the code that changes the state.
+///
+/// The owner calls ``recheck()`` after every change, and a waiter resumes as soon as its
+/// condition holds.
+@MainActor
+private final class ConditionWaiters {
+    private struct Waiter {
+        let condition: () -> Bool
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
+    private var waiters: [UUID: Waiter] = [:]
+
+    /// Returns true once `condition` holds, or false if it still does not at the deadline.
+    func wait(for condition: @escaping () -> Bool) async -> Bool {
+        if condition() { return true }
+        let id = UUID()
+        let deadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(failureDeadlineSeconds))
+            self?.finish(id, met: false)
+        }
+        defer { deadline.cancel() }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            waiters[id] = Waiter(condition: condition, continuation: continuation)
+        }
+    }
+
+    func recheck() {
+        for (id, waiter) in waiters where waiter.condition() { finish(id, met: true) }
+    }
+
+    private func finish(_ id: UUID, met: Bool) {
+        waiters.removeValue(forKey: id)?.continuation.resume(returning: met)
+    }
+}
+
+/// Checks `condition` between main-actor turns until it holds or the failure deadline passes,
+/// running `step` before each check. For state that announces no change of its own, such as
+/// the view's reconcile flag.
+@MainActor
+private func poll(until condition: () -> Bool, step: () -> Void = {}) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(failureDeadlineSeconds)
+    while true {
+        step()
+        if condition() { return true }
+        if ContinuousClock.now >= deadline { return false }
+        await Task { @MainActor in }.value
+    }
+}
+
 /// Holds what a query reported, written from the task awaiting it.
 @MainActor
 private final class OutcomeBox {
-    var outcome: RemoteTmuxRawQueryOutcome?
+    private let changes = ConditionWaiters()
+
+    var outcome: RemoteTmuxRawQueryOutcome? {
+        didSet { changes.recheck() }
+    }
 
     var isUnanswered: Bool {
         if case .unanswered = outcome { return true }
         return false
+    }
+
+    /// Waits for the query to report. False if it had not by the deadline.
+    func waitForOutcome() async -> Bool {
+        await changes.wait { [unowned self] in outcome != nil }
+    }
+}
+
+/// Holds every answer an activity query's completion was called with.
+@MainActor
+private final class ActivityBox {
+    private let changes = ConditionWaiters()
+    private(set) var results: [[Int: RemoteTmuxPaneForegroundState]?] = []
+
+    /// Called once, with nil, when the query fell back to the cached state.
+    var fellBackToCache: Bool { results.count == 1 && results[0] == nil }
+
+    func record(_ states: [Int: RemoteTmuxPaneForegroundState]?) {
+        results.append(states)
+        changes.recheck()
+    }
+
+    /// Waits for the completion to be called. False if it had not been by the deadline.
+    func waitForResult() async -> Bool {
+        await changes.wait { [unowned self] in !results.isEmpty }
     }
 }
 
@@ -154,8 +239,7 @@ private final class ManualTimeoutClock {
 
     private var now: Double = 0
     private var sleepers: [Sleeper] = []
-
-    var sleeperCount: Int { sleepers.count }
+    private let registrations = ConditionWaiters()
 
     func sleep(seconds: Double) async {
         let id = UUID()
@@ -166,28 +250,29 @@ private final class ManualTimeoutClock {
                     return
                 }
                 sleepers.append(Sleeper(id: id, deadline: now + seconds, continuation: continuation))
+                registrations.recheck()
             }
         } onCancel: {
             Task { @MainActor in self.wake(id) }
         }
     }
 
-    /// Moves time forward and lets every task woken by it run until the main actor is idle again.
-    func advance(by seconds: Double) async {
+    /// Moves time forward and wakes every timeout that is now due. The woken timeouts run on the
+    /// main actor after this returns, so a caller waits for what it needs next: the query's
+    /// outcome, the next timeout being armed, or the reconcile giving up.
+    func advance(by seconds: Double) {
         now += seconds
         let due = sleepers.filter { $0.deadline <= now }
         sleepers.removeAll { $0.deadline <= now }
         for sleeper in due { sleeper.continuation.resume() }
-        await drainMainActor()
     }
 
     /// Waits until at least `count` timeouts are armed. A query arms its timeout from a task of its
-    /// own, so the timer exists a few main-actor turns after the send.
+    /// own, so the timer exists some main-actor turns after the send; each one that arms wakes
+    /// this wait.
     func waitForSleepers(_ count: Int) async {
-        for _ in 0..<200 where sleepers.count < count {
-            await Task { @MainActor in }.value
-        }
-        if sleepers.count < count {
+        let armed = await registrations.wait { [unowned self] in sleepers.count >= count }
+        if !armed {
             Issue.record("expected \(count) armed timeouts, found \(sleepers.count)")
         }
     }
@@ -201,10 +286,6 @@ private final class ManualTimeoutClock {
     private func wake(_ id: UUID) {
         guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
         sleepers.remove(at: index).continuation.resume()
-    }
-
-    private func drainMainActor() async {
-        for _ in 0..<50 { await Task { @MainActor in }.value }
     }
 }
 
@@ -281,10 +362,11 @@ private final class OutageViewHost {
         )
     }
 
-    /// Enters control mode, drains the attach block, and lets the first reconcile finish.
+    /// Enters control mode, drains the attach block, and lets the first reconcile publish the
+    /// session.
     func connect() async {
         feed("\u{1b}P1000p%begin 1 1 0\n%end 1 1 0\n")
-        await settle()
+        await settle(until: { [unowned self] in !view.workspaces.isEmpty })
     }
 
     func feed(_ text: String) {
@@ -297,26 +379,32 @@ private final class OutageViewHost {
     /// The network returns, and the transport delivers everything owed, in order.
     func resume() { silent = false }
 
-    /// Lets the reconcile's first query time out after 15 seconds and its retry after 30.
+    /// Lets the reconcile's first query time out after 15 seconds and its retry after 30, then
+    /// waits for the reconcile to give up. The retry's timeout decides what happens to the stream
+    /// before it reports back, so the stream's fate is settled once the reconcile has ended.
     func runQueryTimeouts() async {
         await clock.waitForSleepers(1)
-        await clock.advance(by: 15)
+        clock.advance(by: 15)
         await clock.waitForSleepers(1)
-        await clock.advance(by: 30)
+        clock.advance(by: 30)
+        let gaveUp = await poll(until: { [unowned self] in !view.isReconciling })
+        if !gaveUp {
+            Issue.record("the reconcile was still running after both of its queries timed out")
+        }
     }
 
-    /// Answers queued commands until the view is quiet: no command waiting for a reply and no
-    /// reconcile running or queued.
-    func settle() async {
-        for _ in 0..<2_000 {
-            await Task { @MainActor in }.value
-            answerPendingCommands()
-            guard isQuiet else { continue }
-            await Task { @MainActor in }.value
-            if isQuiet { return }
+    /// Answers queued commands until `condition` holds and the view is quiet: no command waiting
+    /// for a reply and no reconcile running or queued.
+    ///
+    /// The condition names the state the caller is waiting for. Quiet alone is not enough,
+    /// because a reconcile that has been asked for runs from a task of its own and is not counted
+    /// as running until that task starts.
+    func settle(until condition: () -> Bool) async {
+        let settled = await poll(until: { isQuiet && condition() }, step: answerPendingCommands)
+        if !settled {
+            let pending = connection.pendingCommandKindsForTesting
+            Issue.record("the view never settled: pending=\(pending) reconciling=\(view.isReconciling)")
         }
-        let pending = connection.pendingCommandKindsForTesting
-        Issue.record("the view never went quiet: pending=\(pending) reconciling=\(view.isReconciling)")
     }
 
     private var isQuiet: Bool {
