@@ -1,0 +1,140 @@
+# Throwaway benchmark (lane/ns-bench only; never merged). Times the NEXT NIGHTLY's
+# Release compile (nightly-next-train.yml's build job: check-release-compile.sh --nightly)
+# and the iOS CI build (CmuxMobileLinkFFI.xcframework + CmuxMobileKit build-for-testing)
+# on Namespace's largest macOS shape, cold then warm from a Namespace cache volume.
+name: ns-bench (throwaway)
+on:
+  push:
+    branches: [lane/ns-bench]
+permissions:
+  contents: read
+concurrency:
+  group: ns-bench-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  mac-cold:
+    name: mac release compile (cold)
+    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-mac-release, nscloud-cache-size-50gb]
+    timeout-minutes: 120
+    env:
+      BENCH_BACK: "24"
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+    steps: &mac_steps
+      - name: Host
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; df -h / ; mount | grep -i -E 'cache|nsc' || true
+          ls -d /Applications/Xcode*.app; echo "NSC_CACHE_PATH=${NSC_CACHE_PATH:-}"; ls -la /cache 2>&1 | head
+          date -u +%s > "$RUNNER_TEMP/job-start"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 40
+      - name: Bench commit (cold builds an older first-parent commit, warm the tip, as nightly to nightly)
+        run: |
+          if [[ "${BENCH_BACK:-0}" != 0 ]]; then git checkout --detach "HEAD~${BENCH_BACK}"; fi
+          git log -1 --format='bench commit %H %ci' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Select Xcode
+        run: |
+          if ! ./scripts/select-ci-xcode.sh; then
+            app="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | head -1)"
+            echo "pool pin missing; using $app"
+            CMUX_CI_XCODE_APP="$app" ./scripts/select-ci-xcode.sh
+          fi
+      - name: Cache volume
+        run: |
+          root="${NSC_CACHE_PATH:-/cache}"
+          sudo mkdir -p "$root/bench" && sudo chown -R "$(id -u)" "$root/bench"
+          mkdir -p "$root/bench/swiftpm-caches" "$root/bench/swiftpm-config" "$HOME/Library/Caches"
+          rm -rf "$HOME/Library/Caches/org.swift.swiftpm"; ln -s "$root/bench/swiftpm-caches" "$HOME/Library/Caches/org.swift.swiftpm"
+          echo "BENCH_DD=$root/bench/dd" >> "$GITHUB_ENV"
+          du -sh "$root/bench"/* 2>/dev/null || true
+      - name: Release compile (NIGHTLY flags)
+        env:
+          CMUX_GITHUB_GIT_TOKEN: ${{ github.token }}
+        run: |
+          start=$(date +%s)
+          scripts/cmux-next/check-release-compile.sh --nightly "$BENCH_DD"
+          secs=$(( $(date +%s) - start ))
+          echo "RELEASE_COMPILE_SECONDS=$secs"
+          echo "release compile: $secs s ($(sysctl -n machdep.cpu.brand_string), $(xcodebuild -version | head -1))" >> "$GITHUB_STEP_SUMMARY"
+      - name: Job wall
+        if: always()
+        run: |
+          echo "job wall (from Host step): $(( $(date -u +%s) - $(cat "$RUNNER_TEMP/job-start") )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "${NSC_CACHE_PATH:-/cache}/bench"/* 2>/dev/null || true
+
+  mac-warm:
+    name: mac release compile (warm)
+    needs: mac-cold
+    if: ${{ !cancelled() }}
+    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-mac-release, nscloud-cache-size-50gb]
+    timeout-minutes: 120
+    env:
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+    steps: *mac_steps
+
+  ios-cold:
+    name: ios build (cold)
+    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-ios-build, nscloud-cache-size-50gb]
+    timeout-minutes: 120
+    env:
+      BENCH_BACK: "24"
+    steps: &ios_steps
+      - name: Host
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers
+          date -u +%s > "$RUNNER_TEMP/job-start"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - name: Bench commit (cold builds an older first-parent commit, warm the tip, as nightly to nightly)
+        run: |
+          if [[ "${BENCH_BACK:-0}" != 0 ]]; then git checkout --detach "HEAD~${BENCH_BACK}"; fi
+          git log -1 --format='bench commit %H %ci' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Select Xcode
+        run: |
+          if ! ./scripts/select-ci-xcode.sh; then
+            app="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | head -1)"
+            echo "pool pin missing; using $app"
+            CMUX_CI_XCODE_APP="$app" ./scripts/select-ci-xcode.sh
+          fi
+      - name: Cache volume
+        run: |
+          root="${NSC_CACHE_PATH:-/cache}"
+          sudo mkdir -p "$root/bench" && sudo chown -R "$(id -u)" "$root/bench"
+          mkdir -p "$root/bench/cargo-target" "$root/bench/swiftpm-caches" "$HOME/Library/Caches"
+          rm -rf "$HOME/Library/Caches/org.swift.swiftpm"; ln -s "$root/bench/swiftpm-caches" "$HOME/Library/Caches/org.swift.swiftpm"
+          rm -rf cmux-next-ios/rust/target; ln -s "$root/bench/cargo-target" cmux-next-ios/rust/target
+          echo "BENCH_DD=$root/bench/dd-ios-sim" >> "$GITHUB_ENV"
+          du -sh "$root/bench"/* 2>/dev/null || true
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Build CmuxMobileLinkFFI.xcframework
+        env:
+          JOBS: "12"
+        run: |
+          start=$(date +%s)
+          bash cmux-next-ios/rust/scripts/build-xcframework.sh
+          echo "ios xcframework: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: CmuxMobileKit build-for-testing (iOS Simulator)
+        working-directory: cmux-next-ios/CmuxMobileKit
+        run: |
+          start=$(date +%s)
+          xcodebuild build-for-testing -scheme CmuxMobileKit-Package -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -enableCodeCoverage NO -derivedDataPath "$BENCH_DD" CODE_SIGNING_ALLOWED=NO -quiet
+          echo "ios kit build-for-testing: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Job wall
+        if: always()
+        run: |
+          echo "job wall (from Host step): $(( $(date -u +%s) - $(cat "$RUNNER_TEMP/job-start") )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ios-warm:
+    name: ios build (warm)
+    needs: ios-cold
+    if: ${{ !cancelled() }}
+    runs-on: [nscloud-macos-tahoe-arm64-12x28-with-cache, nscloud-cache-tag-cmux-next-ios-build, nscloud-cache-size-50gb]
+    timeout-minutes: 120
+    steps: *ios_steps
