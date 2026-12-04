@@ -1,8 +1,11 @@
 #if os(iOS)
 import AVFoundation
 import CmuxMobileDesign
+import os
 import SwiftUI
 import UIKit
+
+private let log = Logger(subsystem: "dev.cmux.mobile", category: "browser-stream")
 
 /// The live page of a streamed browser tab: the Mac's frames, laid out
 /// between the status bar and the tab toolbar at this phone's size, with
@@ -364,6 +367,17 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         didSet { if controls != oldValue { keyBar?.controls = controls } }
     }
     private var keyBar: StreamKeyBar?
+    /// The picture that was on the layer, held in its frame while the layer changes to a
+    /// picture of a new size: the layer draws an enqueued picture a frame or more after the
+    /// layout commits, and for that long the old picture, fitted into the new frame, lost
+    /// width (I30: 227 of 390 pt in a UI test on an iPhone 16e). Its black backing covers the
+    /// new frame too, so nothing else shows around it.
+    private let held = CALayer()
+    private let heldPicture = CALayer()
+    /// The size of the picture the layer is changing to, while `held` shows.
+    private var awaitedPicture: CGSize?
+    private var heldUntil: CFTimeInterval = 0
+    private var heldWatch: CADisplayLink?
     /// Find in page: the system find bar; the Mac's browser finds (`rb.find`).
     private lazy var finder = StreamedBrowserFindController(model: model)
 
@@ -378,11 +392,18 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         clipsToBounds = true
         video.removeFromSuperlayer()
         layer.addSublayer(video)
+        held.backgroundColor = UIColor.black.cgColor
+        held.isHidden = true
+        heldPicture.contentsGravity = .resize
+        held.addSublayer(heldPicture)
+        layer.insertSublayer(held, above: video)
         // A picture of a new size (the Mac answered a new page size): it draws and the layer
-        // is laid out for it in one main-thread turn. Until then every layout keeps the frame
-        // of the picture still on the layer (`pictureSize`).
-        model.decoder.setPictureResize { [weak self] _, draw in
+        // is laid out for it in one main-thread turn, the old picture held over it until the
+        // layer shows the new one. Until then every layout keeps the frame of the picture
+        // still on the layer (`pictureSize`).
+        model.decoder.setPictureResize { [weak self] size, previous, draw in
             DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.hold(previous, until: size) }
                 draw()
                 MainActor.assumeIsolated { self?.placeVideo() }
             }
@@ -462,6 +483,44 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
             return CGRect(origin: .zero, size: page)
         }
         return CGRect(x: 0, y: 0, width: width, height: (width * picture.height / picture.width).rounded())
+    }
+
+    /// Holds `previous` in the frame the layer showed it in, over a black backing as tall as
+    /// the frame of a picture of `size`, until the layer shows that picture.
+    fileprivate func hold(_ previous: BrowserVideoDecoder.PictureImage?, until size: CGSize) {
+        guard let previous, video.frame.width > 0 else { return }
+        let next = Self.videoFrame(width: bounds.width, page: pageSize, picture: size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        held.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(video.frame.maxY, next.maxY))
+        heldPicture.frame = video.frame
+        heldPicture.contents = previous.image
+        held.isHidden = false
+        CATransaction.commit()
+        awaitedPicture = size
+        // The layer shows a picture within a few frames; past this it lets go anyway.
+        heldUntil = CACurrentMediaTime() + 0.5
+        guard heldWatch == nil else { return }
+        let watch = CADisplayLink(target: self, selector: #selector(watchHeld(_:)))
+        watch.add(to: .main, forMode: .common)
+        heldWatch = watch
+    }
+
+    /// Each frame while `held` shows: lets go once the layer shows the awaited picture.
+    @objc private func watchHeld(_ link: CADisplayLink) {
+        let shown = video.sampleBufferRenderer.copyDisplayedPixelBuffer()
+            .map { CGSize(width: CVPixelBufferGetWidth($0), height: CVPixelBufferGetHeight($0)) }
+        let drawn = shown != nil && shown == awaitedPicture
+        guard drawn || link.timestamp >= heldUntil else { return }
+        if !drawn { log.info("held picture let go at its deadline: the layer showed \(String(describing: shown)), awaiting \(String(describing: self.awaitedPicture))") }
+        link.invalidate()
+        heldWatch = nil
+        awaitedPicture = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        held.isHidden = true
+        heldPicture.contents = nil
+        CATransaction.commit()
     }
 
     fileprivate func placeVideo() {

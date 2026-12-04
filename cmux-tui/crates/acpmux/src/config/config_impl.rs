@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "file_section.rs"]
+mod file_section;
+
 impl Config {
     /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it
     /// is set, else on exactly where `directPort` names a port (not 0).

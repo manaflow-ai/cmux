@@ -1689,11 +1689,10 @@ fn announce_machine_wake_value(info: &Value) {
     }
 }
 
+/// config.json's `machineWake` alone: a whole load cost each send 0.4-0.7 s (`file_section.rs`).
 fn machine_wake_enabled() -> bool {
-    crate::config::Config::load()
-        .ok()
-        .and_then(|config| config.machine_wake)
-        .is_some_and(|config| config.enabled)
+    let wake = crate::config::Config::section::<Option<crate::config::MachineWakeConfig>>;
+    wake("machineWake").flatten().is_some_and(|config| config.enabled)
 }
 
 async fn dispatch(client: Arc<Client>, args: DispatchArgs, json_out: bool) -> Result<()> {

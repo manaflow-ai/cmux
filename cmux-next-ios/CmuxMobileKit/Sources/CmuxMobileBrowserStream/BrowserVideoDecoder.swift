@@ -53,7 +53,16 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// picture fitted, shrunk in both dimensions, into the keyboard-shortened page).
     /// `pictureSize` becomes the new size only in `draw`: a layout before it (the keyboard's
     /// rise lays the page out every frame) keeps the frame of the picture still on the layer.
-    public typealias PictureResize = @Sendable (_ pixels: CGSize, _ draw: @escaping Draw) -> Void
+    /// The layer draws an enqueued picture a frame or more after the layout commits, so
+    /// `previous` (the picture on the layer until now; nil before the first) is for the host
+    /// to hold in its frame until the layer shows the new one.
+    public typealias PictureResize = @Sendable (_ pixels: CGSize, _ previous: PictureImage?, _ draw: @escaping Draw) -> Void
+    /// A shown picture as an image, for the host to hold over the layer.
+    public struct PictureImage: @unchecked Sendable {
+        public let image: CGImage
+        /// Its pixel size.
+        public var size: CGSize { CGSize(width: image.width, height: image.height) }
+    }
     private struct Shared {
         var resize: PictureResize?
         /// The picture on the layer (set as it draws).
@@ -70,6 +79,8 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     private var waitingPixels: CVPixelBuffer?
     /// The newest picture's size drawn or handed to the host (decode queue).
     private var offeredSize: CGSize?
+    /// The newest picture drawn or handed to the host (decode queue).
+    private var offeredPixels: CVPixelBuffer?
 
     public init(layer: AVSampleBufferDisplayLayer = AVSampleBufferDisplayLayer()) {
         self.layer = layer
@@ -263,6 +274,8 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
             return
         }
         let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+        let previous = offeredPixels
+        offeredPixels = pixels
         guard size != offeredSize else { return enqueue(pixels) }
         offeredSize = size
         let picture = Picture(pixels: pixels)
@@ -274,7 +287,7 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         }
         guard let resize = shared.withLock({ $0.resize }) else { return draw() }
         awaitingLayout = true
-        resize(size) { [self] in
+        resize(size, previous.flatMap(Self.image)) { [self] in
             draw()
             queue.async { [self] in
                 awaitingLayout = false
@@ -284,6 +297,13 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
                 show(next)
             }
         }
+    }
+
+    /// `pixels` as an image (only when the picture's size changes: the keyboard shows or hides).
+    private static func image(_ pixels: CVPixelBuffer) -> PictureImage? {
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr, let image else { return nil }
+        return PictureImage(image: image)
     }
 
     /// A decoded picture handed to the main thread for one draw (the layer's renderer

@@ -32,6 +32,26 @@ import Testing
         }
     }
 
+    /// I61 (Aziz's iPhone 16 Plus, dark, a 127.0.0.1 error page): the kit's ‹ › dock sat on the
+    /// left end of the bottom address, so only ".1" of "127.0.0.1" showed. The row lays out all
+    /// three itself: at every iPhone width, with or without ‹ › or Keyboard, nothing overlaps and
+    /// everything stays on screen.
+    @Test func nothingOverlapsAtAnyWidth() {
+        for width in stride(from: CGFloat(320), through: 440, by: 1) {
+            for (history, keyboard) in [(true, true), (true, false), (false, true), (false, false)] {
+                let row = metrics.frames(width: width, history: history, keyboard: keyboard)
+                let label = metrics.labelFrame(in: row.address, slots: true)
+                #expect(row.address.width > 0 && label.width > 0, "width \(width)")
+                #expect(row.address.minX >= metrics.side && row.address.maxX <= width - metrics.side, "width \(width)")
+                for other in [row.history, row.keyboard].compactMap({ $0 }) {
+                    #expect(other.intersection(row.address).isNull, "width \(width): \(other) overlaps \(row.address)")
+                    #expect(other.minX >= 0 && other.maxX <= width, "width \(width)")
+                }
+                if let h = row.history { #expect(label.minX - h.maxX >= metrics.gap, "width \(width)") }
+            }
+        }
+    }
+
     @Test func theAddressFlexesIntoWhatIsNotShown() {
         let none = metrics.frames(width: 402, history: false, keyboard: false)
         #expect(none.address == CGRect(x: 34, y: 0, width: 334, height: 48))

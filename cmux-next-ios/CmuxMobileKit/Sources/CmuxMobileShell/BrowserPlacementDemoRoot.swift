@@ -11,8 +11,10 @@ import UIKit
 /// browser-events demo transport) lists a new browser tab, the real rule
 /// (`NativeBrowserTabs.listed`, `BrowserPagePlacement`) places it, and the production
 /// TabsKit page shows it, on the phone in WebKit or streamed from the Mac.
-/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|private|blank|macfile|unreadable`
-/// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`.
+/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`
+/// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`. The tabs
+/// screen reads Settings › Horizontal tabs and `shell.toolbarPlacement` as a workspace does, so a
+/// page shows the same bottom row (`BrowserBottomRow`) it shows in the app.
 @MainActor
 public struct BrowserPlacementDemoRoot: View {
     public static var isRequested: Bool {
@@ -21,6 +23,17 @@ public struct BrowserPlacementDemoRoot: View {
 
     @State private var fixture: BrowserPlacementDemoFixture
     @State private var showingOverview = false
+    /// Settings › Horizontal tabs, as a workspace reads it (on by default).
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+    /// The developer switch `shell.toolbarPlacement`, as WorkspaceScreen reads it.
+    @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacement = CmuxMobilePreferences.defaultToolbarPlacement
+
+    private var theme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.controlsEdge = WorkspaceToolbarPlacement.named(toolbarPlacement).controlsEdge
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        return theme
+    }
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-placement")
@@ -30,7 +43,7 @@ public struct BrowserPlacementDemoRoot: View {
 
     public var body: some View {
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
-            .tabsKitTheme(.mobile)
+            .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
             .overlay(alignment: .top) { caption }
             .task {
@@ -78,6 +91,9 @@ private final class BrowserPlacementDemoFixture {
         "unreadable": "file:///private/tmp/outside-workspace/report.html",
         "signin": "https://github.com/manaflow-ai/cmux/pulls",
         "localhost": "http://localhost:3000/",
+        // A Mac loopback page by its address, as an agent's dev server opens (I61: its host is the
+        // label the bottom row's ‹ › had covered).
+        "loopback": "http://127.0.0.1:8791/",
         "private": "http://studio.local:5173/",
         "blank": "about:blank",
         "macfile": "file:///Users/aziz/Desktop/screenshot.png",
@@ -184,6 +200,8 @@ private final class BrowserPlacementDemoFixture {
     <div class="card"><b>Fleet build</b><br><span class="ok">passed</span> · 4 min 12 s</div>
     <div class="card"><b>Tests</b><br><span class="ok">38 of 38 passed</span></div>
     <div class="card"><b>Screenshots</b><br>24 permutations captured</div>
+    <input id="filter" type="search" placeholder="Filter results" aria-label="Filter results"
+      style="width:100%;box-sizing:border-box;font-size:17px;padding:12px 14px;border-radius:12px;border:1px solid #c7c7cc;margin-top:6px">
     </body></html>
     """
 }
