@@ -109,6 +109,28 @@ final class BLayoutIndex {
         return BAnchor(id: ids[row], top: tops[row])
     }
 
+    /// `anchor(below:)` and the rows after it that start above `maxY`, top to bottom: when the rows change,
+    /// the first of them still there is the one kept in place. The first row can leave: `session-start`
+    /// is the first turn's row, so an older page landing moves it into that page (held out until laid
+    /// out), and with it gone the rows the reader was on must still hold still.
+    func anchors(below y: CGFloat, through maxY: CGFloat) -> [BAnchor] {
+        var row = firstRow(bottomAfter: y)
+        var found: [BAnchor] = []
+        while row < ids.count, found.isEmpty || tops[row] < maxY {
+            found.append(BAnchor(id: ids[row], top: tops[row]))
+            row += 1
+        }
+        return found
+    }
+
+    /// The first of `anchors` still in the index, with how far its top moved.
+    func shift(keeping anchors: [BAnchor]) -> CGFloat? {
+        for anchor in anchors {
+            if let top = top(of: anchor.id) { return top - anchor.top }
+        }
+        return nil
+    }
+
     private func markDirty(_ row: Int) {
         dirtyFrom = min(dirtyFrom ?? row, row)
     }

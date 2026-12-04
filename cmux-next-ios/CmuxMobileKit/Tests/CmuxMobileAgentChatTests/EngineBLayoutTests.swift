@@ -128,6 +128,21 @@ import UIKit
         #expect(view.guardedRect.maxY == 2_800)
     }
 
+    /// An older page lands while the reader is at the oldest row: `session-start` (the first turn's row,
+    /// 28 pt) moves into the held page and leaves the index. The reader's next row keeps its place, so
+    /// the content moves by that row's shift, not by none (28 pt of drift in a still frame, bench 95622fa8).
+    @Test func theReadRowLeavingHandsTheAnchorToTheNextRow() {
+        let index = BLayoutIndex()
+        index.reset(ids: ["session-start", "a", "b", "c"], gaps: [0, 10, 10, 10], heights: [28, 100, 100, 100])
+        let anchors = index.anchors(below: 0, through: 250)
+        #expect(anchors.map(\.id) == ["session-start", "a", "b"])
+        index.reset(ids: ["a", "b", "c"], gaps: [10, 10, 10], heights: [100, 100, 100])
+        let aBefore = anchors[1].top
+        #expect(index.shift(keeping: anchors) == (index.top(of: "a") ?? 0) - aBefore)
+        #expect(index.shift(keeping: anchors) == -28)
+        #expect(index.shift(keeping: []) == nil)
+    }
+
     /// An offset set with no animation (the first position at the bottom, a jump to the oldest row) leaves
     /// the presentation layer at the old place until the next commit: the drawn region is then what shows,
     /// never the span between the two (every row in it placed and drawn on the spot).

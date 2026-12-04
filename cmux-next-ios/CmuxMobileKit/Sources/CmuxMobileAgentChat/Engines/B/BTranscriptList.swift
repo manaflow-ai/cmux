@@ -135,12 +135,13 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     /// Also while following the newest row: a row above the screen that changes moves nothing on it
     /// (the offset moves with it), and only growth at the bottom is left for the follow animation.
     func keepingAnchor(_ change: () -> Void) {
-        let anchor = !loaded || view.bounds.height == 0
-            ? nil : index.anchor(below: view.contentOffset.y + view.adjustedContentInset.top)
+        let readTop = view.contentOffset.y + view.adjustedContentInset.top
+        let anchors = !loaded || view.bounds.height == 0
+            ? [] : index.anchors(below: readTop, through: view.contentOffset.y + view.bounds.height)
         change()
         view.syncContentSize()
-        if let anchor, let top = index.top(of: anchor.id), abs(top - anchor.top) > 0.25 {
-            UIView.performWithoutAnimation { view.contentOffset.y += top - anchor.top }
+        if let shift = index.shift(keeping: anchors), abs(shift) > 0.25 {
+            UIView.performWithoutAnimation { view.contentOffset.y += shift }
         }
         view.setNeedsLayout()
     }
