@@ -1,0 +1,19 @@
+{
+  "id": "browser-localhost-server-down",
+  "title": "A Mac browser tab on a localhost dev server that isn't running: a tab the Mac restored after a restart stays mirrored, a page Open New Pages: Automatic put on the phone goes back to the mirror, and a page the person put on the phone says Server Not Running with normal-size bordered buttons (light, dark, AX-XXXL)",
+  "source": ["pr:74324"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/BrowserPagePlacementTests",
+    "CmuxMobileBrowserStreamTests/LocalhostForwarderTests"
+  ],
+  "ui": ["BrowserLocalhostErrorUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/LocalhostForwarder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BrowserPlacementDemoRoot.swift",
+    "cmux-next-ios/UITests/BrowserLocalhostErrorUITests.swift"
+  ]
+}
