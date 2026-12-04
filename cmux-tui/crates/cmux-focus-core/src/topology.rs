@@ -6,7 +6,7 @@
 //! tab indexes, so a lookup by id is O(1) (`Topology::index`).
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The kind of a tab's content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,6 +100,10 @@ pub struct Topology {
     panes_by_id: HashMap<String, usize>,
     #[serde(skip)]
     tabs_by_id: HashMap<String, (usize, usize)>,
+    /// `hidden` as a set, for one lookup per history entry. Derived like
+    /// the indexes above (`index`, `hiding`); not part of the value.
+    #[serde(skip)]
+    hidden_ids: HashSet<String>,
 }
 
 /// The decoded shape; `From` builds the indexes.
@@ -141,6 +145,7 @@ impl Topology {
             hidden: Vec::new(),
             panes_by_id: HashMap::new(),
             tabs_by_id: HashMap::new(),
+            hidden_ids: HashSet::new(),
         };
         topology.index();
         topology
@@ -149,14 +154,16 @@ impl Topology {
     /// This topology with `hidden` as the panes that exist and are not shown.
     pub fn hiding(mut self, hidden: Vec<String>) -> Topology {
         self.hidden = hidden;
+        self.hidden_ids = self.hidden.iter().cloned().collect();
         self
     }
 
-    /// Rebuilds the id indexes from `panes` (after a decode). The first pane
-    /// or tab with an id wins, as the linear lookups did.
+    /// Rebuilds the id indexes from `panes` and `hidden` (after a decode).
+    /// The first pane or tab with an id wins, as the linear lookups did.
     pub fn index(&mut self) {
         self.panes_by_id.clear();
         self.tabs_by_id.clear();
+        self.hidden_ids = self.hidden.iter().cloned().collect();
         for (p, pane) in self.panes.iter().enumerate() {
             self.panes_by_id.entry(pane.id.clone()).or_insert(p);
             for (t, tab) in pane.tabs.iter().enumerate() {
@@ -207,7 +214,7 @@ impl Topology {
 
     /// A pane of the workspace that exists and is not shown (`hidden`).
     pub fn hides_pane(&self, id: &str) -> bool {
-        self.hidden.iter().any(|p| p == id)
+        self.hidden_ids.contains(id)
     }
 
     pub fn contains_tab(&self, id: &str) -> bool {
