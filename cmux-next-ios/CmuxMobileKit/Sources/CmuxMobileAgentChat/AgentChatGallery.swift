@@ -28,7 +28,7 @@ public struct AgentChatGalleryRoot: View {
     /// `records` turns acpmux record lines into chat events (the live decoder, which this module
     /// cannot see): with it, the gallery also replays the Mac's display-plan transcripts.
     public init(arguments: [String] = ProcessInfo.processInfo.arguments,
-                records: ((String) -> [AgentSessionEvent])? = nil) {
+                records: (@MainActor @Sendable (String) -> [AgentSessionEvent])? = nil) {
         if let records { AgentChatGalleryFixtures.macPlanRecords = records }
         func value(after flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }

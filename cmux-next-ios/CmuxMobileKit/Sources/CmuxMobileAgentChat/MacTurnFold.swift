@@ -161,6 +161,40 @@ enum MacTurnFold {
         return max(0, ended.timeIntervalSince(turn.promptAt) * 1000)
     }
 
+    // MARK: A steer's stretch footer (turns.ts `supersededFooters`)
+
+    /// The footer that ends each stretch the person came in on: for each of their own steers into the
+    /// turn, keyed by the steer's row id, the turn as it stood when they came in (its items since the
+    /// last steer, its time from that steer or the prompt to this one). A stretch that said nothing
+    /// gets none. Copy copies the stretch; Retry resends the turn's opener, as the Mac's does.
+    static func steerFooters(_ turn: AgentTurn, rows: [TurnRow]) -> [String: AgentTurn] {
+        var out: [String: AgentTurn] = [:]
+        var from = turn.items.startIndex
+        var began = turn.startedAt ?? turn.promptAt
+        for row in rows {
+            guard case .steer(let steer) = row, isOwnSteer(steer),
+                  let at = turn.items[from...].firstIndex(where: { item in
+                      if case .steer(let other) = item { other.promptID == steer.promptID } else { false }
+                  }) else { continue }
+            let stretch = Array(turn.items[from..<at])
+            let said = stretch.contains { item in
+                if case .message(_, let text) = item { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
+            }
+            if said {
+                var part = turn
+                part.id = "\(turn.id)-st-\(steer.promptID)"
+                part.items = stretch
+                part.status = .completed
+                part.startedAt = began
+                part.endedAt = steer.at
+                out[row.id] = part
+            }
+            from = turn.items.index(after: at)
+            began = steer.at
+        }
+        return out
+    }
+
     // MARK: Segments and the answer
 
     private static func segments(_ turn: AgentTurn, _ rows: [TurnRow]) -> [Segment] {

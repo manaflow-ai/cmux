@@ -22,7 +22,7 @@ extension AgentChatGalleryFixtures {
     ]
 
     /// Turns acpmux record lines (one JSON record a line) into chat events; set by the app.
-    static var macPlanRecords: ((String) -> [AgentSessionEvent])?
+    static var macPlanRecords: (@MainActor @Sendable (String) -> [AgentSessionEvent])?
 
     static var macPlanDirectory: URL {
         if let dir = ProcessInfo.processInfo.environment["CMUX_CHAT_GALLERY_MAC_PLAN"], !dir.isEmpty {
@@ -43,7 +43,7 @@ extension AgentChatGalleryFixtures {
         return macPlanNames.flatMap { name -> [AgentChatGalleryScenario] in
             let file = macPlanDirectory.appending(path: "\(name).ndjson")
             guard FileManager.default.fileExists(atPath: file.path) else { return [] }
-            let load = { decode((try? String(contentsOf: file, encoding: .utf8)) ?? "") }
+            let load: @MainActor () -> [AgentSessionEvent] = { decode((try? String(contentsOf: file, encoding: .utf8)) ?? "") }
             let harness: GalleryHarness = name.contains("codex") ? .codex : .claude
             return [
                 .init(id: "mac-\(name)", group: g, title: "\(name), as the chat opens", harness: harness, load: load),

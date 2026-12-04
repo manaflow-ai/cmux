@@ -15,7 +15,8 @@
     {
       "id": "summary-turn-1",
       "kind": "footer",
-      "label": "Worked for 1s"
+      "label": "Worked for 1s",
+      "empty": true
     },
     {
       "id": "user-12",
@@ -66,7 +67,8 @@
     {
       "id": "summary-turn-1",
       "kind": "footer",
-      "label": "Worked for 1s"
+      "label": "Worked for 1s",
+      "empty": true
     },
     {
       "id": "user-12",

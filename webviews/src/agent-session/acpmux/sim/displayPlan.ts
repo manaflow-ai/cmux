@@ -24,7 +24,7 @@ import { subagentRowsFrom } from "../subagents/subagentRows";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
 import { withShellRows } from "../shell/shellRuns";
 import { groupAskedCalls, withoutAskedCalls } from "../permissions/askRows";
-import { footerLabel, trayWaitAgents, turnViewFrom, WORKED, workedLabel } from "../conversation/turns";
+import { footerLabel, isEmptyFooter, trayWaitAgents, turnViewFrom, WORKED, workedLabel } from "../conversation/turns";
 import { isWorkedFold, type Folds } from "../conversation/viewFolds";
 import { visibleToolItems } from "../conversation/mcpPresentation";
 import { runStretches, stretchStart, toolGroupLabel, toolGroups, type ToolGroup } from "../conversation/toolGroups";
@@ -62,6 +62,8 @@ export type PlanRow = {
   label?: string;
   open?: boolean;
   failed?: boolean;
+  /// A footer with nothing at rest (turns.ts `isEmptyFooter`): it takes no line.
+  empty?: boolean;
   stretches?: PlanStretch[];
 };
 export type DisplayPlan = {
@@ -183,7 +185,13 @@ export function planRow(row: AcpmuxRow, folds: Folds): PlanRow {
       // row says whether it is open, not the reader's folds.
       return { id: row.id, kind: "worked", label: workedLabel(t, row), open: row.foldOpen ?? folds.has(row.id) };
     case "turnSummary":
-      return { id: row.id, kind: "footer", label: footerLabel(t, row), failed: row.failed || undefined };
+      return {
+        id: row.id,
+        kind: "footer",
+        label: footerLabel(t, row),
+        failed: row.failed || undefined,
+        empty: isEmptyFooter(row) || undefined,
+      };
     case "activity":
       return toolsRow(row);
     default:

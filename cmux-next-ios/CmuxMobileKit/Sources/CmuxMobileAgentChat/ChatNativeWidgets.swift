@@ -40,9 +40,40 @@ struct ChatNativeWidgets {
             return editedFiles(changes)
         case .actions(let turn, let isLast):
             return actions(turn, isLast: isLast)
+        case .worked(let line):
+            return worked(line)
         default:
             return nil
         }
+    }
+
+    /// `WorkedLine`: the fold's label and its chevron (down while open), with the hairline under
+    /// it when the answer follows. Open or closed it keeps one height, so it stays native.
+    private func worked(_ line: MacTurnFold.Line) -> Layout {
+        var drawn = Drawn()
+        let font = styles.font(.subheadline)
+        let label = text(line.label, font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let chevron: Layout.Symbol? = line.empty ? nil : {
+            let font = fixed(11, weight: .semibold)
+            let name = line.open ? "chevron.down" : "chevron.right"
+            return Layout.Symbol(name: name, font: font, color: .tertiaryLabel, frame: CGRect(origin: .zero, size: symbolSize(name, font)))
+        }()
+        let labelSize = size(label, width: width - (chevron.map { $0.frame.width + 4 } ?? 0))
+        let lineHeight = max(44, labelSize.height) - 12
+        drawn.texts.append(.init(text: label, frame: CGRect(x: 0, y: (lineHeight - labelSize.height) / 2, width: labelSize.width, height: labelSize.height)))
+        if var mark = chevron {
+            mark.frame.origin = CGPoint(x: labelSize.width + 4, y: (lineHeight - mark.frame.height) / 2)
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: lineHeight + 12), hit: .toggle(line.id),
+                                    label: line.label, isDisclosure: true))
+        }
+        var height = lineHeight
+        if !(line.empty || (line.alone && !line.open)) {
+            drawn.separators.append(CGRect(x: 0, y: lineHeight + 4, width: width, height: 1 / 3.0))
+            height += 4 + 1 / 3.0
+        }
+        drawn.accessibilityLabel = line.label
+        return Layout(content: .drawn(drawn), height: height)
     }
 
     // MARK: Pieces

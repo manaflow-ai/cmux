@@ -321,7 +321,12 @@ final class ChatTranscriptBuilder {
            case .message(_, let markdown) = turnRows[index], let ask = NextStepAsk.parse(markdown) {
             nextStep = (turnRows[index].id, ask)
         }
+        // The person's own steers end the stretch before them on its own footer, as the Mac's do.
+        let steerFooters = chat ? MacTurnFold.steerFooters(turn, rows: turnRows) : [:]
         func addRow(_ row: TurnRow, isLastRow: Bool) {
+            if let part = steerFooters[row.id] {
+                add("a-\(part.id)", .actions(part, isLast: false), gap: nextGap - 4)
+            }
             switch row {
             case .message(let messageID, let markdown):
                 let ask = nextStep?.rowID == row.id ? nextStep?.ask : nil
@@ -457,7 +462,7 @@ enum ChatNativeEligibility {
     /// A kind with a native layout (math blocks need the web renderer).
     static func isCandidate(_ kind: ChatRow.Kind) -> Bool {
         switch kind {
-        case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions: true
+        case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions, .worked: true
         case .block(_, let block): if case .math = block.kind { false } else { true }
         default: false
         }

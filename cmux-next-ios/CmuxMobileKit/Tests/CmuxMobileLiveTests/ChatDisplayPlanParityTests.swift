@@ -75,7 +75,8 @@ import Testing
         let plan = try JSONDecoder().decode(JSONValue.self, from: data)
         func lines(_ rows: JSONValue?) -> [Line] {
             (rows?.arrayValue ?? []).flatMap { row -> [Line] in
-                let text = row["text"]?.stringValue ?? ""
+                // Markdown's trailing whitespace draws nothing on either side.
+                let text = (row["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 switch row["kind"]?.stringValue {
                 case "prompt": return [Line(kind: "prompt", text: text)]
                 case "reply": return [Line(kind: "reply", text: text)]
@@ -83,8 +84,11 @@ import Testing
                     let open = row["open"] == .bool(true)
                     return [Line(kind: open ? "worked-open" : "worked", text: row["label"]?.stringValue ?? "")]
                 case "footer":
-                    // A footer with a label reads it ("Worked for 1s" under a turn with no fold); the
-                    // phone's action row draws its time in the menu, so only whether it draws counts.
+                    // An empty footer (turns.ts `isEmptyFooter`) takes no line: its controls show on
+                    // hover only, which a phone has not. A footer with a label reads it ("Worked for
+                    // 1s" under a turn with no fold); the phone's action row draws its time at its
+                    // end, so only whether it draws counts.
+                    if row["empty"] == .bool(true) { return [] }
                     return [Line(kind: "footer", text: "")]
                 case "permissionRecord": return [Line(kind: "refused", text: "")]
                 case "tools":
