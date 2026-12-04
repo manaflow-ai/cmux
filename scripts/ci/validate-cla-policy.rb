@@ -92,6 +92,20 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     317432cd2145726daadec61cd3a6d84674197374ac92bf66ba09c8f6761853cc
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
   ].freeze,
+  # The owned one-job container successor of the variable-free gate cla.yml
+  # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
+  # left; an owned elastic one-job runner took the label and the gate guard,
+  # which knew only the gate VMs' names, refused it on every main pull
+  # request, job 144925458618): the same action
+  # and steps; CLAAssistant.runs-on becomes CLA_OWNED_GATE_RUNNER_EXPRESSION
+  # and its leading runner guard the CLA_OWNED_GATE_RUNNER_GUARD_* triple, plus
+  # the two comments that describe them. Listed before the gate pin, which the
+  # transition matrix reads as the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    82e37606d9fd69557ee8da358428d54a72bfa7c6ac8b36670e54672a4c188e89
+    9ac7c193a08f09b68fc599812e2e8d8fbc0582c919e7162c65a56e9b756c2da8
+  ].freeze,
   # The gate-label successor of the read-token successor (2026-11-20): the
   # same action and steps; CLAAssistant.runs-on becomes
   # CLA_GATE_RUNNER_EXPRESSION and its leading runner guard the
@@ -182,7 +196,16 @@ CLA_GATE_RUNNER_EXPRESSION = CLA_TRUSTED_RUNNER_EXPRESSION.sub(
 # bytes' label alone.
 CLA_GATE_ONLY_RUNNER_EXPRESSION = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '#{CLA_GATE_LABEL}' }}".freeze
 CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze
-CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + CLA_GATE_RUNNER_EXPRESSIONS).freeze
+# The owned one-job containers (cmuxterm-hq build-fleet/owned-ci): each
+# cmux-owned-ci@N slot runs `docker run --rm` of a pinned image with a
+# single-use JIT config, one job, then the container is removed. The
+# controller fixes their labels and names them <box>-oc-<suffix>
+# (gha_runners_owned_jit.go ownedJITNameInfix). GCP CI went to zero on
+# 2026-12-04, so the gate JIT VMs above have no runner left.
+CLA_OWNED_GATE_LABEL = "cmux-owned-ci-x64".freeze
+CLA_OWNED_GATE_RUNNER_EXPRESSION = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '#{CLA_OWNED_GATE_LABEL}' }}".freeze
+CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + CLA_GATE_RUNNER_EXPRESSIONS +
+  [CLA_OWNED_GATE_RUNNER_EXPRESSION]).freeze
 # The original runner identity guard admits only GitHub-hosted runners. It
 # stays valid so workflows main carries keep passing until they move to the
 # ephemeral guard below.
@@ -265,14 +288,43 @@ CLA_GATE_RUNNER_GUARD_RUN = <<~'SH'.strip.freeze
   echo "::error::CLA policy requires a GitHub-hosted, Blacksmith or gate JIT runner"
   exit 1
 SH
+# The owned one-job runners' names carry one of these infixes: -oc- for the
+# cmux-owned-ci containers, -el- for the owned elastic runners (one job each,
+# then gone; cmuxterm-hq owned_elastic_runners, e.g. <box>-el-w8). No
+# persistent runner carries a -jit- label (leo-workspace#18905 tests that). As
+# with the gate prefix, runner.name catches a misrouted job; the exact runs-on
+# allowlist is the control, and contains(runner.name, 'glaeda') still refuses
+# every persistent owned host.
+CLA_OWNED_ONE_JOB_RUNNER_INFIXES = ["-oc-", "-el-"].freeze
+CLA_OWNED_GATE_RUNNER_GUARD_NAME = "Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner".freeze
+CLA_OWNED_GATE_RUNNER_GUARD_IF = (
+  "(#{(
+    ["runner.environment != 'github-hosted'"] +
+    CLA_GATE_RUNNER_PREFIXES.map { |prefix| "!startsWith(runner.name, '#{prefix}')" } +
+    CLA_OWNED_ONE_JOB_RUNNER_INFIXES.map { |infix| "!contains(runner.name, '#{infix}')" }
+  ).join(' && ')}) || contains(runner.name, '#{CLA_OWNED_RUNNER_NAME_MARKER}')"
+).freeze
+CLA_OWNED_GATE_RUNNER_STEP_IF = (
+  "((#{(
+    ["runner.environment == 'github-hosted'"] +
+    CLA_GATE_RUNNER_PREFIXES.map { |prefix| "startsWith(runner.name, '#{prefix}')" } +
+    CLA_OWNED_ONE_JOB_RUNNER_INFIXES.map { |infix| "contains(runner.name, '#{infix}')" }
+  ).join(' || ')}) && !contains(runner.name, '#{CLA_OWNED_RUNNER_NAME_MARKER}'))"
+).freeze
+CLA_OWNED_GATE_RUNNER_GUARD_RUN = <<~'SH'.strip.freeze
+  set -euo pipefail
+  echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
+  exit 1
+SH
 # Each accepted runner identity guard is one exact [name, if, run] triple.
 CLA_RUNNER_GUARD_STEPS = [
   [CLA_HOSTED_RUNNER_GUARD_NAME, CLA_HOSTED_RUNNER_GUARD_IF, CLA_HOSTED_RUNNER_GUARD_RUN].freeze,
   [CLA_EPHEMERAL_RUNNER_GUARD_NAME, CLA_EPHEMERAL_RUNNER_GUARD_IF, CLA_EPHEMERAL_RUNNER_GUARD_RUN].freeze,
-  [CLA_GATE_RUNNER_GUARD_NAME, CLA_GATE_RUNNER_GUARD_IF, CLA_GATE_RUNNER_GUARD_RUN].freeze
+  [CLA_GATE_RUNNER_GUARD_NAME, CLA_GATE_RUNNER_GUARD_IF, CLA_GATE_RUNNER_GUARD_RUN].freeze,
+  [CLA_OWNED_GATE_RUNNER_GUARD_NAME, CLA_OWNED_GATE_RUNNER_GUARD_IF, CLA_OWNED_GATE_RUNNER_GUARD_RUN].freeze
 ].freeze
 # A later privileged step must carry one of these as a top-level AND term.
-CLA_RUNNER_STEP_IFS = [CLA_HOSTED_RUNNER_STEP_IF, CLA_EPHEMERAL_RUNNER_STEP_IF, CLA_GATE_RUNNER_STEP_IF].freeze
+CLA_RUNNER_STEP_IFS = [CLA_HOSTED_RUNNER_STEP_IF, CLA_EPHEMERAL_RUNNER_STEP_IF, CLA_GATE_RUNNER_STEP_IF, CLA_OWNED_GATE_RUNNER_STEP_IF].freeze
 CLA_DOCUMENT_PATH = "CLA.md".freeze
 CLA_DOCUMENT_VERSION = "v2.2".freeze
 CLA_SIGNATURES_PATH = "signatures/version2/cla.json".freeze
@@ -1876,6 +1928,8 @@ def assert_hosted_runner_step(step, name, runs_on: CLA_RUNNER)
     CLA_RUNNER_STEP_IFS
   elsif CLA_GATE_RUNNER_EXPRESSIONS.include?(runs_on)
     [CLA_GATE_RUNNER_STEP_IF]
+  elsif runs_on == CLA_OWNED_GATE_RUNNER_EXPRESSION
+    [CLA_OWNED_GATE_RUNNER_STEP_IF]
   else
     [CLA_EPHEMERAL_RUNNER_STEP_IF]
   end
@@ -1883,7 +1937,7 @@ def assert_hosted_runner_step(step, name, runs_on: CLA_RUNNER)
   fail!("#{name} is not restricted to a GitHub-hosted or Blacksmith runner") unless
     terms &&
     terms.any? { |term| accepted.include?(term) } &&
-    terms.none? { |term| ![CLA_EPHEMERAL_RUNNER_STEP_IF, CLA_GATE_RUNNER_STEP_IF].include?(term) && term.include?("||") }
+    terms.none? { |term| ![CLA_EPHEMERAL_RUNNER_STEP_IF, CLA_GATE_RUNNER_STEP_IF, CLA_OWNED_GATE_RUNNER_STEP_IF].include?(term) && term.include?("||") }
 end
 
 def assert_hosted_runner_job_steps(job_value, name)
@@ -2023,7 +2077,7 @@ def assert_safe_expression_fields(document, name, allowed_secret_paths: ALLOWED_
       ALLOWED_EXPRESSION_PATHS.any? { |pattern| joined_path.match?(pattern) } ||
       (reviewed_guard_name && joined_path == "jobs.validate.name" && value == GUARD_VALIDATE_NAME) ||
       (path.length == 3 && path[0] == "jobs" && path[2] == "runs-on" &&
-        ([CLA_TRUSTED_RUNNER_EXPRESSION] + CLA_GATE_RUNNER_EXPRESSIONS).include?(value))
+        ([CLA_TRUSTED_RUNNER_EXPRESSION] + CLA_GATE_RUNNER_EXPRESSIONS + [CLA_OWNED_GATE_RUNNER_EXPRESSION]).include?(value))
     if value.match?(GITHUB_CONTEXT_EXPRESSION) && value.match?(GITHUB_TOKEN_EXPRESSION_PATTERN)
       fail!("#{name} may not reference the GitHub token or serialized context")
     end
@@ -2693,7 +2747,8 @@ def run_runner_regression_matrix!
     "blacksmith-4vcpu-ubuntu-2404",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_SKIP_FLEET != '1' && 'cmux-gcp-gate-jit-x64' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
-    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}"
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}",
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}"
   ]
   fail!("CLA runner allowlist regression failed") unless accepted_runners == CLA_RUNNERS
   cla_jobs.product(accepted_runners).each do |job_name, runner|
@@ -2854,6 +2909,50 @@ def run_runner_regression_matrix!
     checks += 1
   end
 
+  # The owned one-job triple, written out: the gate triple plus the -oc-
+  # container and -el- elastic runner names, never a persistent owned host.
+  owned_gate_guard = {
+    "name" => "Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner",
+    "if" => "(runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')",
+    "run" => "set -euo pipefail\necho \"::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner\"\nexit 1\n"
+  }
+  fail!("owned gate runner guard regression failed") unless
+    owned_gate_guard["if"] == CLA_OWNED_GATE_RUNNER_GUARD_IF &&
+    normalize_run_text(owned_gate_guard["run"]) == CLA_OWNED_GATE_RUNNER_GUARD_RUN
+  assert_hosted_runner_guard_step(owned_gate_guard, "regression CLA job")
+  checks += 2
+  {
+    "box-1-oc-7f3c2a91" => true,
+    "cmux-gha-runner-gt-1120-104616-95d6d8" => true,
+    "box-3-el-w8" => true,
+    "box-3" => false,
+    "box-3-pool-2" => false,
+    "box-1-glaeda-oc-1" => false,
+    "cmuxs-mac-mini-5-glaeda-1" => false
+  }.each do |runner_name, expected|
+    admitted = (CLA_GATE_RUNNER_PREFIXES.any? { |prefix| runner_name.start_with?(prefix) } ||
+      CLA_OWNED_ONE_JOB_RUNNER_INFIXES.any? { |infix| runner_name.include?(infix) }) &&
+      !runner_name.include?(CLA_OWNED_RUNNER_NAME_MARKER)
+    fail!("owned gate runner name regression failed for #{runner_name}") unless admitted == expected
+    checks += 1
+  end
+  {
+    "owned guard without the owned-name refusal" => owned_gate_guard.merge(
+      "if" => CLA_OWNED_GATE_RUNNER_GUARD_IF.sub(" || contains(runner.name, 'glaeda')", "")
+    ),
+    "owned guard on any self-hosted name" => owned_gate_guard.merge(
+      "if" => CLA_OWNED_GATE_RUNNER_GUARD_IF.sub("'-oc-'", "'-'")
+    ),
+    "owned guard without the elastic infix" => owned_gate_guard.merge(
+      "if" => CLA_OWNED_GATE_RUNNER_GUARD_IF.sub(" && !contains(runner.name, '-el-')", "")
+    ),
+    "owned name with the gate condition" => owned_gate_guard.merge("if" => CLA_GATE_RUNNER_GUARD_IF),
+    "owned guard shell" => owned_gate_guard.merge("run" => "exit 0")
+  }.each do |name, step|
+    expect_policy_error(name) { assert_hosted_runner_guard_step(step, "regression CLA job") }
+    checks += 1
+  end
+
   ephemeral_term = "((runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') || startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) && !contains(runner.name, 'glaeda'))"
   fail!("ephemeral runner step condition regression failed") unless ephemeral_term == CLA_EPHEMERAL_RUNNER_STEP_IF
   [
@@ -2871,10 +2970,18 @@ def run_runner_regression_matrix!
   # cannot skip its privileged steps and still report success.
   gate_term = "((runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') || startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') || startsWith(runner.name, 'cmux-gha-runner-gt-')) && !contains(runner.name, 'glaeda'))"
   fail!("gate runner step condition regression failed") unless gate_term == CLA_GATE_RUNNER_STEP_IF
+  owned_gate_term = "((runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') || startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') || startsWith(runner.name, 'cmux-gha-runner-gt-') || contains(runner.name, '-oc-') || contains(runner.name, '-el-')) && !contains(runner.name, 'glaeda'))"
+  fail!("owned gate runner step condition regression failed") unless owned_gate_term == CLA_OWNED_GATE_RUNNER_STEP_IF
   (CLA_RUNNERS - [CLA_RUNNER]).each do |runner|
     # On the gate selector only the gate term counts: the Blacksmith-only term
     # would skip the privileged steps on a gate VM and still report success.
-    term = CLA_GATE_RUNNER_EXPRESSIONS.include?(runner) ? gate_term : ephemeral_term
+    term = if CLA_GATE_RUNNER_EXPRESSIONS.include?(runner)
+      gate_term
+    elsif runner == CLA_OWNED_GATE_RUNNER_EXPRESSION
+      owned_gate_term
+    else
+      ephemeral_term
+    end
     assert_hosted_runner_step(
       { "if" => "github.event_name == 'issue_comment' && #{term}" }, "regression CLA action", runs_on: runner
     )
