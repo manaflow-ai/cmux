@@ -132,6 +132,8 @@ final class EngineDDocument {
         natives = [:]
         attachments = [:]
         placedViews = [:]
+        spareNative = []
+        spareHosted = []
         turnGenerations = [:]
         revisions.removeAll()
         layouts.reset()
@@ -319,7 +321,7 @@ final class EngineDDocument {
     private func rowLength(_ id: String) -> Int { lastBuiltLength[id] ?? 0 }
 
     private func forget(_ id: String) {
-        attachments[id]?.rowView?.removeFromSuperview()
+        if let view = attachments[id]?.rowView { recycle(view) }
         rows[id] = nil
         inline[id] = nil
         folds[id] = nil
@@ -340,7 +342,7 @@ final class EngineDDocument {
         let text: NSAttributedString
         if let inlineText = inlineText(row) {
             inline[row.id] = true
-            attachments[row.id]?.rowView?.removeFromSuperview()
+            if let view = attachments[row.id]?.rowView { recycle(view) }
             attachments[row.id] = nil
             text = inlineText
         } else {
@@ -463,20 +465,50 @@ final class EngineDDocument {
     /// The card's view while it is drawn (nil: a text row, or a card off screen).
     func cardView(for id: String) -> EngineDRowView? { attachments[id]?.rowView }
 
-    /// The card's view (made when its paragraph first shows).
+    /// The card's view: its own while it is near what shows, else a spare one of its kind drawn
+    /// again for it, else a new one.
     func view(for attachment: EngineDAttachment) -> EngineDRowView {
         if let view = attachment.rowView { return view }
-        let view = EngineDRowView(frame: .zero)
+        let native = natives[attachment.rowID] == true
+        let view: EngineDRowView
+        if let spare = native ? spareNative.popLast() : spareHosted.popLast() {
+            view = spare
+            meter.count("cardsReused")
+        } else {
+            view = EngineDRowView(frame: .zero)
+            meter.count("cardsMade")
+        }
         view.attachment = attachment
         attachment.rowView = view
         if let row = rows[attachment.rowID] { render(view, row: row, attachment: attachment) }
         return view
     }
 
+    /// Card views taken out of the text view, kept to draw the next cards that show: a fling
+    /// through a long chat draws with a few screens of views, not one per card it passes.
+    private var spareNative: [EngineDRowView] = []
+    private var spareHosted: [EngineDRowView] = []
+    private static let spareLimit = 32
+
+    /// Takes the card's view out and keeps it as a spare (its attachment draws with another when it
+    /// shows again; its height stays measured).
+    private func recycle(_ view: EngineDRowView) {
+        view.removeFromSuperview()
+        placedViews[ObjectIdentifier(view)] = nil
+        if let attachment = view.attachment, attachment.rowView === view { attachment.rowView = nil }
+        view.attachment = nil
+        view.onResize = nil
+        if view.isNative {
+            if spareNative.count < Self.spareLimit { spareNative.append(view) }
+        } else if spareHosted.count < Self.spareLimit {
+            spareHosted.append(view)
+        }
+    }
+
     /// Puts each card laid out in `rect` (content coordinates) at its attachment's frame in the text
-    /// view, after every layout pass; cards more than a screen away are taken out (their views stay
-    /// with their attachments, so coming back costs no rebuild). Card views sit under the text view's
-    /// own text (nothing overlaps: a card's paragraph is its attachment alone).
+    /// view, after every layout pass; cards more than a screen away are taken out and their views
+    /// kept as spares (`recycle`). Card views sit under the text view's own text (nothing overlaps:
+    /// a card's paragraph is its attachment alone).
     func placeCards(in rect: CGRect) {
         let began = meter.begin()
         defer { meter.end("placeCards", began) }
@@ -510,8 +542,7 @@ final class EngineDDocument {
             if view.superview !== textView {
                 placedViews[key] = nil
             } else if !view.frame.intersects(rect) {
-                view.removeFromSuperview()
-                placedViews[key] = nil
+                recycle(view)
             }
         }
     }
