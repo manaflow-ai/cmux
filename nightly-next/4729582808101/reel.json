@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "build": "4729582808101",
+  "notes": "notes/4729582808101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 74260,
+      "title": "acpmux: bg list narrows to running tasks or ids",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74238,
+      "title": "Base compile: btw side chats set opened_for_person; AgentPaneMachineLink imports Foundation publicly",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74017,
+      "title": "ci: cut app-host-products and release-products retention to 1 day (handoff)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73799,
+      "title": "quality report: give the v2 gate step room for acpmux-lib's per-shard builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72375,
+      "title": "acpmux: list_daemon fixtures load chats as a store load does, with no per-insert walk",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72375/hv-9ada458da42b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 73931,
+      "title": "iPhone lists: UX parity gate (rule 8), Workspaces first",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74266,
+      "title": "Gate AutoCloud and the composer's place pickers behind labs.autoCloud",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74259,
+      "title": "fix(projection): stream folder catalog to bound RAM and scope helper registry per machine",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74040,
+      "title": "Agent chat: the floating turn Preview window is off by default",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74253,
+      "title": "fix(next): stop sending main-thread stalls that name nothing to fix",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73972,
+      "title": "Move to Cloud: a moved chat on the owner's own VM lands at the VM boundary, so its first turn runs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73971,
+      "title": "iOS: split the lanes' shared registry files into one file per entry (no behavior change)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74220,
+      "title": "WorkspaceContentView: its observation task is an OwnedTask, so no deinit depends on the superclass's isolation",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74180,
+      "title": "iOS lists: pull to refresh never moves the rows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73967,
+      "title": "iPhone terminal: composer without hairline borders; key row stops drawing under the pinned keys",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73958,
+      "title": "ci: superseded-paths registry and check: no new code on a replaced path",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73902,
+      "title": "chat-move readback: start without --mode when the copy refuses an agent-started bypassPermissions session",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74189,
+      "title": "measure: Chief-sent vs composer chat start benchmark (#74099)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72082,
+      "title": "auto-journey: opt-in leg where the Mac stops with no move (AutoCloud takeover by itself)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74195,
+      "title": "DEBUG build: DebugCloudMove reads Retry.fingerprint (#73947 moved it off CloudMoveAsks)",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74018,
+      "title": "acpmux: one config.json section on start and send; end Codex turns on a signed-out route account",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73980,
+      "title": "Verbose transcript: hook runs at Verbose, Show Verbose Transcript in the palette",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74145,
+      "title": "iOS: a Workspaces row's press fill never fades after the tap",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74141,
+      "title": "Chief: a default that serves a new user",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74192,
+      "title": "Chief's chats start as quick as New Agent Chat",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73925,
+      "title": "iPhone link: report each phone's path, and leave TURN for the LAN within seconds",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73399,
+      "title": "acpmux: take a join live (host join --apply), so a Cloud claim never restarts the daemon under a chat start",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74200,
+      "title": "cmux next: cmd-hold hints hang under the top-left buttons like classic",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74020,
+      "title": "Cloud: carry git's saved GitHub login when gh has none, so a first Cloud workspace just works",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74089,
+      "title": "nightly-next: run the signer pick beside resolve; place the hedge on a Mac the build did not take",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72031,
+      "title": "fix(cloud): a Claude start waits for its model route on a claimed spare",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72031/hv-95bdd26bda2b-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 74112,
+      "title": "Cloud chats reconnect: the daemon no longer aborts at attach, and the chat says the link's true state",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74100,
+      "title": "cmux-vm: delete staging VMs past 6 h of life even while running",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74179,
+      "title": "macos matrix gate: a cache on the VM image volume is judged by that volume's room, not the data volume's 100 GB floor",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73996,
+      "title": "ci(nightly): nightly.yml back under the workflow size guard (479,507 -> 440,193 bytes)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74087,
+      "title": "cloud chat --wait: answer a turn that already ended at once, not 22.7 s later",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
