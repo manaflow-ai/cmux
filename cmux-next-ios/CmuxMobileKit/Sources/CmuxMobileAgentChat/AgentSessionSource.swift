@@ -126,10 +126,6 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
     case fullAccess(Bool)
     case status(AgentSessionSummary.Status)
-    /// The session's footer facts (`composerStatus.facts` on its row, RFD 0130): a whole row's
-    /// (attach, the chat's own `session_changed`) or a census row's, which leaves out the facts
-    /// that repeat the row's fields (``AgentFooterFacts/updated(with:)``).
-    case footerFacts(AgentFooterFacts)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)
     /// A prompt that never reached the agent (an attachment upload failed, the
@@ -143,17 +139,6 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// Several records applied as one change (a replayed history), so no
     /// half-replayed state (a past turn still "Working") is ever on screen.
     case batch([AgentSessionEvent])
-}
-
-extension AgentSessionEvent {
-    /// The source's or link's state (still reading history, connected, what models and modes
-    /// the Mac offers), not a change to the chat's turns, ask or queue.
-    var isLinkState: Bool {
-        switch self {
-        case .historyLoading, .status, .fullAccess, .modelsAvailable, .modesAvailable, .earlierHistory: true
-        default: false
-        }
-    }
 }
 
 /// A person's action in the chat, encoded by the source into acpmux calls:
@@ -270,10 +255,6 @@ public protocol AgentSessionSource: AnyObject {
     var summary: AgentSessionSummary { get }
     /// Every record from the start of the session (history replay), then live records.
     func events() -> AsyncStream<AgentSessionEvent>
-    /// ``events()`` split into what the source already holds (a kept transcript read from
-    /// disk), which the store applies before the chat's first frame, and the stream of
-    /// everything after it. The head is not yielded again on the stream.
-    func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>)
     func send(_ intent: AgentClientIntent)
 
     // ACP parity (web UI acpmux/checkpoints and acpmux/handoff). Sources
@@ -301,10 +282,6 @@ public protocol AgentSessionSource: AnyObject {
     /// The bytes of an attachment a recorded prompt names but this phone does not hold (an
     /// image another device or an earlier launch sent), or nil when the source can't read it.
     func attachmentData(_ attachment: AgentAttachment) async -> Data?
-    /// The composer's attachments now, on every change: a source that uploads files at Send may
-    /// start them now, while the message is typed, and stop those taken off. Sources that send
-    /// nothing ahead do nothing.
-    func prestageAttachments(_ attachments: [AgentAttachment])
     /// The whole record of a tool call output the Mac sent cut (``ACPToolOutputCut``), as the
     /// update it made, or nil when the source can't read it (the person opens it again to retry).
     func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate?
@@ -351,11 +328,7 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
-    public func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
-        ([], events())
-    }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
-    public func prestageAttachments(_ attachments: [AgentAttachment]) {}
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
     public var loadsHistory: Bool { false }
@@ -474,6 +447,44 @@ public final class StartingAgentSource: AgentSessionSource {
     }
 }
 
+/// A chat this phone opened before its Mac made it (a pick in the paged strip's New Tab menu): a
+/// new chat, ready to type. A prompt sent now waits in the chat's queue and goes to the Mac's chat
+/// once it exists (`onPrompt` hands it over; the screen sends it there).
+@MainActor
+public final class PendingTabAgentSource: AgentSessionSource {
+    public let summary: AgentSessionSummary
+    /// A prompt sent before the Mac's chat exists.
+    public var onPrompt: (@MainActor (_ text: String, _ attachments: [AgentAttachment]) -> Void)?
+    private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
+    private var queued = 0
+
+    public init(summary: AgentSessionSummary) {
+        self.summary = summary
+    }
+
+    isolated deinit {
+        for continuation in continuations { continuation.finish() }
+    }
+
+    /// Nothing to load: the chat is new.
+    public var loadsHistory: Bool { false }
+    public var isStarting: Bool { false }
+
+    public func events() -> AsyncStream<AgentSessionEvent> {
+        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
+        continuations.append(continuation)
+        return stream
+    }
+
+    public func send(_ intent: AgentClientIntent) {
+        guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
+        onPrompt?(text, attachments)
+        let event = AgentSessionEvent.queued(text: text, promptId: promptID, position: queued)
+        queued += 1
+        for continuation in continuations { continuation.yield(event) }
+    }
+}
+
 /// An agent's ask to run one command as root (acpmux `elevation_request`): the exact argv sudo
 /// runs, the agent's reason, the machine, the time limit, and the nonce and daemon run the phone
 /// signs its Approve over (acpmux `Hub::card_answer_signed`).
@@ -516,35 +527,4 @@ public struct AgentSecretText: Hashable, Sendable, CustomStringConvertible, Cust
     public var description: String { "(secret)" }
     public var debugDescription: String { "(secret)" }
     public var customMirror: Mirror { Mirror(self, children: []) }
-}
-
-/// How far an attachment's upload to the Mac is: the upload steps report it (the early upload at
-/// pick, the prompt upload) and the live source reads it as the upload still moving.
-public struct AgentUploadProgress: Hashable, Sendable {
-    public enum Phase: String, Hashable, Sendable {
-        /// Opening the upload (or, after a drop, asking the Mac how far its copy is).
-        case opening
-        /// Streaming bytes.
-        case sending
-        /// Every byte went: the Mac is saving the file.
-        case saving
-        /// The link dropped: waiting for the Mac to come back, then it goes on from there.
-        case waitingForLink
-    }
-
-    /// The file going now.
-    public var name: String
-    public var sent: Int
-    public var total: Int
-    public var phase: Phase
-    /// Attempts so far (more than one after a drop).
-    public var attempt: Int
-
-    public init(name: String, sent: Int, total: Int, phase: Phase, attempt: Int = 1) {
-        self.name = name
-        self.sent = sent
-        self.total = total
-        self.phase = phase
-        self.attempt = attempt
-    }
 }

@@ -1520,9 +1520,11 @@ export async function waitForSpareReady(api: Api, machine: string, budgetMs = 12
 
 /**
  * The app's machine choice for a Cloud chat (`cmux link start-chat plan`, cmux-tui start_chat_cli/pick.rs), asked as
- * a person's second chat from the same Mac workspace is: one VM per agent means the second chat gets a new machine
- * (`machine: null`), never the first chat's, and a retry of the first chat's own send keeps its machine. The plan runs
- * on a ledger of its own, sends no credential and so asks the platform nothing.
+ * a person's second chat from the same Mac workspace is. Leo: "then you have your claude or chatgpt or gemini go on
+ * there. and then new chats the user starts would use that existing login": the first chat, with no machine yet, gets a
+ * new one (`machine: null`); the second chat reuses that machine, the one holding the login, as the App lists it
+ * (theirs, running, connected), never a new one per chat; a retry of the first chat's own send keeps its machine. The
+ * plan runs on a ledger of its own, sends no credential and so asks the platform nothing.
  */
 export async function secondChatPlan(cmux: string, account: string, first: { id: string; title: string }): Promise<string> {
   const stateDir = mkdtempSync(path.join(tmpdir(), "cmux-journey-plan-"));
@@ -1543,15 +1545,18 @@ export async function secondChatPlan(cmux: string, account: string, first: { id:
   });
   try {
     const firstKey = randomUUID(), secondKey = randomUUID();
-    const plan = (key: string) => run(["plan", "--request", JSON.stringify({ key, account, workspace, loaded: true, machines: [first] })]);
-    const one = await plan(firstKey);
+    // The App's entry for a machine (`startChatPlanEntry`): the user who made it, its status, its link.
+    const user = account.split("/")[0] || undefined;
+    const listed = { ...first, status: "running", connected: true, created_by: user };
+    const plan = (key: string, machines: object[]) => run(["plan", "--request", JSON.stringify({ key, account, user, workspace, loaded: true, machines })]);
+    const one = await plan(firstKey, []);
     if (one.machine !== null) throw new Error(`the first chat's plan named ${one.machine}, not a new machine`);
     await run(["pin", "--key", firstKey, "--account", account, "--machine", first.id, "--workspace", workspace]);
-    const retry = await plan(firstKey);
+    const retry = await plan(firstKey, [listed]);
     if (retry.machine !== first.id) throw new Error(`a retry of the first chat's send went to ${retry.machine ?? "a new machine"}, not its own ${first.id}`);
-    const two = await plan(secondKey);
-    if (two.machine !== null) throw new Error(`the second chat from the same workspace shares the first chat's VM ${two.machine}: one VM per agent is broken`);
-    return `second chat: a new machine (${two.new_name ?? "unnamed"}), not ${first.id}; a retry of the first send keeps ${first.id}`;
+    const two = await plan(secondKey, [listed]);
+    if (two.machine !== first.id) throw new Error(`the second chat went to ${two.machine ?? `a new machine (${two.new_name ?? "unnamed"})`}, not the machine holding the login ${first.id}`);
+    return `second chat: the same machine ${first.id}, which holds the login; a retry of the first send keeps ${first.id}`;
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -5705,8 +5710,8 @@ export async function sessionModelVerdict(exec: Exec, session: string, asked: st
 /** --machine: stop an earlier run's model stub and drop its endpoint from Claude Code's settings (and Codex's stub provider). */
 export const REUSE_RESET =
   // Only the stub an earlier run recorded (its launch writes journey-model-stub.pid), and only while that pid still runs it.
-  `p=$(cat /home/cmux/.cmux/journey-model-stub.pid 2>/dev/null); ` +
-  `[ -n "$p" ] && grep -qa journey-model-stub.py "/proc/$p/cmdline" 2>/dev/null && kill "$p" 2>/dev/null; ` +
+  `stub=$(cat /home/cmux/.cmux/journey-model-stub.pid 2>/dev/null); ` +
+  `[ -n "$stub" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null && kill "$stub" 2>/dev/null; ` +
   `rm -f /home/cmux/.cmux/journey-model-stub.*; ` +
   `python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/home/cmux/.claude/settings.json')\nif p.exists() and not p.is_symlink():\n    c = json.loads(p.read_text())\n    if c.get('env', {}).pop('ANTHROPIC_BASE_URL', None) is not None:\n        p.write_text(json.dumps(c)); print('dropped the stub endpoint')\nPY`;
 
@@ -5720,11 +5725,11 @@ export const REUSE_RESET =
 export function modelStubStop(dir = "/home/cmux/.cmux"): string {
   const d = `${dir}/journey-model-stub`;
   return (
-    `p=$(cat ${d}.pid 2>/dev/null); ` +
+    `stub=$(cat ${d}.pid 2>/dev/null); ` +
     `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${d}.ready 2>/dev/null); ` +
-    `{ [ -n "$p" ] && [ -n "$port" ] && grep -qa journey-model-stub.py "/proc/$p/cmdline" 2>/dev/null; } || { echo "@@nostub"; exit 1; }; ` +
-    `kill "$p"; for i in $(seq 50); do [ -d "/proc/$p" ] || break; sleep 0.2; done; ` +
-    `[ -d "/proc/$p" ] && { echo "@@stuck $p"; exit 1; }; echo "@@stopped $port"`
+    `{ [ -n "$stub" ] && [ -n "$port" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null; } || { echo "@@nostub"; exit 1; }; ` +
+    `kill "$stub"; for i in $(seq 50); do [ -d "/proc/$stub" ] || break; sleep 0.2; done; ` +
+    `[ -d "/proc/$stub" ] && { echo "@@stuck $stub"; exit 1; }; echo "@@stopped $port"`
   );
 }
 
@@ -9677,12 +9682,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }).catch(() => undefined);
     J.skip("handoff (agent move)", "headless agent move requires a local session daemon socket; the Cloud guest session has no local source socket");
 
-    // One VM per agent: the person's second chat from the same Mac workspace gets a machine of its own.
-    if (cmux) await J.step("second chat gets its own VM", async () => {
+    // The person's second chat from the same Mac workspace reuses the machine that holds their login.
+    if (cmux) await J.step("second chat reuses the signed-in VM", async () => {
       const value = await secondChatPlan(cmux, `${user.id ?? user.user?.id ?? "user"}/`, { id: created.id, title: String(created.name ?? created.title ?? created.id) });
       return { value: null, detail: value };
     }).catch(() => undefined);
-    else J.skip("second chat gets its own VM", "--cmux is required for the app's start-chat plan");
+    else J.skip("second chat reuses the signed-in VM", "--cmux is required for the app's start-chat plan");
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.

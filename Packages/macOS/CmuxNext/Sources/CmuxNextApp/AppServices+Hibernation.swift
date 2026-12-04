@@ -9,15 +9,10 @@ import CmuxNextSettings
 // Browser hibernation and the memory-budgeted warm sets
 // (plans/cmux-next/tab-lifecycle.md).
 extension AppServices {
-    /// Creates the browser and agent page hibernation, follows `browser.hibernation`, and starts the
-    /// memory pressure source that also sizes the terminal warm set (the one budget of hidden GPU surfaces).
-    /// It subscribes to the app's one ``MemoryPressureEvents`` (`memoryPressure`), which the new tab
-    /// and page host spare pools share.
+    /// Creates the browser and agent page hibernation and follows `browser.hibernation` (its levels also size the warm sets).
     func startHibernation(settings: SettingsController) {
-        let hibernation = BrowserHibernation(cache: cache, memoryPressure: memoryPressure)
-        cache.hibernation = hibernation
+        let hibernation = makeBrowserHibernation()
         hibernation.isPinned = { [weak self] key in self?.locateTabOnAnyMachine(key)?.0.pinned ?? false }
-        hibernation.onPressureChange = { [weak self] level in self?.memoryPressureDidChange(level) }
         hibernation.isDownloading = { [weak self] key in self?.cache.pageRequests.downloads.isDownloading(tab: key) ?? false }
         hibernation.measureMemory = { [weak self] in
             guard let self else { return [:] }
@@ -33,14 +28,20 @@ extension AppServices {
         hibernation.start()
     }
 
+    /// The browser hibernation, on the cache; started, it hands each level `memoryPressure` gives it to ``memoryPressureDidChange(_:)``.
+    func makeBrowserHibernation() -> BrowserHibernation {
+        let hibernation = BrowserHibernation(cache: cache, memoryPressure: memoryPressure); cache.hibernation = hibernation
+        hibernation.onPressureChange = { [weak self] level in self?.memoryPressureDidChange(level) }
+        return hibernation
+    }
+
     func memoryPressureDidChange(_ level: MemoryPressureLevel) {
         let budget = WarmSetBudget.current(pressure: level)
         cache.setWarmBudget(budget)
         // Critical keeps only what shows, the parked workspaces too.
         if level == .critical { windows.controllers.forEach { $0.releaseParked() } }
         windows.controllers.forEach { $0.prewarm.pressureDidChange(level) } // a warning or worse: every warm-up ahead goes
-        daemon.store.reservationPaused = level != .normal // the next Cmd-N's reservation goes until normal (views, store, page)
-        windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() }
+        windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() } // the next Cmd-N's (views, store, page); its refill asks `memoryPressure`
         if level != .normal { agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure) }
         workspaceHibernation.pressureDidChange(level)
     }
