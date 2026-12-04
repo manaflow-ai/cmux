@@ -59,6 +59,8 @@ final class ChatNativeRowCell: UICollectionViewCell {
     private var drawnText: [String] = []
     private var drawnHeight: CGFloat = 0
     private var heldPoint: CGPoint?
+    /// The accessibility lists a live selection changed, to put back when it ends.
+    private var savedAccessibility: [(container: NSObject, elements: [Any]?)] = []
     /// A hold on the row's text selects it in place: the word under the finger with handles, the
     /// loupe while held, then the edit menu's Copy, Look Up and Share, and the row's own rows
     /// (`selectionRows`). Never a lifted row and a menu (Aziz, 2026-12-03: "long-press must do
@@ -72,6 +74,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
         selection.extraMenu = { [weak self] _ in self?.selectionRows() ?? [] }
         // The transcript does not scroll under the finger while it drags the selection out.
         selection.onChange = { [weak self] selecting in
+            self?.exposeSelection(selecting)
             guard selecting, let list = self?.enclosingCollectionView() else { return }
             list.panGestureRecognizer.isEnabled = false
             list.panGestureRecognizer.isEnabled = true
@@ -113,6 +116,8 @@ final class ChatNativeRowCell: UICollectionViewCell {
         case .table(let table): [table.plainText]
         }
         if text != drawnText || layout.height != drawnHeight { selection.end() }
+        // The lists are set again below; a selection that lives on is put back in them after.
+        savedAccessibility = []
         drawnText = text
         drawnHeight = layout.height
         self.layout = layout
@@ -245,6 +250,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // no button (fleet simulator step 6e3909152bd42115b3975c3c). The cell keeps the list too,
         // for its readers (`setFindMarked`).
         contentView.accessibilityElements = accessibilityElements
+        if selection.isSelecting { exposeSelection(true) }
     }
 
     override func layoutSubviews() {
@@ -472,6 +478,44 @@ final class ChatNativeRowCell: UICollectionViewCell {
         if let url = link(at: point) { rows += Self.linkMenu(url) { [weak self] in self?.actions.openLink($0) } }
         if let own = actions.selectionMenu?(pressedFile(at: point)) { rows += own }
         return rows
+    }
+
+    /// While a selection lives, its stand-in text view takes the held label's place in the
+    /// accessibility tree, and the row's own lists come back when it ends. The row lists its
+    /// elements itself, so without this VoiceOver (and UI tests) could not reach the selection.
+    private func exposeSelection(_ selecting: Bool) {
+        for saved in savedAccessibility { saved.container.accessibilityElements = saved.elements }
+        savedAccessibility = []
+        guard selecting, let standIn = Self.standIn(in: contentView) else { return }
+        var containers: [NSObject] = [contentView]
+        if let codeCard, !codeCard.isHidden { containers.append(codeCard) }
+        if let table, !table.isHidden { containers.append(table) }
+        var placed = false
+        for container in containers {
+            guard let elements = container.accessibilityElements,
+                  let index = elements.firstIndex(where: { element in
+                      guard let label = element as? UILabel else { return false }
+                      return label.superview === standIn.superview && label.frame == standIn.frame
+                  }) else { continue }
+            savedAccessibility.append((container, elements))
+            var swapped = elements
+            swapped[index] = standIn
+            container.accessibilityElements = swapped
+            placed = true
+            break
+        }
+        if !placed {
+            // The held label was not read on its own (under a tap region): the selection leads the row.
+            savedAccessibility.append((contentView, contentView.accessibilityElements))
+            contentView.accessibilityElements = [standIn] + (contentView.accessibilityElements ?? [])
+        }
+        UIAccessibility.post(notification: .layoutChanged, argument: standIn)
+    }
+
+    private static func standIn(in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == InPlaceTextSelection.identifier { return view }
+        for sub in view.subviews { if let found = standIn(in: sub) { return found } }
+        return nil
     }
 
     private func enclosingCollectionView() -> UICollectionView? {

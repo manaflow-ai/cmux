@@ -66,6 +66,9 @@ final class ChatSelectTextUITests: XCTestCase {
             }
             field.typeText("Add a transport switch")
             app.buttons["Send"].firstMatch.tap()
+            // The rich turn asks to run a command once; allowed, it goes on to its answer and code.
+            let allow = app.buttons["Allow once"].firstMatch
+            if allow.waitForExistence(timeout: 45) { allow.tap() }
             let stop = app.buttons["Stop"].firstMatch
             let ended = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: stop)
             XCTAssertEqual(XCTWaiter.wait(for: [ended], timeout: 90), .completed, "the turn ends\n\(app.debugDescription)")
