@@ -36,7 +36,9 @@ final class TerminalPasteKeyUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        // No scripted intro: the demo shell ignores input while it types its own commands.
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-cmux-mobile-term-no-intro"]
         // The clipboard holds text before the app starts, as after a copy in
         // another app: the control comes up enabled. (Written while the app
         // runs, it reaches the app only when the app next becomes active, so
@@ -87,6 +89,8 @@ final class TerminalPasteKeyUITests: XCTestCase {
         // A tap pastes into the terminal. By coordinate: the key row's controls are drawn and take
         // real touches, while XCTest's isHittable reads them as covered on this page.
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: key.midX, dy: key.midY)).tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        shoot(XCUIScreen.main.screenshot(), "\(look)-after-tap")
         // iOS asks before an app reads a clipboard another app wrote: allow it, and say it asked.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         var asked = "no prompt"
