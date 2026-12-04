@@ -2,23 +2,69 @@
   "caption": "A tab an agent drives shows the agent's name and color, and your clicks stay off the page until you choose Take Over.",
   "frameInterval": 0.25,
   "steps": [
-    {"title": "Launch", "wait": 2},
-    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
-    {"title": "New workspace", "cmux": ["workspace", "new", "--name", "Tour"], "shot": false},
-    {"title": "Show the Tour workspace", "cmux": ["workspace", "name:Tour", "focus"], "shot": false},
     {
-      "title": "An agent waits for the page (scripts/cmux-next/media/fixtures/agent-browser-lease.py)",
-      "daemon": true,
-      "cmux": ["workspace", "name:Tour", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
-               "write", "--text", "clear; python3 {repo}/scripts/cmux-next/media/fixtures/agent-browser-lease.py --url-contains agent=a12 --agent a12\r"],
-      "wait": 1
+      "title": "Launch",
+      "wait": 2
     },
-    {"title": "A public page", "cmux": ["tab", "new-browser", "--url", "https://example.org/", "--focus"], "wait": 4},
-    {"title": "The agent takes the tab: its border and name show on the page", "cmux": ["browser", "page", "navigate", "https://example.org/?agent=a12"], "wait": 4, "clip": true},
-    {"title": "The agent keeps the tab", "wait": 1.5, "clip": true},
-    {"title": "End", "wait": 0.3}
+    {
+      "title": "A fixed window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1200,
+            800
+          ]
+        }
+      },
+      "wait": 0.5
+    },
+    {
+      "title": "An agent waits for the page (scripts/cmux-next/media/fixtures/agent-browser-lease.py, inline)",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "newTab",
+          "args": {
+            "name": "Agent",
+            "command": "F=$(mktemp -t lease).py; echo IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwoiIiJBbiBhZ2VudCB0YWtlcyBhIGJyb3dzZXIgdGFiJ3MgYXV0b21hdGlvbiBsZWFzZSwgZm9yIFdoYXQncyBOZXcgY2xpcHMgYW5kIHRvdXJzIChhZ2VudC10YWItdGFrZS1vdmVyKS4KClJ1biBpdCBpbiBhIHRlcm1pbmFsIG9mIHRoZSBhcHAgYmVpbmcgcmVjb3JkZWQ6IGl0cyBgY211eGAgcmVhY2hlcyB0aGF0IGFwcCdzIGRhZW1vbi4gSXQgd2FpdHMgKGJvdW5kZWQpIGZvciBhCmJyb3dzZXIgdGFiIHdob3NlIFVSTCBjb250YWlucyAtLXVybC1jb250YWlucywgb3BlbnMgYWdlbnQgc2Vzc2lvbiAtLWFnZW50IG9uIHRoYXQgZGFlbW9uJ3MgYnJvd3NlciBob3N0LCBhbmQKZXZhbHVhdGVzIG9uZSBsaW5lIG9uIHRoZSB0YWIgdGhyb3VnaCBgdGFicy51c2VgOiB0aGUgaG9zdCBsZWFzZXMgdGhlIHRhYiB0byB0aGUgc2Vzc2lvbiwgc28gdGhlIHBhZ2Ugc2hvd3MgdGhlCmFnZW50J3MgYm9yZGVyIGFuZCBuYW1lIGFuZCBrZWVwcyB0aGUgcGVyc29uJ3MgaW5wdXQgb2ZmIGl0IHVudGlsIFRha2UgT3ZlciAocGxhbnMvY211eC1uZXh0L2F1dG9tYXRpb24tbGVhc2UubWQpLgpUaGUgc2Vzc2lvbiBzdGF5cyBvcGVuIGFmdGVyIHRoaXMgc2NyaXB0IGVuZHMsIHNvIHRoZSBsZWFzZSBkb2VzIHRvby4gUHJpbnRzIG9uZSBsaW5lOiBgbGVhc2UgPHRhYj5gIG9yIHRoZSBlcnJvci4KIiIiCmZyb20gX19mdXR1cmVfXyBpbXBvcnQgYW5ub3RhdGlvbnMKCmltcG9ydCBhcmdwYXJzZQppbXBvcnQgaGFzaGxpYgppbXBvcnQganNvbgppbXBvcnQgb3MKaW1wb3J0IHNvY2tldAppbXBvcnQgc3VicHJvY2VzcwppbXBvcnQgc3lzCmltcG9ydCB0aW1lCgoKZGVmIGNtdXhfanNvbigqYXJnczogc3RyKSAtPiBvYmplY3Q6CiAgICBvdXQgPSBzdWJwcm9jZXNzLnJ1bihbImNtdXgiLCAiLS1qc29uIiwgKmFyZ3NdLCBjYXB0dXJlX291dHB1dD1UcnVlLCB0ZXh0PVRydWUsIHRpbWVvdXQ9MzApLnN0ZG91dAogICAgdHJ5OgogICAgICAgIHJldHVybiBqc29uLmxvYWRzKG91dCkKICAgIGV4Y2VwdCBWYWx1ZUVycm9yOgogICAgICAgIHJldHVybiBOb25lCgoKZGVmIGhvc3Rfc29ja2V0KCkgLT4gc3RyIHwgTm9uZToKICAgICIiIlRoZSBicm93c2VyIGhvc3Qgc29ja2V0OiB0aGUgYXBwJ3MgdGVybWluYWxzIG5hbWUgaXQgKENNVVhfQlJPV1NFUl9IT1NUX1NPQ0tFVCwgYXMgYGNtdXggbWNwYCByZWFkcyBpdCksCiAgICBlbHNlIHRoZSBvbmUgYmVzaWRlIHRoZSBkYWVtb24ncyBzb2NrZXQgKGJoLTxzaGEyNTYoZGFlbW9uIHNvY2tldClbOjEyXT4pLiIiIgogICAgbmFtZWQgPSBvcy5lbnZpcm9uLmdldCgiQ01VWF9CUk9XU0VSX0hPU1RfU09DS0VUIikKICAgIGlmIG5hbWVkOgogICAgICAgIHJldHVybiBuYW1lZCBpZiBvcy5wYXRoLmV4aXN0cyhuYW1lZCkgZWxzZSBOb25lCiAgICBzdGF0dXMgPSBjbXV4X2pzb24oImRhZW1vbiIsICJzdGF0dXMiKQogICAgZGFlbW9uID0gc3RhdHVzLmdldCgic29ja2V0IikgaWYgaXNpbnN0YW5jZShzdGF0dXMsIGRpY3QpIGVsc2UgTm9uZQogICAgaWYgbm90IGlzaW5zdGFuY2UoZGFlbW9uLCBzdHIpOgogICAgICAgIHJldHVybiBOb25lCiAgICBsZWFmID0gImJoLSIgKyBoYXNobGliLnNoYTI1NihkYWVtb24uZW5jb2RlKCkpLmhleGRpZ2VzdCgpWzoxMl0KICAgIGZvciBmb2xkZXIgaW4gKG9zLnBhdGguZGlybmFtZShkYWVtb24pLCAiL3RtcC9jbXV4LXR1aS0lZCIgJSBvcy5nZXR1aWQoKSk6CiAgICAgICAgY2FuZGlkYXRlID0gb3MucGF0aC5qb2luKGZvbGRlciwgbGVhZiwgImJyb3dzZXItaG9zdC5zb2NrIikKICAgICAgICBpZiBvcy5wYXRoLmV4aXN0cyhjYW5kaWRhdGUpOgogICAgICAgICAgICByZXR1cm4gY2FuZGlkYXRlCiAgICByZXR1cm4gTm9uZQoKCmRlZiB0YWJfd2l0aCh1cmxfcGFydDogc3RyKSAtPiBzdHIgfCBOb25lOgogICAgdGFicyA9IGNtdXhfanNvbigiYnJvd3NlciIsICJsaXN0IikKICAgIGZvciB0YWIgaW4gdGFicyBpZiBpc2luc3RhbmNlKHRhYnMsIGxpc3QpIGVsc2UgW106CiAgICAgICAgaWYgaXNpbnN0YW5jZSh0YWIsIGRpY3QpIGFuZCB1cmxfcGFydCBpbiBzdHIodGFiLmdldCgidXJsIikpIGFuZCB0YWIuZ2V0KCJ0YWJfaWQiKToKICAgICAgICAgICAgcmV0dXJuIHN0cih0YWJbInRhYl9pZCJdKQogICAgcmV0dXJuIE5vbmUKCgpkZWYgY2FsbChzb2NrOiBzdHIsIG1ldGhvZDogc3RyLCBwYXJhbXM6IGRpY3QsIHRpbWVvdXQ6IGZsb2F0KSAtPiBkaWN0OgogICAgd2l0aCBzb2NrZXQuc29ja2V0KHNvY2tldC5BRl9VTklYLCBzb2NrZXQuU09DS19TVFJFQU0pIGFzIGNvbm46CiAgICAgICAgY29ubi5zZXR0aW1lb3V0KHRpbWVvdXQpCiAgICAgICAgY29ubi5jb25uZWN0KHNvY2spCiAgICAgICAgY29ubi5zZW5kYWxsKChqc29uLmR1bXBzKHsiaWQiOiAxLCAibWV0aG9kIjogbWV0aG9kLCAicGFyYW1zIjogcGFyYW1zLCAib3JpZ2luIjogIm1jcCJ9KSArICJcbiIpLmVuY29kZSgpKQogICAgICAgIGJ1ZiA9IGIiIgogICAgICAgIHdoaWxlIG5vdCBidWYuZW5kc3dpdGgoYiJcbiIpOgogICAgICAgICAgICBjaHVuayA9IGNvbm4ucmVjdigxIDw8IDIwKQogICAgICAgICAgICBpZiBub3QgY2h1bms6CiAgICAgICAgICAgICAgICBicmVhawogICAgICAgICAgICBidWYgKz0gY2h1bmsKICAgIHJldHVybiBqc29uLmxvYWRzKGJ1ZiBvciBiInt9IikKCgpkZWYgdW50aWwocHJvYmUsIHNlY29uZHM6IGZsb2F0KToKICAgICIiImBwcm9iZSgpYCBvbmNlIGl0IGFuc3dlcnMsIHdpdGhpbiBgc2Vjb25kc2AgKGEgZml4dHVyZSdzIGJvdW5kZWQgd2FpdCBmb3IgdGhlIGFwcCB0byBvcGVuIGEgdGFiKS4iIiIKICAgIGVuZCA9IHRpbWUubW9ub3RvbmljKCkgKyBzZWNvbmRzCiAgICB3aGlsZSBUcnVlOgogICAgICAgIHZhbHVlID0gcHJvYmUoKQogICAgICAgIGlmIHZhbHVlIG9yIHRpbWUubW9ub3RvbmljKCkgPj0gZW5kOgogICAgICAgICAgICByZXR1cm4gdmFsdWUKICAgICAgICB0aW1lLnNsZWVwKDAuNSkKCgpkZWYgbWFpbigpIC0+IGludDoKICAgIHBhcnNlciA9IGFyZ3BhcnNlLkFyZ3VtZW50UGFyc2VyKGRlc2NyaXB0aW9uPV9fZG9jX18uc3BsaXRsaW5lcygpWzBdKQogICAgcGFyc2VyLmFkZF9hcmd1bWVudCgiLS11cmwtY29udGFpbnMiLCByZXF1aXJlZD1UcnVlKQogICAgcGFyc2VyLmFkZF9hcmd1bWVudCgiLS1hZ2VudCIsIGRlZmF1bHQ9ImExMiIpCiAgICBwYXJzZXIuYWRkX2FyZ3VtZW50KCItLXdhaXQiLCB0eXBlPWZsb2F0LCBkZWZhdWx0PTYwKQogICAgYXJncyA9IHBhcnNlci5wYXJzZV9hcmdzKCkKICAgIHRhYiA9IHVudGlsKGxhbWJkYTogdGFiX3dpdGgoYXJncy51cmxfY29udGFpbnMpLCBhcmdzLndhaXQpCiAgICBzb2NrID0gdW50aWwoaG9zdF9zb2NrZXQsIGFyZ3Mud2FpdCkKICAgIGlmIG5vdCB0YWIgb3Igbm90IHNvY2s6CiAgICAgICAgcHJpbnQoZiJubyBsZWFzZTogdGFiIHt0YWJ9LCBicm93c2VyIGhvc3Qge3NvY2t9IiwgZmlsZT1zeXMuc3RkZXJyKQogICAgICAgIHJldHVybiAxCiAgICB0cnk6CiAgICAgICAgY2FsbChzb2NrLCAiYnJvd3Nlci5yZXBsLm9wZW4iLCB7InNlc3Npb24iOiBhcmdzLmFnZW50LCAiZW5naW5lIjogImNlZiJ9LCA2MCkKICAgICAgICBjb2RlID0gJ2NvbnN0IHAgPSBhd2FpdCB0YWJzLnVzZSglcyk7IGF3YWl0IHAuZXZhbHVhdGUoKCkgPT4gZG9jdW1lbnQudGl0bGUpJyAlIGpzb24uZHVtcHModGFiKQogICAgICAgIHJlcGx5ID0gY2FsbChzb2NrLCAiYnJvd3Nlci5yZXBsLmV2YWwiLCB7InNlc3Npb24iOiBhcmdzLmFnZW50LCAiY29kZSI6IGNvZGUsICJ0aW1lb3V0TXMiOiAyMDAwMH0sIDgwKQogICAgZXhjZXB0IChPU0Vycm9yLCBWYWx1ZUVycm9yKSBhcyBlcnJvcjoKICAgICAgICBwcmludChmIm5vIGxlYXNlOiB7ZXJyb3J9IiwgZmlsZT1zeXMuc3RkZXJyKQogICAgICAgIHJldHVybiAxCiAgICByZXN1bHQgPSByZXBseS5nZXQoInJlc3VsdCIpCiAgICBpZiBub3QgaXNpbnN0YW5jZShyZXN1bHQsIGRpY3QpIG9yIHJlc3VsdC5nZXQoImVycm9yIikgb3IgcmVwbHkuZ2V0KCJlcnJvciIpOgogICAgICAgIHByaW50KCJubyBsZWFzZTogIiArIGpzb24uZHVtcHMocmVwbHkpWzozMDBdLCBmaWxlPXN5cy5zdGRlcnIpCiAgICAgICAgcmV0dXJuIDEKICAgIHByaW50KGYibGVhc2Uge3RhYn0iKQogICAgcmV0dXJuIDAKCgppZiBfX25hbWVfXyA9PSAiX19tYWluX18iOgogICAgc3lzLmV4aXQobWFpbigpKQo= | base64 -d > \"$F\" && python3 \"$F\" --url-contains agent=a12 --agent a12; exec /bin/cat"
+          },
+          "focus": true,
+          "wait": true
+        }
+      },
+      "wait": 2
+    },
+    {
+      "title": "The agent opens a public page and takes the tab: its border and name show on it",
+      "cmux": [
+        "tab",
+        "new-browser",
+        "--url",
+        "https://example.org/?agent=a12",
+        "--focus"
+      ],
+      "wait": 5,
+      "clip": true
+    },
+    {
+      "title": "The agent keeps the tab",
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
   ],
-  "crop": [0.15, 0.0, 0.85, 0.45],
+  "crop": [
+    0.15,
+    0.0,
+    0.85,
+    0.45
+  ],
   "lead": 0.6,
   "hold": 1.5
 }

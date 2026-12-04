@@ -28,7 +28,11 @@ def cmux_json(*args: str) -> object:
 
 
 def host_socket() -> str | None:
-    """The browser host socket beside the daemon's socket (bh-<sha256(daemon socket)[:12]>)."""
+    """The browser host socket: the app's terminals name it (CMUX_BROWSER_HOST_SOCKET, as `cmux mcp` reads it),
+    else the one beside the daemon's socket (bh-<sha256(daemon socket)[:12]>)."""
+    named = os.environ.get("CMUX_BROWSER_HOST_SOCKET")
+    if named:
+        return named if os.path.exists(named) else None
     status = cmux_json("daemon", "status")
     daemon = status.get("socket") if isinstance(status, dict) else None
     if not isinstance(daemon, str):
