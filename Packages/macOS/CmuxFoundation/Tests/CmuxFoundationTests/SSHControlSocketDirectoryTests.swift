@@ -107,6 +107,37 @@ struct SSHControlSocketDirectoryTests {
         }
     }
 
+    @Test("An app-host length home still gets isolated tagged masters and locks")
+    func appHostLengthHomeKeepsTaggedMastersIsolated() throws {
+        let home = try TemporaryHome(template: "/tmp/cmux-ah-XXXXXXXXXXXX")
+        defer { home.remove() }
+        let release = SSHConnectionSharingOptions(home: home.path, userID: userID, build: .init(bundleIdentifier: nil))
+        let nightly = SSHConnectionSharingOptions(
+            home: home.path, userID: userID, build: .init(bundleIdentifier: "com.cmuxterm.app.nightly")
+        )
+        let tagged = SSHConnectionSharingOptions(
+            home: home.path, userID: userID, build: .init(bundleIdentifier: "com.cmuxterm.app.debug.test")
+        )
+        let releaseDirectory = try #require(release.controlSocketDirectoryPath)
+        let nightlyDirectory = try #require(nightly.controlSocketDirectoryPath)
+        let taggedDirectory = try #require(tagged.controlSocketDirectoryPath)
+
+        #expect(releaseDirectory == home.resolvedPath + "/.cmux/ssh")
+        #expect(Set([releaseDirectory, nightlyDirectory, taggedDirectory]).count == 3)
+        #expect(Set([release.lockNamePrefix, nightly.lockNamePrefix, tagged.lockNamePrefix]).count == 3)
+        for directory in [nightlyDirectory, taggedDirectory] {
+            var info = stat()
+            try #require(lstat(directory, &info) == 0)
+            #expect(info.st_mode & 0o777 == 0o700)
+            #expect(SSHControlSocketDirectory.isUsable(directory))
+        }
+
+        let routeSocket = String(repeating: "a", count: 40)
+        let saved = ["ControlMaster=auto", "ControlPersist=600", "ControlPath=\(releaseDirectory)/\(routeSocket)"]
+        #expect(release.mergingDefaults(into: saved) == saved)
+        #expect(tagged.mergingDefaults(into: saved).contains("ControlPath=\(taggedDirectory)/\(routeSocket)"))
+    }
+
     @Test("A tagged build disables a saved release path when its own directory is too long")
     func disablesSavedReleasePathWhenTaggedDirectoryIsTooLong() throws {
         let home = try TemporaryHome(template: "/tmp/cmux-long-home.XXXXXX")
