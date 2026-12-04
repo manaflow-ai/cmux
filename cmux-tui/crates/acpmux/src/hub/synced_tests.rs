@@ -16,13 +16,6 @@ fn two_replicas_editing_offline_converge() {
     let phone = Synced::open(None);
     mac.record(title_key("s1"), json!("Release notes"));
     mac.record(read_key("s1"), json!(true));
-    // The phone's edits come a wall millisecond later. In the same millisecond the two stamps tie
-    // on (ms, counter) and the random actor ids decide, so "later" won only by chance (run
-    // 46590645161).
-    let mac_done = wall_ms();
-    while wall_ms() <= mac_done {
-        std::hint::spin_loop();
-    }
     phone.record(title_key("s2"), json!("Bug bash"));
     phone.record(read_key("s1"), json!(false));
     exchange(&mac, &phone);

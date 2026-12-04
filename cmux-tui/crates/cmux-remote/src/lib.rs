@@ -24,7 +24,6 @@ mod mux_client;
 mod mux_codec;
 mod mux_input;
 mod mux_lanes;
-mod mux_resume_order;
 pub mod observability;
 mod owner_lock;
 mod per_lane;

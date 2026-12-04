@@ -130,20 +130,6 @@ def decide(entry: dict, repo: str, now: dt.datetime, gh=run, ci=run) -> tuple[st
     return "dispatch", f"#{pr} at {sha[:12]}: steps {', '.join(ids) or 'none'} ended"
 
 
-def live_heads(repo: str, gh=None) -> set[str] | None:
-    """Head SHAs with a verify run queued or in progress (two list reads); None when a read failed (dispatch as before)."""
-    gh = gh or run
-    shas: set[str] = set()
-    for status in ("queued", "in_progress"):
-        p = gh("gh", "api", "-X", "GET", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs",
-               "-f", "event=workflow_dispatch", "-f", f"status={status}", "-f", "per_page=100",
-               "--jq", '.workflow_runs[].display_title')
-        if p.returncode != 0:
-            return None
-        shas.update(m.group(1) for m in re.finditer(r" at ([0-9a-f]{40})$", p.stdout, re.M))
-    return shas
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("REPO", ""))
@@ -151,18 +137,9 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     now = dt.datetime.now(dt.timezone.utc)
     sent = 0
-    live = None
     for entry in parked(a.repo):
         verdict, why = decide(entry, a.repo, now)
         key = entry["key"]
-        if verdict == "dispatch":
-            # The same SHA is never dispatched twice at once: a run already queued or running at it attaches to the
-            # steps and posts or parks itself (the run itself skips a head with a passing record).
-            pr, sha, _ = parse(key)
-            if live is None:
-                live = live_heads(a.repo) or set()
-            if sha in live:
-                verdict, why = "wait", f"#{pr} at {sha[:12]}: a verify run is already queued or running"
         if verdict == "dispatch" and sent >= MAX_DISPATCH:
             verdict, why = "wait", f"{MAX_DISPATCH} dispatched this pass"
         print(f"{verdict}: {key}: {why}")
@@ -180,7 +157,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  dispatch refused: {p.stderr.strip()[-300:]}; kept for the next pass")
                 continue
             sent += 1
-            live.add(sha)
         d = run("gh", "api", "-X", "DELETE", f"repos/{a.repo}/actions/caches?key={key}")
         if d.returncode != 0:
             print(f"  key not dropped: {d.stderr.strip()[-200:]}")

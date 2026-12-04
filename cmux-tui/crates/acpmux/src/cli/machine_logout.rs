@@ -1,4 +1,4 @@
-//! `acpmux machine-logout [--provider claude|codex|gemini|antigravity|opencode|all]`: break glass on the person's agent
+//! `acpmux machine-logout [--provider claude|codex|gemini|all]`: break glass on the person's agent
 //! VM (the Mac's `cmux vm logout --machine vm_…` runs it there): sign this machine out of each
 //! provider with the CLI's own logout, take its login files off, and read back that none stays
 //! (`agent_login/machine_sign_out.rs`).
@@ -47,9 +47,8 @@ async fn one(client: Option<&crate::client::Client>, agent: Agent) -> Value {
 pub fn agents(word: Option<&str>) -> Result<Vec<Agent>, String> {
     match word {
         None => Ok(PROVIDERS.to_vec()),
-        Some(word) => machine_sign_out::providers(word).ok_or_else(|| {
-            format!("--provider {word:?}: one of claude, codex, gemini, antigravity, opencode, all")
-        }),
+        Some(word) => machine_sign_out::providers(word)
+            .ok_or_else(|| format!("--provider {word:?}: one of claude, codex, gemini, all")),
     }
 }
 
@@ -86,9 +85,7 @@ mod tests {
 
     #[test]
     fn provider_flag_and_lines() {
-        // Every provider sign-out knows (#70583 added Antigravity and OpenCode to the 3).
-        assert_eq!(agents(None).unwrap(), PROVIDERS.to_vec());
-        assert_eq!(agents(Some("all")).unwrap().len(), 5);
+        assert_eq!(agents(None).unwrap().len(), 3);
         assert_eq!(agents(Some("codex")).unwrap(), vec![Agent::Codex]);
         assert!(agents(Some("grok")).is_err());
         let report = json!({"ok": false, "providers": [

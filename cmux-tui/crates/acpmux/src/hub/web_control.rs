@@ -164,7 +164,6 @@ impl Hub {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let asked = crate::web_modes::mode_of(&m).is_some()
                 && table.session_asks_as(&m, &self.trusted_mode_family(&m));
-            let mut model_synced = false;
             for w in writes {
                 match w {
                     ModeWrite::Modes(mut v) => {
@@ -190,23 +189,7 @@ impl Hub {
                                 .unwrap_or_else(|e| e.into_inner()) = v.as_str().map(str::to_owned);
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => {
-                        // A harness that reports its model in both `configOptions` and `models`
-                        // (Antigravity, Codex) may silently change its running model in a
-                        // `config_option_update` or a `set_config_option` reply for another
-                        // option (e.g. `agy acp` falling back from `gemini-4-neon` to
-                        // `gemini-4-hydrogen` after a background model refresh). Keep
-                        // `models.currentModelId` in sync so restarts and forks do not replay
-                        // the stale dropped model.
-                        if let Some(current) = config_option_model_value(&v)
-                            && let Some(models) = m.models.as_mut().and_then(Value::as_object_mut)
-                            && models.get("currentModelId").and_then(Value::as_str) != Some(current)
-                        {
-                            models.insert("currentModelId".into(), json!(current));
-                            model_synced = true;
-                        }
-                        m.config_options = Some(v.into());
-                    }
+                    ModeWrite::ConfigOptions(v) => m.config_options = Some(v.into()),
                 }
             }
             if settles {
@@ -225,7 +208,7 @@ impl Hub {
             let asks = self.session_asks_now(session, &m);
             let left = (asked && !asks && !session.web_control_ended.swap(true, Ordering::SeqCst))
                 .then(|| crate::web_modes::mode_of(&m));
-            (left, asks, unmarked || model_synced)
+            (left, asks, unmarked)
         };
         let (left, asks, unmarked) = left;
         // Saved now, so a restart does not load the mark back.
@@ -735,21 +718,6 @@ pub enum Control {
     Web,
     /// A proven peer daemon acting for its own local user: no mode rule.
     Peer,
-}
-
-/// The current model id reported inside a `configOptions` array (`id == "model"` or
-/// `category == "model"`), if non-empty.
-fn config_option_model_value(config_options: &Value) -> Option<&str> {
-    config_options
-        .as_array()?
-        .iter()
-        .find(|o| {
-            o.get("category").and_then(Value::as_str) == Some("model")
-                || o.get("id").and_then(Value::as_str) == Some("model")
-        })?
-        .get("currentValue")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

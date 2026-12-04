@@ -226,11 +226,7 @@ fn pool_auth_codex_and_opencode_refresh_switch_and_logout_use_file_identity() {
 fn every_harness_login_has_an_owner_family() {
     let owned: Vec<_> =
         crate::agent::foreign_login::LOGIN_ENV_OWNERS.iter().map(|login| login.key).collect();
-    // `XDG_DATA_HOME` is not one harness's. `GEMINI_HOME` and `PI_CODING_AGENT_DIR` move a store
-    // the pool must see, but the scrub keeps them: `agy` is no leaf family there (an owned key
-    // would be taken from it), and a pi under another name would lose its folder.
-    let not_scrubbed = ["XDG_DATA_HOME", "GEMINI_HOME", "PI_CODING_AGENT_DIR"];
-    for key in AUTH_ENV.iter().filter(|k| !not_scrubbed.contains(k)) {
+    for key in AUTH_ENV.iter().filter(|k| **k != "XDG_DATA_HOME") {
         // A provider key (`GOOGLE_API_KEY`, `XAI_API_KEY`) is owned through the login shell's
         // allow-list instead (`foreign_login::provider_key_owner`).
         assert!(
@@ -518,43 +514,4 @@ fn pool_auth_codex_agents_md_changes_the_key() {
     let pulled = files.fingerprint(&cache, "codex");
     assert_ne!(warm.0, pulled.0, "a Codex warmed before AGENTS.md landed must not match");
     assert_eq!(warm.1, pulled.1, "AGENTS.md is not the account");
-}
-
-/// Leo, 2026-11-30: "there's prob a lot more lifecycle flows we need to audit and just have down
-/// pat for everybody". A moved Antigravity or pi store, and a login made in it, is another login:
-/// the pool never serves the session warmed on the old one.
-#[test]
-fn pool_auth_antigravity_and_pi_homes_and_logins_change_the_key() {
-    let home = LoginFiles::new("antigravity-pi-env");
-    let cache = AuthCache::default();
-    for (family, home_key, login) in [
-        ("antigravity", "GEMINI_HOME", "antigravity-acp/acp_token.json"),
-        ("pi", "PI_CODING_AGENT_DIR", "auth.json"),
-    ] {
-        let with =
-            |name: &'static str, value: String| move |k: &str| (k == name).then(|| value.clone());
-        let unset = cache.fingerprint_with(family, &|_| None, &home.0);
-        let a = home.0.join(format!("{family}-a")).to_string_lossy().into_owned();
-        let b = home.0.join(format!("{family}-b")).to_string_lossy().into_owned();
-        let in_a = cache.fingerprint_with(family, &with(home_key, a.clone()), &home.0);
-        let in_b = cache.fingerprint_with(family, &with(home_key, b.clone()), &home.0);
-        assert_ne!(unset, in_a, "{family}: setting {home_key}");
-        assert_ne!(in_a, in_b, "{family}: moving {home_key}");
-        // A sign-in in the store counts; a token refresh (same file, new bytes) does not.
-        home.write(&format!("{family}-a/{login}"), json!({"token": "fixture-a"}));
-        let signed_in = cache.fingerprint_with(family, &with(home_key, a.clone()), &home.0);
-        assert_ne!(in_a, signed_in, "{family}: a login under {home_key}");
-        home.write(&format!("{family}-a/{login}"), json!({"token": "fixture-refreshed"}));
-        assert_eq!(
-            signed_in,
-            cache.fingerprint_with(family, &with(home_key, a.clone()), &home.0),
-            "{family}: a token refresh keeps the session"
-        );
-    }
-    // Antigravity's CLI token under `~/.gemini` counts even with `GEMINI_HOME` set elsewhere.
-    let elsewhere = home.0.join("agy-store").to_string_lossy().into_owned();
-    let env = move |k: &str| (k == "GEMINI_HOME").then(|| elsewhere.clone());
-    let before = cache.fingerprint_with("antigravity", &env, &home.0);
-    home.write(".gemini/antigravity-cli/antigravity-oauth-token", json!({"token": "fixture"}));
-    assert_ne!(before, cache.fingerprint_with("antigravity", &env, &home.0), "agy CLI login");
 }

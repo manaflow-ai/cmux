@@ -9,8 +9,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, fire, ops, renderCard, renderPage, run } = await import("./testing");
-const { ThemeStudio } = await import("./components/ThemeStudio");
+const { changeValue, click, fire, ops, renderPage, run } = await import("./testing");
 const { t } = await import("./strings");
 
 let page: Rendered | null = null;
@@ -33,7 +32,7 @@ const STUDIO_KEYS = [
 const setKeys = (page: Rendered) => ops(page.provider, "cmux.settings.set").map((op) => (op as { key: string }).key);
 
 test("the Theme page draws each theme key once, in one card, with no second App Theme group", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const titles = [...page.container.querySelectorAll(".group-title")].map((title) => title.textContent);
   expect(titles).not.toContain("App Theme");
   for (const key of STUDIO_KEYS) {
@@ -50,7 +49,7 @@ test("the Theme page draws each theme key once, in one card, with no second App 
 });
 
 test("every popup is the same fixed-width button, and no row has a Reset button", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const buttons = [...card(page).querySelectorAll("[data-theme-picker], [data-accent-picker]")];
   expect(buttons.length).toBe(3);
   for (const button of buttons) expect(button.classList.contains("theme-button")).toBe(true);
@@ -59,7 +58,7 @@ test("every popup is the same fixed-width button, and no row has a Reset button"
 });
 
 test("the accent is a swatch popup: each choice has its swatch, the check is on the right, a pick writes it", async () => {
-  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.theme": "Dracula" } } });
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.theme": "Dracula" } } });
   const button = themeRow(page, "accent")!.querySelector<HTMLElement>("[data-accent-picker]")!;
   expect(button.textContent).toContain(t("settings.choice.accent.neutral"));
   expect(button.querySelector("[data-accent-swatch]")?.getAttribute("style")).toContain("background");
@@ -95,7 +94,7 @@ test("the accent is a swatch popup: each choice has its swatch, the check is on 
 });
 
 test("one Match System Appearance drives both themes; an app theme that follows the terminal's has no pair to set", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   const matchSwitch = () => themeRow(page!, "match")!.querySelector<HTMLButtonElement>("[role=switch]")!;
   expect(document.body.textContent).not.toContain(t("settingsPage.theme.appFollowsTerminal"));
   expect(page.container.textContent!.split(t("settingsPage.theme.matchSystem")).length).toBe(2);
@@ -106,7 +105,8 @@ test("one Match System Appearance drives both themes; an app theme that follows 
 });
 
 test("Match System Appearance on sets both pairs; it reads on when either is a pair and off clears both", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: { values: { "appearance.theme": "Dracula", "appearance.appTheme": "Gruvbox Dark" } },
   });
   const matchSwitch = () => themeRow(page!, "match")!.querySelector<HTMLButtonElement>("[role=switch]")!;
@@ -139,18 +139,17 @@ test("a theme row in search results is the Theme section's picker, not a plain l
 });
 
 test("?focus= on a theme key reveals its row in the card", async () => {
-  page = await renderCard(<ThemeStudio focus="appearance.accent" />);
+  page = await renderPage({ path: "/settings/theme?focus=appearance.accent" });
   expect(document.activeElement?.closest('[data-theme-row="accent"]')).not.toBeNull();
 });
 
 test("Back to the same ?focus= reveals the row again after a route without it", async () => {
-  page = await renderPage({ path: "/settings/appearance?focus=appearance.accent" });
-  expect(document.activeElement?.closest('[data-row-key="appearance.accent"]')).not.toBeNull();
+  page = await renderPage({ path: "/settings/theme?focus=appearance.accent" });
   (document.activeElement as HTMLElement | null)?.blur();
-  await run(() => page!.history.push("/settings/appearance"));
-  expect(document.activeElement?.closest('[data-row-key="appearance.accent"]')).toBeNull();
-  await run(() => page!.history.push("/settings/appearance?focus=appearance.accent"));
-  expect(document.activeElement?.closest('[data-row-key="appearance.accent"]')).not.toBeNull();
+  await run(() => page!.history.push("/settings/theme"));
+  expect(document.activeElement?.closest('[data-theme-row="accent"]')).toBeNull();
+  await run(() => page!.history.push("/settings/theme?focus=appearance.accent"));
+  expect(document.activeElement?.closest('[data-theme-row="accent"]')).not.toBeNull();
 });
 
 test("search-result theme pickers draw the default choice's colors, not an empty circle", async () => {
@@ -169,7 +168,8 @@ test("search-result theme pickers draw the default choice's colors, not an empty
 });
 
 test("a pick on one side of the app pair keeps the other side; Match off goes back to one theme", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: { values: { "appearance.appTheme": "light:GitHub Light,dark:Dracula" } },
   });
   await click(themeRow(page, "app-light")!.querySelector("[data-theme-picker]")!);
@@ -188,7 +188,8 @@ test("a pick on one side of the app pair keeps the other side; Match off goes ba
 });
 
 test("a managed app theme pair says why its controls are off", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: {
       managed: {
         "appearance.appTheme": {
@@ -206,15 +207,16 @@ test("a managed app theme pair says why its controls are off", async () => {
   expect(themeRow(page, "app-dark")!.querySelector<HTMLButtonElement>("[data-theme-picker]")!.disabled).toBe(true);
 });
 
-test("the Reset command on a focused appearance accent row resets its key", async () => {
-  page = await renderPage({ path: "/settings/appearance", mock: { values: { "appearance.accent": "blue" } } });
-  page.container.querySelector<HTMLElement>('[data-row-key="appearance.accent"] :is(button, select, input)')!.focus();
+test("the Reset command on a focused studio row resets its key", async () => {
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.accent": "blue" } } });
+  themeRow(page, "accent")!.querySelector<HTMLElement>("[data-accent-picker]")!.focus();
   await run(() => page!.provider.sendCommand("reset"));
   expect(ops(page.provider, "cmux.settings.reset")).toEqual([{ key: "appearance.accent" }]);
 });
 
 test("?focus= on a paired theme lands on its Light row, once: a later Match switch keeps the focus", async () => {
-  page = await renderCard(<ThemeStudio focus="appearance.theme" />, {
+  page = await renderPage({
+    path: "/settings/theme?focus=appearance.theme",
     mock: { values: { "appearance.theme": "light:GitHub Light,dark:Dracula" } },
   });
   expect(document.activeElement?.closest('[data-theme-row="light"]')).not.toBeNull();
@@ -228,7 +230,8 @@ test("?focus= on a paired theme lands on its Light row, once: a later Match swit
 // The schema's App Theme group was the only place these keys showed a settings-file notice, a
 // managed reason or a refused write; the card's rows show them as every SettingRow does.
 test("the card's rows show the key's notice, managed reason and refused write", async () => {
-  page = await renderCard(<ThemeStudio />, {
+  page = await renderPage({
+    path: "/settings/theme",
     mock: {
       diagnostics: [{ path: "appearance.theme", message: "theme must be a string" }],
       managed: { "appearance.appTheme": { value: "Dracula", source: "profile", reason: "Set by your organization" } },
@@ -245,7 +248,7 @@ test("the card's rows show the key's notice, managed reason and refused write", 
 // Leo, 2026-10-20: "you should also be able to star themes and pick from them and maybe even be able
 // to have them rotate". Every theme picker shares appearance.favoriteThemes.
 test("a row's star stars the theme without picking it, and starred themes list first under their heading", async () => {
-  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.theme": "Dracula" } } });
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.theme": "Dracula" } } });
   await click(themeRow(page, "single")!.querySelector("[data-theme-picker]")!);
   const star = document.querySelector<HTMLButtonElement>('[data-theme-star="Solarized Light"]')!;
   expect(star.getAttribute("aria-pressed")).toBe("false");
@@ -277,7 +280,7 @@ test("a row's star stars the theme without picking it, and starred themes list f
 });
 
 test("Cmd-S stars the highlighted row", async () => {
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   await click(themeRow(page, "single")!.querySelector("[data-theme-picker]")!);
   const input = document.querySelector<HTMLInputElement>(".theme-popover input")!;
   await changeValue(input, "Solarized Light");
@@ -293,11 +296,11 @@ test("Rotate Starred Themes shows once a theme is starred, and works from two", 
     card(page).querySelector<HTMLElement>('[data-row-key="appearance.rotateFavoriteThemes"]');
   const control = (page: Rendered) =>
     rotate(page)!.querySelector<HTMLButtonElement>(".row-control input, .row-control button, .row-control select")!;
-  page = await renderCard(<ThemeStudio />);
+  page = await renderPage({ path: "/settings/theme" });
   expect(rotate(page)).toBeNull();
   expect(page.container.querySelector('[data-row-key="appearance.favoriteThemes"]')).toBeNull();
   page.unmount();
-  page = await renderCard(<ThemeStudio />, { mock: { values: { "appearance.favoriteThemes": ["Dracula"] } } });
+  page = await renderPage({ path: "/settings/theme", mock: { values: { "appearance.favoriteThemes": ["Dracula"] } } });
   expect(rotate(page)).not.toBeNull();
   expect(control(page).disabled).toBe(true);
   await run(() => page!.store.set("appearance.favoriteThemes", ["Dracula", "Nord"]));

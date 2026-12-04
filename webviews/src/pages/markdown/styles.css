@@ -35,7 +35,7 @@
   --cmux-md-content-width: 72ch;
   --cmux-md-page-padding: var(--ds-space-6);
   --cmux-md-paragraph-spacing: 1em;
-  --cmux-md-list-spacing: 0.45em;
+  --cmux-md-list-spacing: 0.25em;
   --cmux-md-list-indent: 1.8em;
   --cmux-md-link-color: var(--cmux-accent, currentColor);
   --cmux-md-quote-color: var(--cmux-md-muted-color);
@@ -139,8 +139,8 @@ body {
   align-items: center;
   gap: var(--ds-space-2);
   min-width: 0;
-  padding: var(--ds-space-1) var(--ds-space-3);
-  border-bottom: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-bottom: 1px solid var(--cmux-md-border-color);
   user-select: none;
 }
 
@@ -148,73 +148,13 @@ body {
   display: none;
 }
 
-.md-file-slot {
+.md-file {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  align-items: center;
-}
-
-.md-file {
-  min-width: 0;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.md-file-button {
-  max-width: 100%;
-  min-width: 0;
-  padding: var(--grid-half-step) var(--ds-space-2);
-  margin-inline-start: calc(var(--ds-space-2) * -1);
-  border-radius: var(--ds-radius-control);
-  font-weight: 600;
-  color: var(--cmux-md-text-color);
-  text-align: start;
-}
-
-.md-file-button:hover {
-  background: var(--cmux-md-accent-background);
-}
-
-.md-file-name {
-  display: block;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.md-file-rename {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.md-file-input {
-  min-width: 12ch;
-  max-width: 36ch;
-  padding: var(--grid-half-step) var(--ds-space-2);
-  border: 1px solid var(--cmux-md-link-color);
-  border-radius: var(--ds-radius-control);
-  background: var(--page-elevated);
-  color: var(--cmux-md-text-color);
-  font: inherit;
-  font-weight: 600;
-  outline: none;
-}
-
-.md-file-input[aria-invalid="true"] {
-  border-color: var(--cmux-md-error-color);
-}
-
-.md-file-error {
-  color: var(--cmux-md-error-color);
-  font-size: var(--cmux-md-toolbar-font-size);
-  white-space: nowrap;
 }
 
 .md-status {
@@ -233,6 +173,10 @@ body {
   border-radius: var(--ds-radius-control);
   background: var(--cmux-md-accent-background);
   color: var(--cmux-md-muted-color);
+}
+
+.md-edit-button {
+  font-weight: 600;
 }
 
 .md-mode {
@@ -301,18 +245,9 @@ body {
   font-weight: 600;
 }
 
-.md-body {
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
-}
-
 .md-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  min-width: 0;
   /* The page scrolls only up and down. A wide table or code block scrolls sideways in its own box
      (below), so a sideways swipe never drags the whole page, and nothing wider than the pane
      pushes the column off screen. */
@@ -324,7 +259,7 @@ body {
   box-sizing: content-box;
   max-width: var(--cmux-md-content-width);
   margin: 0 auto;
-  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding) calc(var(--cmux-md-page-padding) * 3);
+  padding: var(--cmux-md-page-padding) var(--cmux-md-page-padding) calc(var(--cmux-md-page-padding) * 3);
   font-family: var(--cmux-md-font-family);
   /* `--cmux-md-zoom`: the viewer's Cmd-= / Cmd-- size over the default (fontZoom.ts). */
   font-size: calc(var(--cmux-md-font-size) * var(--cmux-md-zoom, 1));
@@ -335,11 +270,10 @@ body {
 .md-source {
   display: block;
   width: 100%;
-  max-width: min(92ch, 100%);
   height: 100%;
   min-height: 100%;
-  margin: 0 auto;
-  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding);
+  margin: 0;
+  padding: var(--cmux-md-page-padding);
   border: 0;
   outline: none;
   resize: none;
@@ -384,19 +318,18 @@ body {
 
 .md-prose h1 {
   font-size: var(--cmux-md-h1-size);
-  letter-spacing: -0.02em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
+  padding-bottom: 0.25em;
+  border-bottom: var(--cmux-md-heading-rule);
 }
 
 .md-prose h2 {
   font-size: var(--cmux-md-h2-size);
-  letter-spacing: -0.015em;
+  padding-bottom: 0.25em;
+  border-bottom: var(--cmux-md-heading-rule);
 }
 
 .md-prose h3 {
   font-size: var(--cmux-md-h3-size);
-  letter-spacing: -0.01em;
 }
 
 .md-prose h4 {
@@ -415,26 +348,20 @@ body {
   color: var(--cmux-md-link-color);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--cmux-md-link-color) 40%, transparent);
-  text-underline-offset: 0.15em;
 }
 
-.md-prose :not(pre) > code {
+.md-prose code {
   padding: 0.1em 0.35em;
-  border: 1px solid color-mix(in srgb, var(--page-text) 9%, transparent);
   border-radius: var(--ds-radius-sm);
-  background: color-mix(in srgb, var(--page-text) 6%, transparent);
+  background: var(--cmux-md-code-background);
   font-family: var(--cmux-md-code-font-family);
   font-size: var(--cmux-md-code-inline-size);
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 
 .md-prose blockquote {
   margin-left: 0;
-  padding: 0.4em 1em;
+  padding: 0 1em;
   border-left: var(--cmux-md-quote-border);
-  border-radius: 0 var(--ds-radius-sm) var(--ds-radius-sm) 0;
-  background: color-mix(in srgb, var(--page-text) 3%, transparent);
   color: var(--cmux-md-quote-color);
 }
 
@@ -445,11 +372,6 @@ body {
 
 .md-prose li {
   margin: var(--cmux-md-list-spacing) 0;
-}
-
-.md-prose li::marker {
-  color: var(--cmux-md-muted-color);
-  font-variant-numeric: tabular-nums;
 }
 
 .md-prose li > p {
@@ -1513,9 +1435,7 @@ body {
 
 .md-reading-footer {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--ds-space-2);
+  justify-content: flex-end;
   padding-top: 2px;
   border-top: 1px solid var(--page-separator);
 }
@@ -1797,28 +1717,18 @@ body {
    text color. Pointing at the rail opens the contents beside it. On a narrow pane the rail sits
    in the page padding, over nothing but margin. */
 .md-outline-host {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: stretch;
+  position: relative;
+  height: 0;
   z-index: var(--layer-raised);
 }
 
 .md-outline {
+  position: absolute;
+  top: var(--ds-space-6);
+  left: var(--ds-space-1);
   display: flex;
   align-items: flex-start;
-  height: 100%;
-  padding: var(--ds-space-4) 0 var(--ds-space-4) var(--ds-space-2);
-  position: relative;
-}
-
-.md-outline[data-open="pinned"] {
-  padding: 0;
-  border-right: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
-  background: color-mix(in srgb, var(--page-text) 2%, transparent);
-}
-
-.md-outline[data-open="pinned"] .md-outline-rail {
-  margin: var(--ds-space-3) 0 0 var(--ds-space-2);
+  max-height: calc(100vh - var(--ds-space-6) * 3);
 }
 
 .md-outline-rail {
@@ -1826,7 +1736,7 @@ body {
   flex-direction: column;
   gap: var(--ds-space-1);
   width: var(--ds-space-5);
-  max-height: calc(100vh - var(--ds-space-6) * 3);
+  max-height: inherit;
   padding: var(--ds-space-2) var(--ds-space-1);
   overflow: hidden;
   border: 0;
@@ -1872,72 +1782,20 @@ body {
 }
 
 .md-outline-panel {
-  display: flex;
-  flex-direction: column;
-  width: calc(var(--ds-space-6) * 8);
-  max-height: 100%;
-  padding: var(--ds-space-3) var(--ds-space-2);
-  overflow: hidden auto;
-  font-size: var(--cmux-md-popover-font-size);
-  user-select: none;
-}
-
-/* Hover peek floats cleanly beside the rail; pinning docks it as a real sidebar beside the doc. */
-.md-outline[data-open="hover"] .md-outline-panel {
-  position: absolute;
-  top: var(--ds-space-4);
-  left: calc(var(--ds-space-5) + var(--ds-space-3));
+  margin: 0 0 0 var(--ds-space-1);
+  padding: var(--ds-space-1);
+  list-style: none;
   width: max-content;
-  min-width: calc(var(--ds-space-6) * 7);
-  max-width: min(280px, calc(100vw - var(--ds-space-6) * 3));
-  max-height: calc(100vh - var(--ds-space-6) * 3);
-  padding: var(--ds-space-2);
+  min-width: calc(var(--ds-space-6) * 6);
+  max-width: min(320px, calc(100vw - var(--ds-space-6) * 2));
+  max-height: inherit;
+  overflow: hidden auto;
   border: 1px solid var(--cmux-md-border-color);
   border-radius: var(--ds-radius-popup);
   background: var(--cmux-md-popover-background);
   box-shadow: var(--cmux-md-popover-shadow);
-}
-
-@media (max-width: 680px) {
-  .md-outline[data-open="pinned"] {
-    border-right: 0;
-    background: transparent;
-    padding: var(--ds-space-4) 0 var(--ds-space-4) var(--ds-space-2);
-  }
-
-  .md-outline[data-open="pinned"] .md-outline-rail {
-    margin: 0;
-  }
-
-  .md-outline[data-open="pinned"] .md-outline-panel {
-    position: absolute;
-    top: var(--ds-space-4);
-    left: calc(var(--ds-space-5) + var(--ds-space-3));
-    width: max-content;
-    min-width: calc(var(--ds-space-6) * 6);
-    max-width: min(280px, calc(100vw - var(--ds-space-6) * 3));
-    max-height: calc(100vh - var(--ds-space-6) * 3);
-    padding: var(--ds-space-2);
-    border: 1px solid var(--cmux-md-border-color);
-    border-radius: var(--ds-radius-popup);
-    background: var(--cmux-md-popover-background);
-    box-shadow: var(--cmux-md-popover-shadow);
-  }
-}
-
-.md-outline-header {
-  padding: 0 var(--ds-space-2) var(--ds-space-2);
-  color: var(--cmux-md-faint-color);
-  font-size: var(--text-caption, 11px);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.md-outline-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  font-size: var(--cmux-md-popover-font-size);
+  user-select: none;
 }
 
 .md-outline-item {

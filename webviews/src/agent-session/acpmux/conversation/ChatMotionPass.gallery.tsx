@@ -71,14 +71,14 @@ function stillRows(still: Still): AcpmuxRow[] {
     ],
   });
   const shaped = turnView([...base, thinking], expanded, { working: true, now: at(12) });
-  const text = "goal-cloud-environment-auto-3 · box-codex-lane-10: the environment check passed";
+  const text = "goal-cloud-environment-auto-3 · gcp-codex-lane-10: the environment check passed";
   const waiting: AcpmuxRow = {
     id: "inbox-1",
     version: 1,
     at: at(10),
     kind: "queuedMessage",
     text,
-    incoming: { kind: "message", message: { name: "box-codex-lane-10", text, raw: text } },
+    incoming: { kind: "message", message: { name: "gcp-codex-lane-10", text, raw: text } },
     queuedMessage: { promptId: "inbox-1" },
   };
   const group = pendingMessagesRow([], [waiting]);

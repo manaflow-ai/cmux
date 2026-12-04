@@ -1,2 +1,2 @@
-# #68300: any VCPUxGIB size in the description; the re-pin carries it
-/description
+/arguments # Optional explicit provider
+/description # Explain provider choice

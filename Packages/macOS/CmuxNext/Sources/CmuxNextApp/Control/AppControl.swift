@@ -36,7 +36,7 @@ final class AppControl {
     private lazy var perfProbes = PerfProbes(
         watchdog: watchdog,
         frames: PerfProbes.foundation { [probe = DebugFrameProbe()] in probe.handle(action: $0["action"] as? String, raw: $0["raw"] as? Bool == true) },
-        layoutCounters: { DebugLayoutCounters.handle($0).addingCounters(DaemonReaderStats.snapshot()) },
+        layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
         inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },

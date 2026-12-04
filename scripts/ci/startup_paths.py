@@ -578,7 +578,6 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     prompt: dict = {}
     before = smoke.defaults_before(bundle_id)  # just before the `open`, inside the round's DefaultsAside
     found, home_at, snap, buffer, exited = None, None, None, b"", False
-    looks = {"asked": 0, "answered": 0}  # snapshot.get calls while Home was awaited, and how many answered
     next_look = 0.5
     opened_wall, opened = time.time(), time.monotonic()
     opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -613,10 +612,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                 elif answer is not None:
                     prompt.setdefault("look_error", answer.get("error"))
             if home_at is None and "first_window_frame_committed" in marks:
-                got = smoke.snapshot(root / "s.sock", timeout=2.0)
-                looks["asked"] += 1
-                looks["answered"] += got is not None
-                snap = got or snap
+                snap = smoke.snapshot(root / "s.sock", timeout=2.0) or snap
                 if smoke.home_rendered(snap, marks):
                     home_at = elapsed
             if home_at is not None and elapsed >= home_at + seconds and (
@@ -650,34 +646,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                launch_snapshot_applied="launch_snapshot_applied" in marks,
                open_stderr=opener.stderr.read().decode(errors="replace")[-400:] if opener.stderr else "")
     out["gate"] = gate_log(opened_wall, until_wall)
-    if home_at is None:
-        out["home_probe"] = dict(looks, last=home_probe(snap))
     return out
-
-
-def home_probe(snap: dict | None) -> dict | None:
-    """What the last snapshot showed while Home was awaited: each window (visible, workspace) and each tab of a
-    shown workspace (page, kind, selected in its pane). Kept on a row whose Home never showed, so the failure says
-    which part of `home_tab` missed: startup-matrix fresh-install round 1, step ab09f657 at 6863a5ae, marked
-    reveal.home at 8137 ms and painted Home's page, yet 150 s of snapshots never matched and none was kept."""
-    if snap is None:
-        return None
-    topology = snap.get("topology") or {}
-    windows = [{"visible": w.get("visible"), "workspace": w.get("workspace")}
-               for w in topology.get("windows") or [] if isinstance(w, dict)]
-    shown = {w["workspace"] for w in windows}
-    tabs = []
-    for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
-            continue
-        for screen in workspace.get("screens") or []:
-            for pane in (screen or {}).get("panes") or []:
-                for tab in (pane or {}).get("tabs") or []:
-                    if isinstance(tab, dict):
-                        tabs.append({"workspace": workspace.get("id"), "kind": workspace.get("kind"),
-                                     "page": tab.get("page"), "selected": tab.get("id") == (pane or {}).get("selected_tab"),
-                                     "pane_selection": (pane or {}).get("selected_tab") is not None})
-    return {"windows": windows, "tabs": tabs[:40]}
 
 
 def timings(marks: dict, arrivals: dict, home_at: float | None, prompt: dict) -> dict:
@@ -759,12 +728,6 @@ class SyntheticLoad:
 
 
 def self_test() -> int:
-    probe = home_probe({"topology": {"windows": [{"visible": True, "workspace": "w"}, {"visible": False, "workspace": "x"}],
-                                     "workspaces": [{"id": "w", "kind": "home", "screens": [{"panes": [
-                                         {"selected_tab": "t2", "tabs": [{"id": "t1", "page": "home-dock"}, {"id": "t2"}]}]}]}]}})
-    assert probe["tabs"] == [{"workspace": "w", "kind": "home", "page": "home-dock", "selected": False, "pane_selection": True},
-                             {"workspace": "w", "kind": "home", "page": None, "selected": True, "pane_selection": True}], probe
-    assert home_probe(None) is None
     assert quarantine_value(now=0x6739A000, ident="ab") == "0083;6739a000;Safari;AB"
     opened = parse_log_time("2026-11-17 00:40:01.000000+0000")
     lines = [json.dumps({"timestamp": "2026-11-17 00:40:00.500000+0000", "processImagePath": "/usr/libexec/syspolicyd",

@@ -181,10 +181,6 @@ path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_next_fast_tier_seed_timeout.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
 lane = "linux-guard"
 
@@ -625,13 +621,3 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_app_client_contract.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_client_contract.py"
-
-[[test]]
-path = "tests/test_cmux_tui_linux_retry_plan.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_tui_linux_retry_plan.py"

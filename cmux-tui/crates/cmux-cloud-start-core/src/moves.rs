@@ -6,7 +6,6 @@
 
 pub mod asks;
 pub mod autosize;
-pub mod bridge;
 pub mod chat_moves;
 pub mod cli;
 pub mod folder;

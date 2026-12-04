@@ -90,15 +90,6 @@ exit $status
 """
 
 
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
-
-
 def load_lint(repo):
     import importlib.util
     spec = importlib.util.spec_from_file_location("web_lint_prepush", repo / "scripts/web_lint_prepush.py")
@@ -118,12 +109,6 @@ class WebLintPrePushTests(unittest.TestCase):
         self.global_config = self.root / "gitconfig"
         self.global_config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n")
         self.eslint_log = self.root / "eslint.log"
-        # The cross-process heavy-check pool keys its lock files by cgroup under the shared temp dir: on a CI runner
-        # the job's own fast gates hold those slots, so an in-process lint.main() here waited on them and its light
-        # checks finished first (cmux#71067's red: "light checks run beside the type-aware one"). Each test, its own.
-        pool = mock.patch.dict(os.environ, {"CMUX_HEAVY_POOL_DIR": str(self.root / "heavy-pool")})
-        pool.start()
-        self.addCleanup(pool.stop)
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
@@ -131,15 +116,6 @@ class WebLintPrePushTests(unittest.TestCase):
         # The hook's queue is host-wide (/tmp), independent of HOME. Fixture pushes must not wait behind
         # another suite or a real push, nor inherit a parent's claim that it already holds a slot.
         self.env["CMUX_PREPUSH_QUEUE_DIR"] = str(self.root)
-        # Same for the heavy-check pool (heavy_pool_slot(): flock'd slots under /tmp keyed by the cgroup memory
-        # limit). On a CI host every runner sits under one limited slice, so a fixture's stand-in tsgolint waited
-        # for another job's real one and ran after the light checks, not beside them (#70726's linux jobs
-        # 142388351277 and 142398296728, two hosts). In-process lint.main() calls read os.environ, so set both.
-        pool = str(self.root / "heavy-pool")
-        self.env["CMUX_HEAVY_POOL_DIR"] = pool
-        environ = mock.patch.dict(os.environ, {"CMUX_HEAVY_POOL_DIR": pool})
-        environ.start()
-        self.addCleanup(environ.stop)
         git_fixture_env.without_auto_maintenance(self.env)
         self.stub_lint_tools()
 
@@ -198,7 +174,6 @@ class WebLintPrePushTests(unittest.TestCase):
             INSTALLER,
             "scripts/web_lint_prepush.py",
             "scripts/ci/fast_gate_webviews_checks.py",
-            "scripts/ci/ci_scratch.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/push_range.py",
             "scripts/cmux-next/git_batch.py",
@@ -932,7 +907,14 @@ class WebLintPrePushTests(unittest.TestCase):
                       "started. The push goes on;", result.stderr)
         self.assertLess(took, 60, "the limit must end the step, not the 300 s sleep")
         grandchild = int(pid_file.read_text())
-        if not process_gone.died(grandchild, within=10):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
             os.kill(grandchild, 9)
             self.fail("the step's grandchild outlived the limit: the hook must stop the whole process group")
 

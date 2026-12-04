@@ -11,7 +11,7 @@
 // Prints one JSON verdict line at the end (and writes it to --out when given).
 //
 //   bun scripts/cmux-next/cloud-fork-placement.ts [--backend staging] [--sign-in password|oidc]
-//       [--team TEAM] [--runs N] [--duress N] [--out FILE] [--risky] [--merge] [--divergence]
+//       [--team TEAM] [--runs N] [--duress N] [--out FILE] [--risky] [--divergence]
 //
 // --risky (RFD 0163 row 25, acpmux fork_risky.rs): "Fork first" before a risky step. The parent's
 // checkout gets uncommitted work; the fork is taken with a `risky-` clientKey, as the daemon takes it
@@ -23,13 +23,6 @@
 // baseline disk read, write DIVERGENCE_WRITE_MB on the copy, wait past one periodic read, pause the copy
 // and compare its `paused_hourly_rate_usd` (billed at what it wrote) with its parent's (its whole disk).
 // The copy's id is in the row, so its `cloud.divergence.read` log lines and usage rows can be read after.
-//
-// --merge (RFD 0168 row 7, acpmux placement/fork_merge.rs): merge-back from the fork to its parent.
-// Before the fork the parent takes its base (`acp fork-merge base`); then the copy commits a new
-// file and both sides change the same line of a shared file; the copy packs its work as a bundle,
-// the run carries it to the parent (as the app does between the two daemons), and the parent
-// applies it. The run checks the copy's new file reached the parent and the shared line came
-// back as a merge (conflict markers, the file listed), never an overwrite of the parent's edit.
 //
 // Credentials: CMUX_DOGFOOD_STACK_EMAIL and CMUX_DOGFOOD_STACK_PASSWORD (the staging agent test
 // account), or --sign-in oidc in a GitHub Actions job the API trusts.
@@ -104,8 +97,6 @@ export type RunRow = {
   fork_not_found_retries?: number;
   /** --risky only: the step's exit on the parent and whether the copy kept what it dropped. */
   risky?: { step_exit: number; parent_lost_work: boolean; copy_kept_work: boolean } | null;
-  /** --merge only: the copy's work brought back to the parent (RFD 0168 row 7). */
-  merge?: MergeBack | { error: string } | null;
   /** --split: the fork's steps done one at a time on the same parent (see splitPhases). */
   split?: SplitRow | null;
   /** The copy's create trace (GET /v1/machines/{id}?include=trace): where its restore's time went. */
@@ -225,75 +216,6 @@ export function parityCommand(): string {
   ].join("\n");
 }
 
-/** The guest's own cmux-tui, whose `acp` is the machine's acpmux (cloud-journey.ts GUEST). */
-const GUEST_CLI = 'export HOME="${HOME:-/home/cmux}"; c=cmux-tui; [ -x "$HOME/.cmux/bin/cmux-tui" ] && c="$HOME/.cmux/bin/cmux-tui"; ';
-const SHARED = `${REPO}/shared.txt`;
-const FROM_FORK = `${REPO}/from-fork.txt`;
-const BUNDLE = "/tmp/cmux-fork-merge.bundle";
-const GIT_ID = "git -c user.email=fork@cmux.test -c user.name=fork";
-
-/** --merge, on the parent before the fork: a shared file committed, then the base taken. */
-export function mergeBaseCommand(child: string): string {
-  return [
-    "set -e",
-    `cd ${REPO}`,
-    `printf 'line one\\nline two\\n' > ${SHARED}`,
-    `git add shared.txt && ${GIT_ID} commit -q -m shared`,
-    `echo "base=$(${GUEST_CLI}"$c" acp fork-merge base --checkout ${REPO} --child ${child})"`,
-  ].join("\n");
-}
-
-/** --merge, on the copy: commits a new file, changes the shared line, packs; prints the branch and bundle. */
-export function mergePackCommand(nonce: string, base: string, parent: string, child: string): string {
-  return [
-    "set -e",
-    `cd ${REPO}`,
-    `printf '%s' 'fork-${nonce}' > ${FROM_FORK}`,
-    `sed -i 's/^line one$/line one from the fork/' ${SHARED}`,
-    `git add -A && ${GIT_ID} commit -q -m 'fork work'`,
-    `rm -f ${BUNDLE}`,
-    `echo "branch=$(${GUEST_CLI}"$c" acp fork-merge pack --checkout ${REPO} --base ${base} --parent ${parent} --child ${child} --out ${BUNDLE})"`,
-    `echo "bundle=$(base64 -w0 ${BUNDLE} 2>/dev/null)"`,
-  ].join("\n");
-}
-
-/** --merge, on the parent: its own edit of the shared line, then the copy's bundle applied. */
-export function mergeApplyCommand(branch: string, bundleB64: string): string {
-  if (!/^[A-Za-z0-9+/=]+$/.test(bundleB64)) throw new Error("the bundle is not base64");
-  if (!/^[A-Za-z0-9._/-]+$/.test(branch)) throw new Error(`branch ${branch} is not a plain ref`);
-  return [
-    "set -e",
-    `cd ${REPO}`,
-    `sed -i 's/^line one$/line one from the parent/' ${SHARED}`,
-    `printf '%s' '${bundleB64}' | base64 -d > ${BUNDLE}`,
-    `echo "merged=$(${GUEST_CLI}"$c" acp fork-merge apply --checkout ${REPO} --branch ${branch} --bundle ${BUNDLE})"`,
-    `echo "from_fork=$(cat ${FROM_FORK} 2>/dev/null)"`,
-    `echo "markers=$(grep -c '^<<<<<<<\\|^>>>>>>>' ${SHARED} || true)"`,
-    `echo "parent_line=$(grep -c 'line one from the parent' ${SHARED} || true)"`,
-    `echo "fork_line=$(grep -c 'line one from the fork' ${SHARED} || true)"`,
-    `echo "branch_kept=$(git -C ${REPO} rev-parse -q --verify refs/heads/${branch} >/dev/null && echo 1 || echo 0)"`,
-  ].join("\n");
-}
-
-export type MergeBack = { applied: boolean; conflict_shown: boolean; parent_edit_kept: boolean; branch_kept: boolean; files: number | null; conflicts: string[] };
-
-/** What the parent read after the apply: the fork's commit there, the shared line a merge. */
-export function mergeVerdict(nonce: string, f: Record<string, string>): MergeBack {
-  let merged: { files?: number; conflicts?: string[] } = {};
-  try {
-    merged = JSON.parse(f.merged ?? "");
-  } catch {}
-  const conflicts = Array.isArray(merged.conflicts) ? merged.conflicts : [];
-  return {
-    applied: f.from_fork === `fork-${nonce}`,
-    conflict_shown: conflicts.includes("shared.txt") && Number(f.markers) >= 2 && Number(f.fork_line) >= 1,
-    parent_edit_kept: Number(f.parent_line) >= 1,
-    branch_kept: f.branch_kept === "1",
-    files: typeof merged.files === "number" ? merged.files : null,
-    conflicts,
-  };
-}
-
 export function facts(stdout: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of stdout.split("\n")) {
@@ -320,9 +242,8 @@ const median = (xs: number[]) => {
 };
 
 export function verdict(rows: RunRow[], meta: Record<string, unknown>) {
-  const merged = (r: RunRow) => r.merge === undefined || (!!r.merge && !("error" in r.merge) && r.merge.applied && r.merge.conflict_shown && r.merge.parent_edit_kept && r.merge.branch_kept);
   const kept = (r: RunRow) => r.risky === undefined || (!!r.risky && r.risky.step_exit === 0 && r.risky.parent_lost_work && r.risky.copy_kept_work);
-  const ok = rows.filter((r) => r.parity && Object.values(r.parity).every(Boolean) && kept(r) && merged(r) && (r.divergence === undefined || r.divergence?.billed_as_diverged === true));
+  const ok = rows.filter((r) => r.parity && Object.values(r.parity).every(Boolean) && kept(r) && (r.divergence === undefined || r.divergence?.billed_as_diverged === true));
   const nums = (k: "fork_call_ms" | "fork_to_first_exec_ms") => rows.map((r) => r[k]).filter((v): v is number => typeof v === "number");
   return {
     kind: "cloud-fork-placement",
@@ -433,7 +354,6 @@ async function main(): Promise<number> {
   const divergence = process.argv.includes("--divergence");
   const team = arg("--team") || undefined;
   const risky = process.argv.includes("--risky");
-  const merge = process.argv.includes("--merge");
   const secrets: string[] = [];
   const api = new Api(backend.api, team);
   if (arg("--sign-in", "password") === "oidc") api.bearer = (await oidcSignIn(backend.api, process.env, secrets)).token;
@@ -465,7 +385,7 @@ async function main(): Promise<number> {
   const rows: RunRow[] = [];
   let stopped: string | null = null;
   for (let run = 1; run <= runs; run++) {
-    const row: RunRow = { run, parent: null, child: null, parent_ready_ms: null, fork_call_ms: null, fork_status: null, fork_to_first_exec_ms: null, parity: null, child_cost: null, agent: "not tried", error: null, cleanup: [], ...(risky ? { risky: null } : {}), ...(merge ? { merge: null } : {}) };
+    const row: RunRow = { run, parent: null, child: null, parent_ready_ms: null, fork_call_ms: null, fork_status: null, fork_to_first_exec_ms: null, parity: null, child_cost: null, agent: "not tried", error: null, cleanup: [], ...(risky ? { risky: null } : {}) };
     try {
       if (run > 1) await renewToken();
       const t0 = Date.now();
@@ -486,13 +406,6 @@ async function main(): Promise<number> {
         const dirty = await parentExec(dirtyCommand(nonce), 30_000);
         work = facts(dirty.stdout).work;
         if (!work) throw new Error(`no uncommitted work on the parent: exit ${dirty.code}`);
-      }
-      const mergeChild = `${tag}-child-${run}`;
-      let mergeBase: string | undefined;
-      if (merge) {
-        const b = await parentExec(mergeBaseCommand(mergeChild), 60_000);
-        mergeBase = facts(b.stdout).base;
-        if (b.code !== 0 || !/^[0-9a-f]{40,64}$/.test(mergeBase ?? "")) throw new Error(`fork-merge base on the parent: exit ${b.code} ${(b.stderr || b.stdout).slice(0, 300)}`);
       }
       const clientKey = risky ? `risky-${tag}-${run}` : `${tag}-fork-${run}`;
       // cmux-platform answered 404 machine.not_found for a parent the API had just reported running, on runs
@@ -526,18 +439,6 @@ async function main(): Promise<number> {
       if (row.risky) {
         const kept = facts((await childExec(workCommand(), 30_000)).stdout).work;
         row.risky = { ...row.risky, copy_kept_work: checkpointKept(work, undefined, kept).copy_kept_work };
-      }
-      if (merge && mergeBase) {
-        try {
-          const packed = await childExec(mergePackCommand(nonce, mergeBase, `${tag}-parent-${run}`, mergeChild), 60_000);
-          const pf = facts(packed.stdout);
-          if (packed.code !== 0 || !pf.branch || !pf.bundle) throw new Error(`fork-merge pack on the copy: exit ${packed.code} ${(packed.stderr || packed.stdout).slice(0, 300)}`);
-          const applied = await parentExec(mergeApplyCommand(pf.branch, pf.bundle), 60_000);
-          if (applied.code !== 0) throw new Error(`fork-merge apply on the parent: exit ${applied.code} ${(applied.stderr || applied.stdout).slice(0, 300)}`);
-          row.merge = mergeVerdict(nonce, facts(applied.stdout));
-        } catch (e) {
-          row.merge = { error: scrub(String((e as Error).message), secrets) };
-        }
       }
       // An agent on the copy: the cheap check is that the guest's acpmux answers there.
       const agent = await childExec("command -v acpmux >/dev/null && acpmux ls >/dev/null 2>&1 && echo up || echo down", 30_000).catch((e) => ({ code: 1, stdout: "", stderr: String((e as Error).message) }));
@@ -628,7 +529,7 @@ async function main(): Promise<number> {
   }
   await api.op("install.revoke", { install: install.id }, `${tag}-install-revoke`).catch((e) => say(`install ${install.id} not revoked: ${String((e as Error).message).slice(0, 200)}`));
   const v = {
-    ...verdict(rows, { backend: backend.name, platform, at: new Date().toISOString(), mode: divergence ? "divergence" : risky ? "risky" : merge ? "merge" : "placement", runs_asked: runs, stopped }),
+    ...verdict(rows, { backend: backend.name, platform, at: new Date().toISOString(), mode: divergence ? "divergence" : risky ? "risky" : "placement", runs_asked: runs, stopped }),
     ...(duress ? { duress: { ...duress, fork_call_p50: median(duress.fork_call_ms), fork_call_p95: p95(duress.fork_call_ms), first_exec_p50: median(duress.fork_to_first_exec_ms), first_exec_p95: p95(duress.fork_to_first_exec_ms) } } : {}),
   };
   const line = scrub(JSON.stringify(v), secrets);

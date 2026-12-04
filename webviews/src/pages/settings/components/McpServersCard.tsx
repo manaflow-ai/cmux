@@ -76,6 +76,7 @@ function Row({
         </div>
         <span className="row-control keys-control">
           <span className="accounts-status devices-status" data-tone={TONES[state]} data-mcp-status="">
+            <span className="accounts-dot" aria-hidden="true" />
             {t(`settingsWindow.mcpServers.state.${state}`)}
           </span>
           {offersSignIn && !confirming && (

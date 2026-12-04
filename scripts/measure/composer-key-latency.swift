@@ -16,8 +16,7 @@
 // before the next key is the key's end state; the latency is the first frame whose 16 px tiles that differ
 // in the end state carry at least a quarter of the end state's changed pixels. Tiles that change by
 // themselves (spinners, a blinking caret) during a 300 ms quiet window before each round's measured keys are
-// ignored, and only the key's own tiles count: those most of the round's keys changed (`keyTiles`), so text
-// streaming elsewhere in the window is not read as the key. Apps alternate every round (the order rotates). Prints
+// ignored. Apps alternate every round (the order rotates). Prints
 //   KEYLAT <app> n <N> p50 <ms> p95 <ms> min <ms> hz <refresh>      (the 'm' insertions)
 //   KEYLAT-DEL <app> n <N> p50 <ms> p95 <ms> min <ms> hz <refresh>  (the deletions)
 //   KEYLAT <app> blocked: <why>
@@ -232,34 +231,14 @@ final class Capture: NSObject, SCStreamOutput, @unchecked Sendable {
 
     func finish() { queue.sync { if let record = key { done.append(record) }; key = nil } }
 
-    // The tiles a key's end state changed, outside the calibrated noise.
-    func endTiles(_ record: KeyRecord) -> [Int: Int] {
-        (record.frames.last?.1 ?? [:]).filter { !noise.contains($0.key) }
-    }
-
-    // The tiles that are the key's own: changed in the end state of at least 3 in 5 of the round's measured keys
-    // of one kind. The glyph lands on the same tiles every pair (Delete puts the field back), while text that
-    // streams elsewhere in the window reaches new tiles as it grows, tiles the 300 ms calibration never saw
-    // change. Counted as the key's, those showed "a quarter of the change" one frame after the key was posted,
-    // sooner than the same window draws anything while idle (step 40e8b9d0: a third of the keys under a
-    // streaming reply read 8 to 25 ms where the idle floor is 30). Empty when no tile is that steady.
-    func keyTiles(kind: String) -> Set<Int> {
-        let records = done.filter { $0.measured && $0.kind == kind }
-        var seen: [Int: Int] = [:]
-        for record in records { for tile in endTiles(record).keys { seen[tile, default: 0] += 1 } }
-        return Set(seen.filter { $0.value * 5 >= records.count * 3 }.keys)
-    }
-
-    // ms from the key to the first frame showing a quarter of its end state's change on the key's own tiles (all
-    // its changed tiles when `own` is empty); nil when nothing changed.
-    func latency(_ record: KeyRecord, own: Set<Int>) -> Double? {
-        guard record.frames.last != nil else { return nil }
-        let all = endTiles(record)
-        let counted = own.isEmpty ? all : all.filter { own.contains($0.key) }
-        let endSum = counted.values.reduce(0, +)
+    // ms from the key to the first frame showing a quarter of its end state's change; nil when nothing changed.
+    func latency(_ record: KeyRecord) -> Double? {
+        guard let end = record.frames.last?.1 else { return nil }
+        let endTiles = end.filter { !noise.contains($0.key) }
+        let endSum = endTiles.values.reduce(0, +)
         guard endSum > 0 else { return nil }
         for (shown, tiles) in record.frames {
-            let sum = counted.keys.reduce(0) { $0 + (tiles[$1] ?? 0) }
+            let sum = endTiles.keys.reduce(0) { $0 + (tiles[$1] ?? 0) }
             if sum * 4 >= endSum { return ticksToMs(Int64(shown) - Int64(record.t)) }
         }
         return nil
@@ -355,7 +334,6 @@ final class AppRun {
     var activations: [String] = []
     var insert: [Double] = [], delete: [Double] = []
     var insertMisses = 0, deleteMisses = 0
-    var keyTiles: [Int] = []
     var noiseTiles: [Int] = []
     var hz = 0
     var modeHz = 0.0
@@ -387,7 +365,7 @@ func probe(_ app: AppRun) -> Bool {
     pump(0.2)
     stopCapture(session)
     let capture = session.capture
-    let seen = capture.done.filter { $0.kind == "insert" }.suffix(3).compactMap { capture.latency($0, own: []) }
+    let seen = capture.done.filter { $0.kind == "insert" }.suffix(3).compactMap { capture.latency($0) }
     say("\(app.name) probe: \(seen.count)/3 insertions seen \(seen.map { String(format: "%.1f", $0) })")
     return seen.count >= 2
 }
@@ -430,10 +408,8 @@ for round in 0..<rounds where !live.isEmpty {
         pump(0.2)
         stopCapture(session)
         let capture = session.capture
-        let own = ["insert": capture.keyTiles(kind: "insert"), "delete": capture.keyTiles(kind: "delete")]
-        app.keyTiles.append(own["insert"]?.count ?? 0)
         for record in capture.done where record.measured {
-            let value = capture.latency(record, own: own[record.kind] ?? [])
+            let value = capture.latency(record)
             if record.kind == "insert" {
                 if let value { app.insert.append(value) } else { app.insertMisses += 1 }
             } else {
@@ -471,7 +447,7 @@ for app in apps {
     rows.append(["name": app.name, "pid": app.pid, "status": app.status, "setup": app.setupUsed,
                  "activations": app.activations, "insert": stats(app.insert), "delete": stats(app.delete),
                  "insert_ms": app.insert, "delete_ms": app.delete, "insert_misses": app.insertMisses,
-                 "delete_misses": app.deleteMisses, "noise_tiles": app.noiseTiles, "key_tiles": app.keyTiles, "frames": app.frames,
+                 "delete_misses": app.deleteMisses, "noise_tiles": app.noiseTiles, "frames": app.frames,
                  "hz": app.hz, "display_mode_hz": app.modeHz])
 }
 let report: [String: Any] = ["rounds": rounds, "per_round": perRound, "gap_ms": gapMs, "permissions": permissions,

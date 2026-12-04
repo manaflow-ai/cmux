@@ -1079,7 +1079,7 @@ jobs:
         run: |
           owned=""
           case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
-          if [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
+          if [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
           if [ -n "$owned" ]; then
             if [ "${GLAEDA_JOB_CLAIM:-}" != exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then
               echo "::error title=Signing runner::This owned Mac did not give the job the whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith."
@@ -1094,7 +1094,7 @@ jobs:
         run: |
           # Before any checkout or secret: an earlier job's files (a DMG, a feed, notes) never reach this one.
           # The runner empties its temp dir itself; the workspace stays between jobs on an owned Mac.
-          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
+          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
           ws="${GITHUB_WORKSPACE:-}"
           if [ -n "$ws" ] && [ -d "$ws" ] && [ "$ws" != / ] && [ "$ws" != "$HOME" ]; then
             find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -1191,7 +1191,7 @@ jobs:
         run: |
           # Last, whatever failed: the next job on this mini finds none of this job's tokens or files. Tokens
           # live in env and in the runner temp dir (gh_app_token.sh's wrapper state); files in the workspace.
-          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
+          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
           # The runner's own _-prefixed dirs (the event file, step file commands) stay until it ends the job.
           tmp="${RUNNER_TEMP:-}"
           if [ -n "$tmp" ] && [ -d "$tmp" ] && [ "$tmp" != / ] && [ "$tmp" != "$HOME" ]; then
@@ -2622,13 +2622,8 @@ jobs:
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
-          # The build commit's own tree gets 120 s; then an older published tree is bundled, only when its client
-          # serves every cmux subcommand this app spawns (`cmux --contract`, scripts/ci/app_client_contract.py;
-          # require-app-cmux-tui-tree.sh holds publish to that proof). A refused tree leaves the full wait.
-          CMUX_TUI_TREE_CLIENT_FALLBACK: "on"
-          CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
-          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
-          CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
+          # Never another commit's tree: wait for the build commit's own, else fail (require-app-cmux-tui-tree.sh).
+          CMUX_TUI_TREE_CLIENT_FALLBACK: "off"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 
       - &x47
@@ -3274,9 +3269,6 @@ jobs:
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-early-nightly-webviews.md
       red_sha: ${{ vars.NIGHTLY_COMPONENT_GATES == 'block' && steps.checks.outcome == 'failure' && needs.decide.outputs.head_sha || '' }}
-      # fixit-compile found no machine fix for the type check: the fixit-handoff job dispatches its revert on this commit.
-      fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
-      fixit_sha: ${{ steps.fixit-nofix.outputs.nofix == 'true' && needs.decide.outputs.head_sha || '' }}
     steps:
       - *github-token-for-git
       - uses: *a-checkout
@@ -3309,12 +3301,6 @@ jobs:
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
-      # The one-job loop's only type check: without this a red reached no fixer (2026-11-25 01:59-04:26Z, four
-      # nightlies; fixit-handoff.yml had never run). The checks step may continue on error, so !cancelled(), not failure().
-      - name: Hand a type error with no machine fix to fixit-handoff
-        id: fixit-nofix
-        if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
       - name: Note the red webview checks as a stale part
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' && vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: bash scripts/ci/nightly-steps/stale-part.sh webview-checks "the webview checks failed on ${{ needs.decide.outputs.head_sha }}; the nightly publishes anyway"
@@ -5437,23 +5423,6 @@ jobs:
         if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-assemble-legacy-names.sh
 
-      - &private-names-token
-        name: Mint the private-names read token
-        id: names-token
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: cmuxterm-hq
-          permission-contents: read
-      - &private-names-fetch
-        name: Fetch the private-names checker for the notes
-        env:
-          PRIVATE_NAMES_TOKEN: ${{ steps.names-token.outputs.token }}
-        run: f=.publish-tooling/scripts/ci/nightly-steps/fetch-private-names.sh; [ -f $f ] || f=${f#.publish-tooling/}; [ ! -f $f ] || bash $f
       - &x85
         name: Prepare nightly release notes and appcast summaries
         id: notes
@@ -6746,10 +6715,10 @@ jobs:
     environment: ${{ needs.decide.outputs.environment }}
     # The push slot, one per signer Mac, never cancelled. Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-push-per-host.md
     concurrency:
-      group: ${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
+      group: ${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.host || 'cmux15') || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
       cancel-in-progress: false
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.pin && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
     timeout-minutes: 300
     permissions:
@@ -7213,8 +7182,6 @@ jobs:
       - *x82
       - *x83
       - *x84
-      - *private-names-token
-      - *private-names-fetch
       - *x85
       - *x86
       - *x87
@@ -7631,7 +7598,7 @@ jobs:
     if: "!cancelled() && needs.nightly-next-one.outputs.deltas == 'true' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true'"
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.pin && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -7818,8 +7785,6 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-live-code-variant-comments.md
     outputs:
       built: ${{ steps.live-code-built.outputs.built }}
-      overlay_id: ${{ steps.upload-live-code.outputs.artifact-id || steps.upload-live-code-retry.outputs.artifact-id }}
-      overlay_digest: ${{ steps.upload-live-code.outputs.artifact-digest || steps.upload-live-code-retry.outputs.artifact-digest }}
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -7845,7 +7810,6 @@ jobs:
           retention-days: 1  # retention-class: handoff
           overwrite: true
       - name: Upload the live code overlay (retry)
-        id: upload-live-code-retry
         if: "!cancelled() && steps.upload-live-code.outcome == 'failure'"
         uses: *a-upload
         with: *live-code-upload
@@ -7867,7 +7831,6 @@ jobs:
     timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 270 || 160 }}
     permissions:
       contents: read
-      actions: read # the overlay's artifact ZIP, over parallel range requests
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -7885,26 +7848,14 @@ jobs:
       - *set-up-node
       - name: Install create-dmg
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh
-      # Why: docs/ci/nightly-workflow-notes/2026-12-01-live-code-overlay-parallel-download.md
-      - name: Download the live code overlay (parallel ranges)
-        id: live-code-parallel
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_PRODUCT_KIND: live-code
-          ARTIFACT_ID: ${{ needs.build-live-code-variant.outputs.overlay_id }}
-          ARTIFACT_PROVIDER_DIGEST: ${{ needs.build-live-code-variant.outputs.overlay_digest }}
-        run: python3 scripts/ci/parallel_artifact_download.py
       - name: Download the live code overlay
-        if: steps.live-code-parallel.outputs.hit != 'true'
         timeout-minutes: 25
         uses: *a-download
         with:
           name: live-code-${{ needs.nightly-next-one.outputs.build }}
-          path: ${{ runner.temp }}/live-code
+          path: live-code
       - name: Graft the overlay into the published nightly's app
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code"
+        run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" live-code
       - name: Import the Developer ID certificate
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
@@ -7939,7 +7890,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Why: docs/ci/nightly-workflow-notes.md#note-22
   published-build:
@@ -8266,8 +8217,6 @@ jobs:
           echo "::add-mask::$auth"
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
             ./scripts/cmux-next/fetch-release-notes-span.sh origin "$HEAD_SHA" nightly-next ${SPAN_SINCE:+"$SPAN_SINCE"}
-      - *private-names-token
-      - *private-names-fetch
       - name: Build and sign the release notes
         env:
           CONTENT_SIGNING_ED25519_PEM: ${{ secrets.CONTENT_SIGNING_ED25519_PEM }}
@@ -8579,8 +8528,8 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-retry-nightly-next-1.md
   fixit-handoff:
-    needs: [resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one, early-nightly-webviews]
-    if: ${{ !cancelled() && (vars.FIXIT_HANDOFF || '1') != '0' && (needs.check-nightly-webviews.outputs.fixit_nofix == 'true' || needs.nightly-next-one.outputs.fixit_nofix == 'true' || needs.early-nightly-webviews.outputs.fixit_nofix == 'true') }}
+    needs: [resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one]
+    if: ${{ !cancelled() && (vars.FIXIT_HANDOFF || '1') != '0' && (needs.check-nightly-webviews.outputs.fixit_nofix == 'true' || needs.nightly-next-one.outputs.fixit_nofix == 'true') }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
     permissions:
@@ -8592,8 +8541,7 @@ jobs:
         env:
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           GH_TOKEN: ${{ github.token }}
-          # early-nightly-webviews checks the tip (decide's head), which can be newer than the build commit.
-          SHA: ${{ needs.early-nightly-webviews.outputs.fixit_nofix == 'true' && needs.early-nightly-webviews.outputs.fixit_sha || needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           ORIGIN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: gh workflow run fixit-handoff.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f sha="$SHA" -f check=webviews -f origin="$ORIGIN"
 

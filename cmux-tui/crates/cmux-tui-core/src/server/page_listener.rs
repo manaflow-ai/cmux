@@ -37,25 +37,18 @@ pub(super) struct WsListenParams {
     allow_origins: Option<Vec<String>>,
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub trait MuxPageListenerExt {
+impl Mux {
     /// Installs the binary's page listener opener (`ws-listen-v1`).
-    fn set_page_listener(&self, opener: Option<PageListenerOpener>);
-    fn serves_ws_listen(&self) -> bool;
-    /// Loopback forwarding never reaches a listener the daemon opened later.
-    fn deny_loopback_forward_port(&self, port: u16);
-}
-
-impl MuxPageListenerExt for Mux {
-    fn set_page_listener(&self, opener: Option<PageListenerOpener>) {
+    pub fn set_page_listener(&self, opener: Option<PageListenerOpener>) {
         *self.control_clients().page_listener.lock().unwrap_or_else(|e| e.into_inner()) = opener;
     }
 
-    fn serves_ws_listen(&self) -> bool {
+    pub(super) fn serves_ws_listen(&self) -> bool {
         self.control_clients().page_listener.lock().is_ok_and(|opener| opener.is_some())
     }
 
-    fn deny_loopback_forward_port(&self, port: u16) {
+    /// Loopback forwarding never reaches a listener the daemon opened later.
+    pub fn deny_loopback_forward_port(&self, port: u16) {
         self.control_clients().loopback.deny_port(port);
     }
 }

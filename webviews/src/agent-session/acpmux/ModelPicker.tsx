@@ -21,9 +21,9 @@ import { AgentMark, agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { chipFace as faceFor, harnessFace } from "./chipFace";
 import { agentDisplayName, picksOwnModel } from "./agents";
 import { agentKey } from "../shared/agentKey";
-import { isDefaultChoice, modelIdName } from "./defaultChoice";
+import { isDefaultChoice } from "./defaultChoice";
 import { CheckIcon, ChevronIcon, SearchIcon } from "./ComposerPickers";
-import { PICKER_LABELS, carriedEffortForModel, readableShortName } from "./composerPickerModel";
+import { PICKER_LABELS, nearestLevel } from "./composerPickerModel";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
 import { Icon } from "./icons/Icon";
@@ -153,16 +153,10 @@ function sectionsFor(
     if (hostBrand && agentBrand(model.id) !== hostBrand) return [];
     if (seen.has(model.id)) return [];
     seen.add(model.id);
-    const rawName = readableShortName(model.shortName) || model.name || model.id;
-    const name = defaultChoice
-      ? translate("picker.default", {}, lang)
-      : rawName === model.id
-        ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
-        : rawName;
     return [
       {
         id: model.id,
-        name,
+        name: defaultChoice ? translate("picker.default", {}, lang) : model.shortName || model.name || model.id,
         ...(defaultChoice ? { defaultChoice: true } : {}),
         ...(model.family ? { family: model.family } : {}),
         ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
@@ -856,9 +850,7 @@ export function ModelPicker(props: ModelPickerProps) {
             (entry) =>
               entry.ids.includes(harness ?? "") ||
               entry.ids.some((id) => forkTargets.has(id)) ||
-              forkTargets.has(entry.acpmuxHarness ?? entry.id) ||
-              entry.notInstalled === true ||
-              !!entry.unavailable,
+              forkTargets.has(entry.acpmuxHarness ?? entry.id),
           )
         : undefined,
     [allHarnesses, forkTargets, harness, props.harnessFixed],
@@ -1240,19 +1232,19 @@ export function ModelPicker(props: ModelPickerProps) {
     if (active >= rowCount) setActive(Math.max(rowCount - 1, 0));
   }, [active, rowCount]);
 
-  /// The chat's level as `model` takes it: the same level, else the nearest listed, else the
-  /// model's default; none if the model's levels are unknown.
-  const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
+  /// The chat's level as `model` takes it: the same level, else the nearest listed; none if the model's
+  /// levels are unknown or the chat has no level.
+  const carriedEffort = (model: ModelChoice) => {
+    const now = props.effort;
+    if (!now || isDefaultChoice({ id: now }) || !model.efforts?.length) return undefined;
+    return nearestLevel(
+      now,
+      model.efforts.map((id) => ({ id, name: id, ...(id === model.defaultEffort ? { recommended: true } : {}) })),
+    );
+  };
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
-    if (
-      model.unavailable ||
-      model.defaultChoice ||
-      !owner?.pickable ||
-      cloudDisconnected(owner) ||
-      (staleHere(owner) && !owner.ids.includes(harness ?? ""))
-    )
-      return;
+    if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner)) return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
@@ -1436,13 +1428,10 @@ export function ModelPicker(props: ModelPickerProps) {
     );
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
-    // catalog family; a pick of another's is held for the next message, never a fork now. Uninstalled
-    // and probe-failed harnesses stay on the rail (grayed out) so the person can install or check them.
+    // catalog family; a pick of another's is held for the next message, never a fork now.
     const filterFork = !cloudServed && !!forkTargets && !!forkHarnesses;
     const takes = (id: string) => id === current?.id || !!forkTargets?.has(id);
-    const visibleRail = filterFork
-      ? rail.filter((family) => takes(family.id) || family.notInstalled === true || family.unavailable === true)
-      : rail;
+    const visibleRail = filterFork ? rail.filter((family) => takes(family.id)) : rail;
     // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
     // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
     const tabs = familyTabs(visibleRail);
@@ -1518,10 +1507,9 @@ export function ModelPicker(props: ModelPickerProps) {
   const pickQuick = (model: QuickModel): boolean => {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
-    const here = owner.ids.includes(harness ?? "");
-    if (staleHere(owner) && !here) return false;
     if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
     const harnessId = owner.acpmuxHarness ?? owner.id;
+    const here = owner.ids.includes(harness ?? "");
     if (onCombo && (model.effort || model.fast || !here)) {
       onCombo({ harness: harnessId, model: model.id, effort: model.effort, fast: model.fast });
       return false;

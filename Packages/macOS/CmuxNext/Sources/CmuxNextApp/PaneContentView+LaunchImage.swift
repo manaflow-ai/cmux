@@ -15,7 +15,7 @@ extension PaneContentView {
     /// shows empty at launch.
     func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
-        let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
+        let view = NSView(frame: contentHost.bounds)
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
         view.layer?.contentsGravity = .topLeft
@@ -41,9 +41,6 @@ extension PaneContentView {
             clearLaunchImage()
         }
     }
-
-    /// Puts `image` (still showing) over the page, which shows before the window drew it and drew its empty document (`AgentPaneView.whenPageShowsOverPicture`).
-    func raiseLaunchImage(ifShowing image: NSView) { if launchImageView === image, image.superview === contentHost { contentHost.addSubview(image, positioned: .above, relativeTo: nil) } }
 
     /// A page's delayed reveal removes only the frame it stood behind. Another tab may have
     /// installed its own frame in this pane while that page was still loading.

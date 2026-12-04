@@ -7,7 +7,6 @@
 // Keys is windowed too but no route reveals it (it leads its own category; categories.ts routeCard).
 // The browser lane checks the place the card lands (test/settings-card-reveal-browser.test.ts).
 import { afterAll, afterEach, expect, setSystemTime, test } from "bun:test";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 import { installVirtualSizes } from "../../../test/support/virtualSizes";
@@ -20,22 +19,9 @@ afterAll(() => {
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });
-const { renderCard, renderPage } = await import("./testing");
-const { useStore } = await import("./context");
-const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { renderPage } = await import("./testing");
 const { manyShares } = await import("../../../test/support/settingsCardFixtures");
 const { mockLongLibrary } = await import("./mockLibrary");
-
-function StandaloneLibrary({ reveal }: { reveal: boolean }) {
-  const store = useStore();
-  return (
-    <QueryClientProvider client={store.queryClient}>
-      <main className="content">
-        <CustomizeLibraryCard reveal={reveal} />
-      </main>
-    </QueryClientProvider>
-  );
-}
 
 const NOW = new Date(2026, 10, 18, 10, 0).getTime();
 setSystemTime(new Date(NOW));
@@ -55,15 +41,14 @@ const cards = [
   {
     name: "Customization Library",
     card: "customizeLibrary",
-    render: (setup: (provider: Rendered["provider"]) => void) => renderCard(<StandaloneLibrary reveal />, { setup }),
+    path: "/settings/personalization?focus=card.customizeLibrary",
     row: "[data-library-entry]",
     setup: (provider: Rendered["provider"]) => (provider.library = mockLongLibrary(600)),
   },
   {
     name: "Shared Links",
     card: "sharedLinks",
-    render: (setup: (provider: Rendered["provider"]) => void) =>
-      renderPage({ path: "/settings/privacy?focus=card.sharedLinks", setup }),
+    path: "/settings/privacy?focus=card.sharedLinks",
     row: "[data-shared-link]",
     setup: (provider: Rendered["provider"]) => (provider.shares = manyShares(600, NOW)),
   },
@@ -81,7 +66,7 @@ for (const card of cards) {
       scroller.scrollTop = REVEALED;
       scroller.dispatchEvent(new globalThis.window.Event("scroll"));
     };
-    page = await card.render(card.setup);
+    page = await renderPage({ path: card.path, setup: card.setup });
     const scroller = page.container.querySelector<HTMLElement>("main.content")!;
     expect(revealedWith.length).toBeGreaterThan(0);
     // Never before the window has drawn rows.

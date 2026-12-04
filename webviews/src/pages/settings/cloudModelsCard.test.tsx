@@ -355,11 +355,11 @@ test("Connect on the held-send card opens the Cloud models form and waits for th
         />,
       ),
     );
-    await click(chat.querySelector('[data-action="openSettings"]')!);
+    await click(chat.querySelector('[data-connect-action="begin"], [data-action="setUpClaude"]')!);
     expect(calls).toEqual([
       {
         method: "cloud.setUp",
-        params: { key: "held-send", action: "openSettings", family: "claude" },
+        params: { key: "held-send", action: "setUpClaude", family: "claude" },
       },
     ]);
     expect(rendered.history.location.pathname).toBe("/settings/cloud");
@@ -690,7 +690,9 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     expect(stop.textContent).toBe("Stop using on Cloud");
     await click(stop);
     expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "setCloud", id, instance, keyRevision, on: false });
-    expect(key.textContent).toContain("Off for new chats. Older machines use the key until chats end.");
+    expect(key.textContent).toContain(
+      "Off for new chats. Older machines use the key until chats end.",
+    );
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);

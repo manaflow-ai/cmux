@@ -578,55 +578,6 @@ class ReleaseNotesTests(unittest.TestCase):
             "- [#102](https://github.com/o/r/pull/102) feat: a tab moves by t\n"
             "\n1 commit without a PR number not listed.\n"))
 
-    def private_names_file(self, redacts=True):
-        # A stand-in for the private checker: the real list never enters this repo.
-        path = os.path.join(self.repo, f"fake_private_names_{redacts}.py")
-        with open(path, "w") as f:
-            f.write("import re\nTEXT_MATCH = re.compile(r'(?i)\\bzorblax\\w*')\n"
-                    "def found_in_text(text):\n    return bool(text) and TEXT_MATCH.search(text) is not None\n")
-            if redacts:
-                f.write("def redact(text):\n    return TEXT_MATCH.sub('[private]', text or '')\n")
-        return path
-
-    def private_span(self):
-        since = self.head
-        for subject in ("fix: route zorblax-gateway calls (#201)", "feat: a tab moves (#202)"):
-            git(self.repo, "commit", "-q", "--allow-empty", "-m", subject)
-        git(self.repo, "-c", "user.name=Zorblax Bot", "commit", "-q", "--allow-empty", "-m", "fix: quiet (#203)")
-        self.head = git(self.repo, "rev-parse", "HEAD")
-        return since
-
-    def test_prs_redacts_private_names_with_the_checker_file(self):
-        since = self.private_span()
-        result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r",
-                                 "--private-names", self.private_names_file()],
-                                cwd=self.repo, capture_output=True, text=True, check=True)
-        self.assertNotIn("zorblax", result.stdout.lower())
-        self.assertEqual(result.stdout.splitlines()[2:5], [
-            "- [#203](https://github.com/o/r/pull/203) fix: quiet by [private] Bot",
-            "- [#202](https://github.com/o/r/pull/202) feat: a tab moves by t",
-            "- [#201](https://github.com/o/r/pull/201) fix: route [private]-gateway calls by t"])
-        self.assertNotIn("warning", result.stderr)
-
-    def test_prs_drops_commits_a_detect_only_checker_flags_and_reads_the_env(self):
-        since = self.private_span()
-        env = dict(os.environ, CMUX_RELEASE_PRIVATE_NAMES=self.private_names_file(redacts=False))
-        out = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r"],
-                             cwd=self.repo, capture_output=True, text=True, check=True, env=env).stdout
-        self.assertNotIn("zorblax", out.lower())
-        # The flagged subject's commit is left out; a flagged author name is left off.
-        self.assertEqual(out.splitlines()[2:], ["- [#203](https://github.com/o/r/pull/203) fix: quiet",
-                                                "- [#202](https://github.com/o/r/pull/202) feat: a tab moves"
-                                                " by t"])
-
-    def test_prs_without_the_checker_file_warns_and_does_not_filter(self):
-        since = self.private_span()
-        env = {k: v for k, v in os.environ.items() if k != "CMUX_RELEASE_PRIVATE_NAMES"}
-        result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since],
-                                cwd=self.repo, capture_output=True, text=True, check=True, env=env)
-        self.assertIn("zorblax-gateway", result.stdout)
-        self.assertIn("not filtered for private names", result.stderr)
-
     def test_prs_caps_the_list_and_counts_the_rest(self):
         since = self.head
         for number in range(1, 6):

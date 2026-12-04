@@ -260,7 +260,7 @@ enum CloudHandlers {
     }
 
     /// The remote view record of the machine's desktop over its carrier (`cmux-rd`), watching; a machine that serves no
-    /// carrier desktop throws the Cloud error. Open Desktop opens it.
+    /// carrier desktop throws the Cloud error. Open Desktop and a Cloud chat's Browser (``CloudFrontedChats/openTool(_:chat:cwd:services:)``) open it.
     @MainActor static func desktopRecord(_ session: CloudMachineSession) throws -> RemoteViewTabRecord {
         guard session.machine.opensCarrierDesktop,
               let record = RemoteViewTabRecord(host: session.machineID.lowercased(), target: .virtual, mode: .view, cloudDesktop: true, cloudRd: true)

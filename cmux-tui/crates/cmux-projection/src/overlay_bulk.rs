@@ -29,25 +29,6 @@ use crate::wire;
 
 /// The most bytes in one bulk batch.
 pub const BATCH_BYTES: u64 = 16 * 1024 * 1024;
-/// The fewest bytes a batch is cut down to, and the size of the first ones, before the copy has
-/// measured the link.
-pub const BATCH_FLOOR: u64 = 256 * 1024;
-/// The link time one round of asks in flight may take by default. The Mac writes each answer
-/// whole, so a read the agent waits on sits behind the answers already on the link: at 16 MiB a
-/// batch and four in flight that was 64 MiB, five seconds of a 100 Mbit uplink and half a minute
-/// of a 20 Mbit one, and a link that dropped more often than that never finished a batch.
-pub const BATCH_WINDOW: Duration = Duration::from_millis(750);
-
-/// The most bytes in the next batch: what a link moving `rate` bytes a second carries in
-/// `window`, split between the `inflight` asks, never under [`BATCH_FLOOR`] or over
-/// [`BATCH_BYTES`]. No window is the fixed [`BATCH_BYTES`].
-#[must_use]
-pub fn batch_cap(rate: u64, inflight: usize, window: Option<Duration>) -> u64 {
-    let Some(window) = window else { return BATCH_BYTES };
-    let millis = u64::try_from(window.as_millis()).unwrap_or(u64::MAX);
-    let round = rate.saturating_mul(millis) / 1000;
-    (round / inflight.max(1) as u64).clamp(BATCH_FLOOR, BATCH_BYTES)
-}
 /// Bulk asks in flight at once by default: half the Mac's answer workers, so the agent's faults
 /// always find one free.
 pub const DEFAULT_INFLIGHT: usize = 4;
@@ -68,9 +49,6 @@ pub struct BulkOptions {
     pub to_disk: bool,
     /// The free disk the copy leaves above the content store's floor.
     pub disk_reserve: u64,
-    /// The link time one round of asks in flight may take ([`batch_cap`]); none sends every
-    /// batch at [`BATCH_BYTES`].
-    pub window: Option<Duration>,
 }
 
 impl Default for BulkOptions {
@@ -81,7 +59,6 @@ impl Default for BulkOptions {
             inflight: DEFAULT_INFLIGHT,
             to_disk: true,
             disk_reserve: DEFAULT_DISK_RESERVE,
-            window: Some(BATCH_WINDOW),
         }
     }
 }
@@ -138,14 +115,6 @@ impl Overlay {
             full: report.full,
         });
         report
-    }
-
-    /// Whether the bulk copy stopped because the Mac was away and nothing has resumed it yet:
-    /// true once per stop ([`crate::sync_status::Progress::resume_after_away`]). The caller then
-    /// runs [`Overlay::bulk_copy`] again; it skips what is already local.
-    #[must_use]
-    pub fn bulk_resume_after_away(&self) -> bool {
-        self.sync.bulk.resume_after_away()
     }
 
     fn bulk_to_disk(&self, options: &BulkOptions) -> bool {
@@ -267,14 +236,7 @@ impl Overlay {
                 }
                 return (false, true);
             }
-            let cap = batch_cap(
-                self.sync.bulk.rate_bytes_per_s(),
-                run.options.inflight,
-                run.options.window,
-            );
-            if batch.len() >= wire::MAX_BATCH as usize
-                || (!batch.is_empty() && batch_bytes + entry.size > cap)
-            {
+            if batch.len() >= wire::MAX_BATCH as usize || batch_bytes + entry.size > BATCH_BYTES {
                 if !send(Job::Batch(std::mem::take(&mut batch))) {
                     return (false, false);
                 }
@@ -386,7 +348,3 @@ pub fn lower_priority() {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "overlay_bulk_tests.rs"]
-pub(super) mod tests;

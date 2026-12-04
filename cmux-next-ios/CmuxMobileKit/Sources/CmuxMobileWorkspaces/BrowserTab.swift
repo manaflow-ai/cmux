@@ -4,7 +4,6 @@ import Observation
 import CmuxMobileDesign
 import SwiftUI
 import UIKit
-import Synchronization
 import WebKit
 import Network
 import CmuxMobileBrowserStream
@@ -129,16 +128,11 @@ public final class BrowserTabModel: BrowserTabState {
         if let url { load(url) }
     }
 
-    nonisolated static let aliveWebViews = Atomic<Int>(0)
-    nonisolated static let madeWebViews = Atomic<Int>(0)
-    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
-    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
-
     private static func makeWebView(store: WKWebsiteDataStore) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         configuration.allowsInlineMediaPlayback = true
-        let view = TrackedBrowserWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874), configuration: configuration)
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874), configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
@@ -306,25 +300,6 @@ public final class BrowserTabModel: BrowserTabState {
         forwardingLoad?.cancel()
         privateProxyRoutes.removeAll()
         proxyWebView?.configuration.websiteDataStore.proxyConfigurations = []
-    }
-
-    /// Releases delegates, KVO observations, in-flight tasks, and auxiliary web views before dropping this model.
-    func tearDown() {
-        pause()
-        forwardingLoad = nil
-        macFileRead?.cancel()
-        macFileRead = nil
-        observations.removeAll()
-        historySync?.cancel()
-        historySync = nil
-        for view in [ordinaryWebView, proxyWebView].compactMap({ $0 }) {
-            view.navigationDelegate = nil
-            view.stopLoading()
-            view.removeFromSuperview()
-        }
-        proxyWebView = nil
-        pageHistory.removeAll()
-        nativeHistoryItems.removeAll()
     }
 
     func hasPrivateRoute(_ target: URL) -> Bool {
@@ -835,21 +810,6 @@ struct BrowserCard: View {
         .modifier(TabCardFaceRecord(tabID: tabID,
                                     face: model?.snapshot != nil ? "snapshot" : lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) ? "lastKnown"
                                         : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "nothing"))
-    }
-}
-
-private final class TrackedBrowserWebView: WKWebView {
-    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
-        super.init(frame: frame, configuration: configuration)
-        BrowserTabModel.aliveWebViews.add(1, ordering: .relaxed)
-        BrowserTabModel.madeWebViews.add(1, ordering: .relaxed)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    deinit {
-        BrowserTabModel.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif

@@ -72,8 +72,6 @@ class Test(unittest.TestCase):
         merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
                      "needs_review (machine translated): ar=8265\n")
         self.assertEqual(mod.added_findings(merge_out, base_out), [])
-        self.assertEqual(mod.added_findings("4676 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n",
-                                            "4675 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n"), [])
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
@@ -109,50 +107,6 @@ class Test(unittest.TestCase):
                 self.assertEqual(git(out, "show", "HEAD^1:list.tsv"), "row 0")
                 self.assertEqual(git(out, "ls-files"), "list.tsv")
                 self.assertEqual(git(out, "status", "--porcelain"), "")
-
-
-class BaseBesideMerge(unittest.TestCase):
-    """The base pass runs beside the merge pass, not after it, and the verdict is the same as running them in turn."""
-
-    def _repo(self, root):
-        def git(*args):
-            subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid", *args],
-                           check=True, capture_output=True, text=True)
-        git("init", "-q")
-        for n, rows in enumerate(("a\n", "a\nb\n")):  # the base has finding a; the merge adds finding b
-            Path(root, "f.txt").write_text(rows)
-            git("add", "f.txt")
-            git("commit", "-q", "-m", f"c{n}")
-
-    def test_slow_guards_overlap_and_the_verdict_holds(self):
-        sleep = "import sys, time; time.sleep(1.5); "
-        guards = [
-            ("slow red, a finding added", ["python3", "-c", sleep + "rows = open('{root}/f.txt').read(); print(rows); sys.exit(1)"], ("x/",)),
-            ("slow red, base debt only", ["python3", "-c", sleep + "print('a'); sys.exit(1)"], ("x/",)),
-            ("slow green", ["python3", "-c", sleep], ("x/",)),
-        ]
-        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tmp:
-            self._repo(root)
-            changed = Path(tmp, "changed.txt")
-            changed.write_text("x/y\n")
-            saved = mod.GUARDS
-            mod.GUARDS = guards
-            try:
-                import contextlib, io, time
-                out = io.StringIO()
-                start = time.monotonic()
-                with contextlib.redirect_stdout(out):
-                    rc = mod.main(["--repo", root, "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
-                took = time.monotonic() - start
-            finally:
-                mod.GUARDS = saved
-        text = out.getvalue()
-        self.assertEqual(rc, 1, text)
-        self.assertIn("slow red, a finding added: this pull request adds 1 finding(s)", text)
-        self.assertIn("slow red, base debt only: the base is red too", text)
-        self.assertIn("| slow green | pass |  |", text)  # no base column for a guard green on the merge
-        # merge and base in turn take two sleeps (3 s and more); beside each other, one and the export
-        self.assertLess(took, 2.9, text)
 
 
 if __name__ == "__main__":

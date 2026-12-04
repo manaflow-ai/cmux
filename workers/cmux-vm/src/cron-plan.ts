@@ -15,9 +15,6 @@
  *    Workers share one environment's slugs.
  *  - The address census (src/upstream/address-census.ts) reads only, and runs where one Worker owns the environment's
  *    provider key (staging and production): it logs the account's address use and alerts at 80% of any network.
- *  - The address release (src/upstream/address-release.ts, RFD 0250) detaches long-paused mesh VMs from their private
- *    network and re-attaches running ones that lost it: staging and production, where one Worker owns the provider key
- *    and the mesh rows. It does nothing until CMUX_VM_ADDRESS_RELEASE turns it on.
  */
 export interface CronPlan {
   readonly reap: boolean;
@@ -25,18 +22,17 @@ export interface CronPlan {
   readonly sweepTunnels: boolean;
   readonly sweepIdleVms: boolean;
   readonly census: boolean;
-  readonly addressRelease: boolean;
 }
 
 export const cronPlan = (environment: string | undefined): CronPlan => {
   switch (environment) {
     case "staging":
-      return { reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: true, census: true, addressRelease: true };
+      return { reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: true, census: true };
     case "production":
-      return { reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: false, census: true, addressRelease: true };
+      return { reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: false, census: true };
     case "preview":
-      return { reap: false, sweepVms: false, sweepTunnels: true, sweepIdleVms: false, census: false, addressRelease: false };
+      return { reap: false, sweepVms: false, sweepTunnels: true, sweepIdleVms: false, census: false };
     default:
-      return { reap: false, sweepVms: false, sweepTunnels: false, sweepIdleVms: false, census: false, addressRelease: false };
+      return { reap: false, sweepVms: false, sweepTunnels: false, sweepIdleVms: false, census: false };
   }
 };

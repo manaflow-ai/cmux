@@ -1,6 +1,5 @@
 public import CmuxHomeCore
 public import CmuxNextDaemon
-import CmuxNextHomeModel
 import CmuxNextWakeups
 public import Foundation
 import CmuxNextCompat
@@ -221,21 +220,20 @@ public nonisolated final class CloudHomeSource: HomeSource {
     /// a resync, an inbox change) without one is refused; a socket state or
     /// an inbox reset without one carries no data and is kept.
     static func isForAccount(_ event: CloudConversationsEvent, cloudID: String?) -> Bool {
-        let (kind, account): (String, String?) = switch event {
-        case .changed(let changed): ("changed", changed.account)
-        case .resynced(let resynced): ("resynced", resynced.account)
-        case .inboxChanged(let changed): ("inboxChanged", changed.account)
-        case .inboxReset(_, let named): ("inboxReset", named)
-        case .subscriptionState(let report): ("subscriptionState", report.account)
-        case .sessionNeeded: ("sessionNeeded", nil)
-        case .hostReplicaNeeded: ("hostReplicaNeeded", nil)
-        case .live(let live): ("live", live.account)
-        case .runChanged(let changed): ("runChanged", changed.account)
-        case .typing(let typing): ("typing", typing.account)
+        let account: String?
+        switch event {
+        case .changed(let changed): account = changed.account
+        case .resynced(let resynced): account = resynced.account
+        case .inboxChanged(let changed): account = changed.account
+        case .inboxReset(_, let named): return named.map { cloudID == CloudIdentity.cloudID(stackUserID: $0) } ?? true
+        case .subscriptionState(let report): return report.account.map { cloudID == CloudIdentity.cloudID(stackUserID: $0) } ?? true
+        case .sessionNeeded, .hostReplicaNeeded: return true
+        case .live(let live): account = live.account
+        case .runChanged(let changed): account = changed.account
+        case .typing(let typing): account = typing.account
         }
-        // The rule is cmux-home-rules' `cloud.source_for_account`; no answer keeps nothing.
-        let request = HomeRules.SourceForAccountRequest(event: .init(kind: kind, account: account), cloudId: cloudID)
-        return (try? HomeRules.call("cloud.source_for_account", request) as [String: Bool])?["keep"] ?? false
+        guard let account else { return false }
+        return cloudID == CloudIdentity.cloudID(stackUserID: account)
     }
 
     /// The account this source acts as (its cloud id), leased or not.

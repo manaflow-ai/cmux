@@ -151,48 +151,6 @@ AREAS = (
 )
 
 
-# Private names (the denylist lives outside this public repo: the release job fetches the
-# private-names checker and passes it as --private-names FILE or CMUX_RELEASE_PRIVATE_NAMES).
-# Every commit subject, author and PR description the notes read goes through private_text(),
-# so no subcommand (build, appcast, prs) can publish a listed name. Without the file the notes
-# are unfiltered and a warning says so.
-PRIVATE_NAMES = None
-
-
-def load_private_names(path):
-    """The checker module at `path` (its redact(), else found_in_text()), or None with a warning."""
-    global PRIVATE_NAMES
-    if not path:
-        print("warning: no --private-names file (or CMUX_RELEASE_PRIVATE_NAMES): release notes are not "
-              "filtered for private names", file=sys.stderr)
-        return None
-    import importlib.util
-    try:
-        spec = importlib.util.spec_from_file_location("release_private_names", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    except (OSError, SyntaxError, ImportError) as error:
-        print(f"warning: private names file {path} did not load ({error}): release notes are not "
-              "filtered for private names", file=sys.stderr)
-        return None
-    if not callable(getattr(module, "redact", None)) and not callable(getattr(module, "found_in_text", None)):
-        print(f"warning: private names file {path} has no redact() or found_in_text(): release notes "
-              "are not filtered for private names", file=sys.stderr)
-        return None
-    PRIVATE_NAMES = module
-    return module
-
-
-def private_text(text):
-    """`text` with each private name redacted; None when the checker can only detect (drop it)."""
-    names = PRIVATE_NAMES
-    if names is None or not text:
-        return text
-    if callable(getattr(names, "redact", None)):
-        return names.redact(text)
-    return None if names.found_in_text(text) else text
-
-
 def change_area(paths):
     """The area most of a commit's files are in (AREAS), "Tooling" when every file is CI or tooling,
     else None (no files, or none in an area)."""
@@ -997,7 +955,7 @@ def change_item(subject, author, paths=(), descriptions=None, merged_at=None, re
     description = ""
     match = PR_SUFFIX.match(subject)
     if match and descriptions is not None:
-        description = private_text(descriptions.get(int(match["pr"]), "")) or ""
+        description = descriptions.get(int(match["pr"]), "")
     item = {"title": subject.strip(), "author": author.strip() or None,
             "internal": internal_change(subject, paths, description) or None, "area": change_area(paths)}
     if match and match["title"].strip():
@@ -1159,8 +1117,7 @@ def span_details(since, head, limit=MAX_CHANGES):
         stamp, _, rest = rest.partition("\x1f")
         author, _, subject = rest.partition("\x1f")
         if sha:
-            # A detect-only checker's None leaves the commit out (the subject.strip() filter below).
-            commits.append((sha, private_text(subject) or "", private_text(author) or ""))
+            commits.append((sha, subject, author))
             dates[sha] = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(stamp)))
                           if stamp.isdigit() else None)
     paths, current = {sha: [] for sha, _, _ in commits}, None
@@ -1586,13 +1543,7 @@ def main():
     v.add_argument("file")
     c = sub.add_parser("check")
     c.add_argument("--notes", required=True)
-    for command in (b, a, p):
-        command.add_argument("--private-names", default=os.environ.get("CMUX_RELEASE_PRIVATE_NAMES", ""),
-                             help="the private-names checker (redact() or found_in_text()): subjects, authors "
-                                  "and PR descriptions are redacted; default $CMUX_RELEASE_PRIVATE_NAMES")
     args = parser.parse_args()
-    if args.cmd in ("build", "appcast", "prs"):
-        load_private_names(args.private_names)
     return {"build": build, "appcast": appcast, "prs": prs, "index": index, "since": since, "backfill": backfill,
             "sign": sign, "verify": verify, "check": check, "pr-index": pr_index}[args.cmd](args) or 0
 

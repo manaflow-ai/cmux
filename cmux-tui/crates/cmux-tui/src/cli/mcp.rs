@@ -26,9 +26,7 @@ mod automation_tools;
 mod browser_tools;
 use super::caller_scope;
 mod chat_tools;
-mod cli_replay;
 mod cloud_connect_tools;
-mod cloud_page;
 mod cloud_repo_tools;
 mod cloud_tools;
 mod code_mode;
@@ -51,7 +49,6 @@ mod pptx_view;
 mod remote_tools;
 mod render_tool;
 mod schema;
-mod scope;
 mod settings_tools;
 mod slides_tool;
 mod terminal_talk_tools;
@@ -61,7 +58,6 @@ mod token_tools;
 mod tool_list;
 mod transport;
 mod upstream;
-use scope::{ALLOWED_TOOLS_ENV, allowed_tools};
 mod upstream_listing;
 mod usage_insights_tool;
 mod v2_tools;
@@ -121,7 +117,6 @@ pub(super) fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
     let output = global.output;
     let mut server = Server::new(LiveBackend { global }, None);
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.cloud_scoped = super::cloud_scope::applies();
     match server.call(&json!({"name":workflow_tools::NAME,"arguments":arguments})) {
         Ok(result) if result.get("isError").and_then(Value::as_bool) == Some(true) => {
             super::wire::print_local_error(
@@ -191,10 +186,6 @@ impl Exclusion {
 /// Where tool calls go: the session daemon, the app and the browser host.
 /// Tests replace it.
 pub(super) trait Backend {
-    /// Global routing carried into a manual CLI replay of a read.
-    fn cli_globals(&self) -> GlobalArgs {
-        GlobalArgs::default()
-    }
     fn resource(
         &self,
         session: Option<&str>,
@@ -407,9 +398,6 @@ impl LiveBackend {
 }
 
 impl Backend for LiveBackend {
-    fn cli_globals(&self) -> GlobalArgs {
-        self.global.clone()
-    }
     fn app_session(&self) -> bool {
         self.global.session.is_none()
             && self.global.socket.is_none()
@@ -603,6 +591,26 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
 /// (`CMUX_AGENT_SESSION`, acpmux `agent_tools.rs`).
 const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
 
+/// The env acpmux gives the cmux MCP server of a session whose preset names
+/// the tools it may use (acpmux `agent_tools::MCP_TOOLS_ENV`, the Chief's
+/// turns). Fail closed: an empty value allows no tool.
+const ALLOWED_TOOLS_ENV: &str = "CMUX_MCP_TOOLS";
+
+/// The allowlist in `value`, or `None` when the env is unset.
+fn allowed_tools(value: Option<std::ffi::OsString>) -> Option<BTreeSet<String>> {
+    let value = value?;
+    Some(
+        value
+            .to_str()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 /// Who started this `serve`, by the env acpmux gives the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Caller {
@@ -724,7 +732,6 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.cloud_scoped = super::cloud_scope::applies();
     // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
     // answer could never be corrected there; the gateway starts a chat from its own kept answers.
     server.exec_listings = upstream_listing::default_dir()
@@ -739,6 +746,14 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
         eprintln!("cmux mcp: idle servers keep running: no thread: {error}");
     }
     server.run(io::stdin().lock(), &output)
+}
+
+/// Whether the client of `initialize` `params` lists the tools again on
+/// `notifications/tools/list_changed`: Claude Code does (cmux_exec is always loaded there, and it
+/// re-reads it). Codex and other clients keep their first list, so they never get a stored one.
+fn relists_on_change(params: &Value) -> bool {
+    let name = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or_default();
+    matches!(name.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude code")
 }
 
 /// `cmux mcp tools [--json]`: what `serve` offers and what it leaves out.
@@ -842,8 +857,6 @@ pub(super) struct Server<B> {
     /// `CMUX_MCP_TOOLS`: the only tools listed and callable. It turns code
     /// mode off (the few tools are listed directly).
     allowed: Option<BTreeSet<String>>,
-    /// An agent chat on a cmux Cloud machine: own tools only as `scope.rs` lists.
-    cloud_scoped: bool,
     /// Only the workflow host adapter can install this one-use operation.
     /// Script arguments never create an authenticated daemon activity.
     workflow_activity: Option<workflow::Internal>,
@@ -898,7 +911,6 @@ impl<B: Backend> Server<B> {
             code_mode: false,
             script_limits: code_mode::Limits::default(),
             allowed: None,
-            cloud_scoped: false,
             workflow_activity: None,
             upstreams: Vec::new(),
             defer: false,
@@ -982,7 +994,7 @@ impl<B: Backend> Server<B> {
                 // Codex keeps its own Computer Use first: the folded cu_* tools say so.
                 let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
                 self.defer = defer;
-                self.relists = exec_listing::relists_on_change(&params);
+                self.relists = relists_on_change(&params);
                 for proxied in &mut self.upstreams {
                     proxied.set_defer(defer);
                 }
@@ -1161,9 +1173,6 @@ impl<B: Backend> Server<B> {
         if let Some(allowed) = &self.allowed {
             tools.retain(|tool| tool["name"].as_str().is_some_and(|name| allowed.contains(name)));
         }
-        if self.cloud_scoped {
-            scope::retain_cloud(&mut tools, &self.upstreams);
-        }
         if self.computer_use_only {
             tools
                 .retain(|tool| tool["name"].as_str().is_some_and(code_mode::computer_use::is_tool));
@@ -1202,11 +1211,6 @@ impl<B: Backend> Server<B> {
     }
 
     fn tool_refusal(&self, name: &str) -> Option<Value> {
-        if self.cloud_scoped
-            && let Some(error) = scope::cloud_refusal(name, &self.upstreams)
-        {
-            return Some(tool_error(envelope(error, "not_run", None)));
-        }
         if let Some(path) = &self.config
             && let Some(message) = refusal(path)
         {
@@ -1788,20 +1792,10 @@ impl<B: Backend> Server<B> {
                 },
                 tool.mutation,
             ),
-            Ok(mut value) => success(
-                {
-                    if tool.wire == "machine.get"
-                        && let Some(path) = &self.config
-                        && let Some(cli) =
-                            cli_replay::machine_get(path, &self.backend.cli_globals(), &arguments)
-                        && let Some(object) = value.as_object_mut()
-                    {
-                        object.insert("cli".into(), Value::String(cli));
-                    }
-                    match page {
-                        Some(page) => v2_tools::paginate(value, page),
-                        None => value,
-                    }
+            Ok(value) => success(
+                match page {
+                    Some(page) => v2_tools::paginate(value, page),
+                    None => value,
                 },
                 tool.mutation,
             ),
@@ -1894,7 +1888,7 @@ impl<B: Backend> Server<B> {
     /// `workspace_list {machine}` for a Cloud machine: its workspaces as the
     /// app's store has them, one page as the daemon's list pages.
     fn cloud_workspaces(&self, selector: &str, arguments: &Map<String, Value>) -> Value {
-        let page = match cloud_page::cloud_page(arguments) {
+        let page = match cloud_page(arguments) {
             Ok(page) => page,
             Err(error) => return tool_error(envelope(error, "not_run", None)),
         };
@@ -2139,6 +2133,30 @@ pub(super) fn failure_result(failure: CallFailure) -> Value {
 /// How long `workspace_list` waits for the app's `cloud.machines`, a short
 /// main-actor read (the CLI's `machine list` bound).
 const CLOUD_MACHINES_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The page `workspace_list {machine, offset, limit}` answers.
+fn cloud_page(arguments: &Map<String, Value>) -> Result<v2_tools::Page, Value> {
+    let count = |name: &str, maximum: usize| match arguments.get(name) {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value <= maximum)
+            .map(Some)
+            .ok_or_else(|| {
+                v2_tools::invalid(format!("{name} must be an integer from 0 to {maximum}"))
+            }),
+    };
+    if let Some(name) = arguments.keys().find(|name| !matches!(name.as_str(), "offset" | "limit")) {
+        return Err(v2_tools::invalid(format!(
+            "workspace_list with a Cloud machine has no argument {name:?}"
+        )));
+    }
+    Ok(v2_tools::Page {
+        offset: count("offset", usize::MAX)?.unwrap_or(0),
+        limit: count("limit", v2_tools::MAX_PAGE)?.unwrap_or(v2_tools::DEFAULT_PAGE).max(1),
+    })
+}
 
 fn tool_error(envelope: Value) -> Value {
     let text = serde_json::to_string(&envelope).unwrap_or_default();

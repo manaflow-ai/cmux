@@ -125,27 +125,6 @@ impl HubCarrier {
         daemon: &str,
         lane: CircuitLane,
     ) -> Result<Option<DialStages>, String> {
-        self.keep_circuit(daemon, lane, true).await
-    }
-
-    /// Open the `lane` circuit to `daemon` now on the relay if none is open, not held: it idles
-    /// out as a dialed one does (`kept_idle`). For a dial this machine is about to make, so it
-    /// rides a kept circuit's stream (about 0.07 s) instead of a new circuit's set-up (0.5 to
-    /// 0.9 s). The opened circuit's set-up stages, None when one was already open.
-    pub async fn warm_circuit(
-        &self,
-        daemon: &str,
-        lane: CircuitLane,
-    ) -> Result<Option<DialStages>, String> {
-        self.keep_circuit(daemon, lane, false).await
-    }
-
-    async fn keep_circuit(
-        &self,
-        daemon: &str,
-        lane: CircuitLane,
-        hold: bool,
-    ) -> Result<Option<DialStages>, String> {
         if !self.key_current() {
             return Err("the node key was replaced; this carrier is stopped".into());
         }
@@ -155,11 +134,9 @@ impl HubCarrier {
         let _ = self.iroh_ready(daemon, lane).await;
         let slot = self.kept.slot(daemon, lane);
         let mut kept = slot.lock().await;
-        kept.held |= hold;
+        kept.held = true;
         if let Some(live) = kept.live.clone().filter(|mux| !mux.is_closed()) {
-            if hold {
-                live.hold();
-            }
+            live.hold();
             return Ok(None);
         }
         if kept.no_mux_until.is_some_and(|until| Instant::now() < until) {
@@ -170,18 +147,15 @@ impl HubCarrier {
         match tokio::time::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 stages.answer = asked.elapsed();
-                stages.log(daemon, if hold { "held" } else { "warmed" });
-                if kept.held {
-                    circuit.hold();
-                }
+                stages.log(daemon, "held");
+                circuit.hold();
                 self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
                 kept.live = Some(circuit);
                 kept.saved_since = None;
                 kept.path = Some(Path::Relay);
                 kept.reopen_at = None;
                 kept.reopen_wait = Duration::ZERO;
-                let what = if kept.held { "holding" } else { "warmed" };
-                tracing::info!(daemon, lane = lane.name(), "hub carrier: {what} a circuit");
+                tracing::info!(daemon, lane = lane.name(), "hub carrier: holding a circuit");
                 Ok(Some(stages))
             }
             Ok(Ok(Err(refusal))) => {

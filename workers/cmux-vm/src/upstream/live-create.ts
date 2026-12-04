@@ -3,7 +3,7 @@ import { Effect, Either, Fiber, Option, Redacted, Schema } from "effect";
 import { UpstreamId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
 import { timedStep } from "./timing.ts";
-import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient, type SendOutcome } from "../limits/create-admission.ts";
+import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
@@ -91,19 +91,13 @@ const providerTimings = (answer: unknown): { readonly providerTotalMs?: number; 
   };
 };
 
-/** What a failed send says about the provider's load: refused for load (429, 503, or its capacity answer), no answer at all, or neither. */
-export const sendOutcomeOf = (error: { readonly status: number | null; readonly kind?: string }): SendOutcome =>
-  error.status === 429 || error.status === 503 || error.kind === "capacity_overloaded" ? "overloaded" : error.status === null ? "timeout" : "failed";
-
 /**
  * Takes a provider create slot for `holder` and answers how to give it back. A refusal (the wait ahead was past the
  * budget, or no slot came within it) fails the create before anything is sent. A queue that cannot be reached does
  * not stop creates: the create is sent as it was before the queue existed, and the line says so.
- *
- * The give-back takes how the send ended (SendOutcome), which the adaptive limit learns from; none for a start.
  */
-export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<(outcome?: SendOutcome) => Effect.Effect<void>, UpstreamError> => {
-  if (admission === undefined) return Effect.succeed(() => Effect.void);
+export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
+  if (admission === undefined) return Effect.succeed(Effect.void);
   if (background && phases !== undefined) phases["admitBackground"] = true;
   return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes)).pipe(
     // The caller gave up while this create queued: leave the queue (or give back a slot just granted) at once.
@@ -117,18 +111,12 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
           phases["admitQueued"] = outcome.queued;
           phases["admitQueueMs"] = outcome.waitedMs;
         }
-        if (phases !== undefined && outcome.limit !== undefined) phases["admitLimit"] = outcome.limit;
-        if (outcome.admitted) {
-          if (phases !== undefined && outcome.softMs !== undefined) phases["admitSoftMs"] = outcome.softMs;
-          return Effect.succeed((ended?: SendOutcome) => Effect.tryPromise(() => admission.release(holder, ended)).pipe(Effect.ignore));
-        }
+        if (outcome.admitted) return Effect.succeed(Effect.tryPromise(() => admission.release(holder)).pipe(Effect.ignore));
         if (phases !== undefined) {
           phases["admission"] = outcome.reason;
           phases["admitRetryAfterMs"] = Math.round(outcome.retryAfterMs);
-          if (outcome.ahead !== undefined) phases["admitAhead"] = outcome.ahead;
         }
-        const queue = { retryAfterMs: Math.max(0, Math.round(outcome.retryAfterMs)), ...(outcome.ahead === undefined ? {} : { ahead: outcome.ahead }) };
-        return Effect.fail(new UpstreamError({ operation: outcome.reason === "past_deadline" ? CREATE_PAST_DEADLINE : CREATE_QUEUE_FULL, status: null, ...(outcome.reason === "past_deadline" ? {} : { queue }) }));
+        return Effect.fail(new UpstreamError({ operation: outcome.reason === "past_deadline" ? CREATE_PAST_DEADLINE : CREATE_QUEUE_FULL, status: null }));
       },
     }),
   );
@@ -227,16 +215,6 @@ export const createAnswerBy = (sentAt: number, deadlineAt: number | undefined): 
 /** A create the provider is still working on after this long answers 202 and is polled, within the send timeout. */
 export const CREATE_BACKGROUND_AFTER_SECS = 20;
 
-/** CMUX_VM_CUSTOMER_NETWORK: a provider network id; unset, empty or malformed is off. */
-export const parseCustomerNetwork = (value: string | undefined): string | null => {
-  const id = value?.trim() ?? "";
-  return /^[A-Za-z0-9_-]{1,128}$/u.test(id) ? id : null;
-};
-
-/** The network a create outside a mesh joins (RFD 0250): the customer network for a customer, none for an internal tenant or with the flag off. */
-export const customerNetworkFor = (config: UpstreamConfig, tenantId: string): string | null =>
-  config.customerNetwork === undefined || config.customerNetwork.internalTenants.has(tenantId) ? null : config.customerNetwork.id;
-
 export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: SizeRequest | undefined) => string | null): UpstreamClientService["createVm"] => {
   const http = makeUpstreamHttp(config);
   const decode = (body: unknown) => Schema.decodeUnknown(Receipt)(body).pipe(Effect.mapError(() => new UpstreamError({ operation: "createVm", status: null })));
@@ -244,7 +222,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     const journal = spec.journal;
     if (!journal) return yield* Effect.fail(new UpstreamError({ operation: "createVm", status: null }));
     const phases = spec.phases;
-    const networkId = mesh !== undefined ? upstreamIdOf(mesh.owns) : customerNetworkFor(config, caller.value.tenantId);
+    const networkId = mesh === undefined ? null : upstreamIdOf(mesh.owns);
     /** The provider's latest answer describing this creation's VM: the create's own, or an exact-slug read's. */
     let answer: unknown = null;
     const keep = (body: unknown) => Effect.sync(() => { answer = body; });
@@ -269,7 +247,6 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       idleTimeoutSeconds: spec.idleTimeoutSeconds,
       ...(spec.maxRunSeconds === undefined ? {} : { maxRunSeconds: spec.maxRunSeconds }),
       ...(autoDeleteSeconds === undefined ? {} : { autoDeleteSeconds }),
-      ...(spec.ttlSeconds === undefined ? {} : { ttlSeconds: spec.ttlSeconds }),
       ...initialNetworkBody(network),
       ...((sourceId ?? imageId ?? baseImageFor(spec.size)) === null ? {} : { snapshotId: sourceId ?? imageId ?? baseImageFor(spec.size) }),
     };
@@ -284,7 +261,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     // create journaled before it existed still matches, and a recovered VM without it is still this creation's.
     const vault = vaultTenantMetadata(spec.environment, caller.value);
     const tagged = vault === null ? customer : { ...customer, metadata: { ...metadata, [vault[0]]: vault[1] } };
-    // The network to join at create (a mesh's, or the customer network, RFD 0250) is outside the digests and the receipt check too: a create journaled before
+    // The mesh network to join at create is outside the digests and the receipt check too: a create journaled before
     // the field existed still matches, and a recovered VM is this creation's whatever network it is on. The handler's
     // idempotency fingerprint carries the mesh (a key cannot be replayed with another), and whether the VM is on the
     // network is read from the provider's answer (`joined` below), never assumed from what was sent.
@@ -401,7 +378,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       // (cmuxterm-hq goals/rfd0135-first-reply-30s.md: provider_create 46755 ms in stub run 46316599007, unsplit).
       const admit = admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
       const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
-      const token = yield* journal.beginSend().pipe(Effect.onError(() => release()));
+      const token = yield* journal.beginSend().pipe(Effect.onError(() => release));
       // Staging, 2026-11-27 05:51-06:01Z: in a burst of creates the provider held POST /v5/vms past the 120 s cut, 13
       // creates failed at createMs 120000 with no VM yet under the slug to recover, and the caller's retries ran a
       // journey's create past its 300 s bound. As a background request it answers 202 after 60 s and the stored
@@ -414,15 +391,9 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       // The slot goes back at PROVIDER_CREATE_BUDGET_MS even while an accepted create is still polled, or when the call
       // ends, whichever is first: once, and a release begun by the timer is not cut by the call's own end. The send
       // runs uninterruptible and a fork inherits that, so the sleep is made interruptible or every create waits 45 s.
-      // With the adaptive limit (the queue has `park`) the timer does not free the slot: the create moved to the slow
-      // lane at its soft deadline, stays counted there while it is polled, and is released once, at its real end, with
-      // how it ended. A send cut by its caller says "failed", which teaches the limit nothing.
       let given = false;
-      let ended: SendOutcome = "failed";
-      const giveBack = Effect.suspend(() => { if (given) return Effect.void; given = true; return release(ended); });
-      const park = config.createAdmission?.park;
-      const atBudget = park === undefined ? giveBack : Effect.tryPromise(() => park(spec.cmuxId)).pipe(Effect.ignore);
-      const slotTimer = yield* Effect.fork(Effect.interruptible(Effect.sleep(PROVIDER_CREATE_BUDGET_MS)).pipe(Effect.zipRight(Effect.uninterruptible(atBudget))));
+      const giveBack = Effect.suspend(() => { if (given) return Effect.void; given = true; return release; });
+      const slotTimer = yield* Effect.fork(Effect.interruptible(Effect.sleep(PROVIDER_CREATE_BUDGET_MS)).pipe(Effect.zipRight(Effect.uninterruptible(giveBack))));
       const sentAt = Date.now();
       sendBeganAt = sentAt;
       return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: createAnswerBy(sentAt, spec.deadlineAt), backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS, trail }).pipe(
@@ -430,8 +401,6 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
         Effect.tap(keep),
         Effect.tap((body) => Effect.sync(() => { if (phases !== undefined) Object.assign(phases, providerTimings(body)); })),
         Effect.flatMap(decode), Effect.flatMap(checkedSent),
-        Effect.tap(() => Effect.sync(() => { ended = "answered"; })),
-        Effect.tapError((error) => Effect.sync(() => { ended = sendOutcomeOf(error); })),
       )).pipe(
         Effect.ensuring(Fiber.interrupt(slotTimer).pipe(Effect.zipRight(giveBack))),
         // A rejection counts only once the exact slug also answers 404: a 409 may mean the slug already exists.

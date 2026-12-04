@@ -267,17 +267,7 @@ export function attachSeeThroughBlur(
   // each candidate's size, and the children of each candidate's parent (a banner or a Find bar
   // coming in moves the blocks, or hides the surface through a :has() rule, without resizing them).
   const kickSoon = () => kick();
-  // A resize notification comes after layout and before paint, with style and layout clean: the
-  // measure reads them there for free, in the frame that drew the new size. A size that animates
-  // notifies again each frame it changes, so nothing has to follow it. Started from a frame instead,
-  // the follow loop read in the next frames' animation callbacks, before their style and layout,
-  // after a streaming reply had dirtied both: under the rail's card a resize from every streamed line
-  // forced the transcript's style and layout (58 recalcs, 37 ms in a 1000-turn run).
-  const resized = () => {
-    if (following) return;
-    last = measure();
-  };
-  const resize = new view.ResizeObserver(resized);
+  const resize = new view.ResizeObserver(kickSoon);
   const mutations = new view.MutationObserver(kickSoon);
   const watched = new Set<Element>();
   const watch = (element: Element, children: boolean) => {
@@ -374,34 +364,8 @@ export function attachSeeThroughBlur(
   /// restarted on every row a sweep crossed, about every 40 ms, so it never stopped: every frame of
   /// the sweep re-read the surface's rect and style and each covered element's rect (Leo,
   /// 2026-11-04: "hover previews kinda lag across me hovering over the sidebar stuff").
-  ///
-  /// That one measure runs right after the frame renders, not in its animation callbacks: there it
-  /// read the surface before the frame's style and layout, after a streaming reply had dirtied the
-  /// transcript, and forced both. The card's moves are written in a frame's callbacks or its resize
-  /// notifications, so a task posted then runs after that frame's paint, when the reads cost nothing;
-  /// the hole lands in the next frame, as it did from the next frame's callbacks. Without
-  /// MessageChannel, in the next frame.
-  let posted = false;
-  let attached = true;
-  const afterRender = () => {
-    posted = false;
-    if (!attached || frame) return;
-    last = measure();
-  };
   const moved = () => {
-    if (frame || posted) return;
-    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
-    if (typeof Channel !== "function") {
-      frame = view.requestAnimationFrame(tick);
-      return;
-    }
-    posted = true;
-    const channel = new Channel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      afterRender();
-    };
-    channel.port2.postMessage(null);
+    if (!frame) frame = view.requestAnimationFrame(tick);
   };
   const restyled = new view.MutationObserver(moved);
 
@@ -420,7 +384,6 @@ export function attachSeeThroughBlur(
   surface.addEventListener("animationstart", kick);
   view.addEventListener("resize", kick);
   return () => {
-    attached = false;
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
     resize.disconnect();

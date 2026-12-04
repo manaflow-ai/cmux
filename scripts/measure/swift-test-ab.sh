@@ -11,8 +11,7 @@
 #   base=SHA     arm A (40 hex); head=SHA arm B (40 hex)
 #   package=DIR  a package under Packages/ or cmux-next-ios/
 #   filter=NAME  one `swift test --filter`
-#   prefix=WORD  the test's number lines: `PREFIX key=value key=value ...` (numbers); a test printing
-#                several lines per run (one per size) gets keys labelled by each line's first pair, `us@n=50`
+#   prefix=WORD  the test's number lines: `PREFIX key=value key=value ...` (numbers)
 #   rounds=N     pairs (default 5, 1 to 10)
 # Output: SWIFT-AB round <i> <arm> rc <N>; per key, SWIFT-AB key <k> base_p50 <v> head_p50 <v> ratio_p50 <r>
 # spread_pct <s> (ratio = head/base per pair; spread = (max - min) / median of the pair ratios).
@@ -39,7 +38,7 @@ done
 [[ "$package" =~ ^(Packages|cmux-next-ios)/[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "/$package/" != */../* ]] ||
   { echo "swift-test-ab: package= must be a directory under Packages/ or cmux-next-ios/" >&2; exit 2; }
 [[ "$filter" =~ ^[A-Za-z0-9_.:/-]+$ ]] || { echo "swift-test-ab: filter= must be a test name (letters, digits, _ . : / -)" >&2; exit 2; }
-[[ "$prefix" =~ ^[A-Z][A-Z0-9_-]*$ ]] || { echo "swift-test-ab: prefix= must be an UPPER_CASE word (letters, digits, _ -)" >&2; exit 2; }
+[[ "$prefix" =~ ^[A-Z][A-Z0-9_]*$ ]] || { echo "swift-test-ab: prefix= must be an UPPER_CASE word" >&2; exit 2; }
 [[ "$rounds" =~ ^[0-9]+$ ]] && (( rounds >= 1 && rounds <= 10 )) || { echo "swift-test-ab: rounds= must be 1 to 10" >&2; exit 2; }
 [[ "${SWIFT_AB_PARSE_ONLY:-0}" == 1 ]] && { printf 'base=%s head=%s package=%s filter=%s prefix=%s rounds=%s\n' "$base" "$head" "$package" "$filter" "$prefix" "$rounds"; exit 0; }
 out="$here/.build/swift-test-ab"
@@ -98,13 +97,10 @@ for arm in ("base", "head"):
             text = open(f"{out}/{arm}-{i}.log", errors="replace").read()
         except OSError:
             continue
-        lines = [re.findall(r"(\w+)=([-0-9.eE+]+)", line) for line in text.splitlines() if line.startswith(prefix + " ")]
-        lines = [pairs for pairs in lines if pairs]
-        for pairs in lines:
-            # Several lines (one per size): the first pair names the line, so n=50 and n=1000 stay apart.
-            label = f"@{pairs[0][0]}={pairs[0][1]}" if len(lines) > 1 else ""
-            for k, v in (pairs[1:] if label else pairs):
-                row[k + label] = float(v)
+        for line in text.splitlines():
+            if line.startswith(prefix + " "):
+                for k, v in re.findall(r"(\w+)=([-0-9.eE+]+)", line):
+                    row[k] = float(v)
         vals[(arm, i)] = row
 keys = sorted({k for row in vals.values() for k in row})
 for k in keys:

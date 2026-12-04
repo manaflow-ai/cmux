@@ -84,12 +84,6 @@ extension AgentPaneRequest {
             self = AgentPaneCloudEnvironmentRequest(method: method, params: params).map(Self.cloudEnvironment) ?? .unsupported(method)
             return
         }
-        if AgentPaneCloudSnapshotRequest.methods.contains(method) { self = AgentPaneCloudSnapshotRequest(method: method, params: params).map(Self.cloudSnapshotList) ?? .unsupported(method); return }
-        if AgentPaneCloudSpareWarmRequest.methods.contains(method) { self = AgentPaneCloudSpareWarmRequest(method: method, params: params).map(Self.cloudSpareWarm) ?? .unsupported(method); return }
-        if AgentPaneCloudFolderEnvRequest.methods.contains(method) {
-            self = AgentPaneCloudFolderEnvRequest(method: method, params: params).map(Self.cloudFolderEnv) ?? .unsupported(method)
-            return
-        }
         if AgentPaneCloudRepositoryRequest.methods.contains(method) {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return
@@ -205,7 +199,7 @@ extension AgentPaneRequest {
                                                  run: kind != .terminal || params?["run"] as? Bool != false,
                                                  keep: params?["keep"] as? Bool == true,
                                                  profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                                 inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                                 inPlace: params?["inPlace"] as? Bool == true,
                                                  beside: kind == .browser && params?["beside"] as? Bool == true))
             } else {
                 self = .unsupported(method)
@@ -228,7 +222,34 @@ extension AgentPaneRequest {
             if let command = AgentPaneNowPlaying.Command(params) { self = .nowPlaying(command) } else { self = .unsupported(method) }
         case "newTab.remember":
             // One input (R86): the agent pick, and the model picked on it in `folder`.
-            if let pick = AgentPaneRememberedPick(params: params) { self = .rememberNewTab(pick) } else { self = .unsupported(method) }
+            if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
+                let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
+                let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
+                var pick = AgentPaneRememberedPick(agent: agent, model: model, folder: folder)
+                // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
+                pick.forCloud = params?["place"] as? String == "cloud"
+                if pick.forCloud {
+                    pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
+                }
+                self = .rememberNewTab(pick)
+            } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
+                // The project of a chat the person picked and started (a page choice like the agent pick).
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.started = started
+                self = .rememberNewTab(pick)
+            } else if let cloud = params?["cloudStarted"] as? String, AgentPaneRememberedPick.isCloudPick(cloud) {
+                // The folder or repository of a Cloud chat the person started (Cloud's own default, cmux#53226).
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.cloudStarted = cloud
+                self = .rememberNewTab(pick)
+            } else if params?["harnessHint"] as? String == "dismissed" {
+                // Integrate a harness dismissed for good (a page choice like the agent pick).
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesHarnessHint = true
+                self = .rememberNewTab(pick)
+            } else {
+                self = .unsupported(method)
+            }
         case "cloud.forkFirst":
             if let fork = AgentPaneForkFirst(params: params) { self = .cloudForkFirst(fork) } else { self = .unsupported(method) }
         case "cloud.plan.subscribe":

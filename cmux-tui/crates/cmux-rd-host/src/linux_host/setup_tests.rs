@@ -310,34 +310,17 @@ fn a_headless_host_unit_needs_no_graphical_session() {
 
 #[test]
 fn the_host_reads_the_config_directory_enable_wrote_to() {
-    let drop_in = host_config_drop_in(Path::new("/tmp/join/home/.config"), None).unwrap();
+    let drop_in = host_config_drop_in(Path::new("/tmp/join/home/.config")).unwrap();
     assert!(drop_in.contains("\n[Service]\n"), "{drop_in}");
     assert!(
         drop_in.ends_with("\nEnvironment=\"XDG_CONFIG_HOME=/tmp/join/home/.config\"\n"),
         "{drop_in}"
     );
     // systemd's quoting and specifiers: the value it reads back is the path.
-    let odd = host_config_drop_in(Path::new(r#"/home/a b/100%"x\y"#), None).unwrap();
+    let odd = host_config_drop_in(Path::new(r#"/home/a b/100%"x\y"#)).unwrap();
     assert!(odd.ends_with("Environment=\"XDG_CONFIG_HOME=/home/a b/100%%\\\"x\\\\y\"\n"), "{odd}");
-    assert!(host_config_drop_in(Path::new("relative/.config"), None).is_err());
-    assert!(host_config_drop_in(Path::new("/home/a\nb"), None).is_err());
-}
-
-#[test]
-fn the_host_calls_the_hub_in_the_build_space_enable_ran_in() {
-    let drop_in =
-        host_config_drop_in(Path::new("/tmp/j/.config"), Some("dev:rct-46546421017")).unwrap();
-    assert!(
-        drop_in.ends_with(
-            "Environment=\"XDG_CONFIG_HOME=/tmp/j/.config\"\nEnvironment=\"CMUX_BUILD_SPACE=dev:rct-46546421017\"\n"
-        ),
-        "{drop_in}"
-    );
-    assert!(!host_config_drop_in(Path::new("/tmp/j/.config"), None)
-        .unwrap()
-        .contains("CMUX_BUILD_SPACE"));
-    assert!(host_config_drop_in(Path::new("/tmp/j/.config"), Some("dev:a\"b")).is_err());
-    assert!(host_config_drop_in(Path::new("/tmp/j/.config"), Some("prod")).is_err());
+    assert!(host_config_drop_in(Path::new("relative/.config")).is_err());
+    assert!(host_config_drop_in(Path::new("/home/a\nb")).is_err());
 }
 
 #[test]

@@ -1149,6 +1149,10 @@
   border-radius: var(--card-radius);
 }
 
+.chief-pet-preview[data-enabled="false"] .chief-pet-art {
+  opacity: 0.45;
+}
+
 .chief-pet-art,
 .chief-pet-choice-art img {
   image-rendering: pixelated;

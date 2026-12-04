@@ -89,9 +89,9 @@ test("every pick from the field opens in the page's tab, never a split; Option-R
   actions.onOpenInProfile?.("https://example.com/", "work");
   actions.onOpenInNewProfile?.("https://example.com/", "Work");
   expect(opens).toEqual([
-    { kind: "terminal", text: "git status", run: true, inPlace: true, pick: true, cwd: "/tmp/widget" },
-    { kind: "browser", text: "https://example.com/", pick: true, inPlace: true },
-    { kind: "browser", text: "cmux docs", search: true, pick: true, inPlace: true },
+    { kind: "terminal", text: "git status", run: true, inPlace: true, cwd: "/tmp/widget" },
+    { kind: "browser", text: "https://example.com/", inPlace: true },
+    { kind: "browser", text: "cmux docs", search: true, inPlace: true },
     { kind: "browser", text: "https://example.com/", profile: "work", inPlace: true },
     { kind: "browser", text: "https://example.com/", newProfile: true, inPlace: true, profileName: "Work" },
   ]);
@@ -99,8 +99,8 @@ test("every pick from the field opens in the page's tab, never a split; Option-R
   actions.onOpen("https://example.com/", { beside: true });
   actions.onSearch("cmux docs", { beside: true });
   expect(opens).toEqual([
-    { kind: "browser", text: "https://example.com/", pick: true, beside: true },
-    { kind: "browser", text: "cmux docs", search: true, pick: true, beside: true },
+    { kind: "browser", text: "https://example.com/", beside: true },
+    { kind: "browser", text: "cmux docs", search: true, beside: true },
   ]);
 });
 

@@ -115,15 +115,9 @@ def run(argv: list[str], root: Path) -> tuple[int, str, float]:
 
 
 def export(repo: Path, rev: str, into: Path) -> None:
-    """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
-    cost a runner that much RAM and the copy's time)."""
-    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE)
-    try:
-        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
-    finally:
-        archive.stdout.close()
-        if archive.wait() != 0:
-            raise subprocess.CalledProcessError(archive.returncode, "git archive")
+    archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", rev], check=True,
+                             capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
     give_history(repo, rev, into)
 
 
@@ -154,12 +148,10 @@ _ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Pack
 _LINE_NO = re.compile(r"(:|\bline |#L)\d+")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 _NUMBER = re.compile(r"\d+")
-# Lines a guard prints that are not findings: summaries and backlogs. An inventory tally ("N tables, M keys",
-# "N catalogs, M locales: K parity errors") grows with every table a pull request adds while the finding lines above it
-# stay the same; each finding is its own line. The prepush gate's INFO, kept equal to it
-# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on check-l10n's tally, then
-# on localization_catalog.py's.
-_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
+# Lines a guard prints that are not findings: summaries and backlogs ("4678 tables, 14672 keys", which grows with every
+# table a pull request adds while the finding lines above it stay the same). The prepush gate's INFO, kept equal to it
+# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on the l10n tally alone.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:
@@ -231,32 +223,20 @@ def main(argv: list[str] | None = None) -> int:
         if not guards:
             print("static checks: the change touches no guard's inputs")
         return 0
-    # The base runs beside the merge, not after it: the base has been red on most of these guards for days, so nearly
-    # every run needed the base pass anyway, and running it second doubled the job (2026-12-01, job 142475969178: the
-    # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
-    # red on the merge, as before; one green on the merge is computed and dropped. Detector:
-    # test_ci_fast_gate_static_checks.BaseBesideMerge
-    with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
-            concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
-        base_root = tmp
-        exported = pool.submit(export, repo, args.base, Path(tmp))
-        merge_futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
-
-        def on_base(cmd: list[str]) -> tuple[int, str, float]:
-            exported.result()
-            return run(cmd, Path(tmp))
-
-        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
-        results = {n: f.result() for n, f in merge_futs.items()}
-        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
-        base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
-        for n, f in base_futs.items():
-            if n not in base_results:
-                f.cancel()
-        if not reds:
-            base_root = ""
-        else:
-            exported.result()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(guards)) as pool:
+        futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
+        results = {n: f.result() for n, f in futs.items()}
+    reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+    base_results: dict[str, tuple[int, str, float]] = {}
+    base_root = ""
+    if reds:
+        with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp:
+            base_root = tmp
+            export(repo, args.base, Path(tmp))
+            by_name = {n: c for n, c, _ in guards}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(reds)) as pool:
+                futs = {n: pool.submit(run, by_name[n], Path(tmp)) for n in reds}
+                base_results = {n: f.result() for n, f in futs.items()}
     roots = (str(repo), str(base_root))
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]

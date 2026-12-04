@@ -90,56 +90,5 @@ class GateLanes(unittest.TestCase):
         self.assertNotIn("webviews checks", results)
 
 
-class KilledGates(unittest.TestCase):
-    """A gate the host killed has no verdict: "<gate> (infra)", never "fast gates: <gate>" (helper L's push,
-    2026-12-01: every red gate was a kill, and the push was held as red)."""
-
-    def test_a_sigkill_exit_with_no_finding_is_a_kill(self) -> None:
-        for code in (137, -9, 143):
-            self.assertTrue(fast_gates.killed_without_finding(code, "protocol skew: checking\n"), code)
-
-    def test_the_esbuild_crash_trace_is_a_kill(self) -> None:
-        output = ("::error file=webviews/package.json,line=1,title=web bundle matrix (bundle:pages)::Killed\n"
-                  "::error file=webviews/package.json,line=1,title=web bundle matrix (bundle:agent-pane)::"
-                  "\tgithub.com/evanw/esbuild/internal/bundler/bundler.go:1630 +0xd65\n"
-                  "::error title=webviews check:bundle-matrix (infra)::check:bundle-matrix was killed twice\n")
-        self.assertTrue(fast_gates.killed_without_finding(1, output))
-
-    def test_crash_class_rules_with_a_killed_child_is_a_kill(self) -> None:
-        output = ("scripts/ci/crash-class-gate.sh: line 21: 634516 Killed                  "
-                  "CHECK_CONCURRENCY_ONLY=crash-class scripts/cmux-next/check-concurrency.sh\n"
-                  "::error::The lint failed without a finding this gate can read; the failure stands.\n"
-                  "crash-class rules (concurrency): red for files this change touches\n")
-        self.assertTrue(fast_gates.killed_without_finding(1, output))
-
-    def test_crash_ratchet_that_did_not_run_on_a_kill_is_a_kill(self) -> None:
-        output = "::error::the crash ratchet did not run on the head (exit -9, no ok line and no regression lines)\n"
-        self.assertTrue(fast_gates.killed_without_finding(1, output))
-
-    def test_a_finding_beside_a_kill_keeps_the_red(self) -> None:
-        output = ("Killed\n::error::crash-class rules (selectors): the merge adds: Foo.swift: unknown selector\n")
-        self.assertFalse(fast_gates.killed_without_finding(1, output))
-        self.assertFalse(fast_gates.killed_without_finding(137, "::error file=a.ts,line=3,title=lint::no-unused\n"))
-
-    def test_a_plain_failure_is_not_a_kill(self) -> None:
-        self.assertFalse(fast_gates.killed_without_finding(1, "::error title=web lint::a.ts:3 no-unused\n"))
-        self.assertFalse(fast_gates.killed_without_finding(1, "protocol skew: refusal\n"))
-        self.assertFalse(fast_gates.killed_without_finding(0, "Killed\n"))
-        self.assertFalse(fast_gates.killed_without_finding(None, "Killed\n"))
-
-    def test_run_names_a_killed_gate_infra_and_demotes_its_errors(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            code = ("import os, sys\n"
-                    "print('::error file=x/package.json,line=1,title=web bundle matrix (bundle:a)::"
-                    "\\tgithub.com/evanw/esbuild/internal/bundler/bundler.go:1630 +0xd65', flush=True)\n"
-                    "os._exit(137)\n")
-            results = fast_gates.run_gate_batch([[("protocol skew", [sys.executable, "-c", code])]], work, None,
-                                                work / "logs")
-        rc, _seconds, output, _cpu = results["protocol skew"]
-        self.assertEqual(rc, 137)
-        self.assertTrue(fast_gates.killed_without_finding(rc, output))
-
-
 if __name__ == "__main__":
     unittest.main()

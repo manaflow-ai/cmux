@@ -94,28 +94,6 @@ fn a_rejected_credential_is_a_sign_in_failure() {
     assert!(!is_sign_in_failure("API Error: 529 overloaded_error"));
 }
 
-/// Claude Code's expired OAuth refresh failure ("Failed to authenticate: OAuth session expired
-/// and could not be refreshed") must be recognized as both an expired credential and a sign-in
-/// failure so acpmux types it `auth.expired` and explains it instead of showing raw error text.
-#[test]
-fn an_expired_oauth_session_is_a_sign_in_and_expired_credential_failure() {
-    let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
-    assert!(is_sign_in_failure(expired));
-    assert!(is_expired_credential(expired));
-    assert!(super::explains(expired));
-    assert!(is_expired_credential("OAuth session has expired"));
-    assert!(is_expired_credential("Expired OAuth session"));
-    assert!(!is_expired_credential("session expired"), "bare session expired stays false");
-    assert!(!super::explains(
-        "HTTP 503: Failed to authenticate: OAuth session expired and could not be refreshed"
-    ));
-    // Revoked tokens have their own one-time first-send retry (`first_send.rs`) and must not be
-    // rewritten into a sign-in explanation by `failed to authenticate:`.
-    let revoked = "Failed to authenticate: OAuth token revoked";
-    assert!(!is_sign_in_failure(revoked));
-    assert!(!super::explains(revoked));
-}
-
 /// A rejected ANTHROPIC_API_KEY wins over `claude auth login`, so the fix names the key, not a
 /// login that would not help.
 #[test]

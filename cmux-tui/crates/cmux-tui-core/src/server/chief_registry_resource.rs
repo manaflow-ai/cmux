@@ -63,7 +63,6 @@ use crate::conversation_store::{ConversationEvent, LOCAL_USER};
 use crate::resource_router::ParsedResourceRequest;
 use crate::workspace_registry::Actor;
 
-use crate::server::remote_relay::MuxRemoteRelayExt;
 use ResourceOperation as Op;
 
 pub(super) const fn handles(operation: ResourceOperation) -> bool {

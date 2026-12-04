@@ -369,7 +369,7 @@ public final class AgentPaneView: NSView {
         // macOS has no public switch, so this uses WebKit's
         // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
         // does); without it the pane keeps WebKit's backing.
-        CheckedKVC.set("drawsBackground", to: false, on: webView); webView.underPageBackgroundColor = .clear
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
@@ -409,7 +409,7 @@ public final class AgentPaneView: NSView {
         }
         installTransport()
         installContextMenu()
-        ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
+        ground.install(in: self)
         if page == nil {
             navigation.view = self
             webView.navigationDelegate = navigation
@@ -675,7 +675,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        moveSpan("move.appearance") { applyTheme() }
+        applyTheme()
     }
 
     /// Called by a pane when AppKit reparents this page, so native toolbar ownership cannot stay stale.
@@ -684,14 +684,14 @@ public final class AgentPaneView: NSView {
     public var onNativeToolMenuRequested: ((String, String?) -> Void)?
 
     public override func viewDidMoveToSuperview() {
-        moveSpan("move.super") { super.viewDidMoveToSuperview() }
-        moveSpan("move.rebind") { themeFollower.rebind(); if superview != nil { applyTheme() } }; redraw.paneWired(self); moveSpan("move.sight") { loadingView.sightMayHaveChanged() } // parked or back in a pane
+        super.viewDidMoveToSuperview()
+        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
-        if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { moveSpan("move.cameBack") { cameBackDrawn() } }
+        if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
         // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        moveSpan("move.pacer") { transportPacer?.visibilityChanged() }
-        moveSpan("move.toolOwner") { onNativeToolOwnerChange?() }
+        transportPacer?.visibilityChanged()
+        onNativeToolOwnerChange?()
     }
 
     /// Shown again, itself or a hidden ancestor (a workspace switch): toasts avoid its composer again.

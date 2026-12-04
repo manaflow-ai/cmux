@@ -225,8 +225,7 @@ download() {
   local attempt=1 rc=0 code=""
   while :; do
     rc=0
-    # --retry-max-time with --max-time bounds each call (Retry-After overrides --retry-delay).
-    code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 --retry-max-time 300 \
+    code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 \
       -w '%{http_code}' -o "$2" "$1")" || rc=$?
     if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then return 22; fi
     (( rc == 0 || rc == 22 || attempt >= ${CMUX_TUI_DOWNLOAD_ATTEMPTS:-4} )) && return "$rc"
@@ -240,49 +239,13 @@ download() {
 # cmux-tui-tree-inputs.txt, so changes such as the layout-reducer FFI build
 # script cannot silently reuse a stale publication.
 tree_key() {
-  tree_key_of v2 "${1:-HEAD}"
+  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "${1:-HEAD}"
 }
 # The compatibility key of <rev> using the pre-docs v2 algorithm. Trees
 # published before docs-only filtering may exist only under this key.
 legacy_tree_key() {
-  tree_key_of v2-legacy "${1:-HEAD}" 2>/dev/null || true
-  tree_key_of v1 "${1:-HEAD}" 2>/dev/null || true
-}
-# tree_key_of <version> <rev>: cmux_tui_tree_key.py's key, memoized in CMUX_TUI_TREE_KEY_CACHE (a
-# directory; scripts/reload.sh sets it) when that is set. A key is a function of the commit, the
-# key script and the checkout's inputs list (read for a revision without its own), so the cache is
-# addressed by all three and a change to any of them computes afresh. One reload computed the same
-# keys about ten times (fetch, fetch-acpmux, the bundle phase's key and path), each a Python and git
-# pass of most of a second (dev-loop-ceiling startup_loop: "Python 12.6 s" unattributed per round).
-# Unset (tests, CI, a hand run), every call runs the script as before.
-tree_key_cache_tag=""
-tree_key_of() {
-  local version="$1" rev="$2" dir="${CMUX_TUI_TREE_KEY_CACHE:-}" commit file key tmp
-  local script="$repo_root/scripts/ci/cmux_tui_tree_key.py"
-  if [[ -n "$dir" ]] && commit="$(GIT_NO_LAZY_FETCH=1 git -C "$repo_root" rev-parse -q --verify "$rev^{commit}" 2>/dev/null)" &&
-    [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-    if [[ -z "$tree_key_cache_tag" ]]; then
-      tree_key_cache_tag="$(git -C "$repo_root" hash-object "$script" "$repo_root/scripts/cmux-next/cmux-tui-tree-inputs.txt" 2>/dev/null |
-        tr '\n' '-')" || tree_key_cache_tag=""
-      [[ "$tree_key_cache_tag" =~ ^[0-9a-f]{40}-[0-9a-f]{40}-$ ]] || tree_key_cache_tag=none
-    fi
-    if [[ "$tree_key_cache_tag" != none ]]; then
-      file="$dir/$tree_key_cache_tag$version-$commit"
-      if [[ -f "$file" ]] && key="$(cat "$file" 2>/dev/null)" && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "$key"
-        return 0
-      fi
-      local rc=0
-      key="$(python3 "$script" --version "$version" "$commit")" || rc=$?
-      [[ -z "$key" ]] || echo "$key"
-      (( rc == 0 )) || return "$rc"
-      if [[ "$key" =~ ^[0-9a-f]{40}$ ]] && mkdir -p "$dir" 2>/dev/null && tmp="$(mktemp "$dir/.key.XXXXXX" 2>/dev/null)"; then
-        printf '%s\n' "$key" > "$tmp" && mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
-      fi
-      return 0
-    fi
-  fi
-  python3 "$script" --version "$version" "$rev"
+  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2-legacy "${1:-HEAD}" 2>/dev/null || true
+  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v1 "${1:-HEAD}" 2>/dev/null || true
 }
 # The tree this checkout fetches and bundles: its own, or CMUX_TUI_TREE_KEY.
 # cmux-next path routing sets that for a pull request that changes no
@@ -541,9 +504,6 @@ else:
 #   rebuilding           as building, but its primary macOS leg failed (a runner shutdown, mostly)
 #                        and build-darwin-fallback is rebuilding it, so the tree lands about
 #                        30 min later than a clean run's; await-tree-client.sh waits for it
-#   failed <job> (<rustc error>; ...) (the last attempt): <url>
-#                        an active run's build leg failed on a compile error of the source's, on any
-#                        attempt: no re-run changes it, so the waiter stops at once and names it
 #   failed <job>: <url>  every active run has a failed preflight, build or publish job on its last
 #                        retry attempt, so none publishes the tree; "<job> (the last attempt): <url>"
 #                        when that run is on attempt MAX_ATTEMPTS, so no retry follows either
@@ -583,15 +543,15 @@ for r in active or runs[:1]:
     body="$(github_get "$api/actions/runs/$id/jobs?filter=latest&per_page=100")" || { rm -rf "$jobs_dir"; echo unknown; return 0; }
     printf '%s\n' "$body" > "$jobs_dir/jobs/$id"
   done <<<"$ids"
-  CMUX_TUI_CI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ci" 2>/dev/null && pwd)" python3 - "$jobs_dir" "$now" "$stall" "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}" <<'PY' 2>/dev/null || echo unknown
+  python3 - "$jobs_dir" "$now" "$stall" "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}" <<'PY' 2>/dev/null || echo unknown
 import datetime, json, os, re, sys
 jobs_dir, now, stall, web = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 runs = {str(r.get("id")): r for r in json.load(open(os.path.join(jobs_dir, "runs.json")))["workflow_runs"] if isinstance(r, dict)}
 # Jobs whose failure means the run publishes no tree: preflight, builds and publish. The
 # primary macOS leg is left out: build-darwin-fallback rebuilds it when it fails.
-REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$)|publish (to R2|tree-addressed))")
+REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$)|publish (to R2|tree-addressed))")
 DARWIN_PRIMARY = re.compile(r"^build / .*-apple-darwin")
-PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$))")
+PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$))")
 # cmux-tui-artifacts-retry re-runs a failed run's failed jobs until attempt MAX_ATTEMPTS
 # (scripts/ci/cmux_tui_artifacts_retry.py): an active attempt before the last is not final.
 # A completed failure retains its error; callers give retries two observations to start.
@@ -602,25 +562,6 @@ def age(stamp):
         return 0
     t = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
     return now - int(t.timestamp())
-STOPPED = "stop the Linux legs: the commit does not compile"
-leg_class = None
-try:
-    import importlib.util
-    _spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", os.path.join(os.environ.get("CMUX_TUI_CI_DIR", ""), "cmux_tui_linux_retry_plan.py"))
-    leg_class = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(leg_class)
-except Exception:
-    leg_class = None
-def job_log(job):
-    """The job's log through gh, or None (no gh, no token, a log GitHub does not serve)."""
-    import subprocess
-    repo = os.environ.get("GITHUB_REPOSITORY") or "manaflow-ai/cmux"
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{job.get('id')}/logs"],
-                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    except Exception:
-        return None
-    return done.stdout if done.returncode == 0 else None
 failed, stalled = [], []
 for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
     run = runs.get(run_id, {})
@@ -628,30 +569,6 @@ for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
     url = run.get("html_url") or f"{web}/actions/runs/{run_id}"
     bad = [j for j in jobs if j.get("conclusion") in ("failure", "timed_out", "cancelled")
            and REQUIRED.match(j.get("name", "")) and not DARWIN_PRIMARY.match(j.get("name", ""))]
-    # COMPILE_ERROR_ENDS_THE_WAIT: a leg of an active run that failed in its compile step on a rustc
-    # error of the source's fails again on every re-run (cmux_tui_artifacts_retry.py never re-runs it),
-    # so it is final now, on any attempt, and the waiter stops at this check with the error named
-    # instead of counting the run's other legs as progress. One log read per such leg; a log that
-    # cannot be read is no evidence and the run reads as before. A leg that lost its runner or failed
-    # in setup is built again in the same run (build-linux-retry), so it stays "building".
-    compile_red = ""
-    if bad and run.get("status") != "completed" and leg_class is not None:
-        for j in bad:
-            if " / build " not in j.get("name", "") or not any(
-                    (s.get("name") or "").startswith(leg_class.VERDICT_STEPS) and s.get("conclusion") == "failure"
-                    for s in j.get("steps") or []):
-                continue
-            kind, why = leg_class.classify(j, job_log(j))
-            if kind == "compile-error":
-                compile_red = f"{j['name']} ({why}; no re-run changes a compile error) (the last attempt): {url}"
-                break
-    # The warm compile check beside the legs (cmux-tui-artifacts.yml compile-check) found a compile error and
-    # cancelled the Linux legs: final on any attempt, as above.
-    if not compile_red and any(j.get("name") == STOPPED and j.get("conclusion") == "failure" for j in jobs):
-        compile_red = f"{STOPPED} (its warm compile check names the error; no re-run changes a compile error) (the last attempt): {url}"
-    if compile_red:
-        failed.append(compile_red)
-        continue
     if bad and (run.get("status") == "completed" or int(run.get("run_attempt") or 1) >= MAX_ATTEMPTS):
         # "the last attempt": no retry follows, so await-tree-client.sh ends at this check.
         last = " (the last attempt)" if int(run.get("run_attempt") or 1) >= MAX_ATTEMPTS else ""
@@ -1550,10 +1467,6 @@ tree_published() {
 #   tree_state=failed      nothing will publish it (tree_reason says why)
 #   tree_state=skipped     CMUX_TUI_TREE_BASE_FALLBACK=1 and no tree in the
 #                          history is published: the tree jobs do not run
-# plus tree_refill=1 and tree_source=<publisher sha> when a deferred or failed
-# tree may have no live run to fill it (the publisher's runs were unread for the
-# rate limit, or ended without publishing): cmux-next's same-tree-refill job
-# (scripts/ci/cmux_next_tree_refill.py) then makes sure one does.
 # With CMUX_TUI_TREE_BASE_FALLBACK=1 a tree that is not ready is replaced by
 # the newest published one in the history (resolve-newest-published): ready,
 # with tree_fetch_key= for the tree jobs' CMUX_TUI_TREE_KEY.
@@ -1578,7 +1491,7 @@ tree_published() {
 probe_checkout_tree() {
   local key legacy publisher="${CMUX_TUI_TREE_PUBLISHER_SHA:-}"
   local base_key="" source="" state="" reason="" recheck="${CMUX_TUI_TREE_RECHECK_SECONDS:-20}" superseded=""
-  local fetch_key="" resolved="" publisher_unknown="" head_sha="" refill=""
+  local fetch_key="" resolved="" publisher_unknown="" head_sha=""
   key="$(tree_key HEAD)"
   legacy="$(legacy_tree_key HEAD)"
   [[ "$legacy" == "$key" ]] && legacy=""
@@ -1675,9 +1588,6 @@ probe_checkout_tree() {
       else
         reason="the cmux-tui artifacts runs for ${source#*:} ended without publishing tree $key (${state#ended }). Re-run that run, or for an unmerged commit: $(pin_push_hint)"
         state=failed
-        # DEFERRED_TREE_HAS_A_FILLER (cmux#51086): no live run will publish the tree; the run's
-        # same-tree-refill job re-runs that publisher once, or reports the tier red (tree_refill).
-        refill=1
       fi ;;
     none)
       if [[ -z "$source" && -n "$publisher_unknown" && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
@@ -1708,12 +1618,7 @@ probe_checkout_tree() {
       # artifacts run, when it ends, starts the tree jobs through the wait
       # marker (published) or reports the miss (cmux_next_tree_notify.py).
       state=deferred
-      # DEFERRED_TREE_HAS_A_FILLER (cmux#51086): an unread publisher may already have ended unpublished
-      # (cmux#50471 at 0d0b49cc: run 45060021944 hung in a download, its notify was refused, and every re-run
-      # of the pull request's run deferred to it again). tree_refill=1 has the run's same-tree-refill job wait
-      # out the limit and read it: published, live, re-run once, or reported red. Never a wait on nothing.
-      refill=1
-      reason="the GitHub API rate limit refused reading the cmux-tui artifacts runs for ${source#*:} and resets after this check's wait, so this run does not wait for tree $key: its publisher's artifacts run starts the tree jobs when it publishes, or reports the miss when it ends without publishing; same-tree-refill reads it once the limit resets" ;;
+      reason="the GitHub API rate limit refused reading the cmux-tui artifacts runs for ${source#*:} and resets after this check's wait, so this run does not wait for tree $key: its publisher's artifacts run starts the tree jobs when it publishes, or reports the miss when it ends without publishing" ;;
     *) state=failed
       reason="could not read the cmux-tui artifacts runs for ${source#*:} (GitHub API), so no publisher of tree $key is known; re-run this check" ;;
   esac
@@ -1747,10 +1652,6 @@ probe_checkout_tree() {
       [[ -z "$fetch_key" ]] || echo "tree_fetch_key=$fetch_key"
       echo "tree_state=$state"
       echo "tree_reason=$(tr -d '\r\n' <<<"$reason")"
-      if [[ -n "$refill" && "$state" != ready && "$state" != skipped && "$source" == commit:* ]]; then
-        echo "tree_refill=1"
-        echo "tree_source=${source#commit:}"
-      fi
     } >> "$GITHUB_OUTPUT"
   fi
   return 0
@@ -2518,7 +2419,7 @@ PY
       esac
     done
     if [[ -z "$rev" && "$version" == v2 ]]; then checkout_tree_key; exit 0; fi
-    tree_key_of "$version" "${rev:-HEAD}"
+    python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version "$version" "${rev:-HEAD}"
     ;;
   show)
     read_pin

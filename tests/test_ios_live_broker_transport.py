@@ -43,8 +43,7 @@ HOME="$FAKE_HOST_HOME" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec ba
 STUB = """#!/usr/bin/env bash
 # shot and pull-part as host.sh has them (the shot is random bytes, over two parts of pull-part's 190000).
 case "$1" in
-  shot) [[ -z "${FAKE_SHOT_FAIL:-}" ]] || { echo "ios-live: simctl screenshot wrote no $2: $FAKE_SHOT_FAIL"; exit 1; }
-    cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
+  shot) cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
   pull-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
 esac
 echo "stub=$STUB_TAG"
@@ -190,16 +189,6 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertEqual(out.read_bytes(), remote.read_bytes())
         self.assertGreaterEqual(len(self.sizes()), 4)  # the shot, then three parts of 450000 bytes
         self.assertFalse(Path(str(out) + ".part").exists())
-
-    def test_failed_shot_says_why(self) -> None:
-        # The host's shot failed and `ios-live shot` exited 1 with no word and no file (c-7ad32b0e51, 2026-12-01: "shot
-        # printed nothing and wrote no file"): host_sh's answer went to /dev/null and set -e ended the script.
-        out = self.tmp / "shot.png"
-        r = self.run_client("shot", str(out), IOS_LIVE_AT="fakehost/1", FAKE_SHOT_FAIL="device not booted")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("the shot failed on fakehost/1 (rc 1)", r.stderr)
-        self.assertIn("device not booted", r.stderr)
-        self.assertFalse(out.exists())
 
     def test_patch_over_the_cap_is_refused_before_reach(self) -> None:
         (self.co / "cmux-next-ios" / "Big.swift").write_text(os.urandom(12_000).hex())

@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
+import { keptPrefix, noteKeptPrefix, PrefixFilter } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -30,17 +30,17 @@ import { QUESTION_RECORD } from "../question/record";
 import {
   answerOf,
   chosenAnswer,
+  decisionIds,
+  decisionOf,
   nextStepAsk,
   pickedAnswer,
   type NextStepAsk,
-  decisionIds,
-  decisionOf,
 } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
-import { commandLine, commandSaid, scriptNoun } from "./commandActions";
+import { scriptNoun, commandLine, commandSaid } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
 import { toolRunPhrases } from "./toolRunSummary";
 import { acpmuxMcpSends } from "./acpmuxMcpSends";
@@ -90,8 +90,8 @@ import {
   backgroundRunFoldFor,
   backgroundRunRowId,
   foldBackgroundRuns,
-  openBackgroundRuns,
   harnessWork,
+  openBackgroundRuns,
 } from "./backgroundRuns";
 import { turnFoldStyle, type TurnFoldStyle, CLAUDE_IN_PLACE } from "./turnFoldStyle";
 import { resendsAttachments } from "../inlinePrompt";
@@ -470,17 +470,9 @@ export type TurnView = {
   /// Position of each failed turn's summary in `rows`, and the last completed turn summary
   /// (`markRecovered`), -1 for none.
   failures: number[];
-  /// Positions of rows where the chat switched harnesses (`forked` / `failover`), with the harness
-  /// that ran before each boundary (`markFailureHarnesses`).
-  harnessSwitches: HarnessSwitch[];
   lastCompleted: number;
   rows: AcpmuxRow[];
 };
-
-type HarnessSwitch = { at: number; from: string };
-
-const harnessSwitchOf = (row: AcpmuxRow): string | undefined =>
-  row.kind === "notice" ? row.forkFromHarness : row.kind === "failover" ? row.failover?.from : undefined;
 
 /// ``turnView`` building on `previous`: turns before the first row that differs from
 /// `previous.source` (by object) keep their drawn rows, so a snapshot shapes only the last turns.
@@ -719,7 +711,6 @@ export function turnViewFrom(
   let ends: TurnView["ends"];
   let nextSteps: NextStepAt[];
   let failures: number[];
-  let harnessSwitches: HarnessSwitch[];
   let lastCompleted: number;
   if (reuse > 0) {
     lead = previous!.lead;
@@ -735,7 +726,6 @@ export function turnViewFrom(
     ends = previous!.ends.slice(0, reuse);
     nextSteps = previous!.nextSteps.filter((card) => card.at < out.length);
     failures = previous!.failures.filter((at) => at < out.length);
-    harnessSwitches = previous!.harnessSwitches.filter((entry) => entry.at < out.length);
     lastCompleted = previous!.lastCompleted < out.length ? previous!.lastCompleted : -1;
   } else {
     out = [];
@@ -759,13 +749,10 @@ export function turnViewFrom(
     nextSteps = [];
     // A failed turn paged in without its prompt is tracked too, so a later turn recovers it.
     failures = [];
-    harnessSwitches = [];
     lastCompleted = -1;
     out.forEach((row, at) => {
       if (isFailed(row)) failures.push(at);
       else if (row.kind === "turnSummary" && row.status === "completed") lastCompleted = at;
-      const from = harnessSwitchOf(row);
-      if (from) harnessSwitches.push({ at, from });
     });
   }
   // A chat with no prompt so far (first record a compaction) draws a running one as the live line too.
@@ -966,8 +953,6 @@ export function turnViewFrom(
       if (row.kind === NEXT_STEP && row.nextStep) nextSteps.push({ at: out.length, row });
       else if (isFailed(row)) failures.push(out.length);
       else if (row.kind === "turnSummary" && row.status === "completed") lastCompleted = out.length;
-      const from = harnessSwitchOf(row);
-      if (from) harnessSwitches.push({ at: out.length, from });
       out.push(row);
     }
     ends.push({
@@ -987,7 +972,6 @@ export function turnViewFrom(
   while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.settled || nextSteps[settleFrom - 1]!.outOfOrder))
     settleFrom -= 1;
   reusedRows = Math.min(reusedRows, settleNextSteps(out, nextSteps, settleFrom));
-  reusedRows = Math.min(reusedRows, markFailureHarnesses(out, failures, harnessSwitches));
   reusedRows = Math.min(reusedRows, markRecovered(out, failures, lastCompleted));
   // Drawn rows start with `previous.rows`' first `reusedRows`, except the two the reused boundary put
   // back (a later joined "Worked for" may have replaced them): say so, so later passes (layout, rail,
@@ -1023,69 +1007,10 @@ export function turnViewFrom(
     ends,
     nextSteps,
     failures,
-    harnessSwitches,
     lastCompleted,
     rows: out,
   };
 }
-
-/// Stamps an inferred `harness` on each failed summary that lacks its own (`turn_result.harness`)
-/// when a later cross-harness fork or failover names what ran before it. Runs before
-/// `markRecovered` in O(failures + switches) and caches wrapped rows so unchanged prefixes keep
-/// object identity and bump version cleanly when a switch arrives after the failure was drawn.
-function markFailureHarnesses(
-  out: AcpmuxRow[],
-  failures: readonly number[],
-  switches: readonly HarnessSwitch[],
-): number {
-  let changed = Number.POSITIVE_INFINITY;
-  let switchAt = 0;
-  for (const at of failures) {
-    // ends: `switchAt` rises by one each pass, to switches.length
-    while (switchAt < switches.length && switches[switchAt]!.at <= at) switchAt += 1;
-    const inferred = switchAt < switches.length ? switches[switchAt]!.from : undefined;
-    const row = out[at]!;
-    // A row whose harness came from `turn_result` itself (not inferred) keeps it forever.
-    const base = inferredHarnessBase.get(row);
-    if (!base && row.harness) continue;
-    const root = base ?? row;
-    if (row.harness === inferred) continue;
-    let next: AcpmuxRow;
-    if (!inferred) {
-      next = root;
-    } else {
-      let byHarness = inferredHarnessRows.get(root);
-      if (!byHarness) {
-        byHarness = new Map();
-        inferredHarnessRows.set(root, byHarness);
-      }
-      let cached = byHarness.get(inferred);
-      if (!cached) {
-        cached = {
-          ...root,
-          harness: inferred,
-          version: root.version + 4 * VERSION_SPAN + harnessVersionTag(inferred),
-        };
-        byHarness.set(inferred, cached);
-        inferredHarnessBase.set(cached, root);
-      }
-      next = cached;
-    }
-    out[at] = next;
-    changed = Math.min(changed, at);
-  }
-  return changed;
-}
-
-function harnessVersionTag(harness: string): number {
-  let hash = 0;
-  for (let index = 0; index < harness.length; index += 1)
-    hash = (hash * 31 + harness.charCodeAt(index)) % (VERSION_SPAN - 1);
-  return hash + 1;
-}
-
-const inferredHarnessRows = new WeakMap<AcpmuxRow, Map<string, AcpmuxRow>>();
-const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 
 /// Marks `recovered` each failed summary that a later completed turn follows: the chat went on
 /// (Continue, a fork, a new message), so its error card is history and no longer draws (cmux#48434:
@@ -3086,30 +3011,7 @@ function shapeTurn(
     settled.pop();
   shaped.push(...settled);
   const rest = settledEnd === 0 ? answered : answered.slice(settledEnd);
-  // A running background turn (a wake, a task's end) stands under its own line, as its end folds under it
-  // (`foldTailTurn`): "Working for" over its work from the first call, in the row its "Worked for" takes
-  // (one id, `tailWorkedId`). Under the old summary it drew no header (Leo, 2026-11-30: "this isn't
-  // showing a Working for?", over "Running 3 commands").
-  // Inline (backgroundTurnLook.experiment.ts) the line is not drawn, so its rows name it (`inBackground`)
-  // and the anchor is the line `foldTailTurn` keys the fold by.
-  const lineAt = live
-    ? rest.findIndex(
-        (row) =>
-          (row.kind === BACKGROUND_TURN && row.background?.running === true) ||
-          (row.inBackground !== undefined && !endedBackground.has(row.inBackground)),
-      )
-    : -1;
-  const first = lineAt >= 0 ? rest[lineAt]! : undefined;
-  const drawsLine = first?.kind === BACKGROUND_TURN;
-  const anchor: AcpmuxRow | undefined = drawsLine
-    ? first
-    : first && { id: backgroundTurnRowId(first.inBackground!), version: 1, at: first.at, kind: BACKGROUND_TURN };
-  const running = drawsLine ? rest.slice(lineAt + 1) : rest.slice(Math.max(lineAt, 0));
-  if (anchor && running.some((row) => row.kind === "activity")) {
-    shaped.push(...rest.slice(0, drawsLine ? lineAt + 1 : lineAt));
-    const workOpen = expanded.has(turnHeaderId(anchor.id));
-    shaped.push(...liveTurn(anchor, running, clockOffset, trayAgents, turnStartedAtMs, false, workOpen));
-  } else if (live && (tail.some((row) => row.kind === "activity") || tail.slice(lastSummary + 1).some(isReply)))
+  if (live && (tail.some((row) => row.kind === "activity") || tail.slice(lastSummary + 1).some(isReply)))
     shaped.push(...liveTurn({ ...summary, at: since }, rest, clockOffset, trayAgents, turnStartedAtMs));
   else shaped.push(...(live ? rest : endedTail(rest)));
   return shaped;
@@ -4234,7 +4136,7 @@ function steeredLiveTurn(
 /// Whether the running turn draws "Working for" over its work (`shapeLiveRows`). Only once the turn
 /// has work, which its end folds under "Worked for" here: a reply-only turn ends with no fold line, so
 /// a line drawn over it would leave and move the reply up. Work the agent started on its own after an
-/// ended stretch with no background line has no prompt to stand under; a background turn stands under its line.
+/// ended stretch, or in the background, has no prompt to stand under.
 function livesUnderHeader(
   user: AcpmuxRow,
   drawn: readonly AcpmuxRow[],
@@ -4243,8 +4145,6 @@ function livesUnderHeader(
   worked: boolean,
 ): boolean {
   if (experimentArm(liveTurnClock) !== "top") return false;
-  // A running background turn's work stands under its line's "Working for" (the tail in `shapeTurn`).
-  if (user.kind === BACKGROUND_TURN) return drawn.some((row) => row.kind === "activity");
   if (drawn.some((row) => row.kind === "turnSummary" || row.kind === BACKGROUND_TURN)) return false;
   // Another agent's message that started the turn folds under its "Worked for" when it ends
   // (`foldsPrompt`, shapedTurn), so its "Working for" stands from the start, in that place: the line
@@ -4583,35 +4483,21 @@ function goingAt(item: NonNullable<AcpmuxRow["items"]>[number], sentAt: number):
 /// it, as Find reads the split).
 export { AFTER_SEND };
 
-/// A running turn's drawn rows with what was still going when the person sent a prompt drawn after
-/// that prompt: the transcript only appends, and nothing above the prompt moves once it is drawn
-/// (Leo, 2026-11-09: "i hate the way when i send off a message it seems to move up and under your
-/// current running tool call or whatever"; "these animations all slosh around ... i previously sent
-/// the claude code one, just look at how they do it"). A call that ran at the send leaves its run
-/// for a run of its own right under the prompt (`AFTER_SEND`), so it lands below the prompt when it
-/// ends instead of in its run above it. One pass over the turn's rows per prompt the person sent
-/// into it (a few); a turn with none is returned as it is.
-///
-/// A background task's end noted mid-call (`bgtask-`, direct.ts) is drawn the same way: the command
-/// the live line named when the note came (the newest foreground shell still going then) lands under
-/// the note, never back in its run above it. In Leo's chat (coord-tool-burst, +48 s) a `task-wait`
-/// that Claude Code moved to the background left the line for its run above an earlier task's note,
-/// and the run grew a line: every row above the note moved 22 px (Leo, 2026-11-22: "the content
-/// within neeeds to be fucking settling fucking night instantly without extraneous movement").
-/// Only that one command moves: every other call going then is drawn in its run already, and taking
-/// it out would move the rows above as much.
+/// A running turn's rows with what was still going at a person's prompt drawn after that prompt: the
+/// transcript only appends, nothing above a drawn prompt moves (Leo, 2026-11-09: "i hate the way when i
+/// send off a message it seems to move up and under your current running tool call or whatever"; "these
+/// animations all slosh around ... i previously sent the claude code one, just look at how they do it").
+/// A call running at the send leaves its run for its own run (`AFTER_SEND`) right under the prompt, so
+/// it lands below the prompt when it ends. One pass per prompt sent into the turn; a turn with none is
+/// returned as is.
 export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
   let out: AcpmuxRow[] | undefined;
   const emptied = new Set<AcpmuxRow>();
   for (let at = 1; at < (out ?? rows).length; at += 1) {
     const list = out ?? rows;
     const sent = list[at]!;
-    const note = sent.kind === "backgroundTask";
-    if (!note && (!sentByPerson(sent) || sent.failed)) continue;
+    if (!sentByPerson(sent) || sent.failed) continue;
     const sentAt = sentTime(sent, clockOffset);
-    const lined = note ? linedAt(list, at, sentAt) : undefined;
-    if (note && !lined) continue;
-    const goes = (item: NonNullable<AcpmuxRow["items"]>[number]) => (lined ? item === lined : goingAt(item, sentAt));
     const moved: NonNullable<AcpmuxRow["items"]> = [];
     let source: AcpmuxRow | undefined;
     // Every row an item came from: Find and a count's reveal name them (`joined`, chatFind.ts
@@ -4620,10 +4506,10 @@ export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
     let version = 0;
     for (let before = 0; before < at; before += 1) {
       const row = list[before]!;
-      if (row.kind !== "activity" || !row.items?.some(goes)) continue;
+      if (row.kind !== "activity" || !row.items?.some((item) => goingAt(item, sentAt))) continue;
       out ??= [...rows];
-      const stays = row.items.filter((item) => !goes(item));
-      moved.push(...row.items.filter(goes));
+      const stays = row.items.filter((item) => !goingAt(item, sentAt));
+      moved.push(...row.items.filter((item) => goingAt(item, sentAt)));
       source ??= row;
       for (const id of row.joined ?? [row.id]) if (!members.includes(id)) members.push(id);
       version = mixVersion(version, row.version);
@@ -4650,38 +4536,10 @@ export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
   return out ? (emptied.size ? out.filter((row) => !emptied.has(row)) : out) : rows;
 }
 
-/// The command the live line named when the row at `at` came (`lineCall`'s fallback then): the newest
-/// shell before it that ran in the foreground at `sentAt` and is going still or ended after it.
-function linedAt(
-  rows: readonly AcpmuxRow[],
-  at: number,
-  sentAt: number,
-): NonNullable<AcpmuxRow["items"]>[number] | undefined {
-  for (let before = at - 1; before >= 0; before -= 1) {
-    const row = rows[before]!;
-    if (row.kind === "user" && !row.incoming) return undefined;
-    if (row.kind !== "activity") continue;
-    const items = row.items ?? [];
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      const item = items[index]!;
-      const tool = item.tool;
-      if (!tool || tool.kind !== "execute" || isDraftCall(tool) || awaitsPermission(tool) || keepsOwnRow(tool))
-        continue;
-      if (!goingAt(item, sentAt)) continue;
-      // A shell already in the background at the note was drawn in its run, not on the line: Claude
-      // Code answers a backgrounded call at once, so it ended before the note.
-      return item;
-    }
-  }
-  return undefined;
-}
-
-/// When a live turn's current stretch of thinking began and when the turn last heard anything, on
-/// this computer's clock. Every dated moment of the turn's rows is a sign of life: a row's start, a
-/// thought's first and latest chunk, a call's start and end. The stretch begins at the latest sign
-/// that is no thought (a call that ended, a reply, the prompt), or later at the first thought after
-/// a silence of SILENT_MS, which the line drew as "Waiting" (Thinking.tsx), so the time beside
-/// "Thinking" never counts a wait as thought.
+/// When a live turn's current thinking stretch began and when the turn last heard anything, on this
+/// computer's clock. Every dated moment of the rows is a sign of life. The stretch begins at the
+/// latest non-thought sign (call end, reply, prompt), or at the first thought after a SILENT_MS
+/// silence, which the line drew as "Waiting" (Thinking.tsx), so a wait never counts as thought.
 export function liveClock(
   rows: readonly AcpmuxRow[],
   start: number,

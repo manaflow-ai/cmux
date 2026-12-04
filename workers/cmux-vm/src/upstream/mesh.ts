@@ -145,18 +145,6 @@ export interface UpstreamMeshService {
     proofs: { readonly ownsMesh: TenantOwnsResource<C, M>; readonly ownsVm: TenantOwnsResource<C, V>;
       readonly meshScope: KeyHasScope<C, "mesh:read">; readonly vmScope: KeyHasScope<C, "vm:read"> },
   ) => Effect.Effect<{ readonly ipv4: string | null }, UpstreamError>;
-  /**
-   * Puts a member VM back on its mesh's network at `ipv4`, the address its member row records (RFD 0250: the paused-VM
-   * address release, src/upstream/address-release.ts, took it off). The member row is the authority for the network, so
-   * the caller's VM write scope is enough. Already there: nothing is sent (`sent` false). On another network: fails,
-   * never moved. The recorded address taken meanwhile: attached at a fresh one, which is returned.
-   */
-  readonly reattachVm: <C, M, V>(
-    mesh: Named<M, MeshId>,
-    vm: Named<V, VmId>,
-    proofs: { readonly ownsMesh: TenantOwnsResource<C, M>; readonly ownsVm: TenantOwnsResource<C, V>; readonly vmScope: KeyHasScope<C, "vm:write"> },
-    ipv4: string | null,
-  ) => Effect.Effect<{ readonly ipv4: string | null; readonly sent: boolean }, UpstreamError>;
   readonly detachVm: <C, V>(
     vm: Named<V, VmId>,
     proofs: { readonly ownsVm: TenantOwnsResource<C, V>; readonly vmScope: KeyHasScope<C, "vm:write"> },

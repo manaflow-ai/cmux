@@ -121,32 +121,3 @@ fn the_deny_reason_names_the_policy_and_tells_the_model_not_to_retry() {
     let reason = deny_reason(PermissionPolicy::DenyAll, false);
     assert!(reason.contains("Read, Grep, Glob") && reason.contains("every shell"), "{reason}");
 }
-
-fn call(tool: &str, input: serde_json::Value) -> serde_json::Value {
-    serde_json::json!({"toolCall": {"rawInput": input, "_meta": {"claude": {"tool": tool}}}})
-}
-
-/// Leo, 2026-12-01: the Mode is "also scoped onto those commands" that start machines.
-#[test]
-fn machine_starts_are_recognized_and_nothing_else_is() {
-    use serde_json::json;
-    for tool in ["mcp__acpmux__machine_start", "mcp__cmux__machine_start"] {
-        assert!(starts_machine(&call(tool, json!({"name": "a"}))), "{tool}");
-    }
-    for command in [
-        "cmux vm new --name a --json",
-        "cmux vm resume a",
-        "/usr/local/bin/cmux vm new",
-        "cd /x && cmux --json vm resume a",
-        "FOO=1 cmux vm new",
-        "echo hi; cmux vm new",
-    ] {
-        assert!(starts_machine(&call("Bash", json!({"command": command}))), "{command}");
-    }
-    for command in ["cmux vm ls", "cmux machines", "echo cmux vm new", "git status", ""] {
-        assert!(!starts_machine(&call("Bash", json!({"command": command}))), "{command}");
-    }
-    for tool in ["mcp__acpmux__machines", "mcp__acpmux__new", "Read", "Write"] {
-        assert!(!starts_machine(&call(tool, json!({"command": "cmux vm new"}))), "{tool}");
-    }
-}

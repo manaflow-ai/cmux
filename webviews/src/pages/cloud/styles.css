@@ -819,15 +819,8 @@ select {
   margin-inline: auto;
   color: inherit;
   width: min(460px, 100%);
-  padding: var(--ui-dialog-padding);
+  padding: 18px;
   /* The glass (.ui-glass .ui-glass-floats) in the sheet role's veil, radius and depth (ui/popupSurface.css .ui-dialog.ui-glass). */
-}
-
-/* The settings-sheet inset (design/design-language.md "Sheets and settings lists"): 16 px, so the corner is the
-   button corner plus that inset (24), concentric, as the Edit cloud environment sheet. It padded 18 under the
-   default 24 px inset's 32 px corner. */
-.cloud-create-sheet.ui-dialog.ui-glass {
-  --ui-dialog-padding: var(--cmux-dialog-padding, var(--ds-space-4));
 }
 
 .cloud-sheet-title {

@@ -19,8 +19,6 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::PaneId;
 use crate::mux::DaemonHandoffRequest;
-#[cfg(unix)]
-use crate::server::phone_carrier::MuxPhoneCarrierExt;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;

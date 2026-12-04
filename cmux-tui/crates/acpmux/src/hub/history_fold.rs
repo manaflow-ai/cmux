@@ -16,7 +16,6 @@
 use serde_json::{Map, Value, json};
 
 use super::{Hub, Session, history_timing, short_text};
-use crate::rpc::RpcError;
 use crate::store::EventRecord;
 
 /// The most turns a chat's fold keeps: `acpmux history` asks for 20 by default.
@@ -106,8 +105,6 @@ impl HistoryFold {
                     if let Some(id) = e.msg.get("turnId") {
                         t.insert("turnId".into(), id.clone());
                     }
-                    // The times a transcript alone lacks (this daemon's copy of a peer chat).
-                    history_timing::fill_from_receipt(t, &e.msg);
                     t.insert(
                         "status".into(),
                         e.msg.get("status").cloned().unwrap_or(json!("completed")),
@@ -160,28 +157,10 @@ impl HistoryFold {
     }
 }
 
-/// The kinds [`Hub::history`] reads: the summary's and the timing's.
-pub(super) fn history_kinds() -> Vec<&'static str> {
-    KINDS.iter().chain(history_timing::KINDS).copied().collect()
-}
-
-/// [`Hub::history`]'s newest `limit` turns of `records`, oldest first, kept nowhere: this daemon's
-/// copy of a peer chat (`peer_snapshot/read.rs`), which carries no log to fold incrementally.
-pub(super) fn history_turns(
-    limit: usize,
-    records: impl IntoIterator<Item = EventRecord>,
-) -> Vec<Value> {
-    let mut whole = HistoryFold::default();
-    for e in records {
-        whole.turns_unbounded(e);
-    }
-    whole.newest(limit)
-}
-
 impl Hub {
     /// [`Hub::history`]: the chat's fold brought up to its log's end, then its newest turns.
     pub(super) fn history_folded(&self, session: &Session, limit: usize) -> Vec<Value> {
-        let kinds = history_kinds();
+        let kinds: Vec<&str> = KINDS.iter().chain(history_timing::KINDS).copied().collect();
         let end = session.meta.lock().unwrap_or_else(|e| e.into_inner()).last_seq;
         let mut slot = session.history_fold.lock().unwrap_or_else(|e| e.into_inner());
         let stale = slot.as_ref().is_some_and(|f| f.through > end);
@@ -215,18 +194,6 @@ impl Hub {
             true
         });
         whole.newest(limit)
-    }
-
-    /// The seq of the log's last `turn_result`; only those records are parsed.
-    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
-        let mut latest = None;
-        self.store
-            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
-                latest = latest.max(Some(e.seq));
-                true
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(latest)
     }
 
     /// Drops chat `session`'s history fold: its log's records changed in place.

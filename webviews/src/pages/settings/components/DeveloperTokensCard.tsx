@@ -11,8 +11,6 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
-import { EmptyCallout } from "./EmptyCallout";
-import { GroupHeader } from "./GroupHeader";
 import type {
   ApiToken,
   CreatedToken,
@@ -139,36 +137,29 @@ function CreatedPanel({
 }
 
 function ScopeChecks({ scopes, onChange }: { scopes: TokenScope[]; onChange: (scopes: TokenScope[]) => void }) {
-  const id = useId();
   return (
     <fieldset className="tokens-fieldset">
       <legend className="row-title">{t("settingsWindow.tokens.form.scopes")}</legend>
-      {TOKEN_SCOPES.map((scope) => {
-        const inputId = `${id}-${scope}`;
-        const label = t(`settingsWindow.tokens.scope.${scope}`);
-        return (
-          <label key={scope} className="tokens-check" htmlFor={inputId}>
-            <input
-              id={inputId}
-              type="checkbox"
-              aria-label={label}
-              checked={scopes.includes(scope)}
-              data-tokens-scope-check={scope}
-              onChange={(event) =>
-                onChange(
-                  event.target.checked
-                    ? TOKEN_SCOPES.filter((one) => one === scope || scopes.includes(one))
-                    : scopes.filter((one) => one !== scope),
-                )
-              }
-            />
-            <span>
-              <span className="tokens-check-title">{label}</span>
-              <span className="row-help">{t(`settingsWindow.tokens.scope.${scope}.help`)}</span>
-            </span>
-          </label>
-        );
-      })}
+      {TOKEN_SCOPES.map((scope) => (
+        <label key={scope} className="tokens-check">
+          <input
+            type="checkbox"
+            checked={scopes.includes(scope)}
+            data-tokens-scope-check={scope}
+            onChange={(event) =>
+              onChange(
+                event.target.checked
+                  ? TOKEN_SCOPES.filter((one) => one === scope || scopes.includes(one))
+                  : scopes.filter((one) => one !== scope),
+              )
+            }
+          />
+          <span>
+            <span className="tokens-check-title">{t(`settingsWindow.tokens.scope.${scope}`)}</span>
+            <span className="row-help">{t(`settingsWindow.tokens.scope.${scope}.help`)}</span>
+          </span>
+        </label>
+      ))}
     </fieldset>
   );
 }
@@ -608,12 +599,6 @@ function GithubGroup({
   );
 }
 
-function isSignInError(error: DeveloperTokensState["listError"]): boolean {
-  if (!error) return false;
-  if (error.code === "unauthenticated" || error.code === "sign_in_required") return true;
-  return /sign.?in|cmux login|exit status:\s*3/i.test(error.message ?? "");
-}
-
 export function DeveloperTokensCard() {
   const store = useStore();
   const [state, setState] = useState<DeveloperTokensState | null>(null);
@@ -643,49 +628,28 @@ export function DeveloperTokensCard() {
   const listed = state && !state.problem ? state : null;
   const personal = listed?.tokens.filter((token) => token.owner === "me") ?? [];
   const team = listed?.tokens.filter((token) => token.owner === "team") ?? [];
-  const signInNeeded = state?.problem === "failed" && isSignInError(state.listError);
   return (
     <div className="hub-card" data-card="developerTokens">
       <section className="group" data-tokens-group="header">
-        <GroupHeader title={t("settingsWindow.tokens.title")} help={t("settingsWindow.tokens.help")} />
+        <div className="group-title">{t("settingsWindow.tokens.title")}</div>
+        <div className="row-help">{t("settingsWindow.tokens.help")}</div>
         {!state && (
-          <div className="rows">
-            <div className="row">
-              <div className="row-help" data-tokens-checking="">
-                {t("settingsWindow.tokens.checking")}
-              </div>
-            </div>
+          <div className="row-help hub-note" data-tokens-checking="">
+            {t("settingsWindow.tokens.checking")}
           </div>
         )}
         {state?.problem === "unavailable" && (
-          <div className="rows">
-            <div className="row row-callout" data-tokens-problem="unavailable">
-              <EmptyCallout icon="token" body={t("settingsWindow.tokens.problem.unavailable")} />
-            </div>
+          <div className="row-error hub-note" data-tokens-problem="unavailable">
+            {t("settingsWindow.tokens.problem.unavailable")}
           </div>
         )}
-        {signInNeeded && (
-          <div className="rows">
-            <div className="row row-callout" data-tokens-problem={state.listError?.code ?? "failed"}>
-              <EmptyCallout
-                icon="token"
-                body="Sign in to cmux to manage API tokens."
-                hint="Create personal or team tokens to call cmux from scripts and CI."
-              />
-            </div>
-          </div>
-        )}
-        {state?.problem === "failed" && !signInNeeded && (
-          <div className="rows">
-            <div className="row">
-              <div
-                className="row-error selectable"
-                role="alert"
-                data-tokens-problem={state.listError?.code ?? "failed"}
-              >
-                {state.listError?.message || t("settingsWindow.tokens.problem.failed")}
-              </div>
-            </div>
+        {state?.problem === "failed" && (
+          <div
+            className="row-error hub-note selectable"
+            role="alert"
+            data-tokens-problem={state.listError?.code ?? "failed"}
+          >
+            {state.listError?.message || t("settingsWindow.tokens.problem.failed")}
           </div>
         )}
         {state?.error && (

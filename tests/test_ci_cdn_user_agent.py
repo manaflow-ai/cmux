@@ -33,7 +33,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("gh-events.cmux.com", "files.cmux.com", "files-next.cmux.com", "presence.cmux.dev", "workers.dev")

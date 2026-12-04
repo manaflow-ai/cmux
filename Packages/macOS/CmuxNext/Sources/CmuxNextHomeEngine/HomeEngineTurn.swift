@@ -50,18 +50,6 @@ nonisolated struct HomeEngineTurn: Equatable, Sendable {
             tokens: nil, reply: turn.reply, error: turn.error))
     }
 
-    /// The traces' last `turn.end`s, newest first, at most `limit`: each text's lines from its
-    /// end, in `texts`' order (nil: a file that cannot be read). Rust's `engine_turns_from_traces`.
-    static func turns(fromTraces texts: [String?], limit: Int) -> [HomeEngineTurn] {
-        let reply = try? HomeRules.chiefBrain("engine_turns_from_traces", TracesRequest(texts: texts, limit: limit)) as ReportReply
-        return reply?.turns.map { HomeEngineTurn($0) } ?? []
-    }
-
-    private nonisolated struct TracesRequest: Encodable {
-        var texts: [String?]
-        var limit: Int
-    }
-
     private init(_ turn: Wire) {
         harness = turn.harness
         model = turn.model

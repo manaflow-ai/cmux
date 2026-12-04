@@ -123,8 +123,7 @@ fn read_rows(term: &Terminal, epoch: u64, start: u64, end: u64) -> Vec<RowCells>
     let total = screen_total(term);
     let first = start.max(base) - base;
     let last = end.saturating_sub(base).min(total);
-    // One range read: about two page-list walks a page, not two a row.
-    term.screen_rows_text(first, last).into_iter().map(row_cells).collect()
+    (first..last).map_while(|row| term.screen_row_text(row)).map(row_cells).collect()
 }
 
 /// Every retained row: the scrollback and the active area.

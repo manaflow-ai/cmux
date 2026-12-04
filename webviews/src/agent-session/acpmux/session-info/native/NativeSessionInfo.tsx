@@ -66,12 +66,6 @@ import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
 import { useSessionInfoHiddenSections } from "../../chatDisplay";
 import { useLiveSummary } from "../../liveSummary";
-import { useMachineCard, useMachineName } from "../../useMachineCard";
-import { useHeaderState } from "../../header/headerState";
-import { offloadReasonsOf } from "../../environments";
-import { machineChipActions } from "../../machine/machineChipActions";
-import { machineWhere } from "../../machine/machineChipModel";
-import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -346,57 +340,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       }),
     [onReconnectMcp],
   );
-  // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
-  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
-  const cardComputer = useMemo(
-    () =>
-      machineNow.kind === "cloud" && machineNow.name
-        ? { id: machineNow.name, label: machineNow.name, kind: "cloud" }
-        : undefined,
-    [machineNow.kind, machineNow.name],
-  );
-  const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
-  // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
-  const header = useHeaderState();
-  const machineTitle = useMachineName(machineNow.kind, machineNow.name).name;
-  const sessionForMenu = summary?.sessionId;
-  const machineMenu = useMemo(() => {
-    if (!sessionForMenu) return undefined;
-    const place =
-      header.place && (!header.place.move?.session || header.place.move.session === sessionForMenu)
-        ? header.place
-        : undefined;
-    const offloads = offloadsOf(header.moves);
-    const cloud = props.cloud;
-    // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
-    const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
-    const moves = sessionMachineMoves(sessionForMenu, say);
-    const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
-    return machineMenuEntries(
-      {
-        onCloud: where.kind === "cloud",
-        place,
-        offloads,
-        offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
-        actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
-        ...(props.machineName ? { localName: props.machineName } : {}),
-        ...(cloud?.modes?.length
-          ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
-          : {}),
-      },
-      t,
-    );
-  }, [
-    sessionForMenu,
-    header.place,
-    header.moves,
-    header.moveReasons,
-    props.cloud,
-    machineNow.kind,
-    machineNow.name,
-    props.machineName,
-    t,
-  ]);
   const actions = new NativeInfoActions();
   const sections: (NativeInfoSection | undefined)[] = [];
   if (shown) {
@@ -412,11 +355,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           grants: props.grants,
           remoteControl: props.remoteControl,
           cloud: props.cloud,
-          ...(machineMenu ? { machineMenu } : {}),
-          ...(machineTitle ? { machineTitle } : {}),
-          ...(machineCard.model
-            ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
-            : {}),
           cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,
           onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),

@@ -34,7 +34,7 @@ ARTIFACT_PREFIX = "cloud-journey-prod-"
 # 2026-11-23 (cmux#47124 put the agent in the name) this read "-stub" and "-real", found only artifacts of 11-16, and
 # the part ended "fewer than 5 production claims" while 155 claims sat under the new names (cmux#24569).
 # test_perf_cron.py holds this list to the workflow's matrix.
-LEGS = ("claude-stub", "codex-stub")
+LEGS = ("claude-stub", "claude-real", "codex-real")
 P50_TARGET_MS = 8000
 P95_TARGET_MS = 15000
 WARM_TARGET_MS = 1000

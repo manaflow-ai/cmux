@@ -79,27 +79,6 @@ import Testing
         #expect(launch.pane.launchImageView == nil, "a frame over a page that had drawn stayed past its limit")
     }
 
-    /// Leo, after a relaunch (paraphrased): the loading after restarting is really bad. The chat's page showed before
-    /// the window drew it in place and drew its empty document, white over the whole pane, above the chat's last frame
-    /// below it (5 frames of a relaunch, 2026-11-30, cmux#68720's frames). The frame comes up over the page as it shows
-    /// (`AgentPaneView.whenPageShowsOverPicture`) and stays until it goes; it takes no clicks there.
-    @Test func theLastFrameComesUpOverThePageAsItShowsAndTakesNoClicks() throws {
-        let launch = LaunchWindow()
-        defer { launch.tearDown() }
-        launch.pane.showLaunchImage(Self.lastFrame())
-        let image = try #require(launch.pane.launchImageView)
-        let host = launch.pane.contentHost
-        let page = NSView(frame: host.bounds)
-        host.addSubview(page)
-        #expect(host.subviews.last === page)
-        launch.pane.raiseLaunchImage(ifShowing: image)
-        #expect(host.subviews.last === image, "the chat's last frame stayed under a page that showed before it drew")
-        let middle = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: host.superview)
-        #expect(host.hitTest(middle) === page, "the chat's last frame over the page took its clicks")
-        launch.pane.clearLaunchImage(ifShowing: image)
-        #expect(image.superview == nil)
-    }
-
     @Test func aPreviousPageCannotClearTheNextPagesFrame() throws {
         let launch = LaunchWindow()
         defer { launch.tearDown() }

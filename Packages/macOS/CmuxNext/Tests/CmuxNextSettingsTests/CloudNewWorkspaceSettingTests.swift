@@ -66,13 +66,6 @@ struct CloudNewWorkspaceSettingTests {
         let deviceOff = EffectiveSettings.merge(file: JSONValue.object([:]), managed: ManagedPreferences(forced: policyOff), team: teamOn)
         #expect(deviceOff.managedKeys[key] == .device)
         #expect(!setting.useMyGitHubLogin(personal: deviceOff.fileRoot, effective: deviceOff.root))
-        // RFD 0241: a policy's off is told apart from the person's own (`policy_off` versus `off`).
-        #expect(setting.useMyGitHubLoginPolicyOff(personal: disabled.fileRoot, effective: disabled.root))
-        #expect(setting.useMyGitHubLoginPolicyOff(personal: deviceOff.fileRoot, effective: deviceOff.root))
-        let ownOff = EffectiveSettings.merge(file: declined, managed: ManagedPreferences(forced: policyOff), team: teamOff)
-        #expect(!setting.useMyGitHubLoginPolicyOff(personal: ownOff.fileRoot, effective: ownOff.root))
-        let plainOn = EffectiveSettings.merge(file: granted, managed: managersOn, team: teamOn)
-        #expect(!setting.useMyGitHubLoginPolicyOff(personal: plainOn.fileRoot, effective: plainOn.root))
     }
 
     /// `cloud.defaultImage` (Settings > Cloud > Default Image): Auto unless an environment id is set,

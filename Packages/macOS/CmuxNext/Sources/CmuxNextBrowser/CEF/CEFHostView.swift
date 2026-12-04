@@ -96,8 +96,10 @@ final class CEFHostView: NSView {
         window.makeFirstResponder(self)
     }
 
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateBackground() }
-    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if superview != nil { updateBackground() } }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackground()
+    }
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
@@ -286,7 +288,7 @@ final class CEFHostView: NSView {
     }
 
     override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow(); updateBackground()
+        super.viewDidMoveToWindow()
         // The fork's tracker re-places the page on this view's frame notices and its ancestors'. A resize drag
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).

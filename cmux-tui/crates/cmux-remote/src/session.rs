@@ -190,7 +190,6 @@ impl ReliableSession {
                 scheduler.clone(),
                 generation,
                 lane,
-                link.clone(),
                 receiver,
             ));
             sender
@@ -271,7 +270,7 @@ impl ReliableSession {
             frame.generation = generation;
             frame.acknowledgement = acknowledgement;
             frame.flags = frame.flags.union(FrameFlags::REPLAY);
-            let Ok(encoded) = frame.encode_at(self.link.frame_version()) else { break };
+            let Ok(encoded) = frame.encode() else { break };
             total = total.saturating_add(encoded.len());
             if total > max_bytes {
                 break;
@@ -347,9 +346,7 @@ impl ReliableSession {
                 stream,
                 payload: payload.to_vec(),
             };
-            let encoded = Bytes::from(
-                frame.encode_at(self.link.frame_version()).map_err(SessionError::Frame)?,
-            );
+            let encoded = Bytes::from(frame.encode().map_err(SessionError::Frame)?);
             outbound.push(frame, encoded.len(), self.shared.limits)?;
             outbound.next_sequence = next_sequence;
             (sequence, encoded)
@@ -539,7 +536,7 @@ impl ReliableSession {
     }
 
     async fn send_ack(&self, lane: Lane) -> Result<(), SessionError> {
-        let encoded = encode_ack(&self.shared, self.generation, lane, self.link.frame_version())?;
+        let encoded = encode_ack(&self.shared, self.generation, lane)?;
         self.scheduler.send(lane, encoded).await.map_err(ScheduleError::into_session_error)
     }
 
@@ -567,8 +564,6 @@ impl ReliableSession {
         peer_resume: &BTreeMap<Lane, u64>,
         generation: u64,
     ) -> Result<PreparedReconnect, SessionError> {
-        // Replays go out on the new link, at the version its handshake chose.
-        let frame_version = link.frame_version();
         let transition = self.shared.transition.clone().write_owned().await;
         let (staged, replay) = {
             let state = self.shared.lock_state();
@@ -594,9 +589,7 @@ impl ReliableSession {
                     entry.frame.generation = generation;
                     entry.frame.acknowledgement = acknowledgement;
                     entry.frame.flags = entry.frame.flags.union(FrameFlags::REPLAY);
-                    let encoded = Bytes::from(
-                        entry.frame.encode_at(frame_version).map_err(SessionError::Frame)?,
-                    );
+                    let encoded = Bytes::from(entry.frame.encode().map_err(SessionError::Frame)?);
                     entry.bytes = encoded.len();
                     replay.push((lane, encoded));
                 }
@@ -657,12 +650,7 @@ impl ReliableSession {
     }
 }
 
-fn encode_ack(
-    shared: &SharedState,
-    generation: u64,
-    lane: Lane,
-    frame_version: u8,
-) -> Result<Bytes, SessionError> {
+fn encode_ack(shared: &SharedState, generation: u64, lane: Lane) -> Result<Bytes, SessionError> {
     let acknowledgement = {
         let state = shared.lock_state();
         state.require_generation(generation)?;
@@ -678,7 +666,7 @@ fn encode_ack(
         stream: 0,
         payload: Vec::new(),
     };
-    Ok(Bytes::from(frame.encode_at(frame_version).map_err(SessionError::Frame)?))
+    Ok(Bytes::from(frame.encode().map_err(SessionError::Frame)?))
 }
 
 async fn run_ack_sender(
@@ -686,16 +674,11 @@ async fn run_ack_sender(
     scheduler: ScheduledSender,
     generation: u64,
     lane: Lane,
-    // Read per ACK: a pipelined link learns its version (hq RFD 0224) from the welcome, which
-    // can arrive after the session starts.
-    link: Arc<dyn FrameLink>,
     mut requested: mpsc::Receiver<()>,
 ) {
     while requested.recv().await.is_some() {
         while requested.try_recv().is_ok() {}
-        let Ok(encoded) = encode_ack(&shared, generation, lane, link.frame_version()) else {
-            return;
-        };
+        let Ok(encoded) = encode_ack(&shared, generation, lane) else { return };
         if scheduler.send(lane, encoded).await.is_err() {
             return;
         }

@@ -48,24 +48,6 @@ class SelectTests(unittest.TestCase):
                      "tests/test_b.sh": "true\n", "tests/test_c.sh": "cat docs/x.md\n", "docs/x.md": "x"})
         self.assertEqual(step.select(["docs/x.md"], root), [])
 
-    def test_a_file_a_guard_spells_before_it_exists_routes_the_pull_request_that_adds_it(self) -> None:
-        # cmux#70115 made a guard spell scripts/ci/check_runs_on_pools.py and #70777 generated the map a minute
-        # apart; a path counted only once tracked, so the change that made it real changed the map with no step to
-        # judge it. A not-yet-tracked path under tests/, scripts/, ci/ or .github/ that names a file counts now.
-        guard = "grep -q x scripts/ci/new_check.py\nls scripts/ci/*.sh scripts/ci/dir/ docs/later.md\n"
-        before = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": guard,
-                       "tests/test_b.sh": "true\n"})
-        self.assertIn("scripts/ci/new_check.py\n", step.render(before))
-        self.assertEqual(dict(step.select(["scripts/ci/new_check.py"], before)),
-                         {"tests/test_a.sh": ["scripts/ci/new_check.py"]})
-        # Globs, directories and paths outside those trees stay out.
-        for absent in ("scripts/ci/*.sh", "scripts/ci/dir", "docs/later.md"):
-            self.assertNotIn(f"{absent}\n", step.render(before))
-        # Adding the file leaves the map as it was: no drift for the next pull request.
-        after = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": guard,
-                      "tests/test_b.sh": "true\n", "scripts/ci/new_check.py": "x"})
-        self.assertEqual(step.render(before), step.render(after))
-
     def test_the_real_tree(self) -> None:
         got = dict(step.select([".github/workflows/nightly.yml", "scripts/install-zig-ci.sh"]))
         self.assertIn("tests/test_ci_universal_release_settings.sh", got)

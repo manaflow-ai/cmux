@@ -9,7 +9,6 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use crate::forum_owner::{AnyTransport, ForumOwner};
-use crate::server::forum_routed::MuxForumRoutedExt;
 use crate::server::origin_gate::{
     set_peer_key_for_test, set_role_for_test, set_verified_app_for_test,
 };

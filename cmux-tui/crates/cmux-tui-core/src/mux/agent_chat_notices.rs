@@ -1165,7 +1165,6 @@ fn changed(mux: &Arc<Mux>, params: &Value, chats: &mut HashMap<String, Chat>) {
     let Some(session) = params["sessionId"].as_str() else { return };
     if closes_chat(params) {
         (crate::server_hooks::server_hooks().close_chat_shares)(mux, session);
-        mux.computer_use_turn_ended(session.to_owned(), false);
     }
     if params["kind"] == "purged" {
         chats.remove(session);
@@ -1206,11 +1205,12 @@ fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut Hash
         mux.post_agent_chat_notice(&next.session, notice);
     }
     mux.update_cache_ttl_timer(&next);
-    // The chat's turn ended or it stopped running: end its active Computer Use.
-    if before.is_some_and(|chat| {
-        (next.last_turn.is_some() && chat.last_turn != next.last_turn)
-            || (chat.running && !next.running)
-    }) {
+    // The chat's turn ended: its agent's Computer Use is no longer active (its cursor hides,
+    // its live preview turns done).
+    if let Some(before) = before
+        && next.last_turn.is_some()
+        && before.last_turn != next.last_turn
+    {
         mux.computer_use_turn_ended(next.session.clone(), false);
     }
     chats.insert(next.session.clone(), next);

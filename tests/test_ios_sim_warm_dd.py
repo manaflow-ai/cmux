@@ -25,8 +25,8 @@ def guard_function(script):
 
 
 def kit_test_loop(script):
-    """The kit's build-for-testing and its stale-module retry, from `kit_xcb=(` to the retry loop's `done`."""
-    start = script.index("  kit_xcb=(")
+    """The kit's `xcodebuild test` and its stale-module retry, from `for kit_try` to its `done`."""
+    start = script.index("  for kit_try in 1 2; do\n")
     return script[start:script.index("\n  done\n", start) + 8]
 
 
@@ -71,13 +71,12 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn('-derivedDataPath "$dd_root/dd-test"', body)
         self.assertIn("stale-pcm-retry-needed.sh", body)
         self.assertIn('clear-stale-scheme-build-state.sh" "$dd_root/dd-test"', body)
-        # The kit's only build is the one in that loop (test-without-building then runs its products).
+        # The kit's only `xcodebuild test` is the one in that loop.
         code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
-        self.assertEqual(code.count('xcodebuild build-for-testing "${kit_xcb[@]}"'), 1)
-        self.assertIn("for kit_try in 1 2; do", body)
+        self.assertEqual(code.count("xcodebuild test -scheme CmuxMobileKit-Package"), 1)
 
     def run_kit_tests(self, first_error):
-        """The kit build loop with a fake xcodebuild: the first run fails with FIRST_ERROR, any later one passes."""
+        """The kit test loop with a fake xcodebuild: the first run fails with FIRST_ERROR, any later one passes."""
         tmp = tempfile.TemporaryDirectory(prefix="cmux-ios-sim-kit-")
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -106,7 +105,6 @@ class KeptDerivedDataTests(unittest.TestCase):
             "set -euo pipefail\n"
             f'root="{root}"; work="{root}/work"; dd_root="{root}/dd"; summary="{root}/SUMMARY.md"\n'
             'test_udid=UDID; kit_env=(); kit_only=()\n'
-            'compile_open() { :; }\n'
             'note() { printf "%s\\n" "$*" >>"$summary"; }\n'
             + 'cd "$root"\n'
             + kit_test_loop(script_text())
@@ -127,7 +125,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertEqual(len(runs), 2)
         self.assertIn(f"-derivedDataPath {root}/dd/dd-test", runs[1])
         self.assertEqual(cleared, f"{root}/dd/dd-test\n")
-        self.assertIn(f"- stale precompiled modules in {root}/dd/dd-test: cleared, built again", summary)
+        self.assertIn(f"- stale precompiled modules in {root}/dd/dd-test: cleared, tested again", summary)
         self.assertIn("TEST SUCCEEDED", log)
 
     def test_kit_tests_other_failures_are_the_verdict(self):

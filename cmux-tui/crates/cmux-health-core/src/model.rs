@@ -155,11 +155,6 @@ struct Repair {
     probe_until: Option<u64>,
     /// The person asked for this episode's repair (`repairNow`): no probe, no busy wait.
     asked: bool,
-    /// The last probe before a reload was sent: once the busy hold ends, the page is asked again, and
-    /// only that probe going unanswered reloads it. A page at rest beats no more, so a minute with no
-    /// beat says nothing about it; its answer does (Leo's NIGHTLY 1cec498, 2026-12-01: two visible
-    /// chat reloads by app health in 2.9 h after #69211).
-    reprobed: bool,
 }
 
 #[derive(Debug)]
@@ -372,7 +367,7 @@ impl Health {
             part.visible = visible;
             let r = &mut part.repair;
             (r.attempt, r.next_at, r.failed, r.action) = (0, None, false, RepairAction::None);
-            (r.probe_until, r.asked, r.reprobed) = (None, false, false);
+            (r.probe_until, r.asked) = (None, false);
             if visible {
                 let s = &mut part.signals;
                 s.last_beat = Some(now);
@@ -504,24 +499,15 @@ impl Health {
             // is not stuck, so nothing reloads. An unanswered one makes the ladder's first step due
             // now. A probe is a question, not a repair: no receipt either way.
             let r = &mut part.repair;
-            // A late answer is still an answer: a page that answered after its window is alive, and
-            // its answer ends the episode (the host's wait and this window race under load). A late
-            // `no answer` changes nothing: the window already counted it.
             let waiting = r.probe_until.is_some_and(|until| until > now);
-            if stale
-                || r.attempt != 0
-                || r.action != action
-                || !(waiting || (ok && r.probe_until.is_some()))
-            {
+            if stale || r.attempt != 0 || r.action != action || !waiting {
                 return;
             }
             if ok {
                 r.probe_until = None;
                 let s = &mut part.signals;
                 s.last_beat = Some(now);
-                // An answer wakes nothing: a page at rest stays at rest (its silence untimed), or the
-                // chat it answered for was probed again every 10 s.
-                (s.crashed, s.disconnected) = (false, false);
+                (s.resting, s.crashed, s.disconnected) = (false, false, false);
                 s.handled = s.handled.max(s.sent);
                 s.input_since = None;
             } else {
@@ -775,21 +761,6 @@ impl Health {
                     busy = true;
                     deadline = earliest(deadline, Some(at));
                     State::Slow
-                } else if probes && r.attempt == 0 && !r.asked && !probing && !r.reprobed {
-                    // The hold ended: one last probe before the reload. A page that answers it is
-                    // alive (at rest, or its beats lost) and is not reloaded under the person.
-                    if let Some(out) = actions.as_deref_mut() {
-                        r.reprobed = true;
-                        r.probe_until = Some(now.saturating_add(policy::PAGE_PROBE_MS));
-                        r.action = RepairAction::ProbePage;
-                        r.sent += 1;
-                        let (action, token, id) = (r.action, r.sent, part.id.clone());
-                        out.push(Action { id, kind, action, attempt: 0, token, label, cause });
-                        State::Repairing
-                    } else {
-                        deadline = Some(now);
-                        State::Stuck
-                    }
                 } else if !due {
                     State::Repairing
                 } else if let Some(out) = actions.as_deref_mut() {
@@ -869,7 +840,7 @@ impl Health {
             (level, _) => {
                 // Not a stuck the model repairs: any episode is over.
                 r.started_at = None;
-                (r.probe_until, r.asked, r.reprobed) = (None, false, false);
+                (r.probe_until, r.asked) = (None, false);
                 if r.attempt > 0 || r.failed {
                     if level == State::Healthy {
                         receipts.push((r.action, Outcome::Ok, detail::receipt_recovered(kind)));

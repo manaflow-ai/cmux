@@ -813,10 +813,7 @@ impl Hub {
             crate::config::private_state_dir(&dir)?;
             crate::config::private_state_dir(&events)?;
             let segment = events.join("000000.ndjson");
-            anyhow::ensure!(
-                !segment.exists() && !crate::store::cold_segments::idx_path(&dir, 0).exists(),
-                "chat {id} has a segment 000000 already"
-            );
+            anyhow::ensure!(!segment.exists(), "chat {id} has a segment 000000 already");
             // The receive keeps its own name for the file until it goes: a finish tried again
             // after a failed import finds it.
             let linked = crate::home_fs::hard_link(file, &segment).is_ok();

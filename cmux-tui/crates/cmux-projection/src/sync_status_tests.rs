@@ -163,19 +163,3 @@ fn the_rate_follows_the_copy() {
     assert!(progress.state(0, false).away);
     assert_eq!(progress.state(0, true).online_only_past_bytes, Some(500));
 }
-
-#[test]
-fn a_copy_stopped_by_an_away_mac_is_resumed_once() {
-    let progress = Progress::default();
-    assert!(!progress.resume_after_away(), "a copy that never ran");
-    progress.start(100, Instant::now());
-    assert!(!progress.resume_after_away(), "a copy that runs");
-    progress.end(CopyEnd { away: true, ..CopyEnd::default() });
-    assert!(progress.resume_after_away(), "the Mac is back: the copy goes on");
-    assert!(!progress.resume_after_away(), "a second dial starts no second copy");
-    assert!(progress.state(10, false).running, "claimed: the status says it runs");
-    progress.end(CopyEnd { complete: true, ..CopyEnd::default() });
-    assert!(!progress.resume_after_away(), "a finished copy");
-    progress.end(CopyEnd { full: true, ..CopyEnd::default() });
-    assert!(!progress.resume_after_away(), "a copy the disk stopped");
-}

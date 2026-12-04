@@ -245,10 +245,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// The new chat folder picker's GitHub section (``AgentPaneGitHubRequest``, ``AgentPaneModel/gitHub``).
     case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
-    /// The composer's Cloud options lists the snapshots a new Cloud chat may boot from (``AgentPaneCloudSnapshotRequest``).
-    case cloudSnapshotList(AgentPaneCloudSnapshotRequest), cloudSpareWarm(AgentPaneCloudSpareWarmRequest)
-    /// `cloud.folderEnv.read`: the names the chat's folder `.env` files set, for the Cloud options' variables (``AgentPaneCloudFolderEnvRequest``).
-    case cloudFolderEnv(AgentPaneCloudFolderEnvRequest)
     /// Fork a Cloud machine as it is now and its latest completed transcript turn into one sibling.
     case tryAnotherApproach(AgentPaneTryAnotherApproach)
     /// A Cloud chat's whole-machine turn checkpoint, or a rewind to one (`cloud.turnCheckpoints`).

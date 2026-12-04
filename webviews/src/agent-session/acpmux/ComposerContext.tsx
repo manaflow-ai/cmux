@@ -78,7 +78,6 @@ import { translate as t, useT } from "./i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusAfterEscape } from "../../ui/escapeFocus";
-import { CloudOptionsMenu } from "./cloudOptions/CloudOptionsMenu";
 import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
@@ -625,15 +624,7 @@ export function ComposerContext({
     [cloudListsThisMac, selectedComputer, summaryPlace, sessions, savedFolders, projectChoices],
   );
   const thisMacFolders = useSameValue(madeThisMacFolders);
-  // Cloud picked on a page routed to another machine that is not the person's own Cloud machine: its folders are
-  // the route's machine's (`machineFolders`), which no Cloud row lists, so the menu keeps them; dropping them left
-  // "No recent folders" with every folder gone.
-  const routeListsFolders = routeElsewhere && !machineOnCloud;
-  const menuFolders = cloudListsThisMac
-    ? (thisMacFolders ?? folders)
-    : cloudSide && !routeListsFolders
-      ? NO_LOCATIONS
-      : folders;
+  const menuFolders = cloudListsThisMac ? (thisMacFolders ?? folders) : cloudSide ? NO_LOCATIONS : folders;
   const pickedRepo = sourceRepository?.cwd === pickedFolder ? sourceRepository?.name : undefined;
   const currentFolder =
     noProject && !readOnly && !cloudStartOut
@@ -680,8 +671,6 @@ export function ComposerContext({
   // Auto picked (autoWhereModel.ts): the Where chip looks Auto until the daemon says where.
   const autoPicked = runMode?.auto?.picked === true && !readOnly;
   const autoLook = runMode?.auto?.look ?? AUTO_LOOK;
-  // The Cloud options chip: a new chat bound for Cloud, picked or by Auto with its Cloud leg (cloudOptions/).
-  const cloudOptionsShown = !started && (cloudPicked || (autoPicked && runMode?.auto?.cloud === true));
   const newChats = started && onNewChat !== undefined;
   // What the folder chip opens (folderlessCloud.ts `folderMenu`): a Cloud chat running on its machine never lists this Mac's folders or Add folder…; a label while its start is out.
   const folderOpens = folderMenu({
@@ -1396,10 +1385,6 @@ export function ComposerContext({
           )}
           {started && placeControl}
           {!started && newTabPlaceControl}
-          {cloudOptionsShown && runMode?.cloudOptions && (
-            // This Mac's folder going to Cloud: the variables section reads its .env names.
-            <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
-          )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}
         {browseError && browseRetry.current && (

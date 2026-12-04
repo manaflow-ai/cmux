@@ -19,8 +19,6 @@ fn request(words: &[&str]) -> Request {
 
 #[path = "clone_wait_tests.rs"]
 mod clone_wait;
-#[path = "cloud_options_tests.rs"]
-mod cloud_options;
 #[path = "direct_tests.rs"]
 mod direct_route;
 #[path = "drill_start_tests.rs"]
@@ -191,9 +189,6 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             from_folder: None,
             environment: None,
             provider: None,
-            size: None,
-            snapshot: None,
-            team: None,
             account: None,
             connection: None,
             machine: Machine::New,
@@ -3344,9 +3339,6 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         from_folder: None,
         environment: None,
         provider: None,
-        size: None,
-        snapshot: None,
-        team: None,
         account: None,
         connection: None,
         machine: Machine::Target("vm-1".into()),
@@ -3395,9 +3387,6 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         from_folder: None,
         environment: None,
         provider: None,
-        size: None,
-        snapshot: None,
-        team: None,
         account: None,
         connection: None,
         machine: Machine::Target("vm-1".into()),

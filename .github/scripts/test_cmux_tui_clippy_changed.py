@@ -140,8 +140,6 @@ MANIFEST = ('[package]\nname = "cmux-root"\n\n[workspace]\nmembers = ["crates/a"
 SHARED = ["--", "-W", "clippy::unwrap_used", "-W", "clippy::indexing_slicing", "--cap-lints", "warn"]
 LINT = ["--all-targets", "--message-format=json", *SHARED]
 PANIC = ["--message-format=json", *SHARED]
-# A dependent the change does not touch: its production code and examples, not its tests or benches (split_targets).
-DEPENDENT = ["--lib", "--bins", "--examples", "--message-format=json", *SHARED]
 
 
 class ClippyChangedTests(unittest.TestCase):
@@ -375,83 +373,10 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
                                                                  "CARGO_TARGET_DIR": str(target)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # pkg-a (changed) keeps every target; pkg-c only depends on it: its lib, bins and examples.
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
-                                         *LINT],
-                                        ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack",
-                                         *DEPENDENT]])
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
+                                         "cmux-workspace-hack", *LINT]])
         # The panic ratchet after it lints the same resolve (#69780's handoff), not `--workspace`.
         self.assertEqual((target / ".cmux-clippy-workspace-scope").read_text(), "hack\n")
-
-    def seed_hack(self) -> Path:
-        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
-        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "hack")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.members["crates/hack"] = "cmux-workspace-hack"
-        target = self.tmp / "seeded-target"
-        target.mkdir()
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        return target
-
-    def test_seeded_dependents_the_change_does_not_touch_skip_their_tests(self) -> None:
-        # Job 142203384937 changed acpmux and checked its 10 dependents' tests and benches too (cmux-tui's 12 test
-        # targets: 5.2 of 15.5 min). A changed member keeps --all-targets; an untouched dependent gets lib, bins and
-        # examples, each run with the hack so both keep the seed's resolve.
-        target = self.seed_hack()
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        self.change("cmux-tui/crates/d/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack", *LINT],
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack", *DEPENDENT]])
-
-    def test_a_changed_member_that_fails_to_compile_stops_before_its_dependents(self) -> None:
-        # Cargo caches no failed unit: the dependents' run would compile pkg-a again only to fail on it.
-        target = self.seed_hack()
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
-                                                                 "FAIL_PACKAGE": "pkg-a"})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p",
-                                         "cmux-workspace-hack", *LINT]])
-        self.assertIn("their dependents' check is not run", result.stdout)
-        self.assertIn("-p pkg-c -p pkg-d -p cmux-workspace-hack --lib --bins --examples", result.stdout)
-
-    def test_a_dependent_that_fails_to_compile_fails_the_step(self) -> None:
-        target = self.seed_hack()
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
-                                                                 "FAIL_PACKAGE": "pkg-c"})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(len(self.calls()), 2, self.calls())
-
-    def test_an_unseeded_run_keeps_one_command_with_every_target(self) -> None:
-        # Without the hack two `-p` commands resolve features apart and would build shared dependencies twice.
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        result = self.run_check("--base", self.base)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
-                                         "pkg-d", *LINT]])
-
-    def test_split_targets(self) -> None:
-        hack, lint = "cmux-workspace-hack", ["--all-targets", "--", "-W", "x"]
-        dep = ["--lib", "--bins", "--examples", "--", "-W", "x"]
-        cargo = ["cargo", "clippy"]
-        command = [*cargo, "-p", "a", "-p", "c", "-p", hack, *lint]
-        self.assertEqual(MODULE.split_targets(command, {"a"}),
-                         [[*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
-        # The hack itself changed: it is a changed member, named once.
-        self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {hack}),
-                         [[*cargo, "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
-        # Every changed member left out (ci-oops dropped it): only the dependents' run.
-        self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {"a"}),
-                         [[*cargo, "-p", "c", "-p", hack, *dep]])
-        for whole in ([*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "a", "-p", "c", *lint],
-                      [*cargo, "--workspace", *lint]):
-            self.assertEqual(MODULE.split_targets(whole, {"a"}), [whole])
 
     def test_a_seeded_change_to_the_workspace_hack_names_it_once(self) -> None:
         # Job 141684274763 (cmux#69312) changed only the hack and ran `-p cmux-workspace-hack -p cmux-workspace-hack`.
@@ -1115,14 +1040,11 @@ class ClippyChangedTests(unittest.TestCase):
         out = self.tmp / "out" / "panic-clippy.jsonl"
         self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
         calls = self.calls()
-        self.assertEqual(len(calls), 3, calls)
-        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
-                                    *LINT])
-        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "pkg-d",
-                                    "-p", "cmux-workspace-hack", *DEPENDENT])
-        # The ratchet's targets are the dependents' own: every unit it builds is Fresh after the two runs.
-        self.assertNotIn("--workspace", calls[2])
-        self.assertEqual(calls[2][calls[2].index("-p"):calls[2].index("--lib")],
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+                                    "-p", "cmux-workspace-hack", *LINT])
+        self.assertNotIn("--workspace", calls[1])
+        self.assertEqual(calls[1][calls[1].index("-p"):calls[1].index("--lib")],
                          ["-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", "-p", "cmux-workspace-hack"])
         self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
 

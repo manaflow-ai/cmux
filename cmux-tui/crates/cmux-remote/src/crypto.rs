@@ -9,9 +9,7 @@ use base64::Engine;
 use bytes::Bytes;
 use cmux_braid_session::{Capabilities, EARLY_DATA_MAX_BYTES, LinkFacts, NOISE_XX, Pattern};
 use cmux_link::carrier_grant::CarrierGrant;
-use cmux_remote_protocol::{
-    Lane, ProtocolRange, REMOTE_PROTOCOL_MIN, REMOTE_PROTOCOL_VERSION, Service, SessionId,
-};
+use cmux_remote_protocol::{Lane, REMOTE_PROTOCOL_VERSION, Service, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use snow::params::NoiseParams;
@@ -364,30 +362,13 @@ pub struct AcceptedSecureLink {
 
 pub(crate) struct VerifiedSecureLink {
     link: SecureLink,
-    /// The prelude's `protocol`, the version the client frames at until the welcome.
-    named_protocol: u8,
     request: AuthRequest,
     connection_attempt: ConnectionAttemptId,
     resume: BTreeMap<Lane, u64>,
     early: Vec<Bytes>,
 }
 
-/// The range a client's prelude offers: `protocol` up to `protocol_max`.
-fn client_range(prelude: &ClientPrelude) -> ProtocolRange {
-    match prelude.protocol_max {
-        Some(max) if max > prelude.protocol => ProtocolRange { min: prelude.protocol, max },
-        _ => ProtocolRange::exactly(prelude.protocol),
-    }
-}
-
 impl VerifiedSecureLink {
-    /// The version to name in the welcome: only when it differs from the prelude's `protocol`,
-    /// so a welcome to a client that offered one version stays what older builds send.
-    fn chosen_protocol(&self) -> Option<u8> {
-        let chosen = self.link.frame_version();
-        (chosen != self.named_protocol).then_some(chosen)
-    }
-
     pub(crate) fn auth_kind(&self) -> AuthKind {
         self.request.mode
     }
@@ -427,12 +408,7 @@ pub enum AuthKind {
 #[derive(Debug, Serialize, Deserialize)]
 struct ClientPrelude {
     name: String,
-    /// The version the client frames at until the welcome names another: its floor, so a daemon
-    /// from before ranges (which serves exactly this) still reads it.
     protocol: u8,
-    /// The client's newest version (hq RFD 0224). Absent: the client speaks only `protocol`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    protocol_max: Option<u8>,
     auth: AuthKind,
     invitation_id: Option<String>,
     session: SessionId,
@@ -471,10 +447,6 @@ struct ServerWelcome {
     /// older client never reads either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capabilities: Option<Capabilities>,
-    /// The CMXR version the daemon picked from the prelude's range; both sides frame at it from
-    /// here on. Absent: the prelude's `protocol` (a daemon from before ranges, or no choice).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    protocol: Option<u8>,
 }
 
 pub struct SecureLink {
@@ -487,8 +459,6 @@ pub struct SecureLink {
     /// out in nonce order even when two tasks send at once.
     send_order: tokio::sync::Mutex<()>,
     send_nonce: AtomicU64,
-    /// The CMXR version this link's frames use ([`FrameLink::frame_version`]).
-    frame_version: std::sync::atomic::AtomicU8,
     /// The nonce the next record must carry. The transport is stateless, so this is the only
     /// replay guard: a record whose nonce is not exactly this one (a duplicate, a reorder or a
     /// skip, as a relay in the middle could make) fails the link for good.
@@ -545,11 +515,6 @@ impl SecureLink {
         let capabilities = welcome.capabilities.unwrap_or_default();
         self.peer_takes_ik.store(capabilities.ik, Ordering::Release);
         self.peer_takes_early_data.store(capabilities.early_data, Ordering::Release);
-        if let Some(version) =
-            welcome.protocol.filter(|version| ProtocolRange::ours().contains(*version))
-        {
-            self.frame_version.store(version, Ordering::Release);
-        }
     }
 
     async fn fail_receive(&self, reason: String) -> LinkError {
@@ -571,10 +536,6 @@ impl FrameLink for SecureLink {
 
     fn terminal_control_drain_active(&self) -> bool {
         self.inner.terminal_control_drain_active()
-    }
-
-    fn frame_version(&self) -> u8 {
-        self.frame_version.load(Ordering::Acquire)
     }
 
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
@@ -756,11 +717,7 @@ async fn complete_handshake(
     };
     let prelude = ClientPrelude {
         name: HANDSHAKE_NAME.into(),
-        // Make before break: frame at the floor every daemon in range serves, offer the newest.
-        // With one version in the range the prelude stays byte for byte what older builds send.
-        protocol: REMOTE_PROTOCOL_MIN,
-        protocol_max: (REMOTE_PROTOCOL_VERSION > REMOTE_PROTOCOL_MIN)
-            .then_some(REMOTE_PROTOCOL_VERSION),
+        protocol: REMOTE_PROTOCOL_VERSION,
         auth,
         invitation_id,
         session: config.session,
@@ -863,7 +820,7 @@ pub(crate) async fn verify_secure_link(
 ) -> Result<VerifiedSecureLink, CryptoError> {
     // Every failure before this side's first Noise write is answered with a refusal frame naming
     // it (crypto_refusal.rs), so the client fails with the reason, not a bare closed link.
-    let Opened { prelude, pattern, frame_version, mut handshake, first_payload } =
+    let Opened { prelude, pattern, mut handshake, first_payload } =
         match open_responder(&*link, identity, authenticator).await {
             Ok(opened) => opened,
             Err(PreNoiseFailure { error, refusal }) => {
@@ -889,12 +846,9 @@ pub(crate) async fn verify_secure_link(
     let early = hello_early(&hello, pattern, prelude.auth, prelude.generation)?;
     let transport = handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
     let secure = secure_link(link, transport, remote_static, pattern)?;
-    secure.frame_version.store(frame_version, Ordering::Release);
-    let named_protocol = prelude.protocol;
 
     Ok(VerifiedSecureLink {
         link: secure,
-        named_protocol,
         request: AuthRequest {
             mode: prelude.auth,
             invitation_id: prelude.invitation_id,
@@ -935,7 +889,6 @@ pub(crate) async fn authorize_secure_link(
                         early_data: true,
                         ..Capabilities::default()
                     }),
-                    protocol: verified.chosen_protocol(),
                 },
             )
             .await?;
@@ -951,7 +904,6 @@ pub(crate) async fn authorize_secure_link(
                     device_id: None,
                     revocation_generation: None,
                     capabilities: None,
-                    protocol: None,
                 },
             )
             .await;
@@ -1043,8 +995,6 @@ fn secure_link(
         remote_static,
         send_order: tokio::sync::Mutex::new(()),
         send_nonce: AtomicU64::new(0),
-        // The prelude's `protocol`: the version a client frames at before the welcome.
-        frame_version: std::sync::atomic::AtomicU8::new(REMOTE_PROTOCOL_MIN),
         receive_nonce: AtomicU64::new(0),
         welcome_pending: std::sync::atomic::AtomicBool::new(false),
         pattern,

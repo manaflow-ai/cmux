@@ -251,12 +251,6 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
             f"images ~{img} tokens = {100 * img / fresh if fresh else 0:.0f}% of fresh input",
             f"after an action, the next call was a look (screenshot/tree/list/wait): "
             f"{sum(r.get('relooks_after_action') or 0 for r in rows)} times over {len(rows)} trials"]
-    reran = [r for r in rows if r.get("api_attempt")]
-    left = [r for r in rows if r.get("fail_cause") == "api_error"]
-    if reran or left:  # published, not hidden: a model API outage must not read as a Computer Use pass
-        out += ["", f"api_error: {len(reran)} trials set aside and rerun ({sum(r['api_attempt'] for r in reran)} reruns, "
-                    f"{sum(1 for r in reran if r['success'])} then passed); {len(left)} still api_error after the retries "
-                    f"(api-errors.jsonl has every set-aside attempt)"]
     fails = [r for r in rows if not r["success"]]
     if fails:
         out += ["", "failures:"]

@@ -61,8 +61,8 @@
   --accent: var(--polish-ink);
   --on-accent: var(--polish-base);
   --accent-soft: var(--polish-selected);
-  /* Wider centered reading column closer to Aside (Austin + Lucas, 2026-11-28). */
-  --column: 740px;
+  /* One centered reading column, as desktop settings windows lay it out (user, 2026-10-30). */
+  --column: var(--page-size-680);
   --sidebar-width: var(--page-size-220);
   font-size: var(--text-body);
   letter-spacing: var(--text-body--letter-spacing);

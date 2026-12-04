@@ -74,8 +74,6 @@ const FAILURE_COPY: Record<LoginFailure, StringKey> = {
   unknown_session: "turn.signIn.error.unknownSession",
   unsupported: "turn.signIn.error.failed",
   no_gateway: "turn.signIn.error.noGateway",
-  device_auth_off: "turn.signIn.error.deviceAuthOff",
-  denied: "turn.signIn.error.denied",
   failed: "turn.signIn.error.failed",
 };
 

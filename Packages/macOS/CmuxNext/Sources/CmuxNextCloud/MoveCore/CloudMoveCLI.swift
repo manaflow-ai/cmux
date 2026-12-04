@@ -409,9 +409,8 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// ``startChatWarmSpare(platform:account:access:install:end:claimed:ready:generation:scope:currentScope:)``'s warm,
     /// with the spare it named whether or not a copy is asked; nil with no spare, a teammate's, or a refusal.
-    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String,
-                                     size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) async -> WarmedSpare? {
-        let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil, size: size)
+    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String) async -> WarmedSpare? {
+        let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil)
         return Self.warmedSpare(await spareWarmReply(request, access: access, install: install), account: account)
     }
 
@@ -440,18 +439,14 @@ public nonisolated struct CloudMoveCLI: Sendable {
     }
 
     /// The `warm-spare` request: a warm, the end of its copy (`end`), or the copy a reserve's or claim's machine asks for (`claimed`).
-    static func spareWarmRequest(platform: URL, account: String, end: SpareWarmEnd?, claimed: String?, ready: String? = nil,
-                                 size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) -> [String: Any] {
+    static func spareWarmRequest(platform: URL, account: String, end: SpareWarmEnd?, claimed: String?, ready: String? = nil) -> [String: Any] {
         var request: [String: Any] = ["platform": platform.absoluteString, "account": account]
         switch end {
         case .installed(let machine): request["installed"] = machine
         case .verified(let machine): request["verified"] = machine
         case .finished(let machine): request["finished"] = machine
         case .abandoned(let machine): request["abandoned"] = machine
-        case nil:
-            request["claimed"] = claimed
-            request["ready"] = claimed == nil ? ready : nil
-            if let size { request["size"] = ["cpu": size.cpu, "memory_mb": size.memoryMb, "disk_mb": size.diskMb] }
+        case nil: request["claimed"] = claimed; request["ready"] = claimed == nil ? ready : nil
         }
         return request
     }

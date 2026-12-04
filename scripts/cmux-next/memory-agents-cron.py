@@ -211,9 +211,7 @@ def engine_missing(report: dict) -> str | None:
     if not kinds or any(str(k).startswith("cef-") for k in kinds):
         return None
     webkit = (kinds.get("webkit-webcontent") or {}).get("count") if isinstance(kinds.get("webkit-webcontent"), dict) else None
-    why = ((empty or {}).get("cef") or {}).get("unavailable")
-    because = f", debug.cef unavailable: {json.dumps(why)}" if why else ""
-    return (f"no Chromium in the empty app (0 cef processes, {webkit or 0} webkit-webcontent{because}): pages ran in the "
+    return (f"no Chromium in the empty app (0 cef processes, {webkit or 0} webkit-webcontent): pages ran in the "
             "WebKit fallback, so ratio_vs_empty is not the app's")
 
 

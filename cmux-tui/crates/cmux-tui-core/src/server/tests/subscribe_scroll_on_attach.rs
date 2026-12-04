@@ -5,7 +5,6 @@
 //! `scroll-changed` on `subscribe`; any other connection still gets them.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 

@@ -13,7 +13,6 @@ import path from "node:path";
 import type { Page } from "playwright";
 import { chromium } from "./browsers";
 import { galleryFrame, warmGalleryFrame } from "../test/support/galleryFrame";
-import { requireProductionReact } from "./support/benchPage";
 
 if (process.argv[2] === "compare") {
   const [a, b] = process.argv.slice(3);
@@ -193,8 +192,6 @@ try {
     const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`${base}${galleryFrame(scene.entry, { variant: scene.variant })}`);
-    // Screenshots, not timings: the gallery's dev server is fine; say so (bench/dev-server-benches.json).
-    await requireProductionReact(page, { dev: true });
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady, undefined, { timeout: 120_000 });
     const ready = await page.evaluate(() => document.documentElement.dataset.galleryReady);
     if (ready === "error") throw new Error(`${scene.entry}#${scene.variant}: ${await page.textContent("body")}`);

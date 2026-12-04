@@ -39,23 +39,16 @@ fn invalid(field: &str, reason: &str) -> ResourceError {
     ResourceError::validation_invalid(Some(field), reason)
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub(crate) trait MuxForumRoutedExt {
+impl Mux {
     /// The daemon's forum owner, set up from the env on the first `forum.*` op.
-    fn forum_owner(&self) -> &ForumOwner;
-    /// Installs the forum owner (a test's fake transport) before the first op; false when one is
-    /// already set up.
-    #[cfg(test)]
-    fn install_forum_owner(&self, owner: ForumOwner) -> bool;
-}
-
-impl MuxForumRoutedExt for Mux {
-    fn forum_owner(&self) -> &ForumOwner {
+    pub(crate) fn forum_owner(&self) -> &ForumOwner {
         self.cloud_services().forum.get_or_init(ForumOwner::from_env)
     }
 
+    /// Installs the forum owner (a test's fake transport) before the first op; false when one is
+    /// already set up.
     #[cfg(test)]
-    fn install_forum_owner(&self, owner: ForumOwner) -> bool {
+    pub(crate) fn install_forum_owner(&self, owner: ForumOwner) -> bool {
         self.cloud_services().forum.set(owner).is_ok()
     }
 }

@@ -90,11 +90,9 @@ const STUCK_WORDS: &[&str] =
 
 /// The longest a start on a new machine that was still booting at [`START_BOUND`] may take in all, from the start.
 /// 2026-11-26: a cold create plus its boot took about 90 to 120 s (the guest daemon spawned at the 90 s mark); the
-/// slowest of those, 120 s, and then [`UP_BOUND`] to connect and start the agent. Production 2026-12-01: a create
-/// through our API took p50 50 s, p95 125 s, and one machine existed only 198 s after its create; at 180 s the run
-/// gave up on (and deleted) machines still on their way, 9 of 9. 300 s is that slowest create plus [`UP_BOUND`] and a
-/// margin, and the app's own connect wait (300 s, CloudStartSession.connectWait); the caller's create waits 300 s too.
-pub(super) const COLD_BOUND: Duration = Duration::from_secs(300);
+/// slowest of those, 120 s, and then [`UP_BOUND`] to connect and start the agent. It ends well before the app's own
+/// connect wait (180 s after the create) answers.
+pub(super) const COLD_BOUND: Duration = Duration::from_secs(180);
 
 /// How long a machine seen booting at a read, then running at the next one, has to connect and start its agent: the
 /// slowest healthy start's whole step (about 60 s, 2026-11-17 21:12Z), whose machine was up from its claim.

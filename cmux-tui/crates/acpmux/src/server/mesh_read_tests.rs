@@ -640,7 +640,7 @@ async fn history_reads_through_the_hub_and_other_session_reads_never_answer_no_s
     assert_eq!(found["hits"][0]["snippet"], "turn on b");
     assert_eq!(found["peer"], "machine-b");
 
-    for m in [method::MUX_QUEUE_TEXT, method::MUX_ATTACHMENT] {
+    for m in [method::MUX_QUEUE_TEXT, method::MUX_ATTACHMENT, method::MUX_WAIT] {
         let refused = call_error(&a, m, json!({"sessionId": "machine-b/own-e2e"})).await;
         assert_eq!(
             refused.pointer("/data/reason"),
@@ -748,14 +748,6 @@ async fn rename_reaches_a_session_only_the_hub_reaches_and_no_verb_answers_no_se
     // A sender B trusts only to read retries nothing.
     let refused =
         read(&read_only, "machine-b", &session, method::MUX_RETRY, &json!({})).await.unwrap_err();
-    assert!(refused.message.contains("mesh.control_not_allowed"), "{refused:?}");
-
-    // A cancel goes through too: B runs it on its own session and answers, never that the hub
-    // does not carry session/cancel. A sender B trusts only to read cancels nothing.
-    call(&a, method::SESSION_CANCEL, json!({"sessionId": "machine-b/renamed-e2e"})).await;
-    let refused = read(&read_only, "machine-b", &session, method::SESSION_CANCEL, &json!({}))
-        .await
-        .unwrap_err();
     assert!(refused.message.contains("mesh.control_not_allowed"), "{refused:?}");
 
     // Every other session verb the hub does not carry says so, by name or by id.
@@ -2274,75 +2266,4 @@ async fn last_and_info_stay_two_asks_with_fifty_thousand_records() {
     let asks = hub.asks.load(std::sync::atomic::Ordering::SeqCst);
     eprintln!("last/info duress: 50000 transcript records, 400 KB detail, {asks} hub asks");
     assert_eq!(asks, 2);
-}
-
-/// A wait on a chat only the hub reaches is held on the far machine and answers once the chat
-/// matches, not from the hub's listed row. Before this the hub carried no `_acpmux/wait`, so a
-/// caller polled `last`/`info`, a hub round trip each. Leo: "offloading anything instantly to
-/// our cloud and back". The far side holds one slice at most
-/// (`hub_wait::SLICE`), and an `afterSeq` keyed by the caller's name for the chat is the chat's.
-#[tokio::test]
-async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices() {
-    let b = machine_b();
-    let meta = json!({"acpmux": {"harness": "fake", "name": "own-e2e"}});
-    let made = call(
-        &b,
-        "session/new",
-        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
-    )
-    .await;
-    let session = made["sessionId"].as_str().unwrap().to_owned();
-    let dir = tempfile::tempdir().unwrap();
-    let a = machine_b();
-    let mesh: Arc<dyn MeshHub> = Arc::new(Loopback::new(&b, dir.path(), "person-1"));
-    let _ = a.mesh.set(mesh);
-    let key = "machine-b/own-e2e";
-
-    // Idle: ready at once, read there (the far chat's own row and id).
-    let ready = call(&a, method::MUX_WAIT, json!({"sessions": [key], "until": ["ready"]})).await;
-    assert_eq!(ready["timedOut"], json!(false), "{ready}");
-    assert_eq!(ready["resolved"][0]["sessionId"].as_str(), Some(session.as_str()), "{ready}");
-    assert_eq!((ready["peer"].as_str(), ready["via"].as_str()), (Some("machine-b"), Some("hub")));
-    let seq = ready["resolved"][0]["stateSeq"].as_u64().expect("the row carries its stateSeq");
-
-    // Past that seq nothing changes: the wait holds to the caller's timeout and says so.
-    let started = std::time::Instant::now();
-    let held = call(
-        &a,
-        method::MUX_WAIT,
-        json!({"sessions": [key], "until": ["ready"], "afterSeq": {key: seq}, "timeoutMs": 300}),
-    )
-    .await;
-    assert_eq!(held["timedOut"], json!(true), "{held}");
-    assert!(started.elapsed() >= Duration::from_millis(300), "{:?}", started.elapsed());
-
-    // A turn there ends it: the wait answers with the turn ended, well before its timeout.
-    let waiting = {
-        let a = a.clone();
-        tokio::spawn(async move {
-            let started = std::time::Instant::now();
-            let params = json!({
-                "sessions": [key], "until": ["ready"], "afterSeq": {key: seq}, "timeoutMs": 15000
-            });
-            (call(&a, method::MUX_WAIT, params).await, started.elapsed())
-        })
-    };
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    call(
-        &b,
-        method::SESSION_PROMPT,
-        json!({"sessionId": session, "prompt": [{"type": "text", "text": "turn on b"}]}),
-    )
-    .await;
-    let (ended, took) = waiting.await.unwrap();
-    assert_eq!(ended["timedOut"], json!(false), "{ended}");
-    assert!(ended["resolved"][0]["stateSeq"].as_u64() > Some(seq), "{ended}");
-    assert!(took < Duration::from_secs(10), "{took:?}");
-
-    // The far side never holds a slice past its bound, whatever the asker named.
-    let mut params = json!({"timeoutMs": 3_600_000, "afterSeq": {"anything": 4}});
-    hub_wait::receive(&mut params, &session);
-    assert_eq!(params["timeoutMs"], json!(hub_wait::SLICE.as_millis()));
-    assert_eq!(params["sessions"], json!([session]));
-    assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
 }

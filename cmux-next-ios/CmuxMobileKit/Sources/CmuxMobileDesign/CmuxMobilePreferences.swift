@@ -16,7 +16,7 @@ public enum CmuxMobilePreferences {
         public static let predictiveEchoFullScreen = "cmuxMobile.settings.predictiveEchoFullScreen"
         /// Settings → Terminal → Fit to Phone: on resizes the Mac's terminal to
         /// the phone (as before); off, the phone re-wraps it at its own width.
-        public static let terminalFitToPhone = TerminalFitDefault.globalKey
+        public static let terminalFitToPhone = "cmuxMobile.settings.terminalFitToPhone"
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"

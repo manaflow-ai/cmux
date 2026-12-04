@@ -130,11 +130,11 @@ public final class MainPaneChromeShadeView: NSView {
             shade.path = nil
             return
         }
-        // Floating panes leave out each pane's card (content with no panes yet,
-        // a loading workspace or a top page, keeps the main pane's card), as one union so holes
+        // Floating panes leave out each pane's card (content with no panes,
+        // a top page, keeps the main pane's card), as one union so holes
         // that overlap mid-motion stay unshaded.
-        if Metrics.floatingPanes, let cards = paneCards?.paneCardsInWindow, !cards.isEmpty {
-            let cut = cards.reduce(CGMutablePath()) { union, card in
+        if Metrics.floatingPanes, let paneCards {
+            let cut = paneCards.paneCardsInWindow.reduce(CGMutablePath()) { union, card in
                 let rect = convert(card.rect, from: nil), corner = min(card.radius, rect.width / 2, rect.height / 2)
                 let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
                 return (union.isEmpty ? path : union.union(path)).mutableCopy() ?? union

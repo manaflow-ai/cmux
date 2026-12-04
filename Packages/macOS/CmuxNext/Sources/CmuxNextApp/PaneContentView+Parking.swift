@@ -44,13 +44,13 @@ extension PaneContentView {
 
     /// Puts `view` on screen as the pane's content: unhides it when it is parked here, else adds it (also from another
     /// pane, a moved tab). `leaving`, retired right after, does not count as content above it.
-    func agentPaneMoveSpan(_ name: String, milliseconds: Double) { BenchSpans.mark(name, milliseconds: milliseconds) } // AgentPaneView's reparent hooks (tabs-keep-speed)
     func install(_ view: NSView, replacing leaving: NSView? = nil) {
         if AgentPageDrawnParking.install(content: view, in: contentHost, at: parkedFrame(of: view) ?? contentHost.contentBounds(for: view), fills: parkedFrame(of: view) == nil, cover: self) { needsLayout = true; return refreshNativeToolOwner() } // waited drawn: shows its last frame as it is
         guard view.superview === contentHost else {
-            BenchSpans.measure("install.frame") { view.frame = contentHost.contentBounds(for: view) }; view.autoresizingMask = [.width, .height]
-            BenchSpans.measure("install.add") { contentHost.addSubview(view) }
-            BenchSpans.measure("install.toolOwner") { refreshNativeToolOwner() }
+            view.frame = contentHost.contentBounds(for: view)
+            view.autoresizingMask = [.width, .height]
+            contentHost.addSubview(view)
+            refreshNativeToolOwner()
             if view is PaneParkableContent { view.isHidden = false } // parked in the pane it came from
             return
         }

@@ -214,21 +214,6 @@ fn a_preview_url_with_no_path_opens_the_root() {
 }
 
 #[test]
-fn github_setup_asks_again_while_the_machine_comes_up() {
-    let ask = |code: &str, attempt: u32| {
-        call(
-            c"cloud_model_github_setup_retry",
-            &json!({"code": code, "attempt": attempt, "elapsedMs": 0}),
-        )
-    };
-    let (code, body) = ask("vm_not_running", 1);
-    assert_eq!(code, OK);
-    assert_eq!(body, json!({"retryAfterMs": 2_000}));
-    let (_, body) = ask("vm_forbidden", 1);
-    assert_eq!(body, json!({"retryAfterMs": null}));
-}
-
-#[test]
 fn github_setup_checks_the_identity_builds_the_script_and_reads_the_answer() {
     let (code, body) =
         call(c"cloud_model_github_setup_validate", &json!({"name": "Ann Lee\n", "email": "\n"}));

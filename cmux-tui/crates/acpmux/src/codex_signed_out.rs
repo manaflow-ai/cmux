@@ -86,28 +86,6 @@ pub(crate) fn refusal(host: &str, harness: &str) -> String {
     )
 }
 
-/// [`refusal`] as the start's error. On a machine of the person's own it is typed as a sign-in
-/// the chat's card can start (`codex_device_sign_in.rs`: `errorKind`, `reason`, `signIn`); on a
-/// team machine, where no own sign-in is taken, it stays the plain refusal.
-pub(crate) fn refused(
-    host: &str,
-    meta: &crate::store::SessionMeta,
-    (root, home): (&Path, &Path),
-) -> crate::rpc::RpcError {
-    let (harness, session) = (meta.harness.as_str(), meta.id.as_str());
-    let machine = crate::agent_login::Machine { root: root.to_owned(), home: home.to_owned() };
-    let e = crate::rpc::RpcError::invalid_params(refusal(host, harness));
-    if machine.shared() {
-        return e;
-    }
-    e.with_data(crate::codex_device_sign_in::data(
-        harness,
-        Some(session),
-        "Sign in to Codex on this machine (its sign-in card shows a device code, or `codex \
-         login` there), then start the chat again.",
-    ))
-}
-
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "codex_signed_out_tests.rs"]
 mod tests;

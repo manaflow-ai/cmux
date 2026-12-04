@@ -50,7 +50,7 @@ use crate::cloud::wire::AGENT_SOCKET;
 use crate::github_cli_joined::{JoinedMachine, Post, ask_hub, https_post, joined_now};
 use crate::json::JsonField;
 
-const USAGE: &str = "usage: cmux github credential get|store|erase | gh [--write] [--] ARGS... | gh --auto [--] ARGS... | setup [--unset] | check [OWNER/NAME] | login [status|forget]";
+const USAGE: &str = "usage: cmux github credential get|store|erase | gh [--write] [--] ARGS... | gh --auto [--] ARGS... | setup [--unset] | login [status|forget]";
 const HOST_KEY: &str = "credential.https://github.com.helper";
 const PATH_KEY: &str = "credential.https://github.com.useHttpPath";
 /// The agent answers within this: an ask that waited 60 s in its queue is
@@ -519,7 +519,7 @@ fn lfs_op(sub: Option<&String>) -> GitOp {
 }
 
 /// The nearest `git` ancestor's operation (Linux `/proc`; up to 8 levels).
-pub(crate) fn git_op() -> GitOp {
+fn git_op() -> GitOp {
     let mut pid = std::os::unix::process::parent_id();
     for _ in 0..8 {
         let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else { break };
@@ -1190,9 +1190,45 @@ fn setup(args: &[String]) -> u8 {
     0
 }
 
+fn credential(args: &[String]) -> u8 {
+    match args {
+        [op] if op == "get" => {}
+        // Nothing is kept, so there is nothing to store or erase.
+        [op] if op == "store" || op == "erase" => {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            return 0;
+        }
+        _ => return usage("credential takes get, store or erase"),
+    }
+    let mut input = String::new();
+    if std::io::stdin().read_to_string(&mut input).is_err() {
+        return 1;
+    }
+    let workflows = std::env::var("CMUX_GITHUB_WORKFLOWS").is_ok_and(|v| v == "1");
+    let socket = Path::new(AGENT_SOCKET);
+    // The person's own GitHub login, when their Mac carried it here: first, when it reaches the
+    // repository (`github_own_login.rs`).
+    let own = own_login_token();
+    let gh = crate::github_own_login::probe_gh();
+    let token: &str = own.as_ref().map_or("", |token| token.as_str());
+    let mut probe = |repo: &str| crate::github_own_login::probe(&gh, token, repo);
+    let (out, note) = crate::github_own_login::credential_get_own_first(
+        &input,
+        git_op(),
+        workflows,
+        own.is_some().then_some((token, &mut probe as &mut dyn FnMut(&str) -> _)),
+        &mut |ask| ask_retrying(socket, ask),
+    );
+    if let Some(note) = note {
+        eprintln!("cmux github credential: {note}");
+    }
+    let _ = std::io::stdout().write_all(out.as_bytes());
+    0
+}
+
 /// The person's own GitHub login carried to this machine (`github_own_login.rs`), when `HOME`
 /// has one that passes the file checks; a file that fails them is one stderr line.
-pub(crate) fn own_login_token() -> Option<zeroize::Zeroizing<String>> {
+fn own_login_token() -> Option<zeroize::Zeroizing<String>> {
     let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)?;
     match crate::github_own_login::token(&home) {
         Ok(token) => token,
@@ -1372,7 +1408,7 @@ fn gh(args: &[String]) -> u8 {
     1
 }
 
-pub(crate) fn usage(msg: &str) -> u8 {
+fn usage(msg: &str) -> u8 {
     eprintln!("cmux github: {msg}\n{USAGE}");
     2
 }
@@ -1381,10 +1417,9 @@ pub(crate) fn usage(msg: &str) -> u8 {
 pub fn run(args: &[String]) -> u8 {
     let Some((verb, rest)) = args.split_first() else { return usage("missing verb") };
     match verb.as_str() {
-        "credential" => crate::github_cli_credential::credential(rest),
+        "credential" => credential(rest),
         "gh" => gh(rest),
         "setup" => setup(rest),
-        "check" => crate::github_machine_state::command(rest),
         "login" => crate::github_own_login::login_command(rest),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");

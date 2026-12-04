@@ -58,14 +58,6 @@ const ACTIVITY_RETRY_MAX_MS: u64 = 5_000;
 /// came up (or was swapped) later stayed `blind_report`, never paused.
 const ACTIVITY_UNSUPPORTED_RETRY_MS: u64 = 30_000;
 
-/// What the Auto mode socket runs when `_acpmux/watchdog_hold` says the VM is about to pause: every Cloud poster's
-/// idle keep-alive closes while the guest still runs, every request in flight fails, and none goes out until the
-/// resume ([`cmux_server::cloud_http::pausing_now`], cmux#68285). It was `network_changed`, which fails only the
-/// requests in flight: the idle pools (carrier ticket asks, reports, the heartbeat sender) stayed open, and the far
-/// end's answer or idle close woke the paused VM (cmuxterm-hq run 46583327754, 1 h round: `lastrcv=4` on this
-/// process's socket to `:443` at the 05:04:39Z wake).
-pub(crate) const PAUSE_HOOK: fn() = cmux_server::cloud_http::pausing_now;
-
 fn log(line: &str) {
     eprintln!("cmux-host: cloud: {line}");
 }
@@ -661,8 +653,11 @@ impl Worker {
             .and_then(|l| {
                 // Before a pause every request in flight fails at once, so none is answered into
                 // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
-                let hooks =
-                    super::auto_session_server::Hooks { now: wall_ms, log, pausing: PAUSE_HOOK };
+                let hooks = super::auto_session_server::Hooks {
+                    now: wall_ms,
+                    log,
+                    pausing: cmux_server::cloud_http::network_changed,
+                };
                 super::auto_session_server::AutoSessions::spawn(
                     l,
                     hooks,
@@ -924,7 +919,7 @@ impl Worker {
             if closed.contains(&i) {
                 continue;
             }
-            if let Some(ask) = super::carrier_keyset::ask_of_line(&line) {
+            if let Some(ask) = carrier_keyset_ask(&line) {
                 let reply = match ask {
                     Ok(kid) => {
                         self.keyset.unknown_kid(kid);
@@ -1243,8 +1238,6 @@ impl Worker {
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
         }
-        // Each machine its own hostname (it was `cmux` on every one), before anything reads it.
-        super::hostname::apply_logged(&self.paths, &bound.machine, log);
         let mut session = Session::new(&bound.machine, daemon, heartbeat)
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
@@ -1578,6 +1571,13 @@ fn github_client(bound: &Bound, key: &InstallKey) -> Result<CloudClient<PosterHt
     Ok(CloudClient::new(PosterHttp(JsonPoster::new()?), bound.clone(), key))
 }
 
+/// The kid of a `{"carrier_keyset": {"kid": ...}}` line (checked): the
+/// session host's verifier saw a grant signed by a kid it does not hold.
+fn carrier_keyset_ask(line: &str) -> Option<Result<String, String>> {
+    let msg: Value = serde_json::from_str(line).ok()?;
+    msg.get(super::carrier_keyset::REQUEST_KEY).map(super::carrier_keyset::check_ask)
+}
+
 /// The ask of a `{"github_token": {...}}` or `{"handoff_report": {...}}`
 /// line (checked), or `None` for every other line (the session's).
 fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
@@ -1587,9 +1587,6 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     }
     if let Some(ask) = msg.get(super::github_repos::REQUEST_KEY) {
         return Some(super::github_repos::ReposAsk::from_json(ask).into());
-    }
-    if let Some(ask) = msg.get(super::preview::REQUEST_KEY) {
-        return Some(Ask::Preview(super::preview::PreviewAsk::from_json(ask)));
     }
     if let Some(ask) = msg.get(super::github_status::REQUEST_KEY) {
         return Some(Ask::GithubStatus(super::github_status::check_ask(ask)));
@@ -1603,8 +1600,12 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
     }
-    if let Some(ask) = super::github_minter::machine_ask(&msg) {
-        return Some(ask);
+    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
+        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
+    }
+    if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
+        let ask = super::machine_request::check_ask(ask);
+        return Some(Ask::MachineRequest(Box::new(ask)));
     }
     if let Some(ask) = msg.get(super::mcp_call::CALL_KEY) {
         return Some(Ask::McpCall(Box::new(super::mcp_call::check_call(ask))));

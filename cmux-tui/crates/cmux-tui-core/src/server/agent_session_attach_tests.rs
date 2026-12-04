@@ -8,8 +8,7 @@
 //! with a bound session, carry no command-bearing or session params, prompts
 //! are one text block, and permission answers name only a request acpmux
 //! announced on the attachment.
-use super::agent_session_attach::{AGENT_SESSION_ATTACH_CAPABILITY, MuxAgentSessionAttachExt};
-use super::remote_relay::{MuxRemoteRelayExt, MuxRemoteRelayTestExt, revocation::MuxRevocationExt};
+use super::agent_session_attach::AGENT_SESSION_ATTACH_CAPABILITY;
 use super::*;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
@@ -2128,8 +2127,8 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
 
 // MARK: Presence
 
-/// Chat multiplayer (hq#4389): typing and view go to acpmux on the tab's own session, and who
-/// is in the chat comes back as `agent-session-presence`, for that one only.
+/// Chat multiplayer (hq#4389): the person's typing and view go to acpmux on the tab's own session,
+/// and who is in the chat comes back as `agent-session-presence`, for that session only.
 #[test]
 fn typing_and_view_go_to_the_pinned_session_and_presence_streams_back() {
     let mut fake = FakeAcpmux::start("presence");
@@ -2570,8 +2569,9 @@ fn a_fork_goes_through_a_turn_or_live_on_the_pinned_session() {
 
 /// A phone on the Cloud carrier never gets a side chat with a looser asking policy than its chat:
 /// its channel reaches only hostd's adapter commands (`phone_carrier.rs`, cmux-next-ios/SECURITY.md),
-/// not `agent-session-side` (a fork). It is refused `remote_denied`; nothing reaches acpmux. If
-/// allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
+/// and `agent-session-side` is not one of them (a side chat is a fork, which that channel is
+/// refused). The side chat is refused `remote_denied` and nothing reaches acpmux. Should a phone's
+/// side chat be allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
 #[test]
 fn a_phones_side_chat_is_refused_on_its_carrier_channel() {
     let fake = FakeAcpmux::start("side-phone");

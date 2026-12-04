@@ -43,7 +43,7 @@ const c = t("status.sendsHeld.held");
 });
 
 test("the dot's own files, ALLOWED rows, tests and galleries pass", () => {
-  expect(findInSource("agent-session/acpmux/composerStatusModel.ts", `t("status.sendsHeld.held")`, r)).toEqual([]);
+  expect(findInSource("agent-session/acpmux/ComposerStatusDot.tsx", `t("status.sendsHeld.held")`, r)).toEqual([]);
   expect(findInSource("agent-session/acpmux/Composer.tsx", `t("composer.sendingWhenReady")`, r)).toEqual([]);
   expect(findInSource("agent-session/acpmux/Other.tsx", `t("composer.sendingWhenReady")`, r)).toHaveLength(1);
   expect(findInSource("agent-session/acpmux/Other.gallery.tsx", `t("composer.sendingWhenReady")`, r)).toEqual([]);

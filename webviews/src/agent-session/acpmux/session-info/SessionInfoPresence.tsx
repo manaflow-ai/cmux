@@ -51,7 +51,7 @@ import {
 import { MemoSessionInfoPanel, MemoSessionInfoSections } from "./SessionInfo";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
-import { computerUsePreviewReserve, useComputerUsePreview } from "../computerUse/computerUsePreview";
+import { COMPUTER_USE_PREVIEW_RESERVE, useComputerUsePreview } from "../computerUse/computerUsePreview";
 import { useChangeCounts, type ReadChanges } from "./changeCounts";
 import { usageEntries } from "./usageEntries";
 import { chatPlace } from "../chatMachine";
@@ -388,9 +388,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     // Pushing, the transcript column keeps its whole-pane width every slide frame and only moves left
     // (pushKeepsColumn, sessionInfo.css). Beside the computer use card (App.tsx data-cu-preview), the column
     // keeps the card's reserve at its end, so opening rewraps no line.
-    const reserve = shell.querySelector(":scope > .acpmux-main[data-cu-preview]")
-      ? computerUsePreviewReserve(paneWidth)
-      : 0;
+    const reserve = shell.querySelector(":scope > .acpmux-main[data-cu-preview]") ? COMPUTER_USE_PREVIEW_RESERVE : 0;
     if (push && paneWidth > 0)
       shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column, reserve).width}px`);
     else shell.style.removeProperty(SESSION_INFO_COLUMN);

@@ -805,7 +805,6 @@ export class UserDO extends DurableObject<Env> {
 
   private async openSocket(request: Request, me: DeviceRow, c: CallContext): Promise<Response> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw new ApiError(426, "bad_request", "expected a WebSocket upgrade");
-    const started = Date.now();
     this.closeSockets(me.id, 4000, "replaced");
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [me.id]);
@@ -819,8 +818,6 @@ export class UserDO extends DurableObject<Env> {
     // 5 s bound) and mints a relay, one session after another, and the app gives its socket 15 s to
     // connect. A host with a few stale approved sessions and a slow billing answer never connected.
     this.ctx.waitUntil(this.resendOnOpen(me.id, c));
-    // Beside the Worker's `socket open` line: the gap between the two is the wait for this object.
-    console.log(`device-hub: socket accepted in ${Date.now() - started} ms (${this.ctx.getWebSockets().length} sockets)`);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 

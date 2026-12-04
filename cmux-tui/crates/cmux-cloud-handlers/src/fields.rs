@@ -548,9 +548,6 @@ pub struct Listed {
     pub last_api_activity_at: Option<f64>,
     /// When it last started running, unix seconds; none while paused.
     pub running_since: Option<f64>,
-    /// When the provider reported it running (its record's `running_since`), unix seconds: the row's
-    /// `running_since_ms`, and nothing else's input.
-    pub provider_running_since: Option<f64>,
     pub failure: Option<Failure>,
     /// A create the server is still retrying: its last provider error (`message` is the shown
     /// text, naming the failed tries); none once it binds or fails.
@@ -628,13 +625,6 @@ pub fn machine_list(list: &MachineList) -> Fields {
                 if let Some(obj) = row.as_object_mut() {
                     if let Some(linked) = m.linked {
                         obj.insert("linked".into(), json!(linked));
-                    }
-                    // When the provider said it runs, epoch ms: a record that exists is not yet a machine that
-                    // runs, and a start's stages tell the two apart (`cmux chat --timings`, start_stages.rs).
-                    if let Some(since) =
-                        m.provider_running_since.filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-                    {
-                        obj.insert("running_since_ms".into(), json!((since * 1000.0).round() as u64));
                     }
                     if let Some(f) = &m.pending_error {
                         obj.insert("pending_error".into(), json!({"code": f.code, "message": f.message}));

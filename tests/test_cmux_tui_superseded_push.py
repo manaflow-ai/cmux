@@ -14,7 +14,6 @@ the jobs that consume it. main, feat-cmux-next and next-batch/* runs, pull
 request runs and dispatches are never superseded.
 """
 
-import datetime
 import http.server
 import json
 import os
@@ -28,7 +27,6 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -278,44 +276,6 @@ def check_verdicts():
             got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head, {"COALESCE_BASE": base_out})
             _check(got == "false", f"tree-preflight: a coalesce window's build of a moved feat-cmux-next push builds "
                    f"(base {base_out!r}: {got!r}, want 'false')")
-        # A window's one build skips when a feat-cmux-next dispatch (request-nightly-next.sh's backfill) started
-        # within CMUX_TUI_WINDOW_DISPATCH_GAP_MIN and has not failed: that run builds the tip (2026-11-30: 3 of 7
-        # window builds rebuilt it 3-27 min later). An old, failed or cancelled dispatch, gap 0 and a failed
-        # lookup keep the build.
-        runs_path = "actions/workflows/cmux-tui-artifacts.yml/runs"
-
-        def dispatch_run(minutes_ago, status="in_progress", conclusion=None):
-            created = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes_ago)
-            return (200, {"workflow_runs": [{"id": 7, "head_sha": newer, "status": status, "conclusion": conclusion,
-                                             "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ")}]})
-
-        gap_cases = [
-            ("an in-flight dispatch 24 min old supersedes", dispatch_run(24), "40", "true"),
-            ("a successful dispatch 27 min old supersedes", dispatch_run(27, "completed", "success"), "40", "true"),
-            ("a dispatch 55 min old keeps", dispatch_run(55), "40", "false"),
-            ("a failed dispatch keeps", dispatch_run(10, "completed", "failure"), "40", "false"),
-            ("a cancelled dispatch keeps", dispatch_run(10, "completed", "cancelled"), "40", "false"),
-            ("no dispatch keeps", (200, {"workflow_runs": []}), "40", "false"),
-            ("a failed lookup keeps", (500, {"message": "boom"}), "40", "false"),
-            ("a rate-limited lookup keeps", (403, {"message": "rate limited"}), "40", "false"),
-            ("gap 0 keeps without a lookup", dispatch_run(5), "0", "false"),
-        ]
-        for why, runs, gap, want in gap_cases:
-            api.reset({runs_path: runs, "git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
-            got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head,
-                            {"COALESCE_BASE": newer, "CMUX_TUI_WINDOW_DISPATCH_GAP_MIN": gap})
-            _check(got == want, f"tree-preflight: window build, {why} ({got!r}, want {want!r})")
-            if gap == "0":
-                _check(api.requests == [], f"tree-preflight: gap 0 asks the API nothing ({api.requests})")
-        # A re-run (a requested build of this commit) never asks.
-        api.reset({runs_path: dispatch_run(5)})
-        got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head,
-                        {"COALESCE_BASE": newer, "CMUX_TUI_WINDOW_DISPATCH_GAP_MIN": "40", "RUN_ATTEMPT": "2"})
-        _check(got == "false" and api.requests == [],
-               f"tree-preflight: a re-run of a window build is kept without the dispatch lookup ({got!r})")
-        _check("vars.CMUX_TUI_WINDOW_DISPATCH_GAP_MIN || '40'" in str(preflight_step.get("env", {})
-                                                                       .get("CMUX_TUI_WINDOW_DISPATCH_GAP_MIN")),
-               "tree-preflight sets the window dispatch gap (default 40, '0' off)")
         api.reset({"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
         got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head, {"COALESCE_BASE": ""})
         _check(got == "true", f"tree-preflight: with coalescing off, a moved feat-cmux-next push skips ({got!r})")
@@ -497,9 +457,7 @@ def check_preflight_consumers():
             output = os.path.join(tmp, "out")
             open(output, "w").close()
             env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": output,
-                   "EVENT_NAME": "push", "REF": ref, "STALE": stale,
-                   # The step reads the head message from the event (HEAD_MESSAGE), not `git log`.
-                   "HEAD_MESSAGE": "x\n\nCmux-Daemon-Tests: run"})
+                   "EVENT_NAME": "push", "REF": ref, "STALE": stale})
             subprocess.run(["bash", "-e", "-c", policy["run"]], cwd=tmp, env=env, check=True, capture_output=True)
             got = dict(l.split("=", 1) for l in open(output).read().splitlines()).get("daemon_tests")
             _check(got == want, f"daemon-policy with stale={stale} on {ref} -> daemon_tests {got!r}, want {want!r}")

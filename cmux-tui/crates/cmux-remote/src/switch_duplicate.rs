@@ -147,10 +147,6 @@ impl FrameLink for PumpedLink {
         self.inner.terminal_control_drain_active()
     }
 
-    fn frame_version(&self) -> u8 {
-        self.inner.frame_version()
-    }
-
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         self.inner.send(frame).await
     }
@@ -268,10 +264,6 @@ impl FrameLink for DuplicatingLink {
 
     fn terminal_control_drain_active(&self) -> bool {
         self.primary.terminal_control_drain_active()
-    }
-
-    fn frame_version(&self) -> u8 {
-        self.primary.frame_version()
     }
 
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {

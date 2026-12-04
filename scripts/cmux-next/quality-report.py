@@ -1104,10 +1104,7 @@ def history_row(r: Dict[str, Any]) -> Dict[str, Any]:
             "journey_red": (r.get("first_user_journey") or {}).get("red_cells"),
             "journey_cells": (r.get("first_user_journey") or {}).get("cells"),
             # cmuxterm-hq NOW reads this for quality.v2_home_blind_h, the hours since a night's gate home wrote.
-            "v2_home": (r.get("v2_home") or {}).get("status"),
-            # The marked v2 gates that failed (no measure; cmux#70626's acpmux-lib OOM): a night with any is not done.
-            "v2_failed": sum(1 for g in (r.get("god_vs_small") or {}).get("rows") or []
-                             if isinstance(g, dict) and g.get("status") == "failed")}
+            "v2_home": (r.get("v2_home") or {}).get("status")}
 
 
 def sticky_history(old_body: str) -> List[Dict[str, Any]]:
@@ -1119,15 +1116,8 @@ def sticky_history(old_body: str) -> List[Dict[str, Any]]:
     return [h for h in history if isinstance(h, dict)] if isinstance(history, list) else []
 
 
-def row_done(h: Dict[str, Any]) -> bool:
-    """A night's row is done when its gate home wrote and no marked v2 gate failed. 2026-12-01: the 00:20Z run
-    wrote its home with the acpmux-lib gates failed (OOM), and done-today then skipped every later nightly-next run
-    that day, the fix's included. A row from before v2_failed was recorded is not done, so it is measured again."""
-    return h.get("v2_home") == "wrote" and h.get("v2_failed") == 0
-
-
 def sticky_done_today(old_body: str, today: str) -> bool:
-    return any(h.get("at") == today and row_done(h) for h in sticky_history(old_body))
+    return any(h.get("at") == today and h.get("v2_home") == "wrote" for h in sticky_history(old_body))
 
 
 def sticky_body(r: Dict[str, Any], md: str, old_body: str) -> str:
@@ -1163,8 +1153,9 @@ def write_sticky(r: Dict[str, Any], md: str, repo: str, run: Callable = subproce
     if own:
         old_body = own[0].get("body") or ""
         row = history_row(r)
-        if any(h.get("at") == row["at"] and row_done(h) for h in sticky_history(old_body)) and not row_done(row):
-            print(f"quality-report: kept the sticky's {row['at']} done v2 home row; this run's home did not write or a gate failed")
+        if any(h.get("at") == row["at"] and h.get("v2_home") == "wrote" for h in sticky_history(old_body)) \
+                and row.get("v2_home") != "wrote":
+            print(f"quality-report: kept the sticky's {row['at']} written v2 home row; this run did not write it")
             return f"#{own[0]['number']}"
     body = sticky_body(r, md, own[0]["body"] if own else "")
     if own:

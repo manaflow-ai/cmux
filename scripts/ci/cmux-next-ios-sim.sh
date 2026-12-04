@@ -42,8 +42,7 @@
 #   build   CmuxMobileLinkFFI.xcframework, xcodegen, and the app for the
 #           simulator (Demo: optimized, with the DEBUG developer surface); then
 #           boot one iPhone, install, launch, screenshot.
-#   test    build, plus CmuxMobileKit's tests on that iPhone (build-for-testing, then
-#           test-without-building, each timed in the summary).
+#   test    build, plus `xcodebuild test` of CmuxMobileKit on that iPhone.
 #           Optional arguments after it (each one `--arg`; the controller's
 #           argument pattern has no spaces, so lists are comma-separated):
 #             only=TARGET/SUITE[,TARGET/SUITE...]   run only those kit tests
@@ -802,16 +801,9 @@ fi
 # pinned xcodegen's temp dir and, once made, the simulator device set.
 xcodegen_dir=""
 sims=""
-sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
 perf_udid=""
 cleanup() {
   local result=$?
-  if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
-  if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
-    note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
-    if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
-    result=1
-  fi
   rm -f "${TMPDIR:-/tmp}/cmux-sim-display.$$."* 2>/dev/null || true  # sim_display's answers
   # A cancelled UI test profile: stop xctrace before its simulator goes.
   if [[ -n "${profile_waiter:-}" ]]; then kill "$profile_waiter" 2>/dev/null || true; fi
@@ -908,8 +900,6 @@ sim_create() {
   local attempt udid
   for attempt in 1 2 3; do
     if udid="$(sim_create_once "$@")"; then
-      # The simulator process bound (sim_proc_bound.py) follows every device the step makes.
-      if [[ -n "${work:-}" ]]; then printf '%s\n' "$udid" >>"$work/sim-proc-udids" || true; fi
       printf '%s\n' "$udid"
       return 0
     fi
@@ -1012,19 +1002,11 @@ if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
   sims="$(sim_set_dir "$work" "$(df -P "$work" | awk 'NR==2 {print $6}')")"
-  rm -f "$work/sim-proc-udids" "$work/sim-proc-bound.json"  # a kept work dir's, from another step
   sim_name=cmux-next-ios-sim
   if [[ "$mode" == screen-proof ]]; then
     sim_name="screen-proof-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
   fi
   udid="$(sim_create "$sim_name" "$device_type" "$runtime" "$sims")"
-  # A bound on the processes the step's simulators run (CMUX_SIM_PROC_CAP, default 400; a healthy app runs under
-  # 60): on 2026-12-01 one UI-test simulator held about 6,600 WebContent processes and used up its macOS user's
-  # process limit, so every other job of that user on the Mac failed to fork. Past the bound the device is shut
-  # down and the step fails with the top processes (cleanup's summary row). Guard: tests/test_sim_proc_bound.py.
-  python3 -I scripts/ci/sim_proc_bound.py watch --set-dir "$sims" --udids "$work/sim-proc-udids" \
-    --cap "${CMUX_SIM_PROC_CAP:-400}" --report "$work/sim-proc-bound.json" >/dev/null 2>&1 &
-  sim_proc_watch=$!
 fi
 # A device type with two displays (iPhone Duo, the iOS 27.2 runtime's fallback phone) refuses
 # `io UDID screenshot` and `recordVideo` with "Cannot choose between 2 displays" (exit 22) unless
@@ -1703,44 +1685,25 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$test_udid" "kit test"
   # Swift Testing starts every test at once in one runner; on a shared Mac the wall-clock tests (time limits,
   # deadlines) then starve and fail a different set each run. The width is the cores, as package-test-lane.sh caps
-  # it; TEST_RUNNER_ carries it to the simulator's test process (set just before the test run below).
-  # Guard: tests/test_ci_kit_test_width.py.
-  # Xcode's build/test split (Leo, 2026-11-29, ask-8897af0345: "the xcode build to test test without building
-  # whatever"): build-for-testing once, then test-without-building runs its .xctestrun, so the build and the tests
-  # each get their own time in the summary and a test-only rerun on this DerivedData builds nothing.
-  # Guard: tests/test_ios_sim_kit_build_test_split.py.
-  # A stale precompiled module in the kept dd-test is cleared and the build runs ONE more time, as dd and dd-ui are
+  # it; TEST_RUNNER_ carries it to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
+  # A stale precompiled module in the kept dd-test is cleared and the tests run ONE more time, as dd and dd-ui are
   # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
   # modified since the module file ... (size changed from expected 307661 to 307670)", steps 5c6e1116 and 7e3195c5
   # on aws-m4pro-7, 2026-11-30) and the suite died at compile time with no test run. Any other failure is the
   # verdict. xcodebuild refuses a result bundle path that exists. Guard: tests/test_ios_sim_warm_dd.py.
-  kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
-  kit_build_t0=$SECONDS
-  compile_open "CmuxMobileKit tests, build-for-testing"
+  kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
   for kit_try in 1 2; do
     test_status=0
-    (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${kit_xcb[@]}") >"$work/test.log" 2>&1 || test_status=$?
+    (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
+      -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
+      -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1 || test_status=$?
     if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
       break
     fi
-    note "- stale precompiled modules in $dd_root/dd-test: cleared, built again"
+    note "- stale precompiled modules in $dd_root/dd-test: cleared, tested again"
     bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
-  done
-  compile_close
-  kit_build_s=$((SECONDS - kit_build_t0))
-  kit_test_s=0
-  if [[ $test_status -eq 0 ]]; then
-    kit_test_t0=$SECONDS
-    kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
     rm -rf "$work/kit.xcresult"
-    (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
-      -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
-    kit_test_s=$((SECONDS - kit_test_t0))
-  else
-    tail -60 "$work/test.log"
-  fi
-  note "- CmuxMobileKit tests: build-for-testing ${kit_build_s} s, test-without-building ${kit_test_s} s"
+  done
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true
   xcrun simctl delete "$test_udid" >/dev/null 2>&1 || true
   test_udid=""
@@ -2283,32 +2246,18 @@ if [[ "$mode" == chief-live-perf || "$mode" == chief-live-perf-baseline ]]; then
   note "## Chief live layout ($mode): three runs, one warm-up + three samples per run"
   note "- harness sha256: $(shasum -a 256 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift | awk '{print $1}')"
   perf_status=0
-  # One build-for-testing, then each run is test-without-building on its products (the build/test split,
-  # ask-8897af0345): three build-and-test runs each re-checked the whole package graph first.
-  perf_xcb=(-scheme CmuxMobileKit-Package -destination "id=$perf_udid,arch=arm64"
-    -enableCodeCoverage NO -parallel-testing-enabled NO
-    -only-testing:CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests
-    -derivedDataPath "$dd_root/dd-chief-perf" CODE_SIGNING_ALLOWED=NO "${perf_flags[@]}")
-  set +e
-  perf_build_t0=$SECONDS
-  compile_open "Chief benchmark, build-for-testing"
-  (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${perf_xcb[@]}") > "$out/bench/chief-live-build.log" 2>&1
-  perf_build_status=$?
-  compile_close
-  set -e
-  note "- build-for-testing: exit $perf_build_status, $((SECONDS - perf_build_t0)) s"
-  if [[ "$perf_build_status" -ne 0 ]]; then
-    tail -60 "$out/bench/chief-live-build.log"
-    perf_status=$perf_build_status
-  fi
   for run in 1 2 3; do
-    [[ "$perf_status" -eq 0 ]] || break
     # TEST_RUNNER_ forwards this opt-in to the simulator test process. No
     # controller env allowlist change is needed: the mode owns the setting.
     # Keep one simulator and DerivedData for all runs; only the result path varies.
     set +e
-    (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_CMUX_CHIEF_LIVE_PERF=1 TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 xcodebuild test-without-building \
-      "${perf_xcb[@]}" -resultBundlePath "$out/bench/chief-live-$run.xcresult") > "$out/bench/chief-live-$run.log" 2>&1
+    (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_CMUX_CHIEF_LIVE_PERF=1 TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 xcodebuild test \
+      -scheme CmuxMobileKit-Package -destination "id=$perf_udid,arch=arm64" \
+      -enableCodeCoverage NO -parallel-testing-enabled NO \
+      -only-testing:CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests \
+      -derivedDataPath "$dd_root/dd-chief-perf" \
+      -resultBundlePath "$out/bench/chief-live-$run.xcresult" \
+      CODE_SIGNING_ALLOWED=NO "${perf_flags[@]}") > "$out/bench/chief-live-$run.log" 2>&1
     run_status=$?
     set -e
     note "- run $run: xcodebuild exit $run_status"

@@ -2444,34 +2444,6 @@ class LaunchFailureTest(unittest.TestCase):
         said = hv.launch_failure(os.getpid(), [])
         self.assertEqual(said, "app launch: running True\nno output from the copy")
 
-    def test_a_settings_writer_that_never_connects_names_the_copys_logs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            err = root / "app.stderr.log"
-            err.write_text("cmux: daemon start refused: socket path too long\n")
-            home = root / "local" / "home"
-            home.mkdir(parents=True)
-            (home / "daemon.log").write_text("acpmux: bind /tmp/x.sock: Address already in use\n")
-            bundled = root / "cmux.app" / "Contents"
-            bundled.mkdir(parents=True)
-            (bundled / "daemon.log").write_text("inside the bundle\n")
-            side = unittest.mock.Mock()
-            side.logs.return_value = [str(err)]
-            side.dir.return_value = root
-            gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
-                       "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
-            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
-                    unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
-                with self.assertRaises(hv.LookError) as caught:
-                    hv.set_theme("/tmp/look.sock", "light", side, os.getpid())
-        text = str(caught.exception)
-        self.assertIn("settings are not available", text)
-        self.assertIn("app launch: running True", text)
-        self.assertIn("socket path too long", text)
-        self.assertIn("Address already in use", text)
-        self.assertNotIn("inside the bundle", text)
-        self.assertGreater(hv.error_chars(hv.LookError(text)), 500)
-
     def test_the_socket_wait_raises_the_why_and_the_receipt_keeps_it(self):
         side = unittest.mock.Mock()
         side.logs.return_value = []

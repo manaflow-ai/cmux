@@ -4,7 +4,6 @@ use crate::provider::{Frame, PROVIDER_VERSION, ProviderSecret, read_frame, write
 fn hello(secret: &str) -> Frame {
     Frame::Hello {
         version: PROVIDER_VERSION,
-        version_min: None,
         provider_id: "app".into(),
         install_id: "install".into(),
         secret: ProviderSecret::new(secret),

@@ -3,6 +3,29 @@
 import { pageError, type PageClient, type PageHandler } from "../shared/pageClient";
 import { CLIPBOARD_WRITE, IconPickerOps, type PickerSession } from "./host";
 
+export const MOCK_SYMBOLS = [
+  "star",
+  "star.fill",
+  "heart",
+  "heart.fill",
+  "folder",
+  "folder.fill",
+  "terminal",
+  "terminal.fill",
+  "globe",
+  "house",
+  "gearshape",
+  "bolt",
+  "flame",
+  "leaf",
+  "hammer",
+  "wrench.and.screwdriver",
+  "person.crop.circle",
+  "bubble.left.and.bubble.right",
+  "cloud",
+  "server.rack",
+];
+
 export class MockIconPickerHost implements PageClient {
   readonly calls: { op: string; params: unknown }[] = [];
   prefs: unknown = null;

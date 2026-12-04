@@ -28,3 +28,5 @@ export const dialogCorner = defineExperiment({
   },
   defaultArm: "page",
 });
+
+export type DialogCorner = keyof typeof dialogCorner.arms;

@@ -395,7 +395,7 @@ public final class SidebarDocStore {
         }
     }
 
-    /// Unpin: workspaces move to the top of their own machine section; groups return to their previous place.
+    /// Unpin: each item moves to the end of its own machine section.
     public func unpin(_ items: [String], title: String) {
         guard !items.isEmpty else { return } // nothing placed yet to move (an adopt is on the way)
         send(.unpin(items, key: Self.newKey()), title: title) { remote, key, _ in

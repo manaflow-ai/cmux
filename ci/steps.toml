@@ -41,15 +41,13 @@ verdict = "no machine: the one check may_merge reads"
 # bin leads the steps' PATH. A warm tree will hold this already; until then it is a few seconds a job.
 [setup]
 linux = '''
-# The modules the contract tests and shell guards import, pinned as scripts/ci/run_ci_guards.py's PYTHON_PACKAGES:
-# PyYAML (the workflow parser) and bashlex (tests/check_ghostty_zig_workflows.py, which
-# shell-guards-reading-changes reaches through tests/test_ghostty_zig_version_sync.sh). A machine whose python3
-# already has both versions needs nothing; any other gets a venv beside what its python3 has.
-if python3 -c 'import sys, yaml; from importlib.metadata import version; sys.exit(yaml.__version__ != "6.0.3" or version("bashlex") != "0.18")' 2>/dev/null; then
-  echo "python3 already has PyYAML 6.0.3 and bashlex 0.18"
+# The workflow parser the contract tests import (PyYAML, pinned). A machine whose python3 already has
+# that version needs nothing; any other gets a venv beside what its python3 has.
+if python3 -c 'import sys, yaml; sys.exit(yaml.__version__ != "6.0.3")' 2>/dev/null; then
+  echo "python3 already has PyYAML 6.0.3"
   exit 0
 fi
-bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3 bashlex==0.18
+bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
 # the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
@@ -3710,7 +3708,6 @@ inputs = [
   "cmux-tui/crates/acpmux/src/share_host/*",
   "cmux-tui/crates/acpmux/src/stats/*",
   "cmux-tui/crates/acpmux/src/store/*",
-  "cmux-tui/crates/acpmux/src/store/cold_segments/*",
   "cmux-tui/crates/acpmux/src/store/journal_store/*",
   "cmux-tui/crates/acpmux/src/stress/*",
   "cmux-tui/crates/acpmux/src/subscription_store/*",

@@ -1005,7 +1005,7 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
-        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
+        if work.turn.is_some() && super::super::tap::logged_from_the_model(&e) {
             work.heard_at = e.at;
             if let Some(update) = e.msg.pointer("/params/update") {
                 super::super::stalled_turn::track_tool(&mut work.open_tools, update);
