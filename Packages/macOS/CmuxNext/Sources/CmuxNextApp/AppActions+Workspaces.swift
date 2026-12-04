@@ -316,7 +316,8 @@ extension AppActions {
                 if shownAtPress, services.workspace(id: id) != nil, let controller, controller.state.workspaceID == selected.afterPress {
                     services.windows.registry.closeSelection.repairing { services.windows.show(workspaceID: id, in: controller.state) } // the close's selection, no gesture
                 }
-            })
+            },
+            closeTarget: offline ? nil : (daemon, !workspace.ephemeral, services.machines.reopenCoordinator))
         return flow.effect(id, asks: invocation.asksIfRunning) { ClosingWorkspaces.shared.end(id, refused: true, reason: WorkspaceClose.shownReason($0), in: controller?.window) }
     }
 
