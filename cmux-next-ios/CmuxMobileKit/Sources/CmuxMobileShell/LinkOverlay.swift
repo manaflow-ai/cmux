@@ -15,8 +15,9 @@ struct LinkOverlayHost: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .topTrailing) {
             if overlaySwitch == "on" {
+                // Under the top bar's row of 44 pt buttons, so it never hides a control or a title.
                 LinkOverlay(store: store)
-                    .padding(.top, 2)
+                    .padding(.top, theme.metrics.glassButton + 10)
                     .padding(.trailing, 8)
                     .allowsHitTesting(false)
                     .ignoresSafeArea(.keyboard)
@@ -56,6 +57,9 @@ private struct LinkOverlay: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        // A hairline and a soft shadow: the material alone is near white on a white page.
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(theme.colors.separator.color, lineWidth: 0.5) }
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("debug.linkOverlay")
         .task { await store.followLinkReports() }

@@ -336,6 +336,20 @@
         "ko": {"stringUnit": {"state": "translated", "value": "이 페이지가 열려 있는 동안 실시간으로 업데이트됩니다. 직접 경로는 릴레이 없이 Mac에 연결됩니다. TURN 또는 HTTPS 릴레이는 모든 키 입력을 서버를 거쳐 전달하므로 지연이 늘어납니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "このページを開いている間はリアルタイムで更新されます。直接経路はリレーを使わずに Mac に届きます。TURN または HTTPS リレーではキー入力ごとにサーバーを経由するため、遅延が増えます。"}}
       }
+    },
+    "mobile.link.median": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "median %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Median %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "médiane %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الوسيط %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "mediana %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "中位數 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "中位数 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중앙값 %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "中央値 %@"}}
+      }
     }
   },
   "version": "1.0"

@@ -68,12 +68,14 @@ private struct LinkReportRows: View {
             }
         }
         row(String(localized: "mobile.link.row.roundTrip", defaultValue: "Round trip", bundle: .module)) {
-            Text(verbatim: measured(report.rttMillis, median: report.rttP50Millis) ?? measuring)
+            measured(report.rttMillis, median: report.rttP50Millis)
         }
         row(String(localized: "mobile.link.row.echo", defaultValue: "Keystroke echo", bundle: .module)) {
-            Text(verbatim: report.echoSamples > 0
-                ? measured(report.echoMillis, median: report.echoP50Millis) ?? measuring
-                : String(localized: "mobile.link.noEcho", defaultValue: "No keystrokes yet", bundle: .module))
+            if report.echoSamples > 0 {
+                measured(report.echoMillis, median: report.echoP50Millis)
+            } else {
+                Text(verbatim: String(localized: "mobile.link.noEcho", defaultValue: "No keystrokes yet", bundle: .module))
+            }
         }
         row(String(localized: "mobile.link.row.candidates", defaultValue: "Candidates", bundle: .module)) {
             Text(verbatim: [report.transportTitle, report.candidates].compactMap(\.self).joined(separator: " · "))
@@ -90,13 +92,28 @@ private struct LinkReportRows: View {
         String(localized: "mobile.link.measuring", defaultValue: "Measuring…", bundle: .module)
     }
 
-    /// `9 ms (median 11 ms)`; just `9 ms` with no median yet, nil with nothing measured.
-    private func measured(_ last: UInt32?, median: UInt32?) -> String? {
-        guard let last else { return median.map(MacLinkReport.millis) }
-        let now = MacLinkReport.millis(last)
-        guard let median else { return now }
-        let mid = MacLinkReport.millis(median)
-        return String(localized: "mobile.link.withMedian", defaultValue: "\(now) (median \(mid))", bundle: .module)
+    /// `9 ms (median 11 ms)` on one line when it fits beside the row's title, else `9 ms` over a smaller
+    /// `median 11 ms` (a slow relay's three-digit times on a 6.3-inch phone); just `9 ms` with no
+    /// median yet, Measuring… with nothing measured.
+    @ViewBuilder
+    private func measured(_ last: UInt32?, median: UInt32?) -> some View {
+        if let last, let median {
+            let now = MacLinkReport.millis(last)
+            let mid = MacLinkReport.millis(median)
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: String(localized: "mobile.link.withMedian", defaultValue: "\(now) (median \(mid))", bundle: .module))
+                    .lineLimit(1)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(verbatim: now)
+                    Text(verbatim: String(localized: "mobile.link.median", defaultValue: "median \(mid)", bundle: .module))
+                        .font(theme.type.meta.monospacedDigit())
+                }
+            }
+        } else if let value = last ?? median {
+            Text(verbatim: MacLinkReport.millis(value))
+        } else {
+            Text(verbatim: measuring)
+        }
     }
 
     private func row(_ title: String, @ViewBuilder value: () -> some View) -> some View {
