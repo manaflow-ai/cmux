@@ -39,6 +39,32 @@ extension RoomMembership {
         }
     }
 
+    /// The spaces a window has (Lawrence 2026-12-03: "each window should have its own space"): `current`, the one it
+    /// shows, and each room in `order` one of its own workspaces `ids` is in; a Home is in every space's view, so it
+    /// adds none. One ``WorkspaceLookup`` for the pass and one follower set per session, and the walk ends once every
+    /// room in `order` is found (field hang 68046daecf: a sidebar pass must not look each workspace up on its own).
+    @MainActor public func spaces(of ids: [String], current: ProfileID, order: [ProfileID], local: DaemonStore,
+                                  remotes: @escaping () -> [DaemonStore]) -> [ProfileID] {
+        var missing = Set(order).subtracting([current]), lookup = WorkspaceLookup(local, remotes: remotes)
+        var followed: [String: Set<ProfileID>] = [:]
+        for id in ids where !missing.isEmpty {
+            guard let (model, store) = lookup.find(id), let session = store.registryID else { continue }
+            // A Home is read only for a room not found yet: `isAnyHome` walks the workspace's panes.
+            if let pin = pinned(Workspace(model, session: session)) {
+                if missing.contains(pin), !model.isAnyHome { missing.remove(pin) }
+                continue
+            }
+            let rooms: Set<ProfileID>
+            if let known = followed[session] { rooms = known } else {
+                let following = Set(follows.filter { $0.value.contains(session) }.keys)
+                rooms = following.isEmpty ? [.defaultProfile] : following
+                followed[session] = rooms
+            }
+            if !rooms.isDisjoint(with: missing), !model.isAnyHome { missing.subtract(rooms) }
+        }
+        return order.filter { !missing.contains($0) }
+    }
+
     /// The workspaces of `store` that room `profile` shows, each qualified by `store` itself: never looked up again by id
     /// (field hangs 68046daecf, 8037fb8209). A store with no registry id yet shows all of them.
     @MainActor public func listed(_ store: DaemonStore, in profile: ProfileID) -> [WorkspaceModel] {

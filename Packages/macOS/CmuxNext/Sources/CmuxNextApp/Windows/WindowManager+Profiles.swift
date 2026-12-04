@@ -64,12 +64,13 @@ extension WindowManager {
     /// other way (a palette or notification pick, a drag, Merge All Windows) joins this window's view as a pin, so
     /// the sidebar never swaps out unasked. No settings layer (a headless host) shows it.
     var spacesShown: Bool { services.settings.map { $0.snapshot.sidebarSections.showSpaces } ?? true }
-    /// The window's own spaces (`RoomMembership.spaces`, from its saved workspaces and space): its sidebar, title and space steps list only these.
+    /// The window's own spaces (`RoomMembership.spaces`: its space and its workspaces', during the launch from its saved list), which its
+    /// sidebar, title and space steps list; every space until the personal state loads (the strip's seed). One list read per daemon a pass.
     func spaces(of state: WindowState) -> [ProfileID] {
-        let order = services.machines.local.store.profileIDs, machines = services.machines, hidden = incognitoSpaceMarks.hidden(except: incognitoSpaces[state.id])
-        guard order.count > 1, let membership = WindowProfiles.membership(machines) else { return order.isEmpty ? [] : [state.profileID] }
-        let owned = (registry.value.window(state.id)?.ownedIDs ?? []).lazy.compactMap { id in WindowProfiles.qualified(id, machines: machines).map { (id: id, workspace: $0) } }
-        return membership.spaces(of: owned, current: state.profileID, order: order) { self.services.workspace(id: $0)?.isAnyHome != true }.filter { !hidden.contains($0.rawValue) }
+        let machines = services.machines, hidden = incognitoSpaceMarks.hidden(except: incognitoSpaces[state.id]), order = machines.local.store.profileIDs.filter { !hidden.contains($0.rawValue) }
+        guard order.count > 1, let membership = WindowProfiles.membership(machines) else { return order }
+        return membership.spaces(of: registry.value.window(state.id)?.ownedIDs ?? registry.provisional[state.id] ?? [], current: state.profileID, order: order,
+                                 local: machines.local.store) { machines.remoteDaemons.map(\.store) }
     }
     /// Whether `state`'s window keeps its view when one of its workspaces of another space is picked (a pin into the
     /// shown space): the switcher is hidden and the person has not changed this window's space with a space action.
