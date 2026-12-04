@@ -166,8 +166,10 @@ final class AppReviewGateUITests: XCTestCase {
         XCTAssertTrue(home.exists, "the tab bar must have Home")
         XCTAssertTrue(home.isSelected, "a launch on Home must show Home")
         capture("home-01", app)
+        // Feed is hidden as v1 ships (FeedGate, 2026-12-03): judged only when the build shows it.
         for tab in ["Workspaces", "Feed", "Settings", "Home"] {
             let button = app.tabBars.buttons[tab]
+            if tab == "Feed", !button.exists { continue }
             XCTAssertTrue(button.exists, "the tab bar must have \(tab); on screen: \(onScreen(app))")
             guard button.exists else { continue }
             button.tap()
