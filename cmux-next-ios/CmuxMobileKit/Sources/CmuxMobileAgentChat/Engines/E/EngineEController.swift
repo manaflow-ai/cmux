@@ -469,6 +469,10 @@ final class EngineEController: UIViewController, ChatTranscriptScrolling, ChatBe
     /// but it is not the engine's to lend out by offset alone.
     var benchScrollView: UIScrollView? { nil }
 
+    /// The chat's own view (the web view is hidden until the page paints): the bench measures the attached chat
+    /// that covers the window's centre, so the tab pager's neighbour chats are skipped.
+    var benchView: UIView? { viewIfLoaded }
+
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
         guard let drawn = drawnRows else { return [] }
         let origin = ChatBenchRows.drawnFrame(webView, in: window).origin
