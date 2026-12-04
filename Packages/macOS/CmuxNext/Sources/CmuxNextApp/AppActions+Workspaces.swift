@@ -272,8 +272,8 @@ extension AppActions {
             mayAsk: { !pinned.isEmpty || WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
             // The question, when it is pinned or a terminal runs a program: on the window that lists the workspace, above its pages.
             question: {
-                guard var prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398): a Return typed into the terminal before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard let prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
                 return {
                     await withCheckedContinuation { answer in
                         DestructiveConfirmation.present(prompt, in: controller?.window ?? services.windows.active?.window,
