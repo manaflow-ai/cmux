@@ -88,3 +88,40 @@ fn the_common_queries_keep_their_first_row() {
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
 }
+
+/// "top" means Move Workspace to Top (Lawrence 2026-12-03: "my intention is usually always 'move to
+/// top'"). Cmd-Shift-P "remove from top" and "top" listed Add Workspace to Top/Remove from Top
+/// first, a toggle of the sidebar's top rows that he read as "move to top section". The top rows
+/// are dragged into and out of (Leo 2026-11-22), so that toggle is not a palette row; Move
+/// Workspace to Top leads every "top" query, over Scroll to Top and the dock's edges.
+#[test]
+fn top_means_move_workspace_to_top() {
+    for query in ["top", "to top", "move to top", "move workspace to top"] {
+        let order = top(query, 5);
+        assert_eq!(
+            order.first().map(String::as_str),
+            Some("action:palette.moveWorkspaceToTop"),
+            "{query:?}: {order:?}"
+        );
+    }
+    for query in ["top", "add to top", "remove from top"] {
+        let order = ranked(query);
+        assert!(!order.iter().any(|id| id == "action:workspace.toggleTop"), "{query:?}: {order:?}");
+    }
+}
+
+/// "pin" is Pin Workspace, the way to keep a workspace at the top of the sidebar, ahead of the
+/// tab, group and screen pins; "stick" and "keep" find it too.
+#[test]
+fn pin_means_pin_workspace() {
+    for query in ["pin", "pin workspace", "stick"] {
+        let order = top(query, 5);
+        assert_eq!(
+            order.first().map(String::as_str),
+            Some("action:palette.toggleWorkspacePin"),
+            "{query:?}: {order:?}"
+        );
+    }
+    let keep = top("keep", 12);
+    assert!(keep.iter().any(|id| id == "action:palette.toggleWorkspacePin"), "\"keep\": {keep:?}");
+}
