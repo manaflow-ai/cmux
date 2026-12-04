@@ -625,6 +625,27 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatEmptyStateFit.swift",
         "cmux-next-ios/UITests/AgentChatStartOnSendUITests.swift"
       ]
+    },
+    {
+      "id": "chat-content-pinned-to-composer",
+      "title": "On every chat surface, what sits right above the composer stays right above it, frame for frame, through the keyboard showing, hiding and an interactive dismissal and the composer growing, at the newest message and mid-history",
+      "source": ["aziz:I36"],
+      "kit": [],
+      "ui": ["ChatBottomPinUITests", "ComposerGrowKeepsTranscriptUITests"],
+      "swift": [{"package": "Packages/iOS/CmuxMobileSupport", "filter": "ChatBottomPinTests"}],
+      "paths": [
+        "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ChatBottomPin.swift",
+        "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+BottomPin.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+        "cmux-next-ios/UITests/ChatBottomPinUITests.swift"
+      ]
     }
   ]
 }
