@@ -5,7 +5,7 @@ public import Foundation
 /// The web links of a workspace's status entries (Open All Workspace PR
 /// Links): the `pr` entry's first (`cmux workspace status set pr <text>`),
 /// then the other entries', in order, each link once. Only http and https.
-public struct WorkspacePullRequestLinks {
+nonisolated public struct WorkspacePullRequestLinks {
     public let urls: [URL]
 
     public init(_ entries: [WorkspaceStatus.Entry]) {

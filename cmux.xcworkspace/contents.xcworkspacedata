@@ -17,6 +17,9 @@
          location = "group:CmuxAgentCursor">
       </FileRef>
       <FileRef
+         location = "group:CmuxAgentCursorKit">
+      </FileRef>
+      <FileRef
          location = "group:CmuxAgentQuestion">
       </FileRef>
       <FileRef
