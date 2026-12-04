@@ -1077,6 +1077,8 @@ inputs = [
   "samples/apps/**",
   "first-party-apps/**",
   "examples/extensions/**",
+  # The SDK the example extensions bundle: build.ts packs them with it.
+  "cmux-tui/crates/cmux-extension-sdk/typescript/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/**",
   "scripts/cmux-next/check-app-platform.sh",
   "scripts/cmux-next/sync-app-runtime.sh",
@@ -2198,6 +2200,7 @@ if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_ste
 if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
 if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
 if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
+if want tt-ios-ffi-xcode-default; then python3 -I tests/test_ios_ffi_xcode_default.py || status=1; fi
 if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
 if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
 if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi
@@ -3641,6 +3644,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/cli/orchestrate/*",
   "cmux-tui/crates/acpmux/src/cli/run/*",
   "cmux-tui/crates/acpmux/src/codex_app_server/*",
+  "cmux-tui/crates/acpmux/src/collate/*",
   "cmux-tui/crates/acpmux/src/complete/*",
   "cmux-tui/crates/acpmux/src/computer_use/*",
   "cmux-tui/crates/acpmux/src/config/*",
@@ -3852,6 +3856,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/session_lists/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/snapshot_read/*",
   "cmux-tui/crates/cmux-tui-core/src/output_store/*",
+  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/remote_host/*",
   "cmux-tui/crates/cmux-tui-core/src/request_origin/*",
   "cmux-tui/crates/cmux-tui-core/src/resource/*",
@@ -3866,7 +3871,9 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/id_forms/*",
   "cmux-tui/crates/cmux-tui-core/src/scripts/*",
+  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/server/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/activity/*",
   "cmux-tui/crates/cmux-tui-core/src/server/agent_inventory_watch/*",
   "cmux-tui/crates/cmux-tui-core/src/server/agent_transfer/*",
   "cmux-tui/crates/cmux-tui-core/src/server/client_registry/*",
@@ -4708,8 +4715,15 @@ rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.
 # Mac scroll to iPhone display (Leo, 2026-11-22, ask-0e9bbe35bb), Mac idle and Mac CPU busy (one spinning thread
 # per core), over the good-wifi shaper: red when either arm's p95 passes tests/scroll_to_display_baseline.json's limit.
 scroll=0
+# Held while the tree has no such test (#73277 put the phone and Mac host back to the 11-22 code, from before #51471);
+# it gates again by itself once a replay brings the test back.
+if [ ! -f crates/cmux-mobile-host/tests/scroll_to_display.rs ]; then
+  echo "SCROLL-GATE held: crates/cmux-mobile-host/tests/scroll_to_display.rs is not in this tree (removed by #73277); gates again when it is back" \
+    | tee "$out/scroll.log"
+else
 cargo test --release --locked -p cmux-mobile-host --test scroll_to_display -- --ignored --nocapture --test-threads=1 \
   2>&1 | tee "$out/scroll.log" || scroll=$?
+fi
 echo "Mac scroll to phone display (ms):"
 grep -E '^SCROLL-(ROW|GATE)' "$out/scroll.log" || echo 'no rows'
 cd "$root"
@@ -5547,6 +5561,12 @@ inputs = [
 run = '''
 cd cmux-next-ios/rust
 export CARGO_TERM_COLOR=never
+# Held while the tree has no such test (#73277 put the link back to the 11-22 code, from before #63083); it gates
+# again by itself once a replay brings the test back.
+if [ ! -f crates/cmux-mobile-link/tests/roaming_gate.rs ]; then
+  echo "ROAMING held: crates/cmux-mobile-link/tests/roaming_gate.rs is not in this tree (removed by #73277); gates again when it is back"
+  exit 0
+fi
 TIMEFORMAT='ROAMING_BUILD_AND_TEST wall_s=%R local_user_s=%U local_sys_s=%S'
 time cargo test --locked -p cmux-mobile-link --test roaming_gate -- --nocapture
 '''

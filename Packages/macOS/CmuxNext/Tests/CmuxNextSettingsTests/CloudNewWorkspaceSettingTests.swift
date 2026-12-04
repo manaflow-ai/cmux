@@ -107,11 +107,10 @@ struct CloudNewWorkspaceSettingTests {
         #expect(SettingsSchema.agentRefusedKeys["cloud.newWorkspaceFolder"] != nil)
     }
 
-    /// Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud"; 2026-11-29: "local to autocloud/forced cloud".
-    @Test func autoCloudAndCloudToggleEachOfferLocalCloudAndAuto() {
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: false, autoCloud: false).isEmpty)
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: false, autoCloud: true) == ["local", "cloud", "auto"])
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: true, autoCloud: false) == ["local", "cloud", "auto"])
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: true, autoCloud: true) == ["local", "cloud", "auto"])
+    /// Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud"; 2026-11-29: "local to
+    /// autocloud/forced cloud"; 2026-12-01: "this is not an experiment. dont do off by default".
+    @Test func everyChatIsOfferedLocalCloudAndAutoWithNoSetting() {
+        let offered = CmuxConfigSnapshot.offeredPlaceModes
+        #expect(offered == ["local", "cloud", "auto"])
     }
 }

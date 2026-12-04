@@ -14,6 +14,11 @@ path = "tests/test_ios_app_review_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_billing_gate.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_billing_gate.py"
+
+[[test]]
 path = "tests/test_ios_appstore_ensure_signing.py"
 lane = "linux-guard"
 
@@ -133,6 +138,11 @@ path = "tests/test_ios_placeholder_bounds.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_registry_files.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_registry_files.py"
+
+[[test]]
 path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
@@ -147,6 +157,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_selected_test_execution.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_ffi_xcode_default.py"
 lane = "linux-guard"
 
 [[test]]

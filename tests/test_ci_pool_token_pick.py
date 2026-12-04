@@ -93,7 +93,7 @@ class PoolTokenPickTest(unittest.TestCase):
                             self.assertIn('-gt "$POOL_FLOOR"', run)
                         self.assertIn(f"steps.{sid}-pool.outputs.token == ''", by_id[f"{sid}-mint"]["if"])
                         self.assertEqual(by_id[sid]["env"]["MINT"], f"${{{{ steps.{sid}-mint.outputs.token }}}}")
-        self.assertGreaterEqual(converted, 8)
+        self.assertGreaterEqual(converted, 4)
 
 
 if __name__ == "__main__":

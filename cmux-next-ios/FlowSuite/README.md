@@ -1,7 +1,7 @@
 # iOS flow suite
 
 The iOS flows that have broken before, each tied to the tests that prove it and the source paths
-that can break it. A gate reads `flows.json` through `select_flows.py` and runs only the flows a pull
+that can break it. A gate reads `flows.json` and `flows/` through `select_flows.py` and runs only the flows a pull
 request can affect, on the PR merged into today's base.
 
 Sources, with credit: Aziz's iOS testing notes in cmuxterm-hq (the parallel-simulator section of
@@ -50,7 +50,7 @@ cmux ios verify --plan           # the selection and steps, nothing run
 
 A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
 
-## flows.json
+## flows.json and flows/
 
 ```json
 {"version": 1,
@@ -63,6 +63,10 @@ A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
             "smoke": false, "build_for_testing": false}]}
 ```
 
+New flows go in `flows/<id>.json`, one flow object per file (the same fields as a `flows` entry). The `flows` array
+in `flows.json` is frozen: its flows stay there and are edited in place. Folder flows run after the array, in
+filename order, so parallel PRs that add flows do not edit the same lines.
+
 - A change is iOS-affecting when a changed file, after `compile.ignore`, matches a compile glob or a
   flow's `paths`. Compile globs are `compile.paths` plus every Swift package and Rust crate the app
   links, followed from `project.yml`, `Package.swift` and `Cargo.toml` path dependencies
@@ -72,9 +76,10 @@ A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
 - `kit` is `-only-testing` (`TARGET/Suite`) for the kit tests, `ui` is a `CmuxMobileAppUITests`
   class, `swift` is `swift test --package-path P --filter F` on macOS, `scripts` run from the repo root.
 - Globs: `**` crosses directories, `*` does not.
-- `--check` fails when a named suite, package or path no longer exists, or a regression row has no flow.
+- `--check` fails when a named suite, package or path no longer exists, a regression row has no flow, two
+  flows share an id, or a `flows/` file is not named `<id>.json`.
   When you rename a suite, update its flow in the same PR.
-- Add a flow when an iOS regression ships: `source` gets `regression:N` and a row below.
+- Add a flow when an iOS regression ships: a `flows/<id>.json` whose `source` gets `regression:N`, and a row below.
 
 ## Regressions this suite covers
 
@@ -84,7 +89,7 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests | yes |
 | 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz); 2026-11-28 Aziz undid #53325 and #56673, the row shows keyboard up or down again | terminal-key-row-layout | TerminalDockVisibilityTests, TerminalComposerDockUITests, TerminalDockInsetUITests | yes |
-| 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970; Aziz's cmux#57347 is a different design, Aziz decides | workspace-row-selection-clears | WorkspaceRowSelectionClearsUITests | yes |
+| 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970, then no fill at all once the finger is up (Aziz, 2026-12-03: no highlight after-effect) | workspace-row-selection-clears | WorkspaceRowNoHighlightUITests | yes |
 | 4 | App and kit tests stop compiling (7 cross-PR breaks) | several | cmux#55399 | compile-app-and-tests | build-for-testing on the merged tree | yes, base merged first |
 | 5 | UITests target, CmuxMobileLive and mobile-link Rust stop building | cmux#53596, #53746, #50638 x #54075 | cmux#55664, #55655 | compile-app-and-tests | build-for-testing, `cargo check -p cmux-mobile-link` | yes, base merged first |
 | 6 | Crash when a portrait request is refused | cmux#52610 | cmux#53529 | screen-share-portrait-refused | ScreenSharingOrientationTests | yes |
@@ -101,8 +106,16 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 | 17 | macOS half of the kit stops compiling and hides test reds (PR audit) | cmux#56000 | cmux#55509, #56732 | kit-macos-swift-test | `swift test` NoRawTimeoutCopyTests | yes |
 | 21 | Open on iPhone installs sign-in data in the previous web view when crossing ordinary/private pages; an obsolete handoff can reopen a page (caught in integration review before merge) | cmux#62304 integration | cmux#62304 | browser-site-data-destination | SiteDataHandOffTests, NativeBrowserTabTests | yes, destination-store and cancellation assertions |
 | 24 | Feed "N new" pill stops short of the top over tall rows | 1d014c9a, bd60cf21 | cmux#66553 | feed-new-pill-lands-at-top | FeedJumpLandingTests, FeedReadBackPillTests; FeedNewPillTapUITests joins once cmux#69446 lands (stock simulators only until then) | yes |
+| 25 | Feed rows shift under the reader as new rows arrive while scrolling (FEED-15, Aziz's iPhone 16 Plus at 517b1e7f) | latent: the table holds rows above at a 140 pt guess and keeps the first row by its index | cmux#70023 | feed-reader-stays | FeedReaderStaysTests, FeedArrivalShiftUITests (14 cases; 5 known reds marked non-strict expected failures until cmux#72334) | yes |
 | #69446 | Feed math rows spawn a WebContent process per prepared cell: 4,481 processes and 58 GB in one simulator during FeedNewPillTapUITests; queries take 2-13 s | Feed web bodies (prepareForReuse the only return) | cmux#69446 | feed-web-bodies-bounded | FeedWebEngineBoundTests, FeedWebEngineCensusUITests | no: verify runs never counted processes; the census test now does |
 | #71601 | Workspaces New Workspace toolbar button stays grayed out on iOS 26 after starting disabled during setup or channel drop because `UIKitBarButtonItem` for `Menu(..., primaryAction:)` does not re-enable in place | NewWorkspaceButton `.disabled(target == nil)` on `Menu(..., primaryAction:)` | cmux#71601 | new-workspace-toolbar-enables | NewWorkspaceToolbarButtonTests | yes |
-| #71601 (slow link) | Same gray New Workspace on a TURN relay over cellular: the setup batch waited for its 1.9 MB `list-personal` before binding the list, and each 1.3 MB `list-workspaces` was cut at a fixed 15 s and asked again | WorkspaceSync setup and refresh deadlines | cmux#71601 | workspaces-bind-on-slow-link | SetupArrangementTests, DaemonClientSlowReplyTests | yes |
+| #71601 (slow link) | Same gray New Workspace on a TURN relay over cellular: each 1.3 MB `list-workspaces` (and the 1.9 MB `list-personal`) was cut at a fixed 15 s and asked again, so the list never went live (on the tip the setup also waited for its `list-personal`; the 11-22 setup does not ask for it) | WorkspaceSync refresh deadlines | cmux#71601 | workspaces-bind-on-slow-link | DaemonClientSlowReplyTests | yes |
+| 26 | iPhone terminals stay on their placeholder once the Mac re-registered (new device id, same machine): `AppStore.workspace(id:)` returned the old, offline registration's saved copy of the workspace, so its terminal tabs named a Mac with no session and never sent `attach-surface` | latent; showed after the Mac re-registered on 2026-11-29 | cmux#73309 | terminals-after-mac-reregisters | ReregisteredMacWorkspaceTests | partly: verify runs this kit suite on store fixtures; it never registers a Mac twice or opens a terminal over a real link (no `pair_e2e`) |
+| 27 | iPhone Workspaces list on a big Mac: the whole `list-workspaces` (1.3 MB at 295 workspaces) came as one line that outlived the reply deadline over a relay and held every other request on the link behind it (on the tip the list stayed on the first window's pinned rows) | latent; showed once the Mac's tree passed what the link carries in 15 s | cmux#73332 | whole-list-in-pages | WholeListPagesTests | no: verify's Mac is small and on a fast link |
+| 28 | Tapping a Mac workspace group's header on the iPhone did nothing (Aziz, 2026-12-03): the Workspaces inbox updated rows changed in place without a whole build, and a fold changes every member's group in place (same id), so the section kept the old group and its header and rows stayed on the old fold; a Mac-side fold, rename or color never showed either | cmux#73724 | cmux#73986 | workspace-group-fold | WorkspaceInboxPatchTests (aGroupFoldShowsInItsSection), GroupCollapseUITests | no: no test changed a group in place, and verify's demo data has no groups (now `CMUX_MOBILE_MOCK_GROUPS=1`) |
+| 29 | The iPhone's Workspaces list opened flat (the daemon's order, no groups) and jumped into the Mac's groups about a second later, at every launch and reconnect (Aziz's TestFlight build, 2026-12-03): a bind cleared the Mac's arrangement and drew its first list without it, though the cache and the list before held the groups; the arrangement is read one round trip after the list | latent since the phone read groups from `list-personal` | this PR | workspace-groups-on-first-list | WorkspaceFirstListGroupsTests | no: no test looked at a bind's first list with groups, and verify's demo data has none |
+| 30 | Every pull to refresh on the iPhone's lists moved all the rows 60 pt down and back up (Aziz's recording, 2026-12-03: "there's always a weird loading spinner at the top"): `ListPullToRefresh` held a 60 pt slot above the rows while the refresh ran, as UIKit's control does | since `ListPullToRefresh` was written (2026-11-13, verify/pull-to-refresh.md), whose slot copied `UIRefreshControl` | this PR | list-refresh-keeps-rows | WorkspacesPullToRefreshTests, HomePullToRefreshUITests | partly: the kit tests drive the control frame by frame; the UI test pulls Home's list on a simulator |
 | #73210 | Workspace groups drawn at the end of the iPhone's Workspaces list while the Mac's sidebar draws them in place: the phone placed groups by `list-personal`'s approximate `top_index`, not the sidebar document | latent since the phone read the document's order | cmux#73210 | workspace-groups-follow-document | SidebarArrangementTests (groupedWorkspacesFollowTheDocumentsOrder) | no: no test arranged groups with the document, and verify's demo data has none |
 | #73659 | Every iPhone Screen Sharing session (a Mac's screen and the demo desktop) fails the RFB handshake with "no VNC rules channel": the shared CmuxVNC asks its handshake rules of Rust over an injected channel, and the 11-22 reset removed the phone's side (the link FFI's `vnc_json`, `ScreenSharingVNCRules`) | cmux#73277 (reset of cmux-next-ios/ to 11-22 over the shared CmuxVNC of cmux#59890) | cmux#73659 | screen-share-vnc-rules | ScreenSharingVNCRulesTests, ScreenSharingViewerTests (theStreamsScreenCarriesTheVNCRules) | no: no test checked that a session the phone makes has the rules; the flow's paths now cover the phone's sources, vnc.rs and the shared handshake |
+| #73221 | The onboarding intro's screenshot strip jumped up 54 pt and grew on the last page, when Skip left the navigation bar and the empty bar collapsed (Aziz, 2026-12-02) | cmux#45856 | cmux#73221 | onboarding-intro-strip | testFlowIntroStripPages (OnboardingFirstRunUITests), IntroTourTests | yes, the strip's frame check |
+| #73898 | Chief chat on TestFlight (Aziz, 2026-12-02): a photo drew as a tall empty gray balloon (the Cloud backend never downloaded a photo's bytes), and a right swipe on a "Still can't answer" note threaded under a message not loaded committed and opened nothing | latent: ChiefCloudBackend decoded without photo bytes; enterReplyMode rooted the thread at a parent not loaded | cmux#73898 | chief-message-shapes | ChiefCloudPhotoTests, ChiefMessageShapesUITests | no: no test had a Cloud photo, or a reply whose parent was not loaded |
