@@ -125,37 +125,11 @@ public struct TerminalTabPage: View {
             .onDisappear { host.model.setPageShown(false) }
             .ignoresSafeArea()
             .background(Color.black)
-            // Not attached: the page as last seen on this phone, as it was (a
-            // warm surface keeps its own rows, live and scrollable, under
-            // nothing). A skeleton only for a terminal never opened here. No
-            // status over the content: the connection's line is by the
-            // composer after 10 s (`TerminalModel.connectionLine`).
-            .overlay {
-                Group {
-                    if model.connectionState.keepsWarmFrame {
-                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame, showsPlaceholder: false)
-                            .ignoresSafeArea()
-                            .padding(.bottom, insets.bottom)
-                    } else if !model.connectionState.isAttached || model.coldFrame != nil {
-                        // One view from connecting to live (R2-5): a tab back from
-                        // the warm set or a cold restore shows its last frame at
-                        // once; once attached the frame stays until the live rows
-                        // are drawn, then goes in one frame: a cut, never a fade
-                        // over live rows at other positions (R3-4).
-                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)
-                            .ignoresSafeArea()
-                            .padding(.bottom, insets.bottom)
-                            // A held frame goes in one frame; the skeleton, which stands for no
-                            // rows, fades out on the app's 120 ms step as the live rows come (I24).
-                            .transition(Self.coverFades(heldFrame: model.coldFrame != nil) ? .opacity : .identity)
-                            .cmuxFrameProbeMarker(heldOver ? "terminal.heldcover" : "terminal.cover")
-                    }
-                }
-                .animation(Self.coverFades(heldFrame: model.coldFrame != nil) ? .easeOut(duration: 0.12) : nil,
-                           value: model.connectionState.isAttached)
-                .allowsHitTesting(isInteractive)
-                .accessibilityHidden(!isInteractive)
-            }
+            // Not attached, the page as last seen on this phone (or a skeleton for a terminal
+            // never opened here) is drawn by the controller under the key row and the composer
+            // (`TerminalPageCover`): an overlay here covered them until the attach. No status
+            // over the content: the connection's line is by the composer after 10 s
+            // (`TerminalModel.connectionLine`).
             // Presented by the controller (UIKit), not with `.sheet` here: a
             // SwiftUI sheet presented from inside the TabsKit page left the
             // controller's keyboard layout guide at 172 pt with no keyboard
@@ -327,6 +301,7 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         context.coordinator.wasInteractive = isInteractive
         if wasInteractive != isInteractive { host.model.pageTakesInputChanged(isInteractive) }
         controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
+        controller.setHeldOver(heldOver)
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
