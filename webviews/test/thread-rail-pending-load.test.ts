@@ -72,11 +72,19 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
   /// `indexPage`: the fake index reads as direct.ts's did before the fix's client half: the first ask names only
   /// the newest `indexPage` prompts and answers true (the open's one page), each later ask names the rest.
   /// `neverNames`: the index answers true and names none (a prompt it lacks), so the tick stays pending.
+  const paneStrings = {
+    en: (await import("../src/agent-session/acpmux/generated/strings.json")).default.en,
+  };
   async function open({ indexPage, neverNames }: { indexPage?: number; neverNames?: boolean } = {}): Promise<Page> {
     const { port } = vite!.httpServer!.address() as { port: number };
     const page = await browser!.newPage({ viewport: { width: 1280, height: 820 } });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await installPaintedFrames(page);
+    // The shipped pane's head installs its strings (acpmux/i18n.ts); this page has no such head, so the test
+    // does, as test/preload.ts does for jsdom: the card's words are the catalog's, not its keys.
+    await page.addInitScript((table) => {
+      (window as unknown as { __cmuxPaneStrings?: unknown }).__cmuxPaneStrings = table;
+    }, paneStrings);
     await page.goto(`http://127.0.0.1:${port}/test/browser/thread-minimap.html`);
     await page.waitForFunction(() => "__showRows" in window);
     // The pane client, as direct.ts answers the rail: the prompt index names every prompt older than
@@ -248,6 +256,9 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
       // PENDING_CARD_MS (10 s) and a little.
       await page.waitForSelector(".acpmux-minimap__card[data-failed] .acpmux-minimap__retry", { timeout: 14_000 });
       await shot(page, "rail-far-retry", at);
+      expect(
+        await page.evaluate(() => document.querySelector(".acpmux-minimap__card .acpmux-minimap__failed")?.textContent),
+      ).toBe("Couldn't load this previewRetry");
       expect(
         await page.evaluate(() => document.querySelector(".acpmux-minimap__card")!.getAttribute("aria-busy")),
       ).toBe(null);
