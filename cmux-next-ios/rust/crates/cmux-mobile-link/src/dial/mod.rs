@@ -653,7 +653,8 @@ pub async fn connect(
             drop(bye_guard);
             signaling.unsubscribe(&session_id);
             if !matches!(error, DialError::Bye(_)) {
-                let _ = signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: error.to_string() });
+                let _ =
+                    signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: error.to_string() });
             }
             return Err(error);
         }
@@ -704,8 +705,11 @@ pub async fn answer(
         Ok(Err(error)) => {
             signaling.unsubscribe(&session_id);
             if !matches!(error, DialError::Bye(_)) {
-                let _ =
-                    signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: error.to_string() });
+                let _ = signaling.send_signal(
+                    &peer,
+                    &session_id,
+                    SignalPayload::Bye { reason: error.to_string() },
+                );
             }
             return Err(error);
         }

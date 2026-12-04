@@ -1187,7 +1187,9 @@ async fn read_loop<R>(
                 let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
                 let closed = Arc::new(AtomicBool::new(false));
                 let inbox = Inbox::new(tx, &inner, stream, frame.channel);
-                inner.lock_channels().insert(frame.channel, Route { inbox, stream, closed: Arc::clone(&closed) });
+                inner
+                    .lock_channels()
+                    .insert(frame.channel, Route { inbox, stream, closed: Arc::clone(&closed) });
                 let channel = Channel::new(frame.channel, stream, class, Arc::clone(&inner), rx, closed);
                 let accepted = IncomingChannel {
                     service: request.service,

@@ -25,6 +25,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) enum Signal {
     Text(String),
     Ping,
+    /// Liveness probe ping carrying a unique nonce echoed in the peer's Pong frame.
+    ProbePing(u64),
 }
 
 #[derive(Default)]
@@ -45,11 +47,7 @@ pub(crate) struct SendQueue {
 
 impl Default for SendQueue {
     fn default() -> Self {
-        Self {
-            queues: Mutex::new(Queues::default()),
-            ready: Notify::new(),
-            dead: watch::channel(false).0,
-        }
+        Self { queues: Mutex::new(Queues::default()), ready: Notify::new(), dead: watch::channel(false).0 }
     }
 }
 
@@ -96,6 +94,7 @@ impl SendQueue {
             return Some(Some(match signal {
                 Signal::Text(text) => Message::Text(text.into()),
                 Signal::Ping => Message::Ping(Vec::new().into()),
+                Signal::ProbePing(nonce) => Message::Ping(nonce.to_be_bytes().to_vec().into()),
             }));
         }
         queues.closing.then_some(None)

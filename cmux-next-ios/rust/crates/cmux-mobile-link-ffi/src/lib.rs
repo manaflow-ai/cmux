@@ -789,10 +789,7 @@ pub async fn connect_with_options(
         return on_runtime(connect_inner(request, observer)).await;
     };
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
-    active_dials()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(dial_id.clone(), cancel_tx);
+    active_dials().lock().unwrap_or_else(PoisonError::into_inner).insert(dial_id.clone(), cancel_tx);
     on_runtime(async move {
         struct RemoveOnDrop(String);
         impl Drop for RemoveOnDrop {
@@ -1264,10 +1261,7 @@ const STALE_PROBE: Duration = Duration::from_millis(4000);
 impl Warm {
     fn remember_token(&self, key: &SocketKey, token: &str) {
         if !token.is_empty() {
-            self.tokens
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(key.clone(), token.to_owned());
+            self.tokens.lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone(), token.to_owned());
         }
     }
     fn ice_cache(&self, base_url: &str) -> Arc<IceCache> {
@@ -1525,7 +1519,8 @@ async fn dial(
         tokio::join!(pool.ice_servers(&request.base_url, &request.token, timeline), socket);
     let (socket, reused) = socket?;
     let ice_servers = without_turn_if_asked(ice_servers);
-    let egress = cmux_mobile_link::egress::Egress { require_proxy: proxy_only(request), ..Default::default() };
+    let egress =
+        cmux_mobile_link::egress::Egress { require_proxy: proxy_only(request), ..Default::default() };
     let options = DialOptions {
         ice_servers,
         // cmux's WebSocket relay, on the service the phone signs in and signals

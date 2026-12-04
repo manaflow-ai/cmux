@@ -77,7 +77,11 @@ fn interface_snapshot() -> Vec<(String, std::net::IpAddr)> {
         let ifa = unsafe { &*cursor };
         cursor = ifa.ifa_next;
         let flags = ifa.ifa_flags as i32;
-        if (flags & libc::IFF_UP) == 0 || (flags & libc::IFF_RUNNING) == 0 || ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
+        if (flags & libc::IFF_UP) == 0
+            || (flags & libc::IFF_RUNNING) == 0
+            || ifa.ifa_addr.is_null()
+            || ifa.ifa_name.is_null()
+        {
             continue;
         }
         // SAFETY: ifa_name is a non-null C string from the kernel.

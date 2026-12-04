@@ -57,17 +57,16 @@ pub(super) struct Paths {
     last_probe_id: u64,
 }
 
-/// Consecutive direct probe answers required before moving a session off a
-/// relay onto a direct path (and before regaining direct after a drop back to
-/// relay), preventing single-pong flapping (`Turn <-> Direct`).
-const UPGRADE_STREAK: u8 = 3;
+/// Consecutive direct probe answers required before regaining a direct path
+/// after a drop back to relay (doubling per repeat drop), preventing flapping
+/// (`Turn <-> Direct`) on lossy cellular or edge-of-range Wi-Fi while keeping
+/// immediate direct-first selection on initial dial.
 const REGAIN_STREAK: u8 = 3;
 
 impl Paths {
     pub fn new() -> Self {
         Self {
             selector: Selector::new(SelectorConfig {
-                upgrade_streak: UPGRADE_STREAK,
                 regain_streak: REGAIN_STREAK,
                 ..SelectorConfig::default()
             }),
@@ -254,7 +253,8 @@ impl Paths {
         let config = self.probes;
         for entry in &mut self.entries {
             let Some(view) = self.selector.path(entry.id) else { continue };
-            let roles = (current == Some(entry.id), chosen == Some(entry.id));
+            let probe_often = current == Some(entry.id) || self.selector.held_back(entry.id);
+            let roles = (probe_often, chosen == Some(entry.id));
             let step = entry.watch.step(&config, &view, roles, &mut self.last_probe_id, now);
             if step.lost {
                 lost.push(entry.id);
@@ -361,7 +361,15 @@ mod tests {
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
         paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
-        let cut = answer_all(&mut paths, Instant::now(), ms(2));
+        // Only LAN has answered yet (relay still probing): when LAN goes quiet,
+        // the route turns suspect and sprays until the relay answers and takes over.
+        let start = Instant::now();
+        let cut = start + ms(2);
+        for (id, probe) in paths.poll(start).pings {
+            if paths.route_of(id) == Some(lan) {
+                paths.on_pong(id, probe, cut);
+            }
+        }
         assert_eq!(paths.current(), Some(lan));
         // The LAN is cut: datagrams go out on it, nothing comes back.
         paths.sent(lan, cut);
@@ -371,8 +379,8 @@ mod tests {
             now += ms(10);
             let due = paths.poll(now);
             for (id, probe) in due.pings {
-                // Only the relay answers.
-                if paths.route_of(id) == Some(relay) {
+                // Only the relay answers once LAN went suspect.
+                if sprayed_at.is_some() && paths.route_of(id) == Some(relay) {
                     paths.on_pong(id, probe, now);
                 }
             }
@@ -388,6 +396,56 @@ mod tests {
         assert!(sprayed <= ms(250), "sprays {sprayed:?} after the cut, not at the 14 s silence");
         let relay = relay_at.expect("the relay takes over once the LAN path dies").duration_since(cut);
         assert!(relay <= std::time::Duration::from_secs(5), "relay after {relay:?}");
+    }
+
+    #[test]
+    fn a_dropped_direct_route_hands_to_live_relay_and_requires_regain_streak() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let cut = answer_all(&mut paths, Instant::now(), ms(2));
+        assert_eq!(paths.current(), Some(lan));
+        // LAN goes quiet while relay is already alive: hand straight to relay.
+        paths.sent(lan, cut);
+        let mut now = cut;
+        for _ in 0..100 {
+            now += ms(10);
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id) == Some(relay) {
+                    paths.on_pong(id, probe, now);
+                }
+            }
+            if paths.current() == Some(relay) {
+                break;
+            }
+        }
+        assert_eq!(paths.current(), Some(relay), "live relay takes over on LAN silence");
+        assert!(now.duration_since(cut) <= ms(300));
+        // One or two LAN answers must not flap back; 3 consecutive answers regain LAN.
+        let mut lan_answers = 0u8;
+        for _ in 0..2000 {
+            now += ms(10);
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id) == Some(lan) {
+                    paths.on_pong(id, probe, now + ms(2));
+                    lan_answers += 1;
+                    if lan_answers < REGAIN_STREAK {
+                        assert_eq!(paths.current(), Some(relay), "no flap after {lan_answers}");
+                    }
+                } else if paths.route_of(id) == Some(relay) {
+                    paths.on_pong(id, probe, now + ms(20));
+                }
+            }
+            if paths.current() == Some(lan) {
+                break;
+            }
+        }
+        assert_eq!(paths.current(), Some(lan), "LAN regained after {REGAIN_STREAK} consecutive answers");
+        assert_eq!(lan_answers, REGAIN_STREAK);
     }
 
     #[test]

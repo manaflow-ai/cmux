@@ -299,10 +299,7 @@ fn connectivity(global: &GlobalArgs) -> i32 {
 fn connectivity_table(answer: &Value) -> String {
     let num = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
     let mut text = String::new();
-    text.push_str(&format!(
-        "cmux-mobile-host connectivity (uptime {} s)\n",
-        num("uptime_s")
-    ));
+    text.push_str(&format!("cmux-mobile-host connectivity (uptime {} s)\n", num("uptime_s")));
     text.push_str(&format!(
         "  signaling:  {} connects · {} disconnects\n",
         num("signaling_connects"),

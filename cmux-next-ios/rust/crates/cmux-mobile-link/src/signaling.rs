@@ -366,8 +366,10 @@ pub(crate) fn next_keepalive(now: tokio::time::Instant) -> tokio::time::Instant 
 
 struct Shared {
     device_id: String,
-    /// Counts inbound frames (any kind); `probe` waits for it to move.
-    inbound: tokio::sync::watch::Sender<u64>,
+    /// Next unique nonce for [`SignalingClient::probe`] pings.
+    probe_seq: std::sync::atomic::AtomicU64,
+    /// Latest probe nonce echoed back in a WebSocket Pong frame.
+    probe_pong: tokio::sync::watch::Sender<u64>,
     opened: std::time::Instant,
     /// The last inbound frame, on both clocks: the monotonic one stops while the phone sleeps,
     /// the wall clock does not ([`SignalingClient::quiet_for`]).
@@ -491,7 +493,12 @@ async fn open_socket(
         tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector)),
     )
     .await
-    .map_err(|_| SignalingError::Connect(format!("signaling handshake timed out after {} s", CONNECT_TIMEOUT.as_secs())))?
+    .map_err(|_| {
+        SignalingError::Connect(format!(
+            "signaling handshake timed out after {} s",
+            CONNECT_TIMEOUT.as_secs()
+        ))
+    })?
     .map(|(socket, _)| socket)
     .map_err(connect_error)
 }
@@ -557,7 +564,8 @@ impl SignalingClient {
         let (mailbox_tx, mailbox_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             device_id: device_id.to_owned(),
-            inbound: tokio::sync::watch::channel(0).0,
+            probe_seq: std::sync::atomic::AtomicU64::new(1),
+            probe_pong: tokio::sync::watch::channel(0).0,
             opened: std::time::Instant::now(),
             last_inbound: Mutex::new((std::time::Instant::now(), std::time::SystemTime::now())),
             ping: Mutex::new((None, None)),
@@ -577,10 +585,8 @@ impl SignalingClient {
         tokio::spawn(async move {
             let shared = reader_shared;
             let mut keepalive = next_keepalive(tokio::time::Instant::now());
-            let mut silence_check = tokio::time::interval_at(
-                tokio::time::Instant::now() + KEEPALIVE_CHECK,
-                KEEPALIVE_CHECK,
-            );
+            let mut silence_check =
+                tokio::time::interval_at(tokio::time::Instant::now() + KEEPALIVE_CHECK, KEEPALIVE_CHECK);
             silence_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let reason = loop {
                 let next = tokio::select! {
@@ -633,14 +639,18 @@ impl SignalingClient {
                 };
                 *shared.last_inbound.lock().unwrap_or_else(PoisonError::into_inner) =
                     (std::time::Instant::now(), std::time::SystemTime::now());
-                shared.inbound.send_modify(|count| *count += 1);
                 match message {
                     Message::Text(text) => shared.dispatch_text(&text, &incoming_tx),
                     // Relay frames are retired; a peer never sends one here.
                     Message::Binary(bytes) => {
                         tracing::debug!(len = bytes.len(), "ignoring a binary signaling frame");
                     }
-                    Message::Pong(_) => shared.pong_received(),
+                    Message::Pong(payload) => {
+                        shared.pong_received();
+                        if let Ok(bytes) = <[u8; 8]>::try_from(payload.as_ref()) {
+                            let _ = shared.probe_pong.send_replace(u64::from_be_bytes(bytes));
+                        }
+                    }
                     Message::Close(frame) => {
                         break format!(
                             "signaling closed by server{}",
@@ -708,21 +718,33 @@ impl SignalingClient {
         self.closed_reason().is_none() && self.quiet_for() < FRESH_WITHIN
     }
 
-    /// Whether the socket still answers: sends a WebSocket ping and waits
-    /// up to `timeout` for any inbound frame. A socket that already closed
-    /// is `false` at once.
+    /// Whether the socket still answers: sends a WebSocket ping with a unique
+    /// nonce and waits up to `timeout` for the matching Pong frame. Matching the
+    /// nonce prevents buffered pre-probe frames (`hello`, presence, or an earlier
+    /// keepalive pong) from falsely marking a half-open socket alive.
     pub async fn probe(&self, timeout: std::time::Duration) -> bool {
         if self.closed_reason().is_some() {
             return false;
         }
-        let mut inbound = self.shared.inbound.subscribe();
-        inbound.borrow_and_update();
-        if self.shared.out.push_signal(Signal::Ping).is_err() {
+        let nonce = self.shared.probe_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut pongs = self.shared.probe_pong.subscribe();
+        pongs.borrow_and_update();
+        if self.shared.out.push_signal(Signal::ProbePing(nonce)).is_err() {
             return false;
         }
         self.shared.ping_sent();
-        matches!(tokio::time::timeout(timeout, inbound.changed()).await, Ok(Ok(())))
-            && self.closed_reason().is_none()
+        let matched = tokio::time::timeout(timeout, async {
+            loop {
+                if pongs.changed().await.is_err() {
+                    return false;
+                }
+                if *pongs.borrow_and_update() == nonce {
+                    return true;
+                }
+            }
+        })
+        .await;
+        matches!(matched, Ok(true)) && self.closed_reason().is_none()
     }
 
     /// `Some(reason)` once the socket closed.
@@ -950,7 +972,8 @@ mod tests {
         let rx = events.subscribe();
         let shared = super::Shared {
             device_id: "d".into(),
-            inbound: tokio::sync::watch::channel(0).0,
+            probe_seq: std::sync::atomic::AtomicU64::new(1),
+            probe_pong: tokio::sync::watch::channel(0).0,
             opened: std::time::Instant::now(),
             last_inbound: Mutex::new((std::time::Instant::now(), std::time::SystemTime::now())),
             ping: Mutex::new((None, None)),

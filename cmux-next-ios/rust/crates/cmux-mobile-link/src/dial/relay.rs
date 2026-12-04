@@ -266,8 +266,7 @@ impl RelayCarrier {
         }
         // Through the egress gate (docs/privacy.md), then the system's proxy and OS trust store
         // (same egress path as signaling, so corporate proxies and MDM roots work for the HTTPS relay too).
-        let request = cmux_egress::ws::checked(request, "cmux_mobile_link::dial::relay")
-            .map_err(classify)?;
+        let request = cmux_egress::ws::checked(request, "cmux_mobile_link::dial::relay").map_err(classify)?;
         let uri = request.uri().clone();
         let secure = uri.scheme_str() == Some("wss");
         let host = uri
@@ -293,9 +292,8 @@ impl RelayCarrier {
                 .await
                 .map_err(classify)
         };
-        let (socket, _) = tokio::time::timeout(JOIN_WAIT, join)
-            .await
-            .map_err(|_| RelayFailure::Timeout)??;
+        let (socket, _) =
+            tokio::time::timeout(JOIN_WAIT, join).await.map_err(|_| RelayFailure::Timeout)??;
         let expected = uuid::Uuid::parse_str(peer_device).ok().map(|id| PeerId(*id.as_bytes()));
         Ok(Self::run(socket, expected))
     }

@@ -554,19 +554,15 @@ const RESUME_GAP: Duration = Duration::from_secs(2);
 /// pacer's RTT samples in flight, before this packet's ACK reaches the pacer
 /// ([`Pacer::forget_samples`]). Fields, not `&mut Driver`: the packet still
 /// borrows the scratch buffer.
-fn note_inbound(
-    watchdog: &mut Watchdog,
-    pacer: &mut Pacer,
-    last_inbound: &mut Option<Instant>,
-    resumed: &mut bool,
-) {
+fn on_rx(watchdog: &mut Watchdog, pacer: &mut Pacer, last: &mut Option<Instant>) -> bool {
     watchdog.on_inbound_data();
     let now = Instant::now();
-    if last_inbound.is_some_and(|last| now.saturating_duration_since(last) >= RESUME_GAP) {
-        *resumed = true;
+    let resumed = last.is_some_and(|at| now.saturating_duration_since(at) >= RESUME_GAP);
+    if resumed {
         pacer.forget_samples();
     }
-    *last_inbound = Some(now);
+    *last = Some(now);
+    resumed
 }
 
 enum Event {
@@ -821,7 +817,9 @@ impl Driver {
                     if !input.is_empty() && classify(input) == DatagramClass::WireGuardData {
                         self.underlay.authenticated(origin);
                         self.wait_for_handshake_until = None;
-                        note_inbound(&mut self.watchdog, &mut self.pacer, &mut self.last_inbound, &mut self.resumed);
+                        if on_rx(&mut self.watchdog, &mut self.pacer, &mut self.last_inbound) {
+                            self.resumed = true;
+                        }
                         note_answered(datagram, &mut self.responded_at, &mut self.handshake_rtt);
                     }
                     // Done for a cookie reply: boringtun took the cookie
@@ -890,7 +888,9 @@ impl Driver {
                     }
                     self.underlay.authenticated(origin);
                     self.wait_for_handshake_until = None;
-                    note_inbound(&mut self.watchdog, &mut self.pacer, &mut self.last_inbound, &mut self.resumed);
+                    if on_rx(&mut self.watchdog, &mut self.pacer, &mut self.last_inbound) {
+                        self.resumed = true;
+                    }
                     note_answered(datagram, &mut self.responded_at, &mut self.handshake_rtt);
                     if local.is_some() {
                         tap(match (&hello, &off_path, probing::decode(packet).is_some()) {

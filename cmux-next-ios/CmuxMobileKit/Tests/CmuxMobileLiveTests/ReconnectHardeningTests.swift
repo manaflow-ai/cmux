@@ -244,17 +244,28 @@ import Testing
             func close(code: String, reason: String) async { lock.withLock { closed = true } }
         }
 
-        let channel = TrackedChannel()
-        var resumeOpen: CheckedContinuation<DaemonClient, Never>?
-        let session = DaemonTerminalSession(surface: 1) {
-            await withCheckedContinuation { cont in
-                resumeOpen = cont
+        final class OpenGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var cont: CheckedContinuation<DaemonClient, Never>?
+            var isWaiting: Bool { lock.withLock { cont != nil } }
+            func wait() async -> DaemonClient {
+                await withCheckedContinuation { c in lock.withLock { cont = c } }
+            }
+            func resume(_ client: DaemonClient) {
+                let c = lock.withLock { let v = cont; cont = nil; return v }
+                c?.resume(returning: client)
             }
         }
+
+        let channel = TrackedChannel()
+        let gate = OpenGate()
+        let session = DaemonTerminalSession(surface: 1) {
+            await gate.wait()
+        }
         session.start { _ in }
-        for _ in 0..<50 where resumeOpen == nil { await Task.yield() }
+        for _ in 0..<50 where !gate.isWaiting { await Task.yield() }
         session.stop()
-        resumeOpen?.resume(returning: DaemonClient(channel: channel))
+        gate.resume(DaemonClient(channel: channel))
         for _ in 0..<100 where !channel.isClosed { await Task.yield() }
         #expect(channel.isClosed, "Channel opened after stop() must be closed instead of leaked")
     }

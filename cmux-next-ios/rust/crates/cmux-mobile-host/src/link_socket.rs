@@ -133,8 +133,11 @@ async fn handle(stream: UnixStream, dialer: Arc<Dialer>) -> Result<()> {
         Some("traffic") => reply(&mut write, traffic_reply(Instant::now())).await,
         Some("health") => reply(&mut write, health_reply(&dialer)).await,
         _ => {
-            reply(&mut write, json!({"error": "bad_request", "message": "op is machines, open, traffic or health"}))
-                .await
+            reply(
+                &mut write,
+                json!({"error": "bad_request", "message": "op is machines, open, traffic or health"}),
+            )
+            .await
         }
     }
 }

@@ -2861,11 +2861,13 @@ mod tests {
             &DialOptions::default(),
         );
         let start = Instant::now();
+        let learned = Route { carrier: Carrier::Udp, addr: mapped };
         underlay.authenticated(Origin { path: UDP_PATH, addr: Some(mapped) });
         for (path, probe) in underlay.poll_probes(start).pings {
-            underlay.on_pong(path, probe, start + Duration::from_millis(1));
+            if underlay.paths.route_of(path) == Some(learned) {
+                underlay.on_pong(path, probe, start + Duration::from_millis(1));
+            }
         }
-        let learned = Route { carrier: Carrier::Udp, addr: mapped };
         assert_eq!(underlay.paths.current(), Some(learned));
         // Sent on, nothing back, the probe unanswered: suspect.
         underlay.paths.sent(learned, start);

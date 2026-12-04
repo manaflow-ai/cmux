@@ -81,11 +81,7 @@ impl HostHealth {
             let mut map = self.active_links.lock().unwrap_or_else(PoisonError::into_inner);
             let list = map.entry(key).or_default();
             list.retain(|entry| !entry.link.is_closed());
-            list.push(ActivePhoneLink {
-                session_id: session_id.to_owned(),
-                opened_at: Instant::now(),
-                link,
-            });
+            list.push(ActivePhoneLink { session_id: session_id.to_owned(), opened_at: Instant::now(), link });
             let mut stale = Vec::new();
             while list.len() > MAX_LINKS_PER_PHONE {
                 stale.push(list.remove(0).link);
@@ -123,7 +119,11 @@ impl HostHealth {
         };
         for old in to_close {
             self.superseded_links.fetch_add(1, Ordering::Relaxed);
-            tracing::info!(phone = phone_device_id, promoted = session_id, "closing superseded older phone link");
+            tracing::info!(
+                phone = phone_device_id,
+                promoted = session_id,
+                "closing superseded older phone link"
+            );
             old.close("superseded by newer session");
         }
     }
@@ -270,7 +270,11 @@ impl IceSource {
                 };
                 let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
                 let (servers, cached) = cache.get(&api, ICE_BUDGET).await;
-                if servers.is_empty() && api.ice().await.is_err_and(|e| matches!(e, cmux_mobile_link::api::ApiError::Status { status: 401, .. })) {
+                if servers.is_empty()
+                    && api.ice().await.is_err_and(|e| {
+                        matches!(e, cmux_mobile_link::api::ApiError::Status { status: 401, .. })
+                    })
+                {
                     tokens.invalidate_token(&token).await;
                 }
                 (servers, cached)
@@ -437,16 +441,8 @@ async fn run_with_changes(
     loop {
         control::emit(&Event::Connecting);
         let started = std::time::Instant::now();
-        let attempt = connect_once(
-            &config,
-            &tokens,
-            &services,
-            &ice,
-            &mailbox,
-            &signaling_now,
-            &mut changes,
-        )
-        .await;
+        let attempt =
+            connect_once(&config, &tokens, &services, &ice, &mailbox, &signaling_now, &mut changes).await;
         let reason = match attempt {
             Ok(reason) if removed(&reason) => {
                 // Registering again would undo the owner's removal: stop for good.
@@ -454,6 +450,13 @@ async fn run_with_changes(
                 HostHealth::shared().note_disconnect(&reason);
                 control::emit(&Event::Removed);
                 return Ok(Stopped::Removed);
+            }
+            Ok(reason) if reason.starts_with("network changed") => {
+                HostHealth::shared().note_disconnect(&reason);
+                tracing::info!(reason, "reconnecting signaling after network change");
+                backoff = Duration::from_secs(1);
+                short_ok_backoff = Duration::from_secs(1);
+                continue;
             }
             Ok(reason) => {
                 HostHealth::shared().note_disconnect(&reason);
@@ -504,7 +507,7 @@ async fn run_with_changes(
 }
 
 /// Probe wait when a network change arrives while signaling is already connected.
-const SIGNALING_NETCHANGE_PROBE: Duration = Duration::from_secs(3);
+const SIGNALING_NETCHANGE_PROBE: Duration = Duration::from_secs(2);
 
 async fn connect_once(
     config: &HostConfig,

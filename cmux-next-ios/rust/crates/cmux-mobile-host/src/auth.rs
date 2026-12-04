@@ -151,9 +151,7 @@ impl Tokens {
                 control::emit(&control::Event::NeedToken);
                 last_asked = Some(tokio::time::Instant::now());
             }
-            let wait_until = last_asked
-                .map(|at| (at + REASK_GAP).min(deadline))
-                .unwrap_or(deadline);
+            let wait_until = last_asked.map(|at| (at + REASK_GAP).min(deadline)).unwrap_or(deadline);
             match tokio::time::timeout_at(wait_until, receiver.changed()).await {
                 Ok(Ok(())) => continue,
                 Ok(Err(_)) => bail!("the app closed the token channel"),

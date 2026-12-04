@@ -306,7 +306,14 @@ pub fn spawn_for_session(
         };
         if !first_closed {
             let stat = reporter
-                .build(Reason::First, Instant::now(), &link.take_ping_stats(), Some(&timeline), None, cellular())
+                .build(
+                    Reason::First,
+                    Instant::now(),
+                    &link.take_ping_stats(),
+                    Some(&timeline),
+                    None,
+                    cellular(),
+                )
                 .map(|mut s| {
                     s.mac_device_id = mac_device_id.clone();
                     s.session_id = session_id.clone();
