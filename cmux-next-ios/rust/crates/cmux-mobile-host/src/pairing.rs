@@ -45,8 +45,12 @@ use tokio::sync::watch;
 
 use crate::control::Event;
 
-/// How long a link waits for the user to answer the Mac's pairing prompt.
-pub const APPROVAL_WAIT: Duration = Duration::from_secs(120);
+/// How long a link waits for the user to answer the Mac's pairing prompt: long enough that the
+/// person gets to the Mac whenever they like, and the moment they press Allow the phone that asked
+/// is in, with nothing more to do on it. The Mac's prompt does not expire, so a shorter wait only
+/// made the phone ask again every couple of minutes (2026-12-03, Aziz's other Mac: `unpaired` on
+/// every channel about every 2 minutes while he used his first Mac).
+pub const APPROVAL_WAIT: Duration = Duration::from_secs(30 * 60);
 /// How long hostd waits for the phone's signature.
 const SIGNATURE_WAIT: Duration = Duration::from_secs(30);
 const DOMAIN: &str = "cmux-mobile-link-auth-v1";
