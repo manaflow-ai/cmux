@@ -74,7 +74,24 @@ The supervisor (below) runs on every slot host from the first `lease take` there
 base is behind the tip, is leased to `ios-live-warm`, rebuilt with `up` at nice 10, and its test tree is built once;
 one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800). `lease take` hands out a free
 built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
-2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off.
+2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below).
+
+## Data floor
+
+A slot holds a checkout, a test checkout and a test DerivedData of 10-35 GiB each, on the Data volume the host's
+fleet worker also uses (aws-m4pro-7, 2026-12-04: its 500 GiB volume reached 100%, and its fleet worker refused steps
+for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off) free on the volume that holds
+`~/ios-live` (`df -g`), a host:
+
+- takes no new slot: `slot-take` exits 3, as when every slot is held, so `lease take` goes on to the next host and
+  says why (`ios-live: HOST: Data N GiB free, under the 40 GiB floor; no new slot here`). The slot you hold still
+  renews;
+- starts no test run: `test-start` exits 3 and `ios-live test` exits 3 with the same line (`cmux ios verify` then
+  sends the shard to the fleet);
+- starts no warm build (the line goes to `~/ios-live/logs/supervise.log`, at most once per `IOS_LIVE_WARM_EVERY`).
+
+Like the slot count, the client passes the floor on each `lease take`, and host.sh keeps it in `host.conf` for the
+supervisor.
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
@@ -112,6 +129,8 @@ One device with one driver made agents queue, so the default is slots:
   and frees it. `lease release --erase` erases the device first: use it only if you changed its
   state (sign-in, settings, data).
 - `IOS_LIVE_AT=HOST/SLOT` looks at a slot you do not hold (`status`, `shot`, `tree`, `log`).
+- `IOS_LIVE_MIN_FREE_GIB` (default 40): a host with less free on its Data volume takes no new slot and starts no
+  test run or warm build ([Data floor](#data-floor)).
 
 Each slot is `~/ios-live/slots/N` on its host, with the layout below: its own checkout,
 DerivedData, `simctl` device set, lease and state, so two agents' builds never share a tree. The

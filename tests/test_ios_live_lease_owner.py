@@ -43,6 +43,12 @@ class IosLiveLeaseOwner(unittest.TestCase):
         reach.write_text('#!/usr/bin/env bash\nshift\n'
                          'HOME="$FAKE_HOST_HOME" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
         reach.chmod(0o755)
+        # df -g as macOS prints it, FAKE_DF_FREE GiB free (default 400): the Data floor reads it, never this Mac's disk.
+        (bin_dir / "df").write_text(
+            '#!/usr/bin/env bash\n[[ "$1" == -g ]] || exit 1\nfree="${FAKE_DF_FREE:-400}"\n'
+            'echo "Filesystem 1G-blocks Used Available Capacity Mounted on"\n'
+            'echo "/dev/disk3s5 500 $((500 - free)) $free 90% /System/Volumes/Data"\n')
+        (bin_dir / "df").chmod(0o755)
         # This checkout's ios-live and host.sh, committed in a scratch repo and in the host's fleet mirror.
         repo = self.tmp / "repo"
         shutil.copytree(SRC, repo / "scripts" / "ios-live")
@@ -61,7 +67,9 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(mirror.parent), IOS_LIVE_REPO_URL="file:///nonexistent",
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_HOSTS="fakehost",
-                        IOS_LIVE_SLOTS_PER_HOST="3")
+                        IOS_LIVE_SLOTS_PER_HOST="3",
+                        # No launchd supervisor: on a Mac, slot-take would load one for the scratch host's HOME.
+                        IOS_LIVE_SUPERVISE="0")
         self.checkouts = {}
         for name in ("a", "b"):
             d = self.tmp / f"checkout-{name}"
@@ -116,6 +124,37 @@ class IosLiveLeaseOwner(unittest.TestCase):
         bad = self.call("a", "slots", IOS_LIVE_SLOTS_PER_HOST="fakehost=x")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("bad IOS_LIVE_SLOTS_PER_HOST", bad.stderr)
+
+    def test_data_floor_sends_a_take_to_the_next_host(self) -> None:
+        # aws-m4pro-7, 2026-12-04: its slots filled its Data volume. Two hosts, each its own HOME and its own `df -g`:
+        # under IOS_LIVE_MIN_FREE_GIB (default 40) a host takes no new slot, so the take goes on to the next host and
+        # says why; the holder there still renews hers, and her `ios-live test` stops with the reason, exit 3.
+        # Here the fake reach gives each host its own FAKE_DF_FREE, from FAKE_HOSTS/HOST.free.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        bin_dir = self.tmp / "bin"
+        (bin_dir / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" FAKE_DF_FREE="$(cat "$FAKE_HOSTS/$h.free" 2>/dev/null || echo 400)" '
+            'CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="full,roomy")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "full/1")
+        (hosts / "full.free").write_text("12\n")
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/1")
+        self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
+        self.assertNotIn("every slot is held", r.stderr)
+        # The holder on the full host renews her slot there, and her test run is refused with the reason.
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "full/1")
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"{r.stdout}\n{r.stderr}")
+        self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no test run here", r.stderr)
+        self.assertFalse((hosts / "full" / "ios-live" / "slots" / "1" / "tests").exists())
+        # The client passes IOS_LIVE_MIN_FREE_GIB to the host, which keeps it in host.conf for its supervisor.
+        r = self.call("b", "lease", "take", IOS_LIVE_OWNER="c/x", IOS_LIVE_MIN_FREE_GIB="10", **env)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "full/2", r.stderr)
+        self.assertIn("min_free_gib=10", (hosts / "full" / "ios-live" / "host.conf").read_text().split())
 
     def test_preview_host_gets_warm_counts(self) -> None:
         # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.
