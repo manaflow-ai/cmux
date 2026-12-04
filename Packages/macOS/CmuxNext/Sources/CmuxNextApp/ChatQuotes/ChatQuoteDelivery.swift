@@ -22,7 +22,7 @@ struct ChatQuoteDelivery {
         let window = window ?? services.windows.active?.window
         var home = HomeNativeTranscriptView.shown(in: window)
         if home?.canAttach != true, AppActions.showHome(services) { home = HomeNativeTranscriptView.shown(in: window) }
-        guard let home, home.canAttach, let file = try? ChatQuoteFile(folder: Self.folder()).write(quote),
+        guard let home, home.canAttach, let file = try? ChatQuoteFile.temporary().write(quote),
               home.attachFiles(paths: [file.path], via: .drop) == .accepted else {
             services.registry.refuse(RefusalStrings.homeQuoteNoHome)
             return
@@ -42,11 +42,5 @@ struct ChatQuoteDelivery {
             guard let key = tabs.tab(showing: session), let view = tabs.existingView(tabs.resolve(key)), view.model.hasHandshake else { return nil }
             return (view, session)
         }
-    }
-
-    /// A new folder per quote under the temporary directory, so two quotes of one file never collide.
-    private static func folder() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("cmux-viewer-quotes", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 }
