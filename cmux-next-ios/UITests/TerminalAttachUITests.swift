@@ -3,6 +3,10 @@ import XCTest
 /// cmux#74169 on screen. Aziz, 2026-12-04: "why can't I connect to a terminal from my build rn".
 /// A terminal opened from New Tab stayed on its "Connecting…" page, and Retry did nothing.
 ///
+/// Attached means the page shows the Mac's terminal: its connecting cover is gone and the page draws
+/// the Mac's grid ("80×24 · set by another device", `terminal.hostGridNote`), which only a session
+/// that got the Mac's screen has. A cover that goes over a blank page is not attached.
+///
 /// The terminals here attach through the real attach path (`DaemonTerminalSession` and the hosts
 /// around it) to an in-process Mac (`-cmux-mobile-mock-mac-terminals`, `MockMacTerminals`):
 /// - `answers`: the Mac answers. A terminal picked in New Tab must attach once the Mac's tab takes
@@ -47,15 +51,17 @@ final class TerminalAttachUITests: XCTestCase {
         let boundMs = Int(Date().timeIntervalSince(picked) * 1000)
         // Off the keyboard, so the page's rows show.
         dismissKeyboard(app)
-        // Milliseconds from the pick until the page's connecting cover went, nil when it stayed.
+        // Milliseconds from the pick until the page showed the Mac's terminal, nil when it never did.
         let ms = waitAttached(app, timeout: 8).map { _ in Int(Date().timeIntervalSince(picked) * 1000) }
+        let coverGone = !app.descendants(matching: .any)["terminal.connecting"].exists
         pause(1.0)
         shot(app, "\(a)-newtab-terminal-bound")
-        record("CMUX_TERMINAL_ATTACH appearance=\(a) case=new-tab local=\(local ?? "none") waitingShown=\(waitingShown) bound=\(bound ?? "none") boundMs=\(boundMs) attachedMs=\(ms.map(String.init) ?? "never")")
+        tree(app, "\(a)-newtab-terminal-bound")
+        record("CMUX_TERMINAL_ATTACH appearance=\(a) case=new-tab local=\(local ?? "none") waitingShown=\(waitingShown) bound=\(bound ?? "none") boundMs=\(boundMs) coverGone=\(coverGone) attachedMs=\(ms.map(String.init) ?? "never") note=\(gridNote(app) ?? "none")")
         XCTAssertTrue(local?.hasPrefix("pending-") ?? false, "the terminal opened here at once")
         XCTAssertTrue(waitingShown, "the local tab's page showed its connecting cover while it waited")
         XCTAssertNotNil(bound, "the Mac's tab took the local tab's place")
-        XCTAssertNotNil(ms, "the terminal attached after the takeover (its connecting cover went)")
+        XCTAssertNotNil(ms, "the terminal attached after the takeover (the page shows the Mac's terminal)")
     }
 
     /// The zsh tab's attach waits on a silent link: its composer says "Connecting to Demo Mac… · Retry"
@@ -66,11 +72,13 @@ final class TerminalAttachUITests: XCTestCase {
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        // One fling pages one chip (PagedTabStripUITests); a chip's tap target can be stale on iOS 27.2.
+        let order = chipIDs(app)
         var tries = 0
-        while activeID(app) != "t-strip-zsh", tries < 8 {
-            let chip = app.buttons["tabs.strip.chip.t-strip-zsh"]
-            if chip.exists, chip.isHittable { chip.tap() } else { _ = fling(center) }
-            pause(0.8)
+        while let now = activeID(app), now != "t-strip-zsh", tries < 8,
+              let at = order.firstIndex(of: now), let to = order.firstIndex(of: "t-strip-zsh") {
+            _ = fling(center, dx: at < to ? -120 : 120)
+            pause(0.9)
             tries += 1
         }
         XCTAssertEqual(activeID(app), "t-strip-zsh", "on the zsh tab")
@@ -88,7 +96,8 @@ final class TerminalAttachUITests: XCTestCase {
         let attachedMs = Int(Date().timeIntervalSince(tapped) * 1000)
         pause(1.0)
         shot(app, "\(a)-retry-attached")
-        record("CMUX_TERMINAL_ATTACH appearance=\(a) case=retry-silent offeredMs=\(offeredMs) attached=\(attached) retryToAttachedMs=\(attached ? String(attachedMs) : "never")")
+        tree(app, "\(a)-retry-attached")
+        record("CMUX_TERMINAL_ATTACH appearance=\(a) case=retry-silent offeredMs=\(offeredMs) attached=\(attached) retryToAttachedMs=\(attached ? String(attachedMs) : "never") note=\(gridNote(app) ?? "none")")
         XCTAssertTrue(attached, "Retry attached the terminal")
         XCTAssertLessThanOrEqual(attachedMs, 3000, "at once, not after the silent attach's 15 s deadline")
         XCTAssertFalse(retry.exists, "the Retry line went with the attach")
@@ -114,16 +123,38 @@ final class TerminalAttachUITests: XCTestCase {
         return app
     }
 
-    /// The active terminal page's connecting cover is gone (only the interactive page's is in the
-    /// accessibility tree): seconds waited, or nil when it stayed.
+    /// The active terminal page shows the Mac's terminal: its connecting cover is gone and it draws
+    /// the Mac's grid note (only the interactive page is in the accessibility tree). Seconds waited,
+    /// or nil when it never did.
     private func waitAttached(_ app: XCUIApplication, timeout: TimeInterval) -> TimeInterval? {
         let cover = app.descendants(matching: .any)["terminal.connecting"]
         let start = Date()
-        while cover.exists {
+        while cover.exists || gridNote(app) == nil {
             if Date().timeIntervalSince(start) > timeout { return nil }
             pause(0.1)
         }
         return Date().timeIntervalSince(start)
+    }
+
+    /// The page's note of the Mac's grid ("80×24 · set by another device"), nil when it shows none.
+    private func gridNote(_ app: XCUIApplication) -> String? {
+        let note = app.descendants(matching: .any)["terminal.hostGridNote"]
+        guard note.exists else { return nil }
+        let label = note.label
+        return label.isEmpty ? "shown" : label
+    }
+
+    private func chipIDs(_ app: XCUIApplication) -> [String] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+            .map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
+    }
+
+    /// The accessibility tree at this moment, kept with the run (what the page held when it was shot).
+    private func tree(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(string: app.debugDescription)
+        a.name = "tree-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
     }
 
     private func fling(_ center: XCUICoordinate, dx: CGFloat = -120) -> Date {
