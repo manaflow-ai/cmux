@@ -408,6 +408,10 @@ def run_case(name, plan, expect):
         tabs_before = {t.get("id") for t in tabs()}
         page_pane, term_pane = g["page"], g["terminal"]
         src = g["el"][plan.get("source", "link")]
+        # One click on the page's drop zone first: the app runs without activation, and the press that activates
+        # its window starts no drag (2026-12-04: the first case of each run logged no page event at all).
+        mouse(5, *g["el"]["zone"]); mouse(1, *g["el"]["zone"]); time.sleep(0.08)  # sleep-ok: a real click's hold
+        mouse(2, *g["el"]["zone"]); time.sleep(0.3)  # sleep-ok: the activation settles before the gesture
         if plan.get("select"):
             select(tab, plan["select"])
         reset_log(tab)

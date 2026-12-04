@@ -91,9 +91,7 @@ public final class LinkDragWatch {
     /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, ``dragButtons()``, and the
     /// modifier keys: the mouse's state and the event being handled, which posted input sets).
     public init(board: NSPasteboard = NSPasteboard(name: .drag), buttons: @escaping @MainActor () -> Int = { LinkDragWatch.dragButtons() },
-                flags: @escaping @MainActor () -> NSEvent.ModifierFlags = {
-                    NSEvent.modifierFlags.union(NSApp?.currentEvent?.modifierFlags ?? [])
-                }) {
+                flags: @escaping @MainActor () -> NSEvent.ModifierFlags = { LinkDragWatch.modifierFlags() }) {
         self.board = board
         self.buttons = buttons
         self.flags = flags
@@ -106,6 +104,15 @@ public final class LinkDragWatch {
     public static func dragButtons() -> Int {
         if let type = NSApp?.currentEvent?.type, Self.dragEvents.contains(type) { return 1 }
         return NSEvent.pressedMouseButtons
+    }
+
+    /// The modifier keys held now: the hardware's (`NSEvent.modifierFlags`), the event being handled, and the login
+    /// session's combined state, which posted input sets too. A drag destination's hit test runs under a stale event
+    /// (a cursor update), and `NSEvent.modifierFlags` missed a posted Shift there (2026-12-04 live run: Shift held at
+    /// the window's edge, every hit test read `shift=false`).
+    public static func modifierFlags() -> NSEvent.ModifierFlags {
+        let session = NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+        return NSEvent.modifierFlags.union(NSApp?.currentEvent?.modifierFlags ?? []).union(session.intersection(.deviceIndependentFlagsMask))
     }
 
     /// The events a drag's hit tests run under: its moves, and the press that started it (an in-App drag session keeps
