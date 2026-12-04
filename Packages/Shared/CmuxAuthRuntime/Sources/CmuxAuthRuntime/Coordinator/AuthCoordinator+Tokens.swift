@@ -75,7 +75,7 @@ extension AuthCoordinator {
         throw await emptyTokenReadError(since: readBaseline)
     }
 
-    private func devAuthAccessTokenFallback() async -> String? {
+    func devAuthAccessTokenFallback() async -> String? {
         #if DEBUG
         guard launch.includesDevAuth, let credentials = debugCredentials else {
             return nil

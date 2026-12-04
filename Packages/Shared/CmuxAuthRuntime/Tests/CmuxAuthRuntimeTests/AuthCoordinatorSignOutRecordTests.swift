@@ -92,6 +92,32 @@ import Testing
         #expect(coordinator.lastSignOut == nil)
     }
 
+    /// A mock-data launch (UI tests, previews) is "signed in" to a mock account with no stored session; a Cloud
+    /// read there is refused as before and never signs the mock account out.
+    @Test func aCloudTokenReadInAMockDataLaunchKeepsTheMockAccount() async throws {
+        let store = FakeKeyValueStore()
+        let coordinator = AuthCoordinator(
+            client: FakeAuthClient(),
+            sessionCache: CMUXAuthSessionCache(keyValueStore: store, key: "has_tokens"),
+            userCache: CMUXAuthIdentityStore(keyValueStore: store, key: "cached_user"),
+            teamSelection: CMUXAuthTeamSelectionStore(keyValueStore: store, key: "selected_team"),
+            anchor: FakeAnchor(),
+            config: .test,
+            launch: AuthLaunchOptions(clearAuthRequested: false, mockDataEnabled: true, environment: [:],
+                                      includesDevAuth: false),
+            isOnline: { true }
+        )
+        coordinator.start()
+        await coordinator.awaitBootstrapped()
+        #expect(coordinator.isAuthenticated)
+
+        await #expect(throws: AuthError.unauthorized) {
+            _ = try await coordinator.currentTokens()
+        }
+        #expect(coordinator.isAuthenticated)
+        #expect(coordinator.lastSignOut == nil)
+    }
+
     @Test func thePersonSigningOutIsDeliberate() async throws {
         let client = FakeAuthClient(user: CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A"))
         let coordinator = try await signedInCoordinator(client: client)
