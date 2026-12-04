@@ -1885,6 +1885,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // (``restoreAfterUpdate``), which stops a scroll begun with it: the scroll starts as that
             // update ends, before the next frame is drawn.
             afterTableUpdate { [weak self] in
+                self?.trace("PROBE after table update jumping=\(self?.jumpingToTop ?? false)")
                 guard let self, self.jumpingToTop, let view = self.collectionView else { return }
                 view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: true)
             }
@@ -1934,22 +1935,30 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // Room edge pages left above the first row goes first: the jump scrolls to the rows, not to room.
             foldTopSpacer()
         }
+        trace("PROBE showHeadNow begin rows=\(dataSource?.snapshot().numberOfItems(inSection: .events) ?? -1)")
         guard deep, store.showHead() else { return false }
+        trace("PROBE store.showHead done visible=\(store.visibleItems.count)")
         jumpReturn = true
         // Rows the reader has not seen are counted by the pill already (the arrivals); the rest are
         // the Feed's top they read before going deep: none counts again.
         everShown.formUnion(store.headShownIDs)
         // Rows not laid out ahead (a live event this turn) are laid out now: the insert goes in whole.
         let styles = styles, scale = scale
+        var made = 0
         for item in store.visibleItems where store.headShownIDs.contains(item.id) {
             let key = key(for: item)
-            if layouts.cached(key) == nil { layouts.store(FeedRowLayout.make(key, styles: styles, scale: scale), for: key) }
+            if layouts.cached(key) == nil { made += 1; layouts.store(FeedRowLayout.make(key, styles: styles, scale: scale), for: key) }
         }
+        trace("PROBE head layouts made on main=\(made) warmed=\(headWarmed.count)")
         insertingHead = true
         defer { insertingHead = false }
+        let probeT0 = CACurrentMediaTime()
         update(items: store.visibleItems, header: header, signature: headerSignature ?? AnyHashable(0),
                headerContent: headerContent ?? AnyHashable(0))
+        trace(String(format: "PROBE update %.0f ms pending=%d", (CACurrentMediaTime() - probeT0) * 1000, pending?.count ?? -1))
+        let probeT1 = CACurrentMediaTime()
         applyPending()
+        trace(String(format: "PROBE applyPending %.0f ms batch=%d shown=%d", (CACurrentMediaTime() - probeT1) * 1000, batchInFlight ? 1 : 0, shownOrder.count))
         trace("head in: \(store.headShownIDs.count) rows above the window")
         return true
     }
