@@ -48,7 +48,9 @@ final class NewTabTransitionUITests: XCTestCase {
     private func newTerminal(appearance a: String) throws {
         let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "1", "-cmux-mobile-mock-live-terminals",
                                               "-cmux-frame-probe", "-devswitch.tabs.newTabNow", "on",
-                                              "-devswitch.tabs.newTabMenu", "on"])
+                                              "-devswitch.tabs.newTabMenu", "on",
+                                              // The slide runs with live neighbour pages (they ship off, #74513).
+                                              "-devswitch.tabs.liveNeighbors", "on"])
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         pause(1.5)
