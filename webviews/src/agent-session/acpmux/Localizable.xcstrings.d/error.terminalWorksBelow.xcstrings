@@ -1,0 +1,66 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.terminalWorksBelow" : {
+      "comment" : "Agent pane: why a chat could not take its conversation from a terminal: the agent in that terminal still runs a process it started in the background",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent in the terminal still runs work in the background. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال الوكيل في الطرفية يشغّل عملًا في الخلفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent im Terminal führt noch Arbeit im Hintergrund aus. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente del terminal aún ejecuta trabajo en segundo plano. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent dans le terminal exécute encore du travail en arrière-plan. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内のエージェントはまだバックグラウンドで作業を実行しています。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널의 에이전트가 아직 백그라운드에서 작업을 실행 중입니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端中的代理仍在后台运行工作。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機中的代理仍在背景執行工作。請在那裡結束它，然後再切換。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

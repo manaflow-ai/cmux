@@ -1,0 +1,66 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.terminalStillRuns" : {
+      "comment" : "Agent pane: why a chat could not take its conversation from a terminal: the agent that runs in that terminal did not quit when asked",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent in the terminal did not stop. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتوقف الوكيل في الطرفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent im Terminal wurde nicht beendet. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente del terminal no se detuvo. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent dans le terminal ne s’est pas arrêté. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内のエージェントが停止しませんでした。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널의 에이전트가 중지되지 않았습니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端中的代理没有停止。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機中的代理沒有停止。請在那裡結束它，然後再切換。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
