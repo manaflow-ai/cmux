@@ -787,6 +787,8 @@ public struct WorkspacesList: View {
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: header.macID, !group.isCollapsed) }
         } label: {
             GroupHeaderLabel(group: group, count: header.count)
+                // One identity per group: a cell reused for another group's header shows its fold at once.
+                .id(group.id)
                 // The row's spacing is part of the target (it was the text's
                 // line only, about 17 pt): same layout, a 32 pt tap target.
                 .padding(.top, 10)
@@ -1508,6 +1510,8 @@ struct GroupHeaderLabel: View {
             Image(systemName: "chevron.right")
                 .font(theme.type.meta.weight(.semibold))
                 .rotationEffect(.degrees(group.isCollapsed ? 0 : 90))
+                // Turns with the rows sliding out or in (the list animates the fold), not at once.
+                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: group.isCollapsed)
                 .foregroundStyle(theme.colors.label2)
                 .frame(width: Self.titleLeading(typeSize))
             Text(group.displayName)

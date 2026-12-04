@@ -51,7 +51,7 @@ fn entry_cost(path: &str) -> u64 {
 
 /// Each folder above `path`, nearest the top first (none for a path at the top).
 fn folders_above(path: &str) -> impl Iterator<Item = &str> {
-    path.match_indices('/').map(move |(at, _)| &path[..at])
+    path.match_indices('/').filter_map(move |(at, _)| path.get(..at))
 }
 
 /// Whether [`fit`] may leave `folder`'s contents on the Mac: not a head's (a harness folder,
