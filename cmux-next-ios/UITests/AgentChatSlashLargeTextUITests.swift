@@ -54,16 +54,21 @@ final class AgentChatSlashLargeTextUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.composer-focused"].waitForExistence(timeout: 30),
                       "the gallery's focused composer never became ready")
-        // A chat with turns shows the composer as the "Reply…" capsule until it is tapped (an
-        // empty draft does not expand it): tap it, as a person does, to get the field and keyboard.
+        // The composer may come up as the "Reply…" capsule (an empty draft does not expand it) or
+        // already expanded without the keyboard (seen on the iPhone 17 Pro): tap whichever shows,
+        // as a person does, to put the field in focus.
+        let field = app.textViews.firstMatch
         if !app.keyboards.firstMatch.waitForExistence(timeout: 3) {
-            let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
-            XCTAssertTrue(capsule.waitForExistence(timeout: 10), "no composer capsule to tap")
-            capsule.tap()
+            if field.exists {
+                field.tap()
+            } else {
+                let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+                XCTAssertTrue(capsule.waitForExistence(timeout: 10), "no composer capsule or field to tap")
+                capsule.tap()
+            }
         }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the composer never took the keyboard")
         dismissKeyboardIntro(app)
-        let field = app.textViews.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "no composer field")
         shot(app, "slash-ax5-\(appearance)__0-focused")
 
