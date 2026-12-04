@@ -102,6 +102,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/ios_runner_pool.py
+            .gitmodules
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/github_spend.py
@@ -236,4 +237,4 @@ jobs:
             artifacts/ios-sim/ui-*.log
             artifacts/ios-sim/ui-attachments/**
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3  # retention-class: report

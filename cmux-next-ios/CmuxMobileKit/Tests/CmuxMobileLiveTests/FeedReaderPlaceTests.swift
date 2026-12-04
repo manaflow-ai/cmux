@@ -597,10 +597,9 @@ import UIKit
         }
     }
 
-    /// The store resolves a permission more than a screen above the reader: one changed row above the screen
-    /// is laid out before the change shows (FEED-15, within ``FeedListController/aboveLayoutLimit``), so the
-    /// list gives the table the row's new height, never the table's 140 pt guess or its old height, and the
-    /// reader's row stays where it is.
+    /// The store resolves a permission more than a screen above the reader: every changed row is laid out
+    /// before the change shows (FEED-15), so the list gives the table the row's new height, never its old
+    /// height, and the reader's row stays where it is.
     @Test func aStoreChangeFarAboveGivesTheRowItsNewHeight() async {
         let host = Self.host()
         defer { host.close() }
@@ -615,7 +614,7 @@ import UIKit
         }
         // The height the list gives the table for the row above the reader (read from the list, not the
         // table: asking the table for the row's frame lays it out), then the row's height laid out.
-        let given = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(far))
+        let given = host.list.tableView(host.table, heightForRowAt: host.indexPath(far))
         await host.place(far, above: 0)
         #expect(abs(host.height(far) - height) > 10, "the far row's height did not change (\(height))")
         #expect(abs(given - host.height(far)) <= 0.5,
@@ -623,11 +622,9 @@ import UIKit
     }
 
     /// A workspace renamed while the reader is far down the list (a terminal title, a reconnect's ledger read
-    /// again: every event of it gets a new key): more changed rows above the screen than
-    /// ``FeedListController/aboveLayoutLimit``, so before the change shows the list lays out only the rows near
-    /// the screen (those shown, a screen above and a screen below), not every changed row above the reader,
-    /// and the reader's row stays where it is. Rows further up keep their last height as the table's estimate.
-    @Test func aRenameAboveTheReaderLaysOutOnlyTheRowsNearTheScreen() async {
+    /// again: every event of it gets a new key): the changed rows above the screen are laid out before the change
+    /// shows, and the reader's row stays where it is.
+    @Test func aRenameAboveTheReaderKeepsTheReadersRow() async {
         let items = (0..<300).map { index in
             var item = FeedStore.stressItem(index: index % 20, now: Self.now.addingTimeInterval(-Double(index) * 37))
             item.id = "row-\(index)"
@@ -639,22 +636,12 @@ import UIKit
         let host = Host(items)
         defer { host.close() }
         await host.settle()
-        let shownFirst = "row-1", kept = "row-260"
-        let lastHeight = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(shownFirst))
+        let kept = "row-260"
         await host.place(kept, above: 10)
-        let rows = (host.table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
-        let span = (rows.max() ?? 0) - (rows.min() ?? 0) + 1
-        let laidOut = host.list.rowsLaidOut
         let renamed = Set(host.ids.prefix(264))
-        #expect(renamed.count - 3 * span > FeedListController.aboveLayoutLimit, "the rename changes too few rows above the screen")
         await Self.check(host, kept, "a workspace above the reader is renamed", holds: .rowTop, resizes: false) {
             host.change(every: renamed) { $0.workspaceTitle = "site" }
         }
-        let count = host.list.rowsLaidOut - laidOut
-        #expect(count <= 3 * span + 2,
-                "the rename laid out \(count) rows; the rows near the screen are \(3 * span) (\(span) a screen)")
-        let given = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(shownFirst))
-        #expect(abs(given - lastHeight) <= 0.5, "a renamed row far above gives the table \(given) pt, not its last height \(lastHeight)")
     }
 
     /// Show less of a body several screens long, read past its new end, the row filling the screen (no
@@ -731,6 +718,12 @@ import UIKit
         await host.settle()
         await host.place(Self.math, above: 20)
         await host.settleWebBody(Self.math)
+        // Its first measurement went in with the row after it kept (the top edge cut this one): a body drawn
+        // shorter than its stand-in brought its top on screen (6 pt under the bar on an iPhone 17 Pro, iOS 27.0).
+        // Cut by the top edge again.
+        await host.place(Self.math, above: 20)
+        await host.settleWebBody(Self.math)
+        #expect(host.top(Self.math) < -10, "the row (top \(host.top(Self.math))) is not cut by the top edge")
         let shown = host.layout(Self.math)?.body.frame.height ?? 0
         let holds: Holds = host.top(host.next(Self.math)) < host.visibleHeight - 0.5 ? .nextRowTop : .rowTop
         await Self.check(host, Self.math, "the web body is measured taller", holds: holds) { host.list.rowWebHeight(Self.math, shown + 120) }

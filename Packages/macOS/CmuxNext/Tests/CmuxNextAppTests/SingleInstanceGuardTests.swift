@@ -5,7 +5,8 @@ import Foundation
 import Testing
 
 /// One copy of a cmux bundle per user: a second copy (a direct exec from an ssh session, `open -n`) hands off to
-/// the running one before Chromium or the session start (field log, 2026-10-26).
+/// the running one before Chromium or the session start (field log, 2026-10-26), DEV and staging builds included
+/// (field log, 2026-12-02).
 @Suite struct SingleInstanceGuardTests {
     private func guardFor(_ bundle: String? = "com.cmuxterm.app.nightly", environment: [String: String] = [:]) -> SingleInstanceGuard {
         SingleInstanceGuard(bundleIdentifier: bundle, environment: environment)
@@ -24,13 +25,28 @@ import Testing
         #expect(guardFor(environment: ["CMUX_NEXT_NO_ACTIVATE": "1"]).decide(.taken) == .handOff(activates: false))
     }
 
-    @Test func devBundlesAndTheOptOutAreNotGuarded() {
+    /// Field log, 2026-12-02: an agent's `open -g -n` of a tagged DEV build that already ran started a second copy,
+    /// whose Chromium could not start and whose restored Chromium panes stayed blank. A DEV or staging second copy
+    /// exits with no window and brings nothing forward, the person's launch included.
+    @Test func aDevOrStagingSecondCopyExitsWithoutActivating() {
         for bundle in ["com.cmuxterm.app.debug", "com.cmuxterm.app.debug.my-tag", "com.cmuxterm.app.staging"] {
-            #expect(!guardFor(bundle).isGuarded, "\(bundle): harnesses run a tagged bundle twice")
-            #expect(guardFor(bundle).decide(.taken) == .launch)
+            #expect(guardFor(bundle).isGuarded, "\(bundle)")
+            #expect(!guardFor(bundle).forwardsToRunningCopy, "\(bundle): never offers a copy move or forwards URLs")
+            #expect(guardFor(bundle).decide(.taken) == .handOff(activates: false), "\(bundle)")
+            #expect(guardFor(bundle).decide(.held) == .launch, "\(bundle): the first copy starts")
         }
-        #expect(guardFor(environment: [SingleInstanceGuard.allowKey: "1"]).decide(.taken) == .launch)
         #expect(guardFor(nil).decide(.taken) == .launch)
+    }
+
+    /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` still takes a free claim; beside a running copy it starts as a second copy
+    /// (no Chromium, no acpmux daemon of its own).
+    @Test func theOptOutStartsBesideTheRunningCopy() {
+        for bundle in ["com.cmuxterm.app.debug.my-tag", "com.cmuxterm.app.nightly"] {
+            let optOut = guardFor(bundle, environment: [SingleInstanceGuard.allowKey: "1"])
+            #expect(optOut.decide(.taken) == .launchBeside, "\(bundle)")
+            #expect(optOut.decide(.held) == .launch, "\(bundle)")
+            #expect(!optOut.forwardsToRunningCopy, "\(bundle)")
+        }
     }
 
     @Test func releaseChannelsAreGuarded() {
@@ -52,12 +68,32 @@ import Testing
         #expect(SingleInstanceGuard.claim(at: url) == .taken)
     }
 
+    /// The opt-out never owns the claim: a copy started with it while no copy runs lets the next plain launch be the
+    /// owner, and quits without leaving it to a copy that started beside it.
+    @Test func theOptOutNeverKeepsTheClaim() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "single-instance-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "instance.lock")
+        #expect(SingleInstanceGuard.claim(at: url, keeps: false) == .held)
+        #expect(SingleInstanceGuard.claim(at: url) == .held, "the opt-out copy let it go at once")
+        #expect(SingleInstanceGuard.claim(at: url, keeps: false) == .taken)
+    }
+
     @Test func eachBundleHasItsOwnLock() throws {
         let support = URL(filePath: "/tmp/support")
-        #expect(SingleInstanceGuard.lockURL(bundleIdentifier: "com.cmuxterm.app.nightly", applicationSupport: support)?.path
+        #expect(SingleInstanceGuard.lockURL(folder: "com.cmuxterm.app.nightly", applicationSupport: support)?.path
             == "/tmp/support/com.cmuxterm.app.nightly/instance.lock")
-        #expect(SingleInstanceGuard.lockURL(bundleIdentifier: "com.cmuxterm.app.next", applicationSupport: support)
-            != SingleInstanceGuard.lockURL(bundleIdentifier: "com.cmuxterm.app.nightly", applicationSupport: support))
+        #expect(SingleInstanceGuard.lockURL(folder: "com.cmuxterm.app.next", applicationSupport: support)
+            != SingleInstanceGuard.lockURL(folder: "com.cmuxterm.app.nightly", applicationSupport: support))
+    }
+
+    /// The lock sits with the build's Chromium profile: a DEV build's own state folder, so two copies of one DEV
+    /// bundle id with different tags (different folders, different profiles) never hold one lock.
+    @Test func aDevBuildsLockIsInItsStateFolder() {
+        let tagged = SingleInstanceGuard(bundleIdentifier: "com.cmuxterm.app.debug", environment: [:], stateFolder: "com.cmuxterm.app.debug.tag-a")
+        #expect(tagged.lockURL?.deletingLastPathComponent().lastPathComponent == "com.cmuxterm.app.debug.tag-a")
+        let release = SingleInstanceGuard(bundleIdentifier: "com.cmuxterm.app.nightly", environment: [:])
+        #expect(release.lockURL?.deletingLastPathComponent().lastPathComponent == "com.cmuxterm.app.nightly")
     }
 
     /// The helper waits on the second copy's exit, then hands its URLs (files as paths) to the running copy's own
