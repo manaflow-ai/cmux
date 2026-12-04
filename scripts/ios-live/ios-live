@@ -31,6 +31,10 @@
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
 # IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
 # on its Data volume takes no new slot (a take goes on to the next host; yours still renews) and starts no test run.
+# A host runs at most IOS_LIVE_BUILD_SLOTS builds at once (default a quarter of its cores): an FFI or app build, or a
+# test run's compile, waits for a build slot, says so once, and a test counts the wait in its "waited" time. Every FFI
+# restore and build uses the host's FFI cache (its fleet worker's, else ~/ios-live/cache), read from the fleet's store.
+# `ios-live test` runs on an iPhone 17 Pro unless you pass device=NAME, and prints the device first.
 #
 # Person slots: one person's own iPhone, which they and their agents share and which nobody else
 # gets. It never lapses and is never reset; a supervisor on its host keeps it booted with the app
@@ -116,14 +120,17 @@ else
     echo "$n"
   }
   for h in "${hosts[@]}"; do slots_for "$h" >/dev/null || exit 1; done
-  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps every slot warm at the tip (the keeper
-  # builds a free, stale slot at most every 10 min; a held slot is never touched), so a take finds a warm phone.
+  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps its first two slots warm at the tip (the
+  # keeper builds a free, stale one at most every 30 min; a held slot is never touched), so a take finds a warm phone.
+  # Two, not every slot: six warm builds every 10 min held aws-m4pro-1 (14 cores) at load 600-1000 (2026-12-04).
   host_env() {
-    local n; n="$(slots_for "$1")"
+    local n w; n="$(slots_for "$1")"; w=$(( n < 2 ? n : 2 ))
     printf 'IOS_LIVE_SLOTS_PER_HOST=%s ' "$n"
     if [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 && ",$preview_hosts," == *",$1,"* ]]; then
-      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "${IOS_LIVE_WARM_SLOTS:-$n}" "${IOS_LIVE_WARM_EVERY:-600}"
+      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "${IOS_LIVE_WARM_SLOTS:-$w}" "${IOS_LIVE_WARM_EVERY:-1800}"
     fi
+    # Builds at once on the host (host.sh default: a quarter of its cores); sent only when you set it.
+    [[ -z "${IOS_LIVE_BUILD_SLOTS:-}" ]] || printf 'IOS_LIVE_BUILD_SLOTS=%q ' "$IOS_LIVE_BUILD_SLOTS"
     # The Data floor in GiB (default 40): a host with less free takes no new slot or test run. Always sent, so another
     # caller's floor in the host's host.conf never decides yours.
     printf 'IOS_LIVE_MIN_FREE_GIB=%q ' "${IOS_LIVE_MIN_FREE_GIB:-40}"
@@ -577,11 +584,18 @@ case "$cmd" in
     [[ "$rc" == 0 ]] || die "test-start failed on $host/${slot:-$person}"
     id="$(grep . < <(printf '%s\n' "$out") | tail -n 1 | tr -d '[:space:]' || true)"
     [[ "$id" =~ ^[0-9TZ-]+$ ]] || die "test-start gave no run id ($id)"
+    # The device first (host.sh test_device unless you name one with device=NAME).
+    dev="$(sed -n 's/^device: //p' < <(printf '%s\n' "$out") | tail -n 1)"
+    [[ -z "$dev" ]] || echo "ios-live: device $dev"
     echo "ios-live: test $id on $host/${slot:-$person} at ${ref:0:12}${tmp:+ + your change}: $*"
+    said_wait=""
     while :; do
       sleep "${IOS_LIVE_TEST_POLL:-20}"
       st="$(host_sh test-status "$id" | grep . | tail -n 1)" || st="unreachable"
       case "$st" in done*) break ;; esac
+      if [[ -z "$said_wait" && "$st" == *"waiting for a build slot"* ]]; then
+        said_wait=1; echo "ios-live: test $id waits for a build slot on $host (IOS_LIVE_BUILD_SLOTS builds at once there)"
+      fi
       # Hold the slot for as long as the run takes.
       host_sh lease beat "$owner" 30 >/dev/null 2>&1 || true
     done
