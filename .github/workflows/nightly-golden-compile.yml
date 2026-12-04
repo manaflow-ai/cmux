@@ -1,7 +1,7 @@
 name: nightly golden compile
 
-# Leo, 2026-12-04: "cant we just pick a golden compileable like god damn our fuckng fail fast ... why couldnt we
-# fail faster tehre?" #74123 merged into feat-cmux-next at 03:22Z, the promote took the tip at 03:24Z, and the
+# Leo, 2026-12-04: (paraphrased) why not pick a golden compilable commit, and why could we not
+# fail faster there #74123 merged into feat-cmux-next at 03:22Z, the promote took the tip at 03:24Z, and the
 # nightly's own Release compile (Xcode 27.2) failed at 03:34Z on a Swift error the build fleet's check, on other
 # Xcode labels and with superseded verdicts, had passed. Nobody acted until a person looked at 03:40Z.
 #
@@ -37,7 +37,8 @@ jobs:
   compile:
     if: github.repository == 'manaflow-ai/cmux'
     name: golden Release compile
-    runs-on: ${{ vars.CI_NIGHTLY_NEXT_BUILD_RUNNER }}
+    # A side-lane Mac, not the nightly slot (glaeda admits only nightly jobs there): this compile never signs.
+    runs-on: ${{ vars.CI_SIDE_LANE_RUNNER }}
     timeout-minutes: 45
     permissions:
       contents: write # refs/golden/compile

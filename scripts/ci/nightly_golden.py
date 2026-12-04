@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The golden compile record and the fail-fast alert for the NEXT nightly.
 
-Leo, 2026-12-04: "cant we just pick a golden compileable like god damn our fuckng fail fast ... why couldnt we
-fail faster tehre?" #74123 merged at 03:22Z, the promote took the tip at 03:24Z, the nightly's Release compile
+Leo, 2026-12-04: (paraphrased) why not pick a golden compilable commit, and why could we not
+fail faster there #74123 merged at 03:22Z, the promote took the tip at 03:24Z, the nightly's Release compile
 failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
 
   record --sha SHA --result success|failure --log FILE [--run-url URL]
