@@ -892,6 +892,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_run_sources.py
 
+      - name: Validate the base-red fix approval qualifier
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_base_red_fix_qualifier.py
+
       - name: Validate the CLA quota re-run janitor
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_quota_rerun.py

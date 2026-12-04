@@ -1,0 +1,154 @@
+name: base-red fix approve
+run-name: "base-red fix approve (${{ github.event_name == 'workflow_dispatch' && format('#{0}', inputs.pr) || 'scan' }})"
+
+# Leo, 2026-12-04, after approving and merging cmux#74263, #74286 and #74247 (a ratchet floor, two Mac test
+# expectations, a bash 3.2 empty-array guard) by hand: "i merged those 3 / hoenstly those i think could/should be
+# auto merged too", then "auto approved and stuff".
+#
+# A pull request into feat-cmux-next or main that fixes a base red, and does nothing else, gets an approving
+# review from the manaflow-cmux-pr-autofix App on its exact head commit; the land queue then merges it on green
+# CI, as it merges anything approved. What qualifies is scripts/ci/base_red_fix_qualifier.py (its docstring has
+# the rules: claims a base red, the base is red at a commit the head contains, the head is finished and not red,
+# only tests, CI and measure scripts, ratchet lists and plain workflow lines, small, no security, CLA, secret,
+# signing or ruleset path, no skipped or deleted test). Nothing else is ever approved here.
+#
+# Trust boundary: this file and the qualifier run from main (schedule and dispatch always run the default
+# branch's copy) and read the pull request only through the API; its code never runs here. The judge job holds a
+# read token; only the approve job meets the App key, and it approves only the head SHA the judge judged, after
+# reading it again. A pull request the App approved whose newer head leaves the scope (rule 1, 2, 4 or 5) gets a
+# "changes requested" review from the App, which replaces its approval; one only waiting on CI is left alone.
+# vars.BASE_RED_FIX_APPROVE=0 turns it off; dispatch with dry_run prints the verdicts and writes nothing.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to judge (default every open candidate)
+        required: false
+        type: string
+      dry_run:
+        description: Print the verdicts; approve nothing
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+# One pass at a time; a pass reads every pull request afresh, so a skipped trigger loses nothing.
+concurrency:
+  group: base-red-fix-approve
+  cancel-in-progress: false
+
+jobs:
+  judge:
+    name: judge base-red fixes
+    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (vars.BASE_RED_FIX_APPROVE || '1') != '0'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verdicts: ${{ steps.judge.outputs.verdicts }}
+      act: ${{ steps.judge.outputs.act }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: true
+
+      - name: Judge the candidates
+        id: judge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${PR:-}" ]]; then
+            [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
+            prs="$PR"
+          else
+            prs="$(python3 -I scripts/ci/base_red_fix_qualifier.py scan)"
+          fi
+          out="$RUNNER_TEMP/verdicts.jsonl"; : > "$out"
+          args=(); for n in $prs; do args+=(--pr "$n"); done
+          if [[ ${#args[@]} -gt 0 ]]; then
+            # One process for the pass, so each base workflow's runs are read once for every candidate.
+            rc=0; python3 -I scripts/ci/base_red_fix_qualifier.py judge "${args[@]}" --json >> "$out" || rc=$?
+            [[ $rc -le 1 ]] || echo "::warning::a pull request could not be read; it is judged again next pass"
+          fi
+          python3 -I - "$out" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          print("| PR | verdict | base reds | why not |\n|---|---|---|---|")
+          for line in open(sys.argv[1], encoding="utf-8"):
+              v = json.loads(line)
+              why = "; ".join(v["reasons"]).replace("|", "/")[:300]
+              print(f"| #{v['pr']} | {'approve' if v['qualifies'] else 'in scope, waits' if v['in_scope'] else 'no'} "
+                    f"| {', '.join(v['fixed_jobs'][:4])} | {why} |")
+          PY
+          # The App's job only runs for something to approve, or an App-approved (labeled) one now out of scope.
+          verdicts="$(jq -cs '[.[] | select(.qualifies or (.labeled and (.in_scope | not))) | {pr, head_sha, qualifies, in_scope}]' "$out")"
+          echo "verdicts=$verdicts" >> "$GITHUB_OUTPUT"
+          echo "act=$(jq 'length > 0' <<< "$verdicts")" >> "$GITHUB_OUTPUT"
+
+  approve:
+    name: approve qualifying base-red fixes
+    needs: judge
+    if: needs.judge.outputs.act == 'true' && !inputs.dry_run
+    # The environment that holds CMUX_PR_AUTOFIX_APP_ID/KEY; this job runs main's code only.
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a pull-requests write token
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Mint the autofix App token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
+      - name: Approve, or retract
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERDICTS: ${{ needs.judge.outputs.verdicts }}
+          APP: manaflow-cmux-pr-autofix[bot]
+          LABEL: base-red-auto-approved
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          jq -c '.[]' <<< "$VERDICTS" | while read -r v; do
+            n="$(jq -r .pr <<< "$v")"; sha="$(jq -r .head_sha <<< "$v")"
+            qualifies="$(jq -r .qualifies <<< "$v")"; in_scope="$(jq -r .in_scope <<< "$v")"
+            head="$(gh api "repos/$repo/pulls/$n" --jq 'select(.state == "open") | .head.sha')"
+            # The App's own latest review decides what it already said: "APPROVED <sha>" or nothing.
+            mine="$(gh api "repos/$repo/pulls/$n/reviews?per_page=100" \
+              --jq "[.[] | select(.user.login == env.APP and .state != \"COMMENTED\")] | last | select(.) | \"\(.state) \(.commit_id)\"")"
+            if [[ "$qualifies" == true ]]; then
+              if [[ "$head" != "$sha" ]]; then echo "#$n moved past ${sha:0:12}; judged again next pass"; continue; fi
+              if [[ "$mine" == "APPROVED $sha" ]]; then echo "#$n: approved at ${sha:0:12} already"; continue; fi
+              gh api -X POST "repos/$repo/pulls/$n/reviews" -f event=APPROVE -f commit_id="$sha" \
+                -f body="Base-red fix: qualifies at ${sha:0:12} (scripts/ci/base_red_fix_qualifier.py; $RUN_URL). The land queue merges it on green CI." >/dev/null
+              gh api -X POST "repos/$repo/issues/$n/labels" -f "labels[]=$LABEL" >/dev/null || true
+              echo "#$n: approved at ${sha:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+            elif [[ "$in_scope" != true && "$mine" == APPROVED* && -n "$head" && "${mine#APPROVED }" != "$head" ]]; then
+              gh api -X POST "repos/$repo/pulls/$n/reviews" -f event=REQUEST_CHANGES \
+                -f body="The App approved ${mine#APPROVED } as a base-red fix; head ${head:0:12} is no longer one ($RUN_URL). A person's review decides it now." >/dev/null
+              gh api -X DELETE "repos/$repo/issues/$n/labels/$LABEL" >/dev/null 2>&1 || true
+              echo "#$n: approval retracted at ${head:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done

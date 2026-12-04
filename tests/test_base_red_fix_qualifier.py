@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""scripts/ci/base_red_fix_qualifier.py: which pull requests the base-red fix approval may approve.
+
+The three fixtures are the files of the base-red fixes Leo merged by hand on 2026-12-04 ("i merged those 3 /
+hoenstly those i think could/should be auto merged too"): cmux#74263 (a ratchet list and its floor), #74286 (two
+Mac package tests and a one-line retention change) and #74247 (a bash 3.2 empty-array guard in a measure script
+and a workflow). Each must qualify; a feature change, a security or CLA path, a skipped test, a trust line in a
+workflow, a fork, a pull request that never claims a base red, or a red head must not.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import base_red_fix_qualifier as q  # noqa: E402
+
+FIXTURES = ROOT / "tests" / "fixtures" / "base_red_fix_qualifier"
+
+
+def files(n: int) -> list[dict]:
+    return json.loads((FIXTURES / f"files-{n}.json").read_text(encoding="utf-8"))
+
+
+def pr(n: int = 1, title: str = "fix the base red", body: str = "", base: str = "feat-cmux-next", fork: bool = False,
+       draft: bool = False) -> dict:
+    repo = {"full_name": "manaflow-ai/cmux"}
+    return {"number": n, "state": "open", "title": title, "body": body, "draft": draft,
+            "base": {"ref": base, "repo": repo},
+            "head": {"sha": "h" * 40, "repo": {"full_name": "someone/cmux"} if fork else repo}}
+
+
+def f(path: str, patch: str = "@@ -1 +1 @@\n-a\n+b", status: str = "modified", add: int = 1, rm: int = 1) -> dict:
+    return {"filename": path, "status": status, "additions": add, "deletions": rm, "patch": patch}
+
+
+GREEN = [{"name": "Swift packages on Linux / Swift targets on Linux (ratchet)", "conclusion": "success"},
+         {"name": "fast gates", "conclusion": "success"}, {"name": "macos", "conclusion": "skipped"}]
+BASE_RED = {"Swift targets on Linux (ratchet)": "https://example/run/1"}
+
+
+class TodaysFixes(unittest.TestCase):
+    def test_the_three_hand_merged_fixes_qualify(self):
+        cases = {
+            74263: ("swift-linux-targets: drop the 30 rows", "takes the unowned base red **Swift targets on Linux**"),
+            74286: ("tests: fix base-red ControlsAtTop and HostBrowserSignInFlow handoff Mac tests", ""),
+            74247: ("measure bash 3.2 arrays: guard the empty-array expansions (fast gates base red)",
+                    "Base-red-sig: bare expansion(s)\nBase-red-job: fast gates"),
+        }
+        for n, (title, body) in cases.items():
+            with self.subTest(pr=n):
+                self.assertEqual(q.scope_reasons(files(n)), [])
+                base_red = {**BASE_RED, "fast gates": "https://example/run/2"}
+                v = q.judge(pr(n, title, body), files(n), GREEN, base_red)
+                self.assertTrue(v.qualifies, v.reasons)
+                self.assertTrue(v.in_scope)
+
+    def test_a_base_red_the_head_does_not_run_is_listed_not_run(self):
+        v = q.judge(pr(74286, "fix base-red Mac tests"), files(74286), GREEN, {"Mac package tests": "u"})
+        self.assertTrue(v.qualifies, v.reasons)
+        self.assertEqual(v.fixed_jobs, ["Mac package tests (not run on the head)"])
+
+
+class Refusals(unittest.TestCase):
+    def judge(self, changed, **kw):
+        return q.judge(pr(**kw), changed, GREEN, BASE_RED)
+
+    def test_a_feature_change_does_not_qualify(self):
+        v = self.judge([f("ios/Sources/Workspaces/WorkspaceList.swift"), f("ios/Tests/WorkspaceListTests.swift")])
+        self.assertFalse(v.qualifies)
+        self.assertFalse(v.in_scope)
+        self.assertIn("not a test, CI script or ratchet list", v.reasons[0])
+
+    def test_no_claim_no_approval(self):
+        v = self.judge([f("tests/test_x.py")], title="tests: tidy", body="")
+        self.assertFalse(v.qualifies)
+
+    def test_fork_draft_and_other_bases(self):
+        for kw in ({"fork": True}, {"draft": True}, {"base": "nightly-next"}):
+            with self.subTest(**kw):
+                self.assertFalse(self.judge([f("tests/test_x.py")], **kw).qualifies)
+
+    def test_security_cla_and_self_paths(self):
+        for path in ("tests/test_supplychain_security.py", "scripts/ci/cla_check.py", ".github/CODEOWNERS",
+                     "scripts/ci/secret_scan_baseline.txt", ".github/actions/setup/action.yml",
+                     "scripts/ci/base_red_fix_qualifier.py", ".github/workflows/base-red-fix-approve.yml"):
+            with self.subTest(path=path):
+                self.assertFalse(self.judge([f(path)]).qualifies)
+
+    def test_skips_and_deleted_tests_wave_a_red_off(self):
+        for changed in ([f("Tests/FooTests.swift", "@@\n+    throw XCTSkip(\"flaky\")")],
+                        [f("tests/test_foo.py", "@@\n+@pytest.mark.skip(reason='red')")],
+                        [f("web/src/a.test.ts", "@@\n+it.skip('x', () => {})")],
+                        [f("tests/test_foo.py", "@@\n-def test_a(): pass", status="removed")]):
+            with self.subTest(changed=changed[0]["patch"]):
+                self.assertFalse(self.judge(changed).qualifies)
+
+    def test_workflow_trust_lines(self):
+        for line in ("+permissions: write-all", "+    runs-on: ubuntu-latest", "+      continue-on-error: true",
+                     "+      - uses: evil/action@v1", "+      env: {T: ${{ secrets.KEY }}}", "+        run: make || true",
+                     "+    if: false"):
+            with self.subTest(line=line):
+                self.assertFalse(self.judge([f(".github/workflows/ci-macos.yml", f"@@\n-x\n{line}")]).qualifies)
+        self.assertFalse(self.judge([f(".github/workflows/release-app.yml")]).qualifies)
+
+    def test_size_caps(self):
+        many = [f(f"tests/test_{i}.py") for i in range(q.MAX_FILES + 1)]
+        self.assertFalse(self.judge(many).qualifies)
+        self.assertFalse(self.judge([f("tests/test_big.py", add=q.MAX_LINES, rm=1)]).qualifies)
+
+    def test_red_or_running_head_and_green_base(self):
+        changed = [f("tests/test_x.py")]
+        red = GREEN + [{"name": "lint", "conclusion": "failure"}]
+        self.assertFalse(q.judge(pr(), changed, red, BASE_RED).qualifies)
+        running = GREEN + [{"name": "lint", "conclusion": None}]
+        v = q.judge(pr(), changed, running, BASE_RED)
+        self.assertFalse(v.qualifies)
+        self.assertTrue(v.in_scope)  # waits for CI; an earlier approval is not retracted for this
+        self.assertFalse(q.judge(pr(), changed, GREEN, {}).qualifies)
+
+    def test_an_app_approved_pull_request_that_leaves_scope_is_marked_for_retraction(self):
+        labeled = {**pr(), "labels": [{"name": q.LABEL}]}
+        v = q.judge(labeled, [f("ios/Sources/App.swift")], GREEN, BASE_RED)
+        self.assertEqual((v.qualifies, v.in_scope, v.labeled), (False, False, True))
+
+    def test_named_job_must_be_a_base_red_the_head_passed(self):
+        v = q.judge(pr(body="Base-red-job: rust workspaces"), [f("tests/test_x.py")], GREEN, BASE_RED)
+        self.assertFalse(v.qualifies)
+
+
+if __name__ == "__main__":
+    unittest.main()
