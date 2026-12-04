@@ -134,7 +134,7 @@ function AppGlass({ surface, scheme }: { surface: Surface; scheme: Scheme }) {
 const MENU_ROWS = [
   "Send Message…",
   "Fork Conversation",
-  "Change Background…",
+  "Appearance",
   "Move to Cloud",
   "Find in Chat…",
   "Toggle Event Inspector",
