@@ -1,0 +1,305 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxMobileModel
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileWorkspaces
+
+/// The I40 P1b prototype (`WorkspacesLiveStructure`, DEV switch `workspaces.liveStructure`), against
+/// Aziz's rules of 2026-12-04: "all reorderings and crud operations in the list need to be animated,
+/// changes in place for a workspace row though don't need animations ... the viewport must not change
+/// just because a row was changed outside the viewport ... we must not show stale data at any point."
+///
+/// The question (A) these answer: can an animated structure apply keep the rows on screen exactly in
+/// place in the same pass, at rest, under a moving finger and while the list coasts? Each run plays
+/// a stream of moves, inserts and deletes above the rows on screen at 545 workspaces, one apply per
+/// tick, and reads every frame where each row on screen is drawn (presentation layers: what the
+/// render shows mid-animation). The finger and the coast move the list's offset every frame, as a
+/// pan and a deceleration do. A row that did not change must sit where it was minus what the finger
+/// scrolled ("viewport drift"); the list must show the latest order one frame after each change
+/// ("stale frames"); every structure change must animate ("unanimated structure changes").
+/// Each run prints a `P1B-LIVE` line with its numbers.
+@MainActor
+@Suite(.serialized) struct WorkspacesLiveStructureTests {
+    struct Host {
+        let window: UIWindow
+        let list: WorkspacesListController
+        let view: WorkspacesCollectionView
+        let actions: WorkspacesCollectionActions
+    }
+
+    enum Scene: String, CaseIterable, CustomStringConvertible {
+        /// The list at rest.
+        case atRest
+        /// A finger drags the list slowly (1.5 pt a frame).
+        case underFinger
+        /// The list coasts after a fling (12 pt a frame, slowing by 3 % a frame).
+        case coasting
+        var description: String { rawValue }
+    }
+
+    struct Measure: CustomStringConvertible {
+        var frames = 0
+        var samples = 0
+        var maxDrift: CGFloat = 0
+        var driftSum: CGFloat = 0
+        var staleFrames = 0
+        var changes = 0
+        var description: String {
+            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld",
+                   frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes)
+        }
+    }
+
+    static let now = Date(timeIntervalSince1970: 2_000_000_000)
+    static let count = 545
+
+    static func row(_ id: String) -> WorkspacesListItem {
+        let ws = Workspace(id: id, macID: "mac-1", title: "agent \(id)", directory: "", branch: nil, tabs: [], lastActivityAt: now)
+        return .row(WorkspaceRowModel(workspace: ws, status: .idle, isStale: false, tracksMacData: false,
+                                      canManage: true, canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false))
+    }
+
+    static func model(_ ids: [String], version: Int) -> WorkspacesListModel {
+        var model = WorkspacesListModel()
+        model.sections = [ListSectionIDs(id: "recent", items: ids.map(WorkspacesListModel.rowID))]
+        for id in ids { model.items[WorkspacesListModel.rowID(id)] = row(id) }
+        model.version = version
+        return model
+    }
+
+    private func host(live: Bool, compensation: WorkspacesListController.LiveCompensation) -> Host {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let list = WorkspacesListController(control: WorkspacesListControl())
+        list.liveStructureOverride = live
+        list.liveCompensation = compensation
+        let view = list.makeView()
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        return Host(window: window, list: list, view: view, actions: actions)
+    }
+
+    /// Where the workspace `id`'s row is drawn on screen this frame.
+    static func top(_ host: Host, _ id: String) -> CGFloat? {
+        host.list.drawnTop(of: WorkspacesListModel.rowID(id))
+    }
+
+    /// Lets the main run loop run for `seconds` (a frame at 60 Hz by default): applies, layout and
+    /// the animation clock all move.
+    private func pump(_ seconds: TimeInterval = 1.0 / 60) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// Shows `ids` and puts row `anchor` `below` pt under the list's top, every row above it laid
+    /// out at its measured height on the way down.
+    private func show(_ ids: [String], in host: Host, anchor: String, below: CGFloat) throws {
+        host.list.update(model: Self.model(ids, version: 1), actions: host.actions, animated: false, membershipKey: 0)
+        pump()
+        let index = try #require(ids.firstIndex(of: anchor))
+        var offset: CGFloat = 0
+        while true {
+            host.view.layoutIfNeeded()
+            let frame = try #require(host.view.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame)
+            let wanted = frame.minY - below - host.view.adjustedContentInset.top
+            guard offset < wanted else { break }
+            offset = min(wanted, offset + host.view.bounds.height / 2)
+            host.view.contentOffset.y = offset
+        }
+        // Placed until the layout holds still (a pass can still size rows it just brought on).
+        for _ in 0..<5 {
+            host.view.layoutIfNeeded()
+            let frame = try #require(host.view.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame)
+            let wanted = frame.minY - below - host.view.adjustedContentInset.top
+            guard abs(host.view.contentOffset.y - wanted) > 0.25 else { break }
+            host.view.contentOffset.y = wanted
+            pump()
+        }
+    }
+
+    /// Plays 40 ticks of 1-3 moves, inserts and deletes among the rows above the screen (4 frames
+    /// apart), in `scene`, and measures what the rows on screen did.
+    private func play(_ scene: Scene, live: Bool, compensation: WorkspacesListController.LiveCompensation) throws -> (Measure, WorkspacesListController) {
+        let host = host(live: live, compensation: compensation)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        if scene != .atRest { host.list.fingerMoves = { _ in true } }
+        let tracked = (300..<330).map { "w\($0)" }.filter { Self.top(host, $0) != nil }
+        #expect(tracked.count >= 8, "only \(tracked.count) tracked rows on screen")
+        var start: [String: CGFloat] = [:]
+        for id in tracked { start[id] = Self.top(host, id) }
+        var rng = LiveStructureRandom(seed: 0x1B)
+        var step: CGFloat = scene == .underFinger ? 1.5 : scene == .coasting ? 12 : 0
+        var scrolled: CGFloat = 0
+        var fresh = 0
+        var version = 1
+        var measure = Measure()
+        for _ in 0..<40 {
+            // Every change is above the screen: among the rows before w300, and the first 250 rows.
+            for _ in 0..<(1 + Int(rng.next() % 3)) {
+                let limit = UInt64(min(250, (ids.firstIndex(of: "w300") ?? 250) - 1))
+                switch rng.next() % 3 {
+                case 0:
+                    let from = Int(rng.next() % limit), to = Int(rng.next() % limit)
+                    ids.insert(ids.remove(at: from), at: to)
+                case 1:
+                    ids.insert("n\(fresh)", at: Int(rng.next() % limit))
+                    fresh += 1
+                default:
+                    ids.remove(at: Int(rng.next() % limit))
+                }
+                measure.changes += 1
+            }
+            version += 1
+            host.list.update(model: Self.model(ids, version: version), actions: host.actions, animated: false, membershipKey: 0)
+            for frame in 0..<4 {
+                if step > 0 {
+                    host.view.contentOffset.y += step
+                    scrolled += step
+                    if scene == .coasting { step *= 0.97 }
+                }
+                pump()
+                measure.frames += 1
+                if frame == 0, host.list.shownItemIDs(inSection: "recent") != ids.map(WorkspacesListModel.rowID) {
+                    measure.staleFrames += 1
+                }
+                for id in tracked {
+                    guard let first = start[id], let drawn = Self.top(host, id) else { continue }
+                    let drift = abs(drawn - (first - scrolled))
+                    measure.maxDrift = max(measure.maxDrift, drift)
+                    measure.driftSum += drift
+                    measure.samples += 1
+                }
+            }
+        }
+        // The last animation ends; the rows hold.
+        pump(0.5)
+        for id in tracked {
+            guard let first = start[id], let drawn = Self.top(host, id) else { continue }
+            measure.maxDrift = max(measure.maxDrift, abs(drawn - (first - scrolled)))
+        }
+        return (measure, host.list)
+    }
+
+    /// Live structure, as it ships on (`animationBlock`): no drift, no stale frame, every structure
+    /// change animated, at rest, under a finger and coasting.
+    @Test(arguments: Scene.allCases)
+    func changesAboveTheScreenLeaveTheRowsOnScreenInPlace(_ scene: Scene) throws {
+        let (measure, list) = try play(scene, live: true, compensation: .animationBlock)
+        print("P1B-LIVE scene=\(scene) comp=animationBlock live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount) reduceMotion=\(list.reduceMotionStructureCount)")
+        #expect(measure.maxDrift <= 0.5, "the rows on screen drifted \(measure.maxDrift) pt (\(scene)): \(measure)")
+        #expect(measure.staleFrames == 0, "\(measure.staleFrames) frames showed an order older than the model (\(scene))")
+        #expect(list.unanimatedStructureCount == 0, "\(list.unanimatedStructureCount) structure changes applied without animation")
+        #expect(list.liveAnimatedCount > 0)
+    }
+
+    /// The other ways to keep the rows in place, and today's list (switch off), measured for the
+    /// report only: their numbers are printed, nothing is expected of them.
+    @Test(arguments: Scene.allCases)
+    func theOtherWaysMeasured(_ scene: Scene) throws {
+        for compensation in [WorkspacesListController.LiveCompensation.afterApply, .layoutTarget] {
+            let (measure, list) = try play(scene, live: true, compensation: compensation)
+            print("P1B-LIVE scene=\(scene) comp=\(compensation) live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount)")
+        }
+        let (measure, list) = try play(scene, live: false, compensation: .animationBlock)
+        print("P1B-LIVE scene=\(scene) comp=- live=off \(measure) held=\(list.deferredReorderCount) unanimatedWhileScrolling=\(list.unanimatedWhileScrollingCount)")
+    }
+
+    /// A change among the rows on screen animates: the rows below it slide, the rows above it stay.
+    @Test func aChangeOnScreenAnimatesAndTheRowsAboveItStay() throws {
+        let host = host(live: true, compensation: .animationBlock)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        let above = (300..<305).map { "w\($0)" }
+        let below = (305..<312).map { "w\($0)" }
+        var start: [String: CGFloat] = [:]
+        for id in above + below { start[id] = Self.top(host, id) }
+        #expect(start.count == above.count + below.count, "not every row is on screen")
+        ids.insert("n0", at: try #require(ids.firstIndex(of: "w305")))
+        host.list.update(model: Self.model(ids, version: 2), actions: host.actions, animated: false, membershipKey: 0)
+        var slid = false
+        var maxDrift: CGFloat = 0
+        for _ in 0..<30 {
+            pump()
+            if below.contains(where: { host.list.isMoving(WorkspacesListModel.rowID($0)) }) { slid = true }
+            for id in above {
+                guard let first = start[id], let drawn = Self.top(host, id) else { continue }
+                maxDrift = max(maxDrift, abs(drawn - first))
+            }
+        }
+        let moved = (Self.top(host, "w305") ?? 0) - (start["w305"] ?? 0)
+        print(String(format: "P1B-LIVE scene=onScreenInsert comp=animationBlock live=on slid=%ld aboveMaxDrift=%.2f belowMoved=%.1f animated=%ld unanimated=%ld",
+                     slid ? 1 : 0, Double(maxDrift), Double(moved), host.list.liveAnimatedCount, host.list.unanimatedStructureCount))
+        #expect(slid, "the rows below the new row did not animate")
+        #expect(maxDrift <= 0.5, "the rows above the new row moved \(maxDrift) pt")
+        #expect(moved > 20, "the rows below the new row did not make room for it (\(moved) pt)")
+        #expect(host.list.unanimatedStructureCount == 0)
+    }
+
+    /// (C) for the report: rows that came above the screen while the person read further down are
+    /// sized when they come on (their height was an estimate until then); scrolling up through
+    /// them, the rows already on screen should move with the finger alone. Measured, not expected:
+    /// P4's height class in the index is what fixes it.
+    @Test(arguments: [true, false])
+    func scrollingUpThroughRowsThatCameWhileAwayMeasured(_ live: Bool) throws {
+        let host = host(live: live, compensation: .animationBlock)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        let at = try #require(ids.firstIndex(of: "w299"))
+        ids.insert(contentsOf: (0..<30).map { "n\($0)" }, at: at)
+        host.list.update(model: Self.model(ids, version: 2), actions: host.actions, animated: false, membershipKey: 0)
+        pump(0.5)
+        var maxStepError: CGFloat = 0
+        var errorSum: CGFloat = 0
+        var samples = 0
+        for _ in 0..<150 {
+            let visible = host.view.indexPathsForVisibleItems.compactMap { ip -> (String, CGFloat)? in
+                let id = host.list.shownItemIDs(inSection: "recent")[ip.item]
+                return host.list.drawnTop(of: id).map { (id, $0) }
+            }
+            host.view.contentOffset.y -= 8
+            pump()
+            for (id, before) in visible {
+                guard let after = host.list.drawnTop(of: id) else { continue }
+                let error = abs((after - before) - 8)
+                maxStepError = max(maxStepError, error)
+                errorSum += error
+                samples += 1
+            }
+        }
+        print(String(format: "P1B-LIVE scene=scrollUpThroughNew comp=animationBlock live=%@ maxStepError=%.2f meanStepError=%.3f samples=%ld",
+                     live ? "on" : "off", Double(maxStepError), samples == 0 ? 0 : Double(errorSum) / Double(samples), samples))
+    }
+}
+
+/// A seeded generator (SplitMix64): every run plays the same changes.
+private struct LiveStructureRandom: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+#endif

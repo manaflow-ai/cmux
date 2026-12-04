@@ -97,6 +97,13 @@ public enum DevSwitches {
         DevSwitch("chat.gallery", title: "Agent Chat Gallery", default: "off", [
             "off": "Off", "on": "On (opens at launch)",
         ]),
+        // The Workspaces list's live structure (I40 P1b prototype, `WorkspacesListController`): every
+        // change on the next frame, reorders included mid-scroll, every structure change animated, the
+        // rows on screen kept in place in the same pass. Off: today's list (reorders wait for the
+        // scroll to rest, nothing animates under a moving list).
+        DevSwitch(WorkspacesLiveStructure.switchName, title: "Workspaces Live Structure", default: "off", [
+            "off": "Off (reorders wait for rest)", "on": "On (next frame, animated, anchored)",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
