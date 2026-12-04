@@ -52,9 +52,13 @@ key="$CMUX_CI_STEP_KEY"
   echo "CMUX_CI_JOB_ID=${CMUX_CI_JOB_ID:-}"; echo "PATH0=${PATH%%:*}"; echo "ARGS=$*"; } >"$FAKE_OUT/$key.env"
 action="$(cat "$FAKE_OUT/$key.action" 2>/dev/null || echo build-for-testing)"
 xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -quiet "$action"
+# FAKE_OUT/KEY.say: lines the step prints (its log), FAKE_OUT/KEY.rc: its exit with a given summary.
+[[ ! -f "$FAKE_OUT/$key.say" ]] || cat "$FAKE_OUT/$key.say" >&2
 # SUMMARY.md as the real step writes it (FAKE_OUT/KEY.summary instead, when the test gives one).
 mkdir -p artifacts/ios-sim
-if [[ -f "$FAKE_OUT/$key.summary" ]]; then cp "$FAKE_OUT/$key.summary" artifacts/ios-sim/SUMMARY.md; exit 0; fi
+if [[ -f "$FAKE_OUT/$key.summary" ]]; then
+  cp "$FAKE_OUT/$key.summary" artifacts/ios-sim/SUMMARY.md; exit "$(cat "$FAKE_OUT/$key.rc" 2>/dev/null || echo 0)"
+fi
 { echo "# cmux-next-ios simulator step ($1)"; echo "- build: 1 s (FFI + xcodegen + Demo simulator app), bundle dev.cmux.mobile"
   [[ "$1" != test ]] || echo "- UI tests X : exit 0, passed 1, failed 0, skipped 0, xcodebuild $action 1 s, 1 s in all"
 } >artifacts/ios-sim/SUMMARY.md
@@ -67,8 +71,22 @@ case " $* " in *" -version "*|*" -V "*|*" fetch "*) exit 0 ;; esac
 while [[ ! -e "$FAKE_OUT/release" ]]; do sleep 0.05; done
 echo "end $name $key" >>"$FAKE_OUT/tools.log"
 '''
-# The live code build that phone-build runs (scripts/live-code/ios-sim.sh build OUT CONFIG), as the tool above.
+# The live code build that phone-build runs (scripts/live-code/ios-sim.sh build OUT CONFIG), as the tool above. With a
+# stale GhosttyNextKit .pcm in OUT/dd it fails as ios-sim.sh does: xcodebuild's error in OUT/xcodebuild.log, which it
+# names, and only its error lines on stderr (FAKE_OUT/live.error: another error, no stale module).
 FAKE_LIVE = r'''#!/usr/bin/env bash
+echo "live build $2" >>"$FAKE_OUT/live.log"
+pcm="$2/dd/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/GhosttyNextKit-EV2DREVJGM5TY038FD34H4M47.pcm"
+if [[ -f "$pcm" || -f "$FAKE_OUT/live.error" ]]; then
+  if [[ -f "$pcm" ]]; then
+    echo "<unknown>:0: error: file '$2/dd/Build/Products/Demo-iphonesimulator/include/ghostty.h' has been modified since the module file '$pcm' was built" >"$2/xcodebuild.log"
+  else
+    echo "Foo.swift:1:1: error: cannot find 'bar' in scope" >"$2/xcodebuild.log"
+  fi
+  echo "error: emit-module command failed with exit code 1" >&2
+  echo "ios-sim live code: xcodebuild failed (log $2/xcodebuild.log)" >&2
+  exit 1
+fi
 FAKE_KEY=phone "$FAKE_REAL_BIN/xcodebuild" live-code
 mkdir -p "$2" && echo "$2/CmuxMobileApp.app" >"$2/app-path"
 '''
@@ -306,12 +324,12 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("waiting for a build slot", r.stderr)
 
-    def test_phone_build_waits_for_a_build_slot_and_says_so(self) -> None:
-        # The bash path (build_slot_run): phone-build's live code build, its wait line on the caller's stderr.
+    def phone_slot(self) -> tuple[Path, dict]:
+        """Slot 1 taken by agent-1 and up at the scratch commit, with the pinned xcodegen in place (phone-build needs
+        both); the env to run phone-build in."""
         r = self.host(1, "lease", "take", "agent-1")
         self.assertEqual(r.returncode, 0, r.stderr)
         slot = self.root / "slots" / "1"
-        # A slot that is up at the scratch commit, with the pinned xcodegen in place (phone-build needs both).
         subprocess.run(["git", "clone", "-q", "--shared", str(self.env["CMUX_CI_STEP_GLAEDA_MIRROR_DIR"]) + "/cmux.git",
                         str(slot / "src")], check=True, capture_output=True)
         (slot / "state.json").write_text(json.dumps({"base": self.sha}))
@@ -320,15 +338,19 @@ class IosLiveBuildSlots(unittest.TestCase):
         xg.write_text("#!/bin/sh\nexit 0\n")
         xg.chmod(0o755)
         (self.root / "logs").mkdir(parents=True, exist_ok=True)
+        # pick_xcode keeps a set DEVELOPER_DIR (Linux has no xcode-select; a Mac's git is an xcrun shim that reads it).
+        xcode = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True) if shutil.which("xcode-select") else None
+        return slot, dict(self.env, IOS_LIVE_SLOT="1", DEVELOPER_DIR=xcode.stdout.strip()
+                          if xcode and xcode.returncode == 0 else str(self.tmp))
+
+    def test_phone_build_waits_for_a_build_slot_and_says_so(self) -> None:
+        # The bash path (build_slot_run): phone-build's live code build, its wait line on the caller's stderr.
+        slot, env = self.phone_slot()
         held = []
         for i in (1, 2):
             fd = os.open(self.root / "logs" / f"build.{i}.lock", os.O_RDWR | os.O_CREAT, 0o644)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             held.append(fd)
-        # pick_xcode keeps a set DEVELOPER_DIR (Linux has no xcode-select; a Mac's git is an xcrun shim that reads it).
-        xcode = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True) if shutil.which("xcode-select") else None
-        env = dict(self.env, IOS_LIVE_SLOT="1", DEVELOPER_DIR=xcode.stdout.strip() if xcode and xcode.returncode == 0
-                   else str(self.tmp))
         p = subprocess.Popen(["bash", str(HOST_SH), "phone-build", "agent-1"], env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         wait_for(lambda: list((slot / "logs").glob("build-wait.ms.waiting.*")), "phone-build to wait")
@@ -344,6 +366,69 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertIn("the phone build", err)
         self.assertIn(str(self.root / "logs" / "build.2.lock"), self.starts()[0])
         self.assertIn("phone-app ", out)
+
+    def test_stale_precompiled_modules_are_set_aside_and_built_once_more(self) -> None:
+        # cmux11s-mac-mini slot 2, 2026-12-04: the GhosttyNextKit pin moved, Xcode reused the slot's old .pcm and every
+        # `ios-live up` failed for 12 h on "ghostty.h has been modified since the module file ... was built". The live
+        # code builds (up, swap, phone-build) and the plain build share healing_build; phone-build runs it here.
+        (self.out / "release").touch()
+        slot, env = self.phone_slot()
+        dd = slot / "phone" / "dd"
+        inter = dd / "Build" / "Intermediates.noindex"
+        stale = ["ModuleCache.noindex", "Build/Intermediates.noindex/ExplicitPrecompiledModules",
+                 "Build/Intermediates.noindex/SwiftExplicitPrecompiledModules", "Build/Intermediates.noindex/XCBuildData"]
+        for d in stale:
+            (dd / d).mkdir(parents=True)
+            (dd / d / "kept-before").write_text("x")
+        (inter / "SwiftExplicitPrecompiledModules" / "GhosttyNextKit-EV2DREVJGM5TY038FD34H4M47.pcm").write_text("old")
+        (inter / "CmuxMobileApp.build").mkdir()  # an ordinary build output: stays
+        r = subprocess.run(["bash", str(HOST_SH), "phone-build", "agent-1"], env=env, capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+        self.assertIn("phone-app ", r.stdout)
+        lines = [ln for ln in r.stderr.splitlines() if ln.startswith("ios-live: stale precompiled modules")]
+        self.assertEqual(lines, [
+            f"ios-live: stale precompiled modules (has been modified since the module file '): set aside "
+            f"ModuleCache.noindex ExplicitPrecompiledModules SwiftExplicitPrecompiledModules XCBuildData of {dd}, "
+            "building once more"], r.stderr)
+        self.assertEqual((self.out / "live.log").read_text().count("live build"), 2)
+        for d in stale:
+            self.assertFalse((dd / d).exists(), d)
+        self.assertTrue((inter / "CmuxMobileApp.build").is_dir())
+        self.assertEqual([p.name for p in dd.parent.iterdir() if p.name.startswith("dd.stale-")], [], "the aside stayed")
+        # Both tries' logs are kept: the first one's with its error, the second one's under the usual name.
+        firsts = list((slot / "logs").glob("phone-build-*.first.log"))
+        self.assertEqual(len(firsts), 1)
+        self.assertIn("xcodebuild failed", firsts[0].read_text())
+        self.assertTrue(firsts[0].with_name(firsts[0].name.replace(".first.log", ".log")).is_file())
+
+        # A failure with no stale module sign is not built again and keeps the modules.
+        (inter / "SwiftExplicitPrecompiledModules").mkdir()
+        (self.out / "live.error").touch()
+        (self.out / "live.log").unlink()
+        r = subprocess.run(["bash", str(HOST_SH), "phone-build", "agent-1"], env=env, capture_output=True, text=True,
+                           timeout=60)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("phone live code build failed", r.stderr)
+        self.assertNotIn("stale precompiled modules", r.stderr)
+        self.assertEqual((self.out / "live.log").read_text().count("live build"), 1)
+        self.assertTrue((inter / "SwiftExplicitPrecompiledModules").is_dir())
+
+    def test_a_full_disk_says_so_in_the_summary(self) -> None:
+        # cmux12s-mac-mini, 2026-12-04, run 20261204T165817Z-70282: "No space left on device" in step.log, and SUMMARY.md
+        # said only "exit status: 1".
+        (self.out / "release").touch()
+        (self.out / "ios-live-1.say").write_text("ld: write output file: No space left on device\n")
+        (self.out / "ios-live-1.summary").write_text("- exit status: 1\n")
+        (self.out / "ios-live-1.rc").write_text("1\n")
+        full, ok = self.start(1, mode="test"), self.start(2, mode="test")
+        self.assertEqual(self.done(full)["rc"], 1)
+        self.assertEqual(self.done(ok)["rc"], 0)
+        summary = self.host(1, "test-summary", full.name).stdout
+        self.assertTrue(summary.startswith("- exit status: 1\n"), summary)
+        self.assertRegex(summary, r"\n- ios-live: disk full \(No space left on device\) in this run's step log; "
+                                  r"Data 400 GiB free now on \S+\n$")
+        self.assertNotIn("disk full", self.host(2, "test-summary", ok.name).stdout)
 
 
 def genv_only(genv: dict) -> dict:

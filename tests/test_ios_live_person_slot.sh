@@ -57,7 +57,11 @@ elif sub == "bootstatus":
     sys.exit(0 if dev(a[1])["state"] == "Booted" else 1)
 elif sub == "shutdown":
     d = dev(a[1]); d["state"] = "Shutdown"; d["apps"] = {}; save()
-elif sub in ("ui", "install", "io", "erase"):
+elif sub == "io":  # io UDID recordVideo ... OUT: FAKE_IO_WRITES writes OUT; FAKE_IO_FILLS_DISK leaves FAKE_DF_FILE at 0
+    dev(a[1])
+    if os.environ.get("FAKE_IO_WRITES"): open(a[-1], "wb").write(b"mp4")
+    if os.environ.get("FAKE_IO_FILLS_DISK"): open(os.environ["FAKE_DF_FILE"], "w").write("0")
+elif sub in ("ui", "install", "erase"):
     dev(a[1])
 elif sub == "spawn":
     d = dev(a[1])
@@ -83,11 +87,13 @@ case "$1" in
   bootout) rm -f "$HOME/.fake-loaded" ;;
 esac
 FAKE
-# df -g PATH, as macOS prints it: FAKE_DF_FREE GiB available on the Data volume (default 400, over any floor).
+# df -g PATH, as macOS prints it: FAKE_DF_FREE GiB available on the Data volume (default 400, over any floor), or the
+# number in FAKE_DF_FILE when that file exists.
 cat >"$WORK/bin/df" <<'FAKE'
 #!/usr/bin/env bash
 [[ "${1:-}" == -g ]] || { echo "fake df: only -g" >&2; exit 1; }
 free="${FAKE_DF_FREE:-400}"
+[[ -z "${FAKE_DF_FILE:-}" || ! -f "$FAKE_DF_FILE" ]] || free="$(cat "$FAKE_DF_FILE")"
 echo "Filesystem   1G-blocks Used Available Capacity iused ifree %iused  Mounted on"
 echo "/dev/disk3s5       500 $((500 - free)) $free $(( (500 - free) / 5 ))% 1 1 0%   /System/Volumes/Data"
 FAKE
@@ -128,6 +134,21 @@ out="$(IOS_LIVE_PERSON=nobody bash "$HOST_SH" status 2>&1)" && fail "status of a
 [[ "$out" == *"ios-live person create nobody"* ]] || fail "missing person message: $out"
 [[ ! -d "$IOS_LIVE_ROOT/people/nobody" ]] || fail "a missing person's call made its folder"
 pass "a missing person slot is refused without making one"
+
+# --- video and a full disk ---------------------------------------------------------------------------------------
+# cmux12s-mac-mini, 2026-12-04 16:58Z: a recording on a full Data volume left a 0 B video and no word why.
+out="$(FAKE_IO_WRITES=1 IOS_LIVE_PERSON=aziz bash "$HOST_SH" video 1 clip.mp4 2>&1)" || fail "video: $out"
+[[ "$out" == "$HOME/clip.mp4" && -s "$HOME/clip.mp4" ]] || fail "video did not write its file: $out"
+rm "$HOME/clip.mp4"; : >"$FAKE_LOG"
+rc=0; out="$(FAKE_DF_FREE=1 IOS_LIVE_PERSON=aziz bash "$HOST_SH" video 1 clip.mp4 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *": Data 1 GiB free, under the 2 GiB a recording needs; no video"* ]] || fail "video under the floor: rc $rc ($out)"
+! grep -q recordVideo "$FAKE_LOG" || fail "video under the floor started a recording"
+echo 5 >"$WORK/df.free"
+rc=0; out="$(FAKE_DF_FILE="$WORK/df.free" FAKE_IO_FILLS_DISK=1 IOS_LIVE_PERSON=aziz bash "$HOST_SH" video 1 clip.mp4 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *"no video was written: the disk is full ("*": Data 0 GiB free)"* ]] || fail "an empty video on a full disk: rc $rc ($out)"
+rc=0; out="$(IOS_LIVE_PERSON=aziz bash "$HOST_SH" video 1 clip.mp4 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *"no video was written" && "$out" != *"disk is full"* ]] || fail "an empty video with room: rc $rc ($out)"
+pass "video refuses under 2 GiB free and says when an empty recording met a full disk"
 
 # A built app, as `up` leaves it (plain build: install + launch), with a launch env.
 cat >"$aziz/state.json" <<'JSON'
