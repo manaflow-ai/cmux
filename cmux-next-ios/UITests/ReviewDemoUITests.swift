@@ -79,6 +79,28 @@ final class ReviewDemoUITests: XCTestCase {
         }
     }
 
+    /// Home with the demo account lists the demo Mac's Chief and finishes loading: no
+    /// "Loading conversations…" or "Connecting to…" spinner stays under it (a reviewer
+    /// reads one that never ends as an unfinished app, 2.1).
+    @MainActor
+    func testDemoHomeFinishesLoading() throws {
+        XCUIDevice.shared.appearance = .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "home", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", "light"]
+        app.launch()
+        defer { app.terminate() }
+        let chief = app.descendants(matching: .any)["home.chief.mac"].firstMatch
+        XCTAssertTrue(chief.waitForExistence(timeout: 30), "Home lists the demo Mac's Chief\n\(app.debugDescription)")
+        for note in ["home.note.loading", "home.note.connecting"] {
+            XCTAssertTrue(app.descendants(matching: .any)[note].firstMatch.waitForNonExistence(timeout: 5),
+                          "Home must not keep saying \(note) for the demo Mac\n\(app.debugDescription)")
+        }
+        attach(app, "light-00-home")
+    }
+
     /// A bounded settle for a screenshot (the shell and the page have no
     /// accessibility signal for "drawn").
     @MainActor
