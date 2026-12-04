@@ -85,6 +85,9 @@ public final class PanePaintHold {
     private var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
     private var unseen: (() -> Void)?
+    /// Whether the incoming view's paint does not end the hold now (``begin``'s `defersEnd`); the paint came meanwhile.
+    private var defersEnd: (() -> Bool)?
+    private var paintedWhileDeferred = false
 
     /// The incoming view that drew out of sight is back in place.
     private func showUnseen() {
@@ -129,8 +132,11 @@ public final class PanePaintHold {
     /// `release` takes `outgoing` away when the hold ends.
     /// `ended` runs when it ends, with or without an outgoing view left to release.
     /// `container`: `outgoing` keeps its place in it until the swap (``placeKept()``), whatever frame `host` takes.
+    /// `defersEnd`: true when the incoming view paints means its paint does not end the hold: a newer selection waits for
+    /// its show at the next frame (a second cold Cmd-T), which hands this hold off or ends it (``endIfPaintDeferred()``);
+    /// the limit ends it all the same.
     public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil,
-                      release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil) {
+                      release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil, defersEnd: (() -> Bool)? = nil) {
         guard let gated = incoming as? PaneFirstPaintGated else { return }
         keepPlace(of: outgoing, in: host, container: container)
         token &+= 1
@@ -140,6 +146,7 @@ public final class PanePaintHold {
         holding = true
         self.release = release
         self.ended = ended
+        (self.defersEnd, paintedWhileDeferred) = (defersEnd, false)
         if incoming.superview === host {
             host.addSubview(incoming, positioned: .above, relativeTo: outgoing)
         }
@@ -154,7 +161,7 @@ public final class PanePaintHold {
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
         #endif
-        gated.whenFirstPainted { [weak self] in self?.end(token) }
+        gated.whenFirstPainted { [weak self] in self?.painted(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
         // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
@@ -195,6 +202,19 @@ public final class PanePaintHold {
         return pages.map { $0.standInUntilPainted() }.allSatisfy { $0 }
     }
 
+    /// The incoming view of hold `token` painted: the hold ends, unless a newer selection waits for its show (`defersEnd`).
+    private func painted(_ token: UInt64) {
+        guard holding, self.token == token else { return }
+        guard defersEnd?() != true else { paintedWhileDeferred = true; return }
+        end(token)
+    }
+
+    /// The pane shows its selection again with no new hold (the selection came back to the page this hold waited for, which
+    /// painted meanwhile): a hold whose end its paint deferred ends now, in the caller's transaction with the strip's sync.
+    public func endIfPaintDeferred() {
+        if paintedWhileDeferred { end() }
+    }
+
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
 
@@ -216,6 +236,7 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
+        (defersEnd, paintedWhileDeferred) = (nil, false)
         showUnseen()
         if let incoming {
             remove(incoming)
@@ -243,6 +264,7 @@ public final class PanePaintHold {
         guard holding, token == nil || self.token == token else { return }
         holding = false
         deadline.cancel()
+        (defersEnd, paintedWhileDeferred) = (nil, false)
         let release = release
         let ended = ended
         self.release = nil
@@ -355,21 +377,6 @@ extension NSView {
     public var isOpaqueUpToItsWindow: Bool {
         sequence(first: self, next: \.superview).allSatisfy { $0.alphaValue > 0 }
     }
-}
-
-extension AgentPaneView {
-    /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
-    public var neverPainted: Bool { !model.hasPainted }
-    /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when
-    /// one shows. False for a chat with none (a brand-new one): the hold keeps what it showed for it.
-    public func standInUntilPainted() -> Bool {
-        model.hasPainted || drawsLastPage?() == true
-    }
-    /// A New Tab page that never painted, with the last New Tab page's picture (its own clear areas clear, Chromium's too)
-    /// under it in its pane now: the picture is that page, so the pane shows it at once, with the tab's cell, and the page
-    /// replaces it at its first frame (``holdChromiumPageUntilPainted(rebuilt:)``). A chat's picture is an older moment of
-    /// it: a chat keeps the hold, and its picture shows only at the hold's limit.
-    public var standsInAtOnce: Bool { model.newTab != nil && !model.hasPainted && drawsLastPage?() == true }
 }
 
 /// A container whose ``PanePaintHold`` may keep a view it swapped out on screen until the incoming view paints (the
