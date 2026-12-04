@@ -44,6 +44,11 @@ import SwiftUI
     @ObservationIgnored private var drawnAt: [TabsKitTab.ID: CFTimeInterval] = [:]
     @ObservationIgnored private var retry: Task<Void, Never>?
     static let minInterval: CFTimeInterval = 0.5
+    /// Stills that came out one flat colour (the card drew nothing yet: no frame, no picture),
+    /// by tab: never shown (the live card stands in) and drawn again, at most `blankTries` times.
+    @ObservationIgnored private var blanks: [TabsKitTab.ID: Int] = [:]
+    @ObservationIgnored private(set) var blankDraws = 0
+    static let blankTries = 4
 
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
     @ObservationIgnored var held = false {
@@ -92,8 +97,8 @@ import SwiftUI
 
     /// `stills: 50 bytes 31.2 MB scale 1.45 drawn 63 stale 0`, for the trace.
     var summary: String {
-        String(format: "stills %ld bytes %.1f MB scale %.2f drawn %ld stale %ld", stills.count, Double(bytes) / 1_048_576,
-               layout?.scale ?? 0, renders, stale.count)
+        String(format: "stills %ld bytes %.1f MB scale %.2f drawn %ld stale %ld blank %ld", stills.count,
+               Double(bytes) / 1_048_576, layout?.scale ?? 0, renders, stale.count, blankDraws)
     }
 
     private func drop(_ id: TabsKitTab.ID) {
@@ -102,6 +107,7 @@ import SwiftUI
         watches[id] = nil
         stale.remove(id)
         drawnAt[id] = nil
+        blanks[id] = nil
         if stills[id] != nil { stills[id] = nil }
     }
 
@@ -171,7 +177,40 @@ import SwiftUI
         drawing = false
         renders += 1
         drawnAt[id] = CACurrentMediaTime()
-        if let image { stills[id] = image }
+        guard let image else { return }
+        if Self.isFlat(image) {
+            // Nothing drawn yet: kept off the dock (a flat card read as an empty rect) and tried
+            // again on a later frame, a few times; its card's change redraws it after that.
+            blankDraws += 1
+            let tries = (blanks[id] ?? 0) + 1
+            blanks[id] = tries
+            if tries < Self.blankTries { stale.insert(id) }
+            return
+        }
+        blanks[id] = nil
+        stills[id] = image
+    }
+
+    /// Whether `image` is one colour: drawn down to 8 by 8 and every channel within a few levels.
+    nonisolated static func isFlat(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return true }
+        let side = 8
+        var px = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                      bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return true }
+        for c in 0..<3 {
+            var lo = UInt8.max, hi = UInt8.min
+            for i in stride(from: c, to: px.count, by: 4) { lo = min(lo, px[i]); hi = max(hi, px[i]) }
+            if hi - lo > 6 { return false }
+        }
+        return true
     }
 }
 
