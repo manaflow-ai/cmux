@@ -1,4 +1,5 @@
 import CmuxNextDesign
+import CmuxNextErrorJournal
 import WebKit
 
 extension PageWebView {
@@ -20,10 +21,11 @@ extension PageWebView {
     /// on its first load or reload. `script`: the current theme's `applyScript` when the caller built it already.
     /// The script installed last is kept: the same theme again (each park and unpark) scans no user scripts.
     func refreshDocumentStartTheme(script: String? = nil) {
+        guard let loadedWebView = webViewIfLoaded else { return } // no WebKit view yet: the view installs it when it is made
         let theme = script ?? themeScripts.applyScript(currentTheme())
         guard theme != documentStartTheme else { return }
         documentStartTheme = theme
-        let controller = webView.configuration.userContentController
+        let controller = loadedWebView.configuration.userContentController
         let source = Self.documentStartThemeMarker + theme
         let existing = controller.userScripts
         if existing.contains(where: { $0.source == source }) { return }
@@ -36,9 +38,38 @@ extension PageWebView {
     }
 
     /// Document scripts for Chromium setup, refreshed right before `bridge.startSetUp` so the scope
-    /// this view entered while `makePage` ran is baked into the first document.
+    /// this view entered while `makePage` ran is baked into the first document. When no WebKit view
+    /// has been materialized yet, builds the identical script list directly without allocating a
+    /// `WKWebViewConfiguration` or `WKUserContentController`.
     func currentChromiumDocumentScripts() -> PageChromiumDocumentScripts {
-        refreshDocumentStartTheme()
-        return PageChromiumDocumentScripts(controller: webView.configuration.userContentController)
+        var scripts: PageChromiumDocumentScripts
+        if let loadedWebView = webViewIfLoaded {
+            refreshDocumentStartTheme()
+            scripts = PageChromiumDocumentScripts(controller: loadedWebView.configuration.userContentController)
+        } else {
+            var entries: [(source: String, atDocumentEnd: Bool, mainFrameOnly: Bool)] = [
+                (PageInputReadiness.script, false, true),
+                (WebTheme.bootstrapScript, false, true),
+            ]
+            var attributes = storedDocumentAttributes
+            if attributes["scrollers"] == nil { attributes["scrollers"] = SystemScrollers.pageValue }
+            if let attrScript = Self.attributesScript(attributes) {
+                entries.append((attrScript, false, true))
+            }
+            entries.append((ConsoleErrorCapture.script, false, true))
+            entries.append((PagePaintProbe.script, true, true))
+            if descriptor.servesHostOps {
+                entries.append((PageTitleRowPress.script, false, true))
+            }
+            entries.append((Self.documentStartThemeMarker + currentTheme().applyScript, false, true))
+            #if DEBUG
+            entries.append(("window.__cmuxHealthInjectAllowed = true;", false, true))
+            #endif
+            scripts = PageChromiumDocumentScripts(scripts: entries)
+        }
+        if let extra = initialDocumentScript?(), !extra.isEmpty {
+            scripts = PageChromiumDocumentScripts(sources: scripts.sources + [extra])
+        }
+        return scripts
     }
 }

@@ -1,9 +1,40 @@
 import CmuxNextCompat
 import CmuxNextWakeups
+import Observation
+
+/// Read by the structural pass once (``SidebarRowFeed/lists(_:rule:)``); moves when a workspace's listing flips.
+@Observable
+final class SidebarListingFlips {
+    var epoch: UInt64 = 0
+}
 
 /// Whether each workspace lists (`lists(_:rule:)`), observed apart from the structural pass and from its row: a rule
 /// runs again only when what it read changed, and the pass wakes only when an answer flips.
 extension SidebarRowFeed {
+    /// Whether one workspace lists (``lists(_:rule:)``), observed apart from the structural pass.
+    @MainActor final class Listing {
+        var value: Bool
+        var rule: () -> Bool
+        /// What the rule read changed since it last ran: the next pass or check runs it again.
+        var stale = false
+        /// The rule's observation is armed.
+        var armed = false
+        /// The armed observation's generation; a callback of an older one is stale.
+        var generation: UInt64 = 0
+        let cancel = SidebarRowWatchCancel()
+        let tracking = SingleArmedTracking()
+        /// The pass that last asked.
+        var pass: UInt64
+        /// No pass asks now and `keeps` held it: a change marks it stale and wakes nothing.
+        var parked = false
+
+        init(value: Bool, rule: @escaping () -> Bool, pass: UInt64) {
+            self.value = value
+            self.rule = rule
+            self.pass = pass
+        }
+    }
+
     /// Whether workspace `id` lists, by `rule`, for the structural pass. `rule` reads the workspace's own records (its
     /// tabs: a window's Home that the Home item shows, a chat whose session ended), and the pass must not: it walks
     /// every workspace, so a change inside ONE workspace (a tab opened, Cmd-N's first tab replacing its stand-in) ran

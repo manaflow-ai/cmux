@@ -9,9 +9,10 @@ import XCTest
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=ToolbarPlacementUITests --arg video --artifact artifacts/ios-sim/evidence.zip
 ///
-/// What it checks as it goes: with the toolbar at the top, the grid's New and Done are in its top
-/// row and nothing is at the bottom edge; at the bottom, the grid's bar is there as before; and in
-/// both, the page's Back stays on screen above the keyboard. Mock data: `ws-strip`
+/// What it checks as it goes: in both placements the grid keeps Safari's bottom bar ((+), "N Tabs",
+/// Done) with More in its top row (Aziz, 2026-12-04: the + "should remain in the bottom left"), the
+/// page's dock sits under Back (top) or on the bottom edge (bottom), and the page's Back stays on
+/// screen above the keyboard. Mock data: `ws-strip`
 /// (`CMUX_MOBILE_MOCK_STRIP=1`, horizontal tabs on) where the build has it, else `ws-cmux`; the
 /// page-history dock from the tab-history gallery.
 final class ToolbarPlacementUITests: XCTestCase {
@@ -36,7 +37,7 @@ final class ToolbarPlacementUITests: XCTestCase {
     @MainActor func testK_DockBottomLight() { dock(placement: "bottom", appearance: "light") }
     @MainActor func testL_DockBottomDark() { dock(placement: "bottom", appearance: "dark") }
 
-    /// Flipped live on an open grid, no relaunch: the switch's link moves New and Done between the rows.
+    /// Flipped live on an open grid, no relaunch: the grid's bottom bar stays where it is in both.
     /// No placement launch argument here (it would shadow the stored switch), and the link goes through
     /// the system to the running app: `XCUIApplication.open` relaunches it, back on the Workspaces list.
     @MainActor func testM_LiveFlip() {
@@ -44,20 +45,18 @@ final class ToolbarPlacementUITests: XCTestCase {
         defer { app.terminate() }
         flip(app, to: "top")
         openGrid(app)
-        assertGridControls(app, top: true, "before the flip")
+        assertGridControls(app, "before the flip")
         shot(app, "flip-0-top")
         flip(app, to: "bottom")
         // Still on the grid: a relaunch would land on the Workspaces list.
         XCTAssertTrue(app.staticTexts["workspace.grid.title"].exists, "bottom: still on the grid (no relaunch)\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForExistence(timeout: 10), "bottom: More is back\n\(app.debugDescription)")
         pause(1.0)
         shot(app, "flip-1-bottom")
-        assertGridControls(app, top: false, "after the flip to bottom")
+        assertGridControls(app, "after the flip to bottom")
         flip(app, to: "top")
-        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForNonExistence(timeout: 10), "top: More is gone\n\(app.debugDescription)")
         pause(1.0)
         shot(app, "flip-2-top")
-        assertGridControls(app, top: true, "after the flip back to top")
+        assertGridControls(app, "after the flip back to top")
     }
 
     /// Sets `shell.toolbarPlacement` with its `cmux-dev://switch` link in the running app (same process).
@@ -76,7 +75,6 @@ final class ToolbarPlacementUITests: XCTestCase {
     @MainActor
     private func walk(placement: String, appearance: String, largest: Bool) {
         let p = "\(placement)-\(appearance)\(largest ? "-ax5" : "")"
-        let top = placement == "top"
         var app = open(placement: placement, appearance: appearance, largest: largest)
 
         // The agent chat under the top bar (and its horizontal tabs, in a build that has them).
@@ -85,26 +83,16 @@ final class ToolbarPlacementUITests: XCTestCase {
         pause(1.5)
         shot(app, "\(p)-1-chat")
 
-        // The grid: New and Done in the top row, or the bottom bar.
+        // The grid: its bottom bar in both placements, More in its top row.
         openGrid(app)
         shot(app, "\(p)-2-grid")
-        assertGridControls(app, top: top, p)
-        if top {
-            // More's Close All Tabs is Done's touch and hold.
-            app.buttons["tabs.overview.done"].press(forDuration: 1.0)
-            XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): Done's hold menu")
-            pause(0.6)
-            shot(app, "\(p)-3-grid-done-hold")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
-            pause(0.8)
-        } else {
-            app.buttons["tabs.overview.more"].tap()
-            XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): More's menu")
-            pause(0.6)
-            shot(app, "\(p)-3-grid-more")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
-            pause(0.8)
-        }
+        assertGridControls(app, p)
+        app.buttons["tabs.overview.more"].tap()
+        XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): More's menu")
+        pause(0.6)
+        shot(app, "\(p)-3-grid-more")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        pause(0.8)
         // New's menu, where it is.
         let new = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex
             .first { $0.isHittable }
@@ -219,23 +207,25 @@ final class ToolbarPlacementUITests: XCTestCase {
         pause(1.5)
     }
 
-    /// New and Done in the top row with no bottom bar (top), or the bottom bar's Done and More in the top row (bottom).
+    /// The grid's bottom bar ((+) bottom-left, "N Tabs", Done bottom-right) and More in its top row,
+    /// in either placement.
     @MainActor
-    private func assertGridControls(_ app: XCUIApplication, top: Bool, _ label: String) {
+    private func assertGridControls(_ app: XCUIApplication, _ label: String) {
         let screen = app.windows.firstMatch.frame
+        let low = screen.height * 0.75
         let dones = app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex.filter { $0.frame.width > 0 }
-        let done = dones.first { top ? $0.frame.maxY < screen.height * 0.25 : $0.frame.minY > screen.height * 0.75 }
-        print("CMUX_TOOLBAR_PLACEMENT \(label) done=\(dones.map(\.frame))")
-        XCTAssertNotNil(done, "\(label): Done at the \(top ? "top" : "bottom")\n\(app.debugDescription)")
-        XCTAssertEqual(app.buttons["tabs.overview.more"].exists, !top, "\(label): More only with the bottom bar")
+        let news = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex
+            .filter { $0.frame.width > 0 }
+        print("CMUX_TOOLBAR_PLACEMENT \(label) done=\(dones.map(\.frame)) new=\(news.map(\.frame))")
+        XCTAssertNotNil(dones.first { $0.frame.minY > low && $0.frame.minX > screen.width * 0.7 }, "\(label): Done at the bottom-right\n\(app.debugDescription)")
+        XCTAssertNotNil(news.first { $0.frame.minY > low && $0.frame.maxX < screen.width * 0.3 }, "\(label): (+) at the bottom-left\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["tabs.overview.more"].exists, "\(label): More in the top row")
         let count = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ Tabs?'")).allElementsBoundByIndex
-            .filter { $0.frame.minY > screen.height * 0.75 }
-        XCTAssertEqual(count.isEmpty, top, "\(label): the bottom bar's count only at the bottom")
-        // Back stays on the row with the trailing controls at every text size (the header once grew past it at AX5).
+            .filter { $0.frame.minY > low }
+        XCTAssertFalse(count.isEmpty, "\(label): the bottom bar's count")
+        // Back stays on the row with More at every text size (the header once grew past it at AX5).
         let back = app.buttons["Workspaces"].firstMatch, more = app.buttons["tabs.overview.more"]
-        if top, let done, back.exists {
-            XCTAssertEqual(back.frame.midY, done.frame.midY, accuracy: 1, "\(label): Back and Done share the row")
-        } else if !top, back.exists, more.exists {
+        if back.exists, more.exists {
             XCTAssertEqual(back.frame.midY, more.frame.midY, accuracy: 1, "\(label): Back and More share the row")
         }
     }

@@ -3,7 +3,7 @@ import CmuxNextBridge
 import CmuxNextCompat
 @testable import CmuxNextDaemon
 @testable import CmuxNextDesign
-import CmuxNextSidebar
+@testable import CmuxNextSidebar
 import Foundation
 import Testing
 @testable import CmuxNextAgentLanes
@@ -40,25 +40,37 @@ import Testing
         /// The rows the feed mapped last, by title ("Agent workspace i").
         private(set) var rows: [String: SidebarWorkspace] = [:]
 
-        /// `count` workspaces, each with one agent chat (session `s-i`) whose lane finished a turn nobody has seen
-        /// (its row shows the Done pill), each chat a subagent of its own Chief key (`kids-i`) that no Chief owns yet.
-        init(count: Int) {
-            TunableStore.shared.activate(file: nil)
-            TunableStore.shared.register(SidebarTunables.all)
-            var workspaces: [WorkspaceSnapshot] = []
-            var all: [String: AgentActivityLane] = [:]
-            for i in 0..<count {
+        let count: Int
+
+        /// The daemon's tree: workspace i holds one agent chat (session `s-i`); `titles` names chats by index.
+        static func tree(count: Int, titles: [Int: String] = [:]) -> DaemonTree {
+            DaemonTree(workspaces: (0..<count).map { i in
                 let id = UInt64(i + 1)
                 var tab = TabSnapshot(surface: SurfaceID(rawValue: id), kind: .conversation, cwd: nil)
                 tab.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: SidebarSharedReadWakeTests.host, session: "s-\(i)", harness: "claude"))
+                if let title = titles[i] { tab.title = title }
                 let pane = PaneSnapshot(id: PaneID(rawValue: id), tabs: [tab])
                 let screen = ScreenSnapshot(id: ScreenID(rawValue: id), layout: .leaf(PaneID(rawValue: id)), panes: [pane])
-                workspaces.append(WorkspaceSnapshot(id: WorkspaceHandle(rawValue: id), key: nil, name: "Agent workspace \(i)", screens: [screen]))
-                all["s-\(i)"] = AgentActivityLane(id: "s-\(i)", name: "s-\(i)", title: "Agent \(i)", peer: nil, parent: "kids-\(i)",
-                                                  state: .idle, since: Date(timeIntervalSince1970: 1_000), error: nil, harness: "claude",
-                                                  unread: true)
-            }
-            store.apply(snapshot: DaemonTree(workspaces: workspaces))
+                return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: id), key: nil, name: "Agent workspace \(i)", screens: [screen])
+            })
+        }
+
+        /// Lane `i`: idle with a finished turn nobody has seen (the Done pill), or working.
+        static func lane(_ i: Int, working: Bool = false) -> AgentActivityLane {
+            AgentActivityLane(id: "s-\(i)", name: "s-\(i)", title: "Agent \(i)", peer: nil, parent: "kids-\(i)",
+                              state: working ? .working : .idle, since: Date(timeIntervalSince1970: 1_000), error: nil, harness: "claude",
+                              unread: true)
+        }
+
+        /// `count` workspaces, each with one agent chat (session `s-i`) whose lane finished a turn nobody has seen
+        /// (its row shows the Done pill), each chat a subagent of its own Chief key (`kids-i`) that no Chief owns yet.
+        init(count: Int) {
+            self.count = count
+            TunableStore.shared.activate(file: nil)
+            TunableStore.shared.register(SidebarTunables.all)
+            var all: [String: AgentActivityLane] = [:]
+            for i in 0..<count { all["s-\(i)"] = Self.lane(i) }
+            store.apply(snapshot: Self.tree(count: count))
             turns.localHost = SidebarSharedReadWakeTests.host
             lanes.lanes = all
             feed = SidebarRowFeed(schedule: { [pending] in pending.work.append($0) })
@@ -80,17 +92,23 @@ import Testing
             work.forEach { $0() }
         }
 
-        /// What `change` and the frame after it cost the sidebar rows.
-        func cost(_ change: () -> Void) -> Cost {
+        /// What `change` and the frame after it cost: the counters (``SidebarView/perfCounters(reset:)``), the wakes, and
+        /// the observation registrations the row mappings armed.
+        func counted(_ change: () -> Void) -> (counters: [String: Int], wakes: Int, registrations: Int) {
             frame()
             _ = SidebarView.perfCounters(reset: true)
-            let wakes = ObservationWakes()
+            let wakes = ObservationWakes(), registrations = feed.registrations
             ObservationWakes.$current.withValue(wakes) {
                 change()
                 frame()
             }
-            let counters = SidebarView.perfCounters(reset: true)
-            return Cost(invalidated: counters["row_invalidations"] ?? 0, mapped: counters["row_maps"] ?? 0, wakes: wakes.count)
+            return (SidebarView.perfCounters(reset: true), wakes.count, feed.registrations - registrations)
+        }
+
+        /// What `change` and the frame after it cost the sidebar rows.
+        func cost(_ change: () -> Void) -> Cost {
+            let run = counted(change)
+            return Cost(invalidated: run.counters["row_invalidations"] ?? 0, mapped: run.counters["row_maps"] ?? 0, wakes: run.wakes)
         }
 
         func row(_ i: Int) -> SidebarWorkspace? { rows["Agent workspace \(i)"] }

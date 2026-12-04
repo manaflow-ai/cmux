@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextTabs
 import CmuxNextBrowser
@@ -113,6 +114,7 @@ extension AgentTabStore {
                 // The store's tab replaces the provisional one in one step, never beside it.
                 ProvisionalTab.created(transaction, surface: created.surface, in: store)
                 if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
+                if split != nil { await store.applied(transaction, connection: daemon.connection) }
                 if store.creations.wasCancelled(transaction) { throw CancellationError() }
                 // A chat its page started (or the harness acpmux reported) before the store answered binds now.
                 if let started = sessions[AgentTabKey(machine: daemon.machineID, key: created.key)], !remote {
@@ -170,7 +172,7 @@ extension AgentTabStore {
             pane.pendingDock.opened(pending.key)
             pane.apply(pane.snapshot())
         }
-        pane.services.registry.track(Task {
+        let work: ActionWork = Task {
             do {
                 let created = try await pending.value()
                 content?.expectFocus(on: created.surface, generation: intent)
@@ -189,7 +191,9 @@ extension AgentTabStore {
                 daemon.logger.error("new-conversation-tab (agent) failed: \(String(describing: error), privacy: .public)")
                 return "\(RefusalStrings.agentTabCreateFailed)"
             }
-        })
+        }
+        if split != nil { pane.workspace?.pendingCreate = work }
+        pane.services.registry.track(work)
         return true
     }
 

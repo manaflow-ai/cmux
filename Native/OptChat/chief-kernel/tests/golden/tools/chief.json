@@ -98,7 +98,7 @@
           "type": "string"
         },
         "model": {
-          "description": "The model they run on, an id the harness takes (for example gpt-6-astra or claude-sonnet-5-5); by default, the harness's. Refused, like harness, while routing is off: then leave it out.",
+          "description": "The model they run on, an id or alias the harness lists now (`acpmux daemon models`), never one from memory; by default, the harness's. Refused, like harness, while routing is off: then leave it out.",
           "minLength": 1,
           "type": "string"
         },
@@ -524,7 +524,7 @@
     "name": "transcript"
   },
   {
-    "description": "End your turn now, when everything is said (by send, reply or react) or nothing needs saying. Nothing more is generated or posted; text you wrote in this turn after your last send is dropped. Prefer it to a closing text and to NO_REPLY. Every message of the user needs a reply in words first (send, reply or your final text).",
+    "description": "End your turn now, when everything is said (by send, reply or react) or nothing needs saying. Nothing more is generated or posted; text you wrote in this turn after your last send is dropped. Prefer it to a closing text and to NO_REPLY. Every message of the user needs an answer first: words (send, reply or your final text), or a like reaction (react) when it only acknowledges.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
