@@ -274,3 +274,29 @@ import Testing
         #expect(JoystickRepeat.fastestRate <= 20)
     }
 }
+
+/// The key row's leading fade, ported from classic's `AccessoryEdgeFadeTests`.
+@Suite struct KeyRowFadeTests {
+    @Test func opaqueAtRestAndInTheRubberBand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 0) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -4) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -30) == 1)
+    }
+
+    @Test func rampsWithTheFirstPointsOfScroll() {
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 6) - 0.75) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 8) - 2.0 / 3.0) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 12) - 0.5) < 0.0001)
+    }
+
+    @Test func fullOnceScrolledABand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 24) == 0)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 500) == 0)
+    }
+
+    @Test func bandNeverWiderThanTheScroller() {
+        #expect(KeyRowFade().bandWidth(viewportWidth: 240) == 24)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 10) == 10)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 0) == 0)
+    }
+}

@@ -41,6 +41,7 @@ import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slo
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
 import { WaitingOnContext } from "./waitingOn";
+import { LiveLinkLine } from "./LiveLinkLine";
 import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
@@ -860,11 +861,7 @@ function ThinkingLine({
         data-lead-slot
         data-reconnecting=""
       >
-        <output className={`cv-thinking ${SHIMMER_CLASS}`}>
-          <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnecting} />
-          </span>
-        </output>
+        <LiveLinkLine label={reconnecting} className="cv-thinking" />
       </div>
     );
   }

@@ -334,6 +334,7 @@ mod machine_list_reads;
 #[cfg(unix)]
 mod machine_preview;
 mod machine_request;
+mod machine_resize;
 #[cfg(unix)]
 mod mobile_pair_requests;
 #[cfg(unix)]
@@ -1260,6 +1261,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_web_session::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
         .or_else(|| machine_keep_warm::run_if_requested(args))
+        .or_else(|| machine_resize::run_if_requested(args))
         .or_else(|| machine_preview::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))

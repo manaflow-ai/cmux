@@ -8885,6 +8885,59 @@ class UnplacedGitHubQuotaRedIsInfra(unittest.TestCase):
         self.assertIsNone(excuse.unplaced_quota_only(None))
 
 
+class SetupActionMissingToolIsInfra(unittest.TestCase):
+    """hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job 144042801745, elastic runner w12) failed only its
+    `uses: oven-sh/setup-bun` step, which restored its cache and printed `Unable to locate executable file:
+    /home/runner/.bun/bin/bun`; main was green, so it was refused as the PR's own red, and a re-run passed. A red whose
+    failed steps are external setup actions that printed only that line is Infra; the same line from a `run:` step or a
+    local action (the repo's own code), or beside another error, keeps the comparison."""
+
+    NAME, STEP = "Tooling tests", "Set up Bun (agent hub deploy targets)"
+    MISSING = ("##[error]Error: Unable to locate executable file: /home/runner/.bun/bin/bun. Please verify either the "
+               "file path exists or the file can be found within a directory specified by the PATH environment "
+               "variable. Also check the file mode to verify the file is executable.")
+
+    def judge(self, header, *lines):
+        github = FakeGitHub()
+        github.jobs[1] = failed_job(1, 10, HEAD, name=self.NAME, step=self.STEP)
+        github.logs[1] = log(self.NAME, self.STEP, f"##[group]Run {header}", "with:", "  bun-version: 1.3.3",
+                             "##[endgroup]", "Cache hit for: bun-linux-x64-1.3.3", *lines)
+        base = failed_job(2, 20, BASE_SHA, name=self.NAME, step=self.STEP)
+        base["conclusion"] = "success"
+        base["steps"] = [dict(step, conclusion="success") for step in base["steps"]]
+        github.base_runs[1]["conclusion"] = "success"
+        github.jobs[2], github.logs[2] = base, log(self.NAME, self.STEP, "ok")
+        return excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
+
+    def test_a_setup_action_that_found_no_tool_is_infra(self):
+        with self.assertRaisesRegex(excuse.Infra, "'Tooling tests' is infra, not a verdict .*found no tool.*Unable "
+                                    "to locate executable file.*needs a re-run"):
+            self.judge("oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76", self.MISSING)
+
+    def test_the_same_line_from_the_repos_own_run_step_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("bun scripts/agent-hub/deploy-targets.ts", self.MISSING,
+                       "##[error]Process completed with exit code 1.")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_same_line_from_a_local_action_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("./.github/actions/setup-bun", self.MISSING)
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_another_error_beside_it_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("oven-sh/setup-bun@v2", self.MISSING, "##[error]bun.lock does not match package.json")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_pattern_is_infra_failures_one(self):
+        self.assertEqual(excuse.SETUP_TOOL_MISSING.pattern, excuse.infra_failure.SETUP_TOOL_MISSING)
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("oven-sh/setup-bun@v2"))
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("github/codeql-action/init@v3"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("./.github/actions/setup-bun"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("bun scripts/x.ts"))
+
+
 class RiskEvidenceQuotaJobRed(unittest.TestCase):
     NAME = "risk evidence"
     STEP = "Grade the pull request"
@@ -15091,7 +15144,7 @@ COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "r
 # a red is excused: each reads failed_views alone (a FailedView parameter, never a raw log), and none places a line
 # itself. A function with a FailedView parameter that is not here fails the scan too.
 VIEW_COMPARATORS = frozenset({
-    "asks_only_rerun", "github_quota_only", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
+    "asks_only_rerun", "github_quota_only", "setup_tool_missing", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
     "signature", "step_errors", "section_lines", "compare_window", "crash_signals", "ratchet_red",
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
@@ -19043,6 +19096,8 @@ SCANNERS = {
     "base_red_excuse.asks_only_rerun": lambda f: (excuse.asks_only_rerun(f.view), excuse.asks_only_rerun(f.base_view)),
     "base_red_excuse.github_quota_only": lambda f: (excuse.github_quota_only(f.view),
                                                    excuse.github_quota_only(f.base_view)),
+    "base_red_excuse.setup_tool_missing": lambda f: (excuse.setup_tool_missing(f.view),
+                                                    excuse.setup_tool_missing(f.base_view)),
     "base_red_excuse.risk_evidence_quota": lambda f: (excuse.risk_evidence_quota(f.view),
                                                      excuse.risk_evidence_quota(f.base_view)),
     "base_red_excuse.tree_handoff_quota_only": lambda f: excuse.tree_handoff_quota_only(f.job, f.log),
@@ -19881,7 +19936,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
-            "backend.yml", "ci.yml", "cloud-composer-journey.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+            "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
@@ -19938,8 +19993,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # (scripts/ci/pr_router.json), whose check names carry the `pr router / ` prefix, as the fallback's do.
             "pr-router.yml",
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
-            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
-            "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
+            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
+            "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
             "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",

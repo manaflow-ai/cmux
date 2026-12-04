@@ -31,6 +31,19 @@ struct StripPaging: Equatable {
     /// The scroll offset of page `i`.
     func offset(_ i: Int) -> CGFloat { center(i) - anchor }
 
+    /// The chip under `point` (points from the strip's leading edge) while the row sits at scroll
+    /// offset `x`: each chip owns its width and half the gap on either side; nil past either end.
+    func index(at point: CGFloat, offset x: CGFloat) -> Int? {
+        let rowX = point + x
+        var start = leadingPad - gap / 2
+        for (i, width) in widths.enumerated() {
+            let end = start + width + gap
+            if rowX >= start, rowX < end { return i }
+            start = end
+        }
+        return nil
+    }
+
     /// The page a scroll offset shows, as a fraction between two pages (below 0 and past the
     /// last page while the strip rubber-bands at an end).
     func position(offset x: CGFloat) -> CGFloat {

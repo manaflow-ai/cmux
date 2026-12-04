@@ -82,6 +82,10 @@ public actor WorkspaceProjection {
     public private(set) var known: KnownTree?
     /// Rosters written (`updateAgents`; tests: which line wrote to this projection).
     private(set) var rosterWrites = 0
+    /// The tree shows the places, pins and groups the list before it had (a bind's first list, read
+    /// before the Mac's arrangement), so a row the daemon adds or moves until the arrangement comes
+    /// keeps them too.
+    private var keepsPreviousPlaces = false
 
     public init() {}
 
@@ -103,7 +107,7 @@ public actor WorkspaceProjection {
               nextRows.allSatisfy({ !$0.key.isEmpty }),
               Set(nextRows.map(\.key)).count == nextRows.count else { throw ProjectionError.malformedSnapshot }
         var parsed = try DaemonTree(reply: snapshot, macID: macID, previous: previous, agents: agents, activity: activity)
-        parsed.apply(arrangement)
+        keepsPreviousPlaces = parsed.apply(arrangement, keeping: previous)
         rows = nextRows
         metadata = [:]
         sessionSurfaces = [:]
@@ -129,6 +133,7 @@ public actor WorkspaceProjection {
     public func rearrange(_ arrangement: SidebarArrangement?) -> DaemonTree? {
         guard var current = tree, arrangement != self.arrangement else { return nil }
         self.arrangement = arrangement
+        keepsPreviousPlaces = false
         reorder(&current)
         current.apply(arrangement)
         rowsReordered = false
@@ -430,8 +435,9 @@ public actor WorkspaceProjection {
             rebuildTreeSlots(current)
         }
         if topology, reshaped || rearranged || rowsReordered {
+            let before = current.workspaces
             reorder(&current)
-            current.apply(arrangement)
+            if keepsPreviousPlaces { current.apply(arrangement, keeping: before) } else { current.apply(arrangement) }
             scannedRows += current.workspaces.count
             rowsReordered = false
             rebuildTreeSlots(current)
