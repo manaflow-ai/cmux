@@ -62,14 +62,19 @@ printf '#!/bin/sh\necho inner >> "$LOG"\nexec "$@"\n' > "$tmp/bin/inner"; chmod 
 : > "$LOG"
 ( RUSTC_WRAPPER="$tmp/bin/inner"; source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name acpmux )
 [[ "$(head -1 "$LOG")" == inner ]] || fail "inner wrapper: $(tr '\n' ' ' < "$LOG")"
-# 6. cargo's jobserver fds reach a giant's rustc: the wrapper's Python child once closed every fd but the lock's, so
-#    rustc lost the jobserver, ran its codegen on every host thread and an 8 GiB slot SIGKILLed it (run 47235511266).
+# 6. cargo's jobserver fds reach a giant's rustc, unchanged. Two ways they were lost: the wrapper's Python child closed
+#    every fd but the lock's (fds 13,16 on run 47235511266), and the lock was opened on fd 9 itself, replacing a
+#    jobserver fd 9 (fds 8,9 on run 47244218153). Without the jobserver rustc ran its codegen on every host thread
+#    and an 8 GiB slot SIGKILLed the acpmux lib. Fd 9 and fd 13 stand in for the jobserver pipes here.
 cat > "$tmp/bin/fd-rustc" <<'R'
 #!/bin/sh
-if (: <&7) 2>/dev/null; then echo "fd7 open" >> "$LOG"; else echo "fd7 closed" >> "$LOG"; fi
+for fd in 9 13; do
+  if line=$(eval "head -1 <&$fd" 2>/dev/null) && [ "${line%% *}" = MemTotal: ]; then echo "fd$fd ok" >> "$LOG"; else echo "fd$fd lost" >> "$LOG"; fi
+done
 R
 chmod +x "$tmp/bin/fd-rustc"
 : > "$LOG"
-( source "$env_sh" >/dev/null; exec 7<"$tmp/meminfo"; "$RUSTC_WRAPPER" fd-rustc --crate-name acpmux; "$RUSTC_WRAPPER" fd-rustc --crate-name serde )
-[[ "$(tr '\n' ' ' < "$LOG")" == "fd7 open fd7 open " ]] || fail "jobserver fd: $(tr '\n' ' ' < "$LOG")"
+( source "$env_sh" >/dev/null; exec 9<"$tmp/meminfo" 13<"$tmp/meminfo"; "$RUSTC_WRAPPER" fd-rustc --crate-name acpmux )
+( source "$env_sh" >/dev/null; exec 9<"$tmp/meminfo" 13<"$tmp/meminfo"; "$RUSTC_WRAPPER" fd-rustc --crate-name serde )
+[[ "$(tr '\n' ' ' < "$LOG")" == "fd9 ok fd13 ok fd9 ok fd13 ok " ]] || fail "jobserver fds: $(tr '\n' ' ' < "$LOG")"
 echo "cargo-mem-env: ok"

@@ -15,14 +15,20 @@ for a in "$@"; do
 done
 
 if [[ -n "$crate" && -n "${CARGO_GROUPS_GIANT_LOCK:-}" && " ${CARGO_GROUPS_GIANTS:-} " == *" $crate "* ]]; then
-  exec 9>>"$CARGO_GROUPS_GIANT_LOCK"
+  # The lock takes the lowest fd from 10 that is not open, never a fixed number: cargo's jobserver fds are whatever
+  # cargo got (8,9 and 13,16 seen on fleet runners), and `exec 9>>LOCK` replaced the jobserver's fd 9 with the lock
+  # file, so rustc lost the jobserver ("fd 9 ... is not a pipe") even where nothing closed it. A loop, not
+  # `exec {var}>>`, because macOS's /bin/bash 3.2 has no {var} redirection.
+  lock_fd=10
+  while { true >&"$lock_fd"; } 2>/dev/null || { true <&"$lock_fd"; } 2>/dev/null; do lock_fd=$((lock_fd + 1)); done
+  eval "exec $lock_fd>>\"\$CARGO_GROUPS_GIANT_LOCK\""
   start=$(date +%s)
-  flock 9
+  flock "$lock_fd"
   waited=$(($(date +%s) - start))
   ((waited < 1)) || echo "cargo groups: $crate waited ${waited} s for the other giant (GIANTS_ONE_AT_A_TIME)" >&2
   # Peak RSS: each giant's rustc runs as a child and the wrapper prints its peak resident memory and wall time, so
   # a leg says how much a giant holds (the 16 GiB CARGO_GROUPS_GIANT_GIB reserve and the thin legs' incremental-off
-  # choice, cmux#65225, are both sized from that peak; no leg printed it). The child holds the lock fd (9), so
+  # choice, cmux#65225, are both sized from that peak; no leg printed it). The child holds the lock fd, so
   # the lock is released when rustc exits, as before. Without python3 the wrapper execs rustc as it did.
   # close_fds=False: rustc inherits every fd the wrapper got, as the exec path does. cargo hands rustc its
   # jobserver as two pipe fds named in CARGO_MAKEFLAGS (--jobserver-auth=R,W); with pass_fds=(9,) alone Python
