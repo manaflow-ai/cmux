@@ -909,8 +909,9 @@ final class TerminalTabSlot {
     /// The held page's fade, the app's 120 ms step. It waits two frames, so the frame that first
     /// draws the held page (the new page under it) shows it whole.
     static let fade = Animation.easeOut(duration: 0.12).delay(0.034)
-    /// When the faded page goes: the fade's delay and length, and a frame.
-    static let fadeLasts: Duration = .milliseconds(170)
+    /// The longest the faded page waits for its fade to end: a fade that never reports its end
+    /// still lets the page go.
+    static let fadeCap: Duration = .seconds(1)
 
     func releaseOutgoing() {
         outgoing = nil
@@ -954,16 +955,22 @@ struct TerminalTabSlotPage: View {
         }
     }
 
-    /// Fades the held page out, then lets it go. Started on the next main-actor turn: set in the
-    /// update that first draws the held page, its opacity would start at 0 and the page would cut.
-    /// The fade is the page's own animation on the flag, whatever transaction the update runs in.
+    /// Fades the held page out, then lets it go once the fade has ended. Started on the next
+    /// main-actor turn: set in the update that first draws the held page, its opacity would start
+    /// at 0 and the page would cut. Its end is the animation's, not a fixed time: a busy main thread
+    /// starts the fade late, and a page let go on a timer went while still a third drawn (17 Pro and
+    /// 16e, I24 3301acea).
     private func fadeHeld() {
         guard let going = slot.outgoing, !slot.outgoingFading else { return }
         let slot = slot
         Task { @MainActor in
             guard slot.outgoing === going, !slot.outgoingFading else { return }
-            slot.outgoingFading = true
-            try? await Task.sleep(for: TerminalTabSlot.fadeLasts)
+            withAnimation(TerminalTabSlot.fade) {
+                slot.outgoingFading = true
+            } completion: {
+                if slot.outgoing === going { slot.releaseOutgoing() }
+            }
+            try? await Task.sleep(for: TerminalTabSlot.fadeCap)
             if slot.outgoing === going { slot.releaseOutgoing() }
         }
     }

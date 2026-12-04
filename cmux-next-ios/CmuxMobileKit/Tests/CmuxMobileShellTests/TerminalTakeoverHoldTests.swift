@@ -41,7 +41,7 @@ import CmuxMobileTerminal
         slot.outgoingFading = true
         slot.releaseOutgoing()
         #expect(slot.outgoing == nil && !slot.outgoingFading)
-        #expect(TerminalTabSlot.fadeLasts >= .milliseconds(34 + 120), "the page goes only after its fade")
+        #expect(TerminalTabSlot.fadeCap >= .milliseconds(500), "a fade that never reports its end still lets the page go")
     }
 
     private static func host(_ title: String) -> TerminalTabHost {
