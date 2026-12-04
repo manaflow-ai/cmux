@@ -14,6 +14,7 @@ import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
 import { text } from "../strings";
+import { onHiddenPage, usePageShown } from "../pageShown";
 import { BackdropLink } from "./BackdropLink";
 
 const BACKGROUND_KEY = "appearance.background";
@@ -199,6 +200,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const store = useStore();
   const state = useSettingsState();
   const [open, setOpen] = useState(false);
+  // A search hides the page: the popover, drawn over the page from the document's root, closes
+  // with it rather than float over the results.
+  if (!usePageShown() && open) setOpen(false);
   const [tab, setTab] = useState<PopoverTab>("gallery");
   const [collection, setCollection] = useState("all");
   const [query, setQuery] = useState("");
@@ -537,6 +541,8 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // A search shows in the page's place: Escape is the search field's.
+      if (onHiddenPage(wrapRef.current)) return;
       if (document.querySelector(".ui-popup[data-open]")) return;
       event.preventDefault();
       event.stopPropagation();

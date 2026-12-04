@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, lazy, Suspense } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, lazy, Suspense } from "react";
 import { categoryById, shownCategories, sidebarSections, type Category, type CategoryGroup } from "../categories";
 import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
 import type { SettingsState } from "../store";
@@ -11,6 +11,7 @@ import { t, text } from "../strings";
 import { CHIEF_PET_ROWS } from "../cardRows";
 import { AskCmuxRow } from "./AskCmuxRow";
 import { GroupList, SearchCategory } from "./GroupList";
+import { drawOnScreen } from "../nearViewport";
 import { SearchMarks } from "./Highlight";
 import { Button } from "../../../ui/Button";
 
@@ -51,10 +52,6 @@ function ChiefPetCard({ visibleRows }: { visibleRows: ReadonlySet<string> }) {
 }
 // Settings > Devices' join consent switches, likewise, when a search first matches one.
 const JoinGroup = lazy(() => import("./DevicesCard").then(({ JoinGroup }) => ({ default: JoinGroup })));
-
-/** Matching rows that draw their editors in a search's first frame (more than a window shows), and
- * the last matching row: End, Vim's G and Emacs' M-> reach it before the rows above it draw. */
-const FIRST_FRAME_ROWS = 12;
 
 // The Chief category's groups without the rows its Pet card draws: one list per schema, so each
 // group keeps its object across keys and its memoized SearchGroup skips the keys that leave it as is.
@@ -116,23 +113,21 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
   }, [devBuild, modelMatches.models, query]);
   const router = useSettingsRouter();
   const empty = shown.size === 0 && places.length === 0 && pages.length === 0 && !modelMatches.cloud;
-  // The first matching rows in the page's order draw their editors at once; the others, and their
-  // groups, when they come near the viewport (GroupList), so a keystroke costs the rows a window
-  // shows, not every match.
+  // No row draws with the key's first render: each category, group and row draws when it shows on
+  // screen (before the frame paints, nearViewport.ts) or comes near the viewport, so a keystroke
+  // costs the rows a window shows, not every match, nor a fixed count of first rows wherever they
+  // are. The last matching row draws at once: End, Vim's G and Emacs' M-> reach it before the rows
+  // above it draw. The Chief Pet card's rows count too: a Chief category whose Pet rows hold the
+  // last match draws at once with its card.
   const eager = useMemo(() => {
-    const first = new Set<string>();
     let last: string | undefined;
-    // The matches are in the page's order. The Chief Pet card's rows count too: a Chief category
-    // whose Pet rows are among the first matches, or hold the last one, draws at once with its card
-    // (End reaches it).
-    for (const match of matches)
-      for (const row of match.rows) {
-        if (first.size < FIRST_FRAME_ROWS) first.add(row.key);
-        last = row.key;
-      }
-    if (last) first.add(last);
-    return first;
+    for (const match of matches) last = match.rows.at(-1)?.key ?? last;
+    return new Set(last ? [last] : []);
   }, [matches]);
+  // After each commit of the results, every part that shows on screen and still waits draws, before
+  // the frame paints (nearViewport.ts): a key's new categories, and the boxes a narrower query
+  // moved up into view.
+  useLayoutEffect(() => drawOnScreen());
   return (
     // The query reaches the marked texts alone (Highlight): no row, slot or group draws again for its marks.
     <SearchMarks value={query}>
@@ -225,11 +220,7 @@ let lastFilter: PriorFilter | null = null;
 function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: number, devBuild: boolean) {
   const last = lastFilter;
   const within =
-    last &&
-    last.rows === rows &&
-    last.revision === revision &&
-    last.devBuild === devBuild &&
-    narrows(query, last.query)
+    last && last.rows === rows && last.revision === revision && last.devBuild === devBuild && narrows(query, last.query)
       ? last.matches
       : undefined;
   const matches = filterRows({
@@ -256,10 +247,10 @@ const crumbOf = (category: Category) => {
 };
 
 /**
- * One category in the results. A memo over its matching rows and its first rows (one key per line):
- * a key that leaves both as they were draws nothing in it (a key that narrows the search draws
- * only the categories whose matches change). A category holding one of the search's first rows (or
- * its last match, or a join place) draws at once; any other is one box until it comes near the
+ * One category in the results. A memo over its matching rows and the rows it draws at once (one key
+ * per line): a key that leaves both as they were draws nothing in it (a key that narrows the search
+ * draws only the categories whose matches change). A category holding the search's last match, or
+ * a join place, draws at once; any other is one box until it shows on screen or comes near the
  * viewport (SearchCategory), the Chief one and its Pet card too: the card's row keys hold most
  * letters, and its 18 mascot images drew on nearly every first letter, wherever the category sat.
  */
@@ -308,7 +299,7 @@ const ResultCategory = memo(function ResultCategory({
         </h2>
       }
     >
-      {() => (
+      {(onScreen) => (
         <>
           {petRows && petRows.size > 0 && <ChiefPetCard visibleRows={petRows} />}
           {join && only && (
@@ -316,7 +307,12 @@ const ResultCategory = memo(function ResultCategory({
               <JoinGroup join={join} only={only} />
             </Suspense>
           )}
-          <GroupList groups={groups} shown={shown} eager={eager} />
+          {/* The rows on screen as the category drew draw with it (SearchCategory). */}
+          <GroupList
+            groups={groups}
+            shown={shown}
+            eager={onScreen ? new Set([...eager, ...keySet(onScreen)]) : eager}
+          />
         </>
       )}
     </SearchCategory>

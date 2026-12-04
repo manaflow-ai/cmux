@@ -158,8 +158,8 @@ test("a first letter draws the Chief Pet card only once the Chief category comes
   // Its rows' keys (`home.chiefPetMascot`, ...) hold most letters, so nearly every first letter
   // matched them, and the card drew at once wherever the category sat: its 18 mascot images, preview
   // and rail on each such key (real app, 2026-12-03: their images' sources alone 0.7 ms a first
-  // letter). An observer that never reports: only the categories holding the search's first rows
-  // (or its last) draw.
+  // letter). An observer that never reports, and no layout (no box shows on screen): only the
+  // category holding the search's last row draws.
   const saved = globalThis.IntersectionObserver;
   globalThis.IntersectionObserver = class {
     readonly root = null;
@@ -191,8 +191,8 @@ test("a first letter draws the Chief Pet card only once the Chief category comes
     expect(petRows).toBeGreaterThan(0);
     const box = chief!.querySelector<HTMLElement>("[data-category-sketch]")!;
     expect(Number(box.style.getPropertyValue("--sketch-rows"))).toBeGreaterThan(chiefRows.length - petRows);
-    // Pet rows among the search's first matches draw the category at once, with its card (review:
-    // they hold the first or the last match, which End reaches).
+    // Pet rows holding the search's last match draw the category at once, with its card (End
+    // reaches it).
     await changeValue(field(), "mascot");
     await settle();
     const near = page.container.querySelector("[data-search-results] [data-section='chief']");
@@ -206,7 +206,7 @@ test("a first letter draws the Chief Pet card only once the Chief category comes
 test("a key that narrows the search draws no category whose matches stay", async () => {
   // Every matching category drew again on each key (its title and children were new props): a
   // Chromium profile of typed words counted 11.6 category draws a key. An observer that never
-  // reports: the categories past the first rows stay boxes, whose draws change no DOM.
+  // reports, and no layout: the categories without the last row stay boxes, whose draws change no DOM.
   const saved = globalThis.IntersectionObserver;
   globalThis.IntersectionObserver = class {
     readonly root = null;

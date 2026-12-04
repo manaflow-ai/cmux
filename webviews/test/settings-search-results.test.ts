@@ -182,6 +182,7 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
               () =>
                 new Promise((done) => {
                   let frames = 6;
+                  // raf-read: only waits for the rows near the viewport to draw; the reads come after.
                   const tick = () => (--frames === 0 ? done(null) : requestAnimationFrame(tick));
                   requestAnimationFrame(tick);
                 }),
@@ -246,22 +247,58 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
           // Down from the last drawn row before a box (a group's or a category's) steps onto that
           // box: it draws and its first row takes the focus (keyboard.ts, SearchGroup or
           // SearchCategory, whose first group's box hands it on), never a row further down.
-          const down = await page.evaluate((selector) => {
-            const stops = [...document.querySelectorAll<HTMLElement>(selector)];
-            const at = stops.findIndex(
-              (stop, index) =>
-                index > 0 && stop.hasAttribute("data-group-sketch") && stops[index - 1]!.hasAttribute("data-row-key"),
-            );
-            if (at < 1) return null;
-            stops[at - 1]!.focus({ preventScroll: true });
-            (stops[at]!.closest(".group") ?? stops[at]!.closest(".result-section"))!.setAttribute(
-              "data-step-target",
-              "",
-            );
-            stops[at]!.setAttribute("data-step-box", "");
-            return stops[at - 1]!.getAttribute("data-row-key");
+          // The page links a one-letter search names fill a short window, so its rows start below the
+          // screen: scroll them in, as a person would, and let them draw.
+          await page.evaluate(() =>
+            document.querySelector("[data-search-results] .result-section")!.scrollIntoView({ block: "start" }),
+          );
+          await settled(`${MATCHES} > 100`);
+          const down = await page.evaluate(async (selector) => {
+            const stops = () => [...document.querySelectorAll<HTMLElement>(selector)];
+            // The first box after a row (the page links above the results can push every row below
+            // the screen, where whole categories still wait as boxes).
+            const firstBox = () =>
+              stops().findIndex(
+                (stop, index, all) =>
+                  index > 0 &&
+                  stop.hasAttribute("data-group-sketch") &&
+                  !all[index - 1]!.hasAttribute("data-group-sketch"),
+              );
+            // The rows before the first box draw on screen or near it; a row still a sketch there
+            // draws as it takes the focus (SearchSlot, in React's next microtask; a frame here), so
+            // the stop before the box is a drawn row.
+            for (let guard = 0; guard < 50; guard += 1) {
+              const at = firstBox();
+              const before = stops()[at - 1];
+              if (at < 1 || !before?.matches(".search-slot[data-sketch]")) break;
+              before.focus({ preventScroll: true });
+              // raf-read: only waits for the row a focused sketch draws (React's next microtask); nothing is read here.
+              await new Promise((done) => requestAnimationFrame(done));
+            }
+            const at = firstBox();
+            const all = stops();
+            if (at < 1 || !all[at - 1]!.hasAttribute("data-row-key"))
+              return {
+                at,
+                stops: all
+                  .slice(0, 40)
+                  .map((stop) =>
+                    stop.hasAttribute("data-category-sketch")
+                      ? "C"
+                      : stop.hasAttribute("data-group-sketch")
+                        ? "G"
+                        : stop.hasAttribute("data-row-key")
+                          ? "R"
+                          : "S",
+                  )
+                  .join(""),
+              };
+            all[at - 1]!.focus({ preventScroll: true });
+            (all[at]!.closest(".group") ?? all[at]!.closest(".result-section"))!.setAttribute("data-step-target", "");
+            all[at]!.setAttribute("data-step-box", "");
+            return all[at - 1]!.getAttribute("data-row-key");
           }, STOPS);
-          expect(down).not.toBeNull();
+          expect(down).toEqual(expect.any(String));
           await page.keyboard.press("ArrowDown");
           await page.waitForFunction(() => document.activeElement?.closest("[data-step-target]") != null);
           const stepped = await page.evaluate(() => {
@@ -382,10 +419,110 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
         }
       });
 
+      test("a key paints its on-screen rows in its first frame, and nothing on screen moves after it", async () => {
+        const browser = await engine.launch({ headless: true });
+        try {
+          // A tall window shows more rows than a fixed count of first rows would draw.
+          const page = await browser.newPage({ viewport: { width: 1100, height: 1600 } });
+          await page.goto(`${base}/?mock`);
+          await page.addStyleTag({ content: utilities });
+          await page.waitForSelector("[data-settings-search]");
+          await page.waitForFunction(() =>
+            document.getAnimations().every((animation) => animation.playState !== "running"),
+          );
+          await page.focus("[data-settings-search]");
+          type Frame = { query: string; sketches: number; rows: string[] };
+          // Each frame, before it paints (requestAnimationFrame), once the results show `query`: the
+          // sketches on screen in the results and the rows on screen with their places. The observer
+          // reports only after a paint, so a row it alone drew showed an empty box for a frame.
+          const record = (query: string) =>
+            page.evaluate((query) => {
+              const frames: Frame[] = [];
+              (window as unknown as { searchFrames: Frame[] }).searchFrames = frames;
+              let left = 300;
+              const tick = () => {
+                const results = document.querySelector("[data-search-results]");
+                const field = document.querySelector<HTMLInputElement>("[data-settings-search]")!;
+                // The results of `query`: their marked texts read it (the results follow the field in a
+                // deferred render).
+                const mark = results?.querySelector("[data-row-key] mark");
+                if (results && field.value === query && mark?.textContent?.toLowerCase() === query) {
+                  const view = document.querySelector("main.content")!.getBoundingClientRect();
+                  const onScreen = (element: Element) => {
+                    const box = element.getBoundingClientRect();
+                    return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+                  };
+                  frames.push({
+                    query,
+                    sketches: [...results.querySelectorAll(".search-slot[data-sketch], [data-group-sketch]")].filter(
+                      onScreen,
+                    ).length,
+                    rows: [...results.querySelectorAll("[data-row-key]")]
+                      .filter(onScreen)
+                      .map(
+                        (row) => `${row.getAttribute("data-row-key")}@${Math.round(row.getBoundingClientRect().top)}`,
+                      ),
+                  });
+                }
+                // raf-read: the sampler reads what each frame is about to paint, before the paint, by design: a box on screen then is a box the person sees.
+                if (--left > 0 && frames.length < 8) requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+            }, query);
+          const frames = async () => {
+            await page.waitForFunction(
+              () => (window as unknown as { searchFrames: unknown[] }).searchFrames.length >= 8,
+            );
+            return page.evaluate(() => (window as unknown as { searchFrames: Frame[] }).searchFrames);
+          };
+          // A first letter, then a key that narrows the search (the boxes below the matches it takes
+          // out move up into view).
+          for (const [typed, query] of [
+            ["f", "f"],
+            ["t", "font"],
+          ] as const) {
+            if (query === "font") {
+              await page.keyboard.type("on");
+              await page.waitForFunction(
+                () => document.querySelector<HTMLInputElement>("[data-settings-search]")!.value === "fon",
+              );
+              // The results follow the field in a deferred render: a few frames for "fon" to settle.
+              await page.evaluate(
+                () =>
+                  new Promise((done) => {
+                    let frames = 6;
+                    // raf-read: only waits a few frames for the deferred results of "fon" to settle; nothing is read here.
+                    const tick = () => (--frames === 0 ? done(null) : requestAnimationFrame(tick));
+                    requestAnimationFrame(tick);
+                  }),
+              );
+            }
+            await record(query);
+            await page.keyboard.type(typed);
+            const seen = await frames();
+            const [first] = seen;
+            expect(first!.rows.length).toBeGreaterThan(0);
+            expect(seen.map((frame) => `${frame.query}: ${frame.sketches}`)).toEqual(seen.map(() => `${query}: 0`));
+            expect(seen.filter((frame) => frame.rows.join() !== first!.rows.join())).toEqual([]);
+          }
+          // Down from the field selects the first result, a drawn row.
+          await page.focus("[data-settings-search]");
+          await page.keyboard.press("ArrowDown");
+          const selected = await page.evaluate(() => ({
+            focused: document.activeElement?.closest("[data-row-key]")?.getAttribute("data-row-key") ?? null,
+            first: document.querySelector("[data-search-results] [data-row-key]")?.getAttribute("data-row-key"),
+          }));
+          expect(selected.focused).toBe(selected.first!);
+        } finally {
+          await browser.close();
+        }
+      });
+
       test("a search result's switch and menu look the same before and after they draw", async () => {
         const browser = await engine.launch({ headless: true });
         try {
-          const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+          // Tall enough that both rows show on screen, where a search draws its rows.
+          const page = await browser.newPage({ viewport: { width: 1100, height: 1600 } });
           await search(page, "cursor");
           // Each control's boxes and paint, from the row's control slot down (editors/EditorFace.tsx).
           const look = (key: string) =>
@@ -440,6 +577,45 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
             expect(after.slot).toEqual(before.slot);
             expect(after.parts).toEqual(before.parts);
           }
+        } finally {
+          await browser.close();
+        }
+      });
+
+      test("the category page a search hides takes no room, no focus and no Tab stop, and shows again as it was", async () => {
+        const browser = await engine.launch({ headless: true });
+        try {
+          const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+          await search(page, "font");
+          const hidden = await page.evaluate(() => {
+            const swap = document.querySelector<HTMLElement>("[data-category-page]")!;
+            const control = swap.querySelector<HTMLElement>("button, input, [tabindex='0']");
+            control?.focus();
+            return {
+              height: swap.getBoundingClientRect().height,
+              hasControl: control !== null,
+              focused: control !== null && document.activeElement === control,
+            };
+          });
+          // Kept laid out but skipped (layout.css content-visibility): no room, no focus.
+          expect(hidden.height).toBe(0);
+          expect(hidden.hasControl).toBe(true);
+          expect(hidden.focused).toBe(false);
+          // Tab from the field never lands on the hidden page.
+          await page.focus("[data-settings-search]");
+          for (let step = 0; step < 6; step += 1) {
+            await page.keyboard.press("Tab");
+            const onPage = await page.evaluate(
+              () => document.activeElement?.closest("[data-category-page]:not([data-shown])") != null,
+            );
+            expect(onPage).toBe(false);
+          }
+          await page.fill("[data-settings-search]", "");
+          await page.waitForSelector("[data-category-page][data-shown]");
+          const shown = await page.evaluate(
+            () => document.querySelector("[data-category-page]")!.getBoundingClientRect().height,
+          );
+          expect(shown).toBeGreaterThan(0);
         } finally {
           await browser.close();
         }

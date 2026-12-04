@@ -22,7 +22,7 @@ import { GroupHeader } from "./GroupHeader";
 import { BackgroundShelf } from "./BackgroundShelf";
 import { Card } from "./cardModules";
 import { Phase1CustomRow } from "./Phase1Rows";
-import { useFocusAfterDraw, useNearViewport } from "../nearViewport";
+import { shownRows, useFocusAfterDraw, useNearViewport, type ShownPart } from "../nearViewport";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
 const FIRST_FRAME_ROWS = 24;
@@ -73,8 +73,9 @@ export function GroupList({
   groups: (CategoryGroup | ArrangedGroup)[];
   focus?: string | null;
   shown?: ReadonlySet<string>;
-  /** With a search: the matching rows that draw their editors in the search's first frame (those a
-   * window shows first); the others, and their groups, draw when they come near the viewport. */
+  /** With a search: the matching rows that draw their editors with the search's first render (its
+   * last match, which End reaches); the others, and their groups, draw when they show on screen
+   * (before that frame paints) or come near the viewport (nearViewport.ts). */
   eager?: ReadonlySet<string>;
   /** The category page's own title; its groups' titles leave it out (shownGroupTitle). */
   pageTitle?: string;
@@ -238,8 +239,8 @@ const categorySketchStyle = (groups: (CategoryGroup | ArrangedGroup)[], shown: R
 };
 
 /**
- * A category in the search results: its title over its matching groups. Until it holds one of the
- * search's first rows (`eager`) or comes near the viewport, the groups are one empty box about as
+ * A category in the search results: its title over its matching groups. Until it holds the
+ * search's last row (`eager`) or shows on screen or comes near the viewport, the groups are one empty box about as
  * tall as they are (`.category-sketch`): a one-letter search matches some 25 categories and 80
  * groups, and a box per group still cost the key most of its work for groups no window shows (VM
  * ablation, 2026-12-03: the first letters' p50 60 ms drawing every category's groups, 33 ms drawing
@@ -260,19 +261,33 @@ export function SearchCategory({
   /** The groups the drawn category lists, for the box's height. */
   groups: (CategoryGroup | ArrangedGroup)[];
   shown: ReadonlySet<string>;
-  /** The category's groups (and cards), drawn once it is near. */
-  children: () => ReactNode;
+  /** The category's groups (and cards), drawn once it is near; with the rows that show on screen as
+   * it draws, one key per line ("" for none), which draw with it. */
+  children: (onScreen: string) => ReactNode;
 }) {
   const [drawn, setDrawn] = useState(eager);
   if (eager && !drawn) setDrawn(true);
-  const draw = useCallback(() => setDrawn(true), []);
+  const [onScreen, setOnScreen] = useState("");
+  // The box's share on screen names the rows that show as it draws: they draw in the same render,
+  // not a layout later.
+  const keys = useMemo(
+    () => groups.flatMap((group) => group.rows.filter((row) => shown.has(row.key)).map((row) => row.key)),
+    [groups, shown],
+  );
+  const draw = useCallback(
+    (part?: ShownPart) => {
+      setOnScreen(shownRows(keys, part));
+      setDrawn(true);
+    },
+    [keys],
+  );
   const near = useNearViewport<HTMLElement>(!drawn, draw);
   const handOff = useFocusAfterDraw(drawn, near, "[data-row-key], .search-slot[data-sketch], [data-group-sketch]");
   return (
     <section ref={near} className="result-section" data-section={id} data-open="">
       {title}
       {drawn ? (
-        children()
+        children(onScreen)
       ) : (
         <div
           className="category-sketch"
@@ -300,7 +315,7 @@ const groupSketchStyle = (rows: SchemaRow[]) =>
 
 /**
  * A group in the search results: its matching rows (`keys`, one per line) under its title. Until it
- * holds one of the search's first rows (`eager`) or comes near the viewport, its card is one empty
+ * holds the search's last row (`eager`) or shows on screen or comes near the viewport, its card is one empty
  * box about as tall as its rows (`.group-sketch`): a one-letter search matches some 80 groups and
  * 300 rows, and a slot per row cost the key 25 ms in the app, most of them for rows no window shows.
  * Up and Down step onto the box (keyboard.ts): it draws its rows and hands the focus to the first
@@ -319,15 +334,31 @@ const SearchGroup = memo(function SearchGroup({
   title: string;
   help: string | undefined;
   keys: string;
-  /** The group's rows among the search's first ones, one per line; empty for none. */
+  /** The group's rows that draw at once (the search's last row), one per line; empty for none. */
   eager: string;
 }) {
   const rows = useMemo(() => rowsOf(group, keys), [group, keys]);
   const sketchStyle = useMemo(() => groupSketchStyle(rows), [rows]);
-  const first = useMemo(() => new Set(eager ? eager.split("\n") : []), [eager]);
+  const [onScreen, setOnScreen] = useState("");
+  const first = useMemo(
+    () => new Set([...(eager ? eager.split("\n") : []), ...(onScreen ? onScreen.split("\n") : [])]),
+    [eager, onScreen],
+  );
   const [drawn, setDrawn] = useState(eager !== "");
   if (eager !== "" && !drawn) setDrawn(true);
-  const draw = useCallback(() => setDrawn(true), []);
+  // The box's share on screen names the rows that show as it draws: they draw in the same render.
+  const draw = useCallback(
+    (part?: ShownPart) => {
+      setOnScreen(
+        shownRows(
+          rows.map((row) => row.key),
+          part,
+        ),
+      );
+      setDrawn(true);
+    },
+    [rows],
+  );
   const near = useNearViewport<HTMLElement>(!drawn, draw);
   const handOff = useFocusAfterDraw(drawn, near, "[data-row-key], .search-slot[data-sketch]");
   const firstKey = rows[0]?.key;
@@ -367,8 +398,8 @@ const SearchGroup = memo(function SearchGroup({
 });
 
 /**
- * A matching row's slot in a drawn search group. Its editor draws once the row is among the search's
- * first rows (`eager`) or near the viewport; until then the slot is the row's sketch (sketchLines),
+ * A matching row's slot in a drawn search group. Its editor draws once the row is the search's last
+ * row (`eager`), on screen or near the viewport; until then the slot is the row's sketch (sketchLines),
  * about as tall as the row, so rows drawing above the viewport move nothing under it. Its props are
  * the row and plain values, so a keystroke draws only the slots whose edge changed.
  */

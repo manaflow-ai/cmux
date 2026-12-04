@@ -7,7 +7,8 @@
 // customizations"), leaving the others as they are; each runs on the pick and is itself one Undo
 // step, so none asks first. Cmd-Z and Shift-Cmd-Z run Undo and Redo while no text field has focus.
 import { Button } from "../../../ui/Button";
-import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { onHiddenPage } from "../pageShown";
 import { isTypingTarget } from "../../../ui/focusRoute";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -57,9 +58,12 @@ export function AppearanceBar({ section }: { section: string }) {
     }
   };
   // The page's own Cmd-Z: a text field keeps its own undo; a step running finishes first.
+  const bar = useRef<HTMLDivElement | null>(null);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const chord = undoChord(event);
     if (!chord || event.defaultPrevented) return;
+    // A search shows in the page's place: Cmd-Z is the field's own.
+    if (onHiddenPage(bar.current)) return;
     if (isTypingTarget(event.target as Element | null)) return;
     event.preventDefault();
     if (!live) return;
@@ -72,6 +76,7 @@ export function AppearanceBar({ section }: { section: string }) {
   }, []);
   return (
     <div
+      ref={bar}
       className="appearance-bar"
       // ui-allow: names the floating Undo, Redo and Reset row for VoiceOver; each control is its own Tab stop.
       role="toolbar"

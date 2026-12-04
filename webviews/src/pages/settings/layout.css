@@ -1044,22 +1044,20 @@
   animation: settings-pop var(--motion-in) var(--motion-ease) both;
 }
 
-/* The category a search hid shows again still (SettingsApp `data-searched-over`): its box comes back,
-   which would start each entrance again, and the key that ends a search moves nothing. */
-.search-swap[data-searched-over] :is(.section, .host-form, .domain-panel, .row-note, .row-managed, .badge) {
-  animation: none;
-}
-
 /* Search results show and hide at once (SearchResults): a keystroke's results take no motion. A
    hidden part takes no room and no layout, whatever display its look gives it. */
 .search-results [hidden] {
   display: none !important;
 }
 
-/* The category page stays mounted while a search shows (SettingsApp); hidden, it is a hidden
-   Activity, which takes no box. The wrapper adds none either. */
+/* The category page stays mounted and laid out while a search shows (SettingsApp). Hidden, its
+   content is skipped: no room, paint, focus or assistive tech, and its boxes, styles and running
+   entrances stay as they were for the key that shows it again. */
 .search-swap {
-  display: contents;
+  display: block;
+}
+.search-swap:not([data-shown]) {
+  content-visibility: hidden;
 }
 
 /* More Options: the rows behind the toggle open and close in place (their own height and opacity). */

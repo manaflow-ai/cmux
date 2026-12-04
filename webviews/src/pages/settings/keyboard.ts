@@ -60,12 +60,15 @@ function isTextField(element: Element): boolean {
 /// closed More Options, stay mounted but inert: they are not stops. A search result not drawn yet
 /// (its slot's sketch, or its whole group's box, GroupList) is one: focused, it draws its rows and
 /// hands the focus on.
+/** Rows that are no stops: filtered out, inert, or on the category page a search hides. */
+const SKIPPED = "[data-filtered], [inert], [data-category-page]:not([data-shown])";
+
 function stopRows(root: ParentNode): HTMLElement[] {
   return [
     ...root.querySelectorAll<HTMLElement>(
       ".content [data-row-key], .content [data-action-row], .content .search-slot[data-sketch], .content [data-group-sketch]",
     ),
-  ].filter((row) => !row.matches("[data-filtered]") && !row.closest("[data-filtered], [inert]"));
+  ].filter((row) => !row.matches("[data-filtered]") && !row.closest(SKIPPED));
 }
 
 /** The first row takes the keyboard (Down in the search field); false when there is none. */

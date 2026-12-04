@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { Activity, useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
@@ -25,6 +25,7 @@ import { SearchResults } from "./SearchResults";
 import { SectionList } from "./SectionList";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
+import { PageShown } from "../pageShown";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
 
@@ -107,10 +108,12 @@ export function SettingsApp() {
   // The results show while the field holds a search: the deferred text names them, and the field's
   // own text ends them at once (a revealed row's category shows in the same frame as its route).
   const searching = shownQuery.trim() !== "" && query.trim() !== "";
-  // The category page stays mounted while a search shows: the key that empties the field shows it
-  // again instead of drawing the whole category. Hidden, it is a hidden Activity: no box, and none
-  // of its effects run (no document listeners, observers or open popovers), so it answers no key;
-  // and inert, so focus, Up/Down (keyboard.ts) and assistive tech skip its rows. The results draw
+  // The category page stays mounted and laid out while a search shows: the key that empties the
+  // field shows it again as it was, with no box, style or effect to build again (real app,
+  // 2026-12-03: that key's p50 10 to 7 ms against a hidden Activity, which took down every box and
+  // effect of the page and built them again). Hidden, it is skipped content (layout.css
+  // `content-visibility: hidden`), no paint, and inert: no focus, no assistive tech, and Up/Down
+  // (keyboard.ts) skip its rows; its own keys stop and its popovers close (pageShown.ts). The results draw
   // only while a search shows: kept hidden after one, they cost the next first letter more than
   // drawing them anew (real app, 2026-12-03: its p50 19 ms kept, 12 ms anew).
 
@@ -120,8 +123,14 @@ export function SettingsApp() {
     typed.current = "";
     setFieldQuery("");
   }, []);
+  // A result revealed on the place the hidden page already shows (its section and focus): the route
+  // does not change, so nothing on the page would reveal it again. The page draws anew, as a hidden
+  // Activity's did as it showed, and reveals it (its rows' and cards' own reveal on mount).
+  const [revealed, setRevealed] = useState(0);
   const go = useCallback(
     (section: string, focus?: string) => {
+      const current = parseLocation(router.state.location.href);
+      if (focus && current.section === section && current.focus === focus) setRevealed((count) => count + 1);
       keepSearch();
       clearField();
       router.history.push(sectionHref(section, focus));
@@ -181,11 +190,6 @@ export function SettingsApp() {
   if (!pageShown && section !== openedOn) setOpenedOn(section);
   const [switched, setSwitched] = useState(false);
   if (pageShown && !switched && section !== openedOn) setSwitched(true);
-  // The category a search hid: shown again, it draws still. Its hidden Activity took its box, and a
-  // box that comes back starts its CSS animations again, so the page faded in after every search
-  // (layout.css). Another category picked later is a new page, and enters as one.
-  const [searchedOver, setSearchedOver] = useState<string | null>(null);
-  if (searching && searchedOver !== section) setSearchedOver(section);
   // Reset scroll to the top when switching categories (unless landing on a focused row/card),
   // and also when clicking the active category again.
   const content = useRef<HTMLElement>(null);
@@ -264,15 +268,15 @@ export function SettingsApp() {
             </Suspense>
           )}
           <div
+            key={revealed}
             className="search-swap"
             data-category-page=""
             data-shown={searching ? undefined : ""}
-            data-searched-over={searchedOver === section ? "" : undefined}
             inert={searching}
           >
-            <Activity mode={searching ? "hidden" : "visible"}>
+            <PageShown value={!searching}>
               <Outlet />
-            </Activity>
+            </PageShown>
           </div>
           {searching && <SearchResults query={shownQuery} />}
         </div>
