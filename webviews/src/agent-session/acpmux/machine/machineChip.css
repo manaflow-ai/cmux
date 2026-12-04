@@ -138,11 +138,20 @@
 .acpmux-machine-chip-dot[data-dot="error"] {
   background: var(--agent-danger, currentColor);
 }
+/* The menu's head (MachineChip.tsx): the name over what kind of chat this is, the state at the end with its dot,
+   Online in the success green or Offline in grey, as another product's machine card reads. */
 .acpmux-machine-menu-head {
   display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  padding: var(--ds-space-1) var(--ds-space-2, 8px);
+  align-items: flex-start;
+  gap: var(--ds-space-3, 12px);
+  min-width: 220px;
+  padding: var(--ds-space-2, 8px) var(--ds-space-2, 8px) var(--ds-space-1);
+}
+.acpmux-machine-menu-title {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--grid-half-step);
+  min-width: 0;
 }
 .acpmux-machine-menu-name {
   min-width: 0;
@@ -152,8 +161,38 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.acpmux-machine-menu-head > :not(.acpmux-machine-menu-name) {
+.acpmux-machine-menu-sub {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--agent-muted);
+  font-size: 0.92em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-machine-menu-head > .acpmux-machine-menu-state {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: var(--ds-space-1);
+  line-height: inherit;
+}
+.acpmux-machine-menu-state[data-dot="live"] {
+  color: var(--agent-text);
+}
+/* Move to Cloud's row: the cloud icon before its title, as the place rows draw theirs. */
+.acpmux-machine-menu-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  min-width: 0;
+}
+.acpmux-machine-menu-row-label > svg {
+  flex: none;
+}
+/* Why a row is refused, at its end in muted ink (Hybrid chats only, Device offline). */
+.acpmux-machine-menu-why {
+  color: var(--agent-muted);
+  white-space: nowrap;
 }
 /* The device list is as wide as its names (the quick menu's 280 px floor is the model list's): beside
    a 280 px card it then fits in a narrow pane instead of opening over the card. */
@@ -205,7 +244,7 @@
   color: var(--agent-text, inherit);
 }
 .acpmux-machine-menu-failed-detail {
-  margin: 2px 0 0;
+  margin: var(--grid-half-step) 0 0;
 }
 
 /* Session Info's machine row as the menu's trigger (MachineRowMenu.tsx): the row's own layout, the whole row the button. */

@@ -519,3 +519,45 @@ test("the chip is a control of the row: nothing draws on it, a narrow composer d
     "inset-inline-start: 100%",
   );
 });
+
+test("the head names the machine over what kind of chat it is, with Online or Offline at its end", async () => {
+  await draw({ machine: { kind: "local", name: "Studio" }, place: LOCAL, offloads: ["move"], startMode: "hybrid" });
+  await open();
+  const head = document.querySelector<HTMLElement>(".acpmux-machine-menu-head")!;
+  expect(head.querySelector(".acpmux-machine-menu-name")!.textContent).toBe("Studio");
+  expect(head.querySelector(".acpmux-machine-menu-sub")!.textContent).toBe(translate("hybrid.mode.hybrid"));
+  const state = head.querySelector<HTMLElement>(".acpmux-machine-menu-state")!;
+  expect(state.textContent).toBe(translate("machineChip.online"));
+  expect(state.getAttribute("data-dot")).toBe("live");
+  await act(async () => chip().click());
+  await settle();
+  // An SSH machine acpmux has lost: Offline, grey.
+  await draw({ machine: { kind: "ssh", name: "build-box" }, place: undefined, connected: false });
+  await open();
+  const off = document.querySelector<HTMLElement>(".acpmux-machine-menu-state")!;
+  expect(off.textContent).toBe(translate("machineLink.offline"));
+  expect(off.getAttribute("data-dot")).toBe("idle");
+});
+
+test("Move to Cloud has the cloud icon, and a short reason sits at the row's end", async () => {
+  const { calls, actions } = recorder();
+  await draw(
+    {
+      machine: { kind: "local", name: "Studio" },
+      place: LOCAL,
+      offloads: ["move"],
+      offloadReasons: { move: translate("machineChip.hybridOnly") },
+      startMode: "local",
+    },
+    actions,
+  );
+  await open();
+  expect(document.querySelector(".acpmux-machine-menu-sub")!.textContent).toBe(translate("hybrid.pin.local"));
+  const toCloud = row("machine-move-cloud")!;
+  expect(toCloud.querySelector('svg[data-kind="cloud"]')).not.toBeNull();
+  expect(toCloud.getAttribute("aria-disabled")).toBe("true");
+  expect(toCloud.querySelector(".acpmux-machine-menu-why")!.textContent).toBe(translate("machineChip.hybridOnly"));
+  expect(toCloud.querySelector(".ui-menu-subtitle")).toBeNull();
+  await act(async () => toCloud.click());
+  expect(calls.move).toEqual([]);
+});

@@ -52,12 +52,15 @@ import {
 } from "./environmentPickerModel";
 import { WithFacts } from "./chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
+import { HybridIcon } from "./hybrid/HybridIcon";
 import { autoPlaceForDigit } from "./autoCloud";
 
 /// The Cloud row's value (cloudRun.ts): not a machine id or a list action.
 const CLOUD_RUN = "\u0000cloud-run";
 /// Auto's row (autoWhereModel.ts): the daemon picks where the chat runs on Send.
 const AUTO_RUN = "\u0000auto-run";
+/// Hybrid's row (hybrid/chatStartMode.ts): this Mac on Cloud's picker; the one chat that can move to Cloud and back.
+const HYBRID_RUN = "\u0000hybrid-run";
 /// AutoCloud (autoCloud.ts): Auto's chevron row, opening Auto, Cloud only and Machine… in place.
 const AUTO_MENU = "\u0000auto-menu";
 /// The Auto list's Cloud only: Cloud's pick (CLOUD_RUN), never its Sandboxed face.
@@ -308,11 +311,14 @@ export function EnvironmentPicker({
   // Auto picked: no other row is checked until the daemon says where (autoWhereModel.ts).
   const auto = runMode?.auto;
   const autoPicked = auto?.picked === true;
+  // Hybrid picked: like Auto, no machine row is checked; another row's pick turns it off.
+  const hybridPicked = auto?.hybrid?.picked === true;
+  const eitherAutoPicked = autoPicked || hybridPicked;
   // AutoCloud: Auto's chevron row opens Auto, Cloud only and Machine… (autoCloud.ts).
   const autoCloud = auto?.cloud === true && runMode !== undefined;
-  const checkedRow = sandboxed || clouded || autoPicked ? undefined : currentRow;
+  const checkedRow = sandboxed || clouded || eitherAutoPicked ? undefined : currentRow;
   const persistent = () => {
-    if (autoPicked) auto?.onPick(false);
+    if (eitherAutoPicked) auto?.onPick(false);
     if (runMode && runMode.mode !== "persistent") runMode.onMode("persistent");
   };
   // ⌥ held while open shows Cloud's other face, like a Mac menu alternate; ⌥ already held at trigger press counts too.
@@ -508,7 +514,8 @@ export function EnvironmentPicker({
       : undefined;
   const cloudRow = runMode !== undefined ? CLOUD_RUN : cloud?.value;
   // Auto sits between This Mac and Cloud in a new chat's rows when the page offers it (cmux#51731).
-  const autoRows = auto ? [autoCloud ? AUTO_MENU : AUTO_RUN] : [];
+  // Hybrid, offered with Auto (both need Cloud), sits first: it runs here like This Mac.
+  const autoRows = auto ? [...(auto.hybrid ? [HYBRID_RUN] : []), autoCloud ? AUTO_MENU : AUTO_RUN] : [];
   // Which machine's and Other devices' lists end with Add Machine….
   const addMachine: Action | undefined =
     (listRows === "machines" || offersDevices) && onConnect
@@ -836,14 +843,23 @@ export function EnvironmentPicker({
       focusPrompt();
       return;
     }
+    if (value === HYBRID_RUN) {
+      // Hybrid is a pick like Auto: it changes no folder or machine; the chat starts here on Send.
+      if (!hybridPicked) {
+        if (runMode && runMode.mode !== "persistent") runMode.onMode("persistent");
+        auto?.hybrid?.onPick(true);
+      }
+      focusPrompt();
+      return;
+    }
     if (value === CLOUD_ONLY) {
-      if (autoPicked) auto?.onPick(false);
+      if (eitherAutoPicked) auto?.onPick(false);
       if (!clouded) runMode?.onMode("cloud");
       focusPrompt();
       return;
     }
     if (value === CLOUD_RUN) {
-      if (autoPicked) auto?.onPick(false);
+      if (eitherAutoPicked) auto?.onPick(false);
       // The mode changes no folder or machine, so the prompt takes focus.
       if (sandboxFace) {
         if (sandboxed) focusPrompt();
@@ -1018,6 +1034,30 @@ export function EnvironmentPicker({
             {checked && <CheckIcon />}
           </span>
         </span>
+      );
+    }
+    // Hybrid: one row like Auto's, its second line saying what it buys.
+    if (value === HYBRID_RUN && auto?.hybrid) {
+      return (
+        <WithFacts facts={[{ value: t("composer.hybridRunDetail") }]}>
+          {(facts) => (
+            <span
+              {...facts}
+              className="acpmux-location-row acpmux-env-row acpmux-env-new"
+              data-kind="hybrid"
+              data-current={hybridPicked ? "" : undefined}
+            >
+              <HybridIcon />
+              <span className="acpmux-menu-text acpmux-location-name">
+                <span className="acpmux-menu-label">{t("hybrid.mode.hybrid")}</span>
+                <span className="acpmux-menu-description">{t("composer.hybridPlaceDetail")}</span>
+              </span>
+              <span className="acpmux-location-check" aria-hidden="true">
+                {hybridPicked && <CheckIcon />}
+              </span>
+            </span>
+          )}
+        </WithFacts>
       );
     }
     // Auto: plain word at the other rows' size; its look is the icon (autoWhere.css); behavior is on

@@ -5,6 +5,8 @@
 // `moveTargets`) and runs the same app actions; no state of its own.
 import { useMemo } from "react";
 import { offloadReasonsOf } from "../environments";
+import { useChatStartMode, withHybridGate } from "../hybrid/chatStartMode";
+import { useT } from "../i18n";
 import { useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView } from "./MachineChip";
@@ -28,7 +30,13 @@ export function MachineRowMenu({
 }) {
   const { place, moves, moveReasons, moveTargets } = useHeaderState();
   const offloads = useMemo(() => offloadsOf(moves), [moves]);
-  const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
+  const t = useT();
+  // A This Mac chat's Move to Cloud says Hybrid chats only, as the composer's chip does (hybrid/chatStartMode.ts).
+  const startMode = useChatStartMode(session);
+  const offloadReasons = useMemo(
+    () => withHybridGate(offloadReasonsOf(offloads, moveReasons), startMode, t),
+    [offloads, moveReasons, startMode, t],
+  );
   const actions = useMemo(() => {
     const moves = sessionMachineMoves(session, say);
     return machineChipActions(session, moves.move, moves.moveTo, say);
@@ -53,6 +61,7 @@ export function MachineRowMenu({
       targets={moveTargets}
       actions={actions}
       choices={choices}
+      startMode={startMode}
     />
   );
 }
