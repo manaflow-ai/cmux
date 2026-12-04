@@ -1,0 +1,56 @@
+{
+  "caption": "Open Settings in one workspace, switch to another and open it again: Settings comes along to the workspace you are in.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "Open Settings in the first workspace",
+      "rpc": {
+        "method": "settings.open",
+        "params": {}
+      },
+      "wait": 3
+    },
+    {
+      "title": "New workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Tour"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Show the Tour workspace",
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "focus"
+      ],
+      "wait": 1.5
+    },
+    {
+      "title": "Open Settings again: it opens here",
+      "rpc": {
+        "method": "settings.open",
+        "params": {}
+      },
+      "wait": 3,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.0,
+    0.0,
+    0.6,
+    1.0
+  ]
+}
