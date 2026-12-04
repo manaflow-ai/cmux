@@ -402,7 +402,7 @@ final class AppServices {
     let memoryPressure: MemoryPressureEvents
     /// Sentry's bounded memory-pressure and high-footprint reporter.
     var memoryPressureReporter: MemoryPressureReporter?  // set after the first frame (AppServices+AfterFirstFrame)
-    var memoryPressureReportingObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
+    var memoryPressureObservations: [MainActorHandlerRegistration<MemoryPressureLevel>] = []  // the reporter, the toast (CMUX-1240)
     /// One prewarmed new tab page per window (instant open).
     private(set) lazy var newTabSpares = NewTabSparePool(services: self, memoryPressure: memoryPressure)
     /// The New Tab bar's palette actions, read as background work after the page shows (``NewTabPage/fillPaletteActions(_:)``).

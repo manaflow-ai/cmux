@@ -24,10 +24,14 @@ public struct TabResourceSources: Sendable, Equatable {
     /// False when the owner of the numbers cannot report them (a daemon
     /// without `terminal-resources-v1`, a page that is not loaded).
     public var available: Bool
+    /// Those of ``processes`` that are cmux's own (a terminal's host, a page's renderer or WebContent
+    /// process), not a program the person runs in the tab (a shell and what it starts, an agent).
+    public var ownedByApp: Set<ProcessKey>
 
     public init(tabID: String, title: String, kind: TabResourceKind, processes: [ProcessKey],
-                estimatedAppBytes: UInt64 = 0, available: Bool = true) {
+                estimatedAppBytes: UInt64 = 0, available: Bool = true, ownedByApp: Set<ProcessKey> = []) {
         self.tabID = tabID
+        self.ownedByApp = ownedByApp
         self.title = title
         self.kind = kind
         self.processes = processes

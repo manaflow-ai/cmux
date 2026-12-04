@@ -3,15 +3,15 @@ import CmuxNextDesign
 /// The critical banner a window's host pressure indicator shows (an untilClosed toast). It ends
 /// itself when released, on the main actor, so a banner never outlives its indicator, even one
 /// deinitialized off the main thread (as `HostPressureSubscription` does for the service).
-nonisolated final class HostPressureBanner: Sendable {
-    let handle: CmuxToastHandle
+public nonisolated final class HostPressureBanner: Sendable {
+    public let handle: CmuxToastHandle
 
-    @MainActor init(_ handle: CmuxToastHandle) {
+    @MainActor public init(_ handle: CmuxToastHandle) {
         self.handle = handle
     }
 
     /// Ends the toast now (a no-op once it has ended).
-    @MainActor func end() {
+    @MainActor public func end() {
         handle.dismiss()
     }
 

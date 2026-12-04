@@ -6,6 +6,7 @@ import CmuxNextControl
 import CmuxNextCrashReporting
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextResources
 import CmuxNextSettings
 import CmuxNextUpdater
 import CmuxNextWakeups
@@ -56,7 +57,9 @@ extension AppServices {
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)
         memoryPressureReporter = memoryReporter
         // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
-        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure)
+        memoryPressureObservations.append(memoryReporter.follow(memoryPressure))
+        // The bottom-leading toast that splits cmux's own memory from the programs that run in it.
+        memoryPressureObservations.append(MemoryPressureToast(host: self).follow(memoryPressure))
         memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
         if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
             Task.detached(priority: .utility) {

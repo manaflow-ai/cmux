@@ -53,6 +53,8 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     /// The style this toast draws in whatever the pick is (the Toast Playground's Fire it); nil: the
     /// picked style (``CmuxToastStyleStore``).
     public var style: CmuxToastStyle?
+    /// Where this toast rests whatever its style says (CmuxToastLook/placement); nil: its style's place.
+    public var placement: CmuxToastPlacement?
     /// Shown in one window at a time: showing it in another window ends the one showing, which
     /// the same id replaces only within its window. A long run's working toast (Moving to Cloud,
     /// ``untilClosed``) whose result shows after the person switched windows ends with it.
@@ -86,8 +88,9 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     public init(id: String, kind: String? = nil, message: String, detail: String? = nil, action: Action? = nil,
                 secondaryAction: Action? = nil, duration: Duration = .seconds(6), tone: CmuxToastTone? = nil,
                 oneWindow: Bool = false, keepsDuration: Bool = false, style: CmuxToastStyle? = nil,
-                working: Bool = false, cause: Cause? = nil) {
+                working: Bool = false, cause: Cause? = nil, placement: CmuxToastPlacement? = nil) {
         self.id = id
+        self.placement = placement
         self.cause = cause
         self.secondaryAction = secondaryAction
         self.tone = tone ?? (id == Self.refusalID ? .error : .neutral)
