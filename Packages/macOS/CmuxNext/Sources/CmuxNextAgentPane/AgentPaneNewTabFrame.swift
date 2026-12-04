@@ -158,7 +158,8 @@ public final class AgentPaneNewTabFrame {
             settle.schedule(after: .milliseconds(400)) { @MainActor in
                 withExtendedLifetime(settle) {}
                 defer { redraw?.givesNewTabFrame = false }
-                guard let self, let view, let host, let redraw, view.model.newTab != nil, !view.pageDrawsOverCovers, view.isDescendant(of: host),
+                // Parked is not untouched: a page that a person used (a typed draft) can be parked too.
+                guard let self, let view, let host, let redraw, view.model.newTab != nil, view.isUntouchedNewTab, !view.pageDrawsOverCovers, view.isDescendant(of: host),
                       view.superview is PageOffscreenParking, view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model)
@@ -167,7 +168,7 @@ public final class AgentPaneNewTabFrame {
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
-                      view.superview is PageOffscreenParking, let snapshot = await redraw.snapshot(), view.snapshotKeepsClearAreas,
+                      view.superview is PageOffscreenParking, view.isUntouchedNewTab, let snapshot = await redraw.snapshot(), view.snapshotKeepsClearAreas,
                       !view.pageDrawsOverCovers, takenAt == self.generation, self.shows(view.model) == before else { return } // the engine read before the await
                 self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: self.theme(in: view))
             }

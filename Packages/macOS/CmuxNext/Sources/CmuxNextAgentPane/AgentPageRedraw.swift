@@ -143,7 +143,8 @@ public final class AgentPageRedraw {
     /// pane shows until it draws there is then this page at that size.
     public func rememberFrame(of pane: NSView, appearance: NSAppearance.Name?, completion: @escaping @MainActor () -> Void = {}) {
         // Only a page that draws today's chats and model (`AgentPaneNewTabFrame`).
-        guard let model = (pane as? AgentPaneView)?.model, AgentPaneNewTabFrame.shared.shows(model).0 else { return completion() }
+        guard let view = pane as? AgentPaneView, view.isUntouchedNewTab, AgentPaneNewTabFrame.shared.shows(view.model).0 else { return completion() }
+        let model = view.model
         // A Chromium picture draws the page's clear areas black (``PageWebView/snapshotKeepsClearAreas``):
         // checked before and after, as the page can move to or from Chromium while its picture is taken.
         guard page?.snapshotKeepsClearAreas ?? true else { return rememberChromiumFrame(of: pane, model: model, appearance: appearance, completion: completion) }
@@ -152,7 +153,7 @@ public final class AgentPageRedraw {
         Task { @MainActor [weak self, weak page, weak pane, weak place] in
             defer { completion() }
             guard let image = await self?.snapshot(), AgentPaneNewTabFrame.fits(image, in: size), page?.snapshotKeepsClearAreas ?? true,
-                  let pane, pane.superview === place, pane.frame.size == size else { return }
+                  let pane, pane.superview === place, pane.frame.size == size, (pane as? AgentPaneView)?.isUntouchedNewTab == true else { return }
             self?.remembered = (image, size, appearance, generation)
             guard generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
             AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation, theme: AgentPaneNewTabFrame.shared.theme(in: pane))
@@ -172,7 +173,7 @@ public final class AgentPageRedraw {
         Task { [weak page, weak pane, weak place, weak model] in
             defer { completion() }
             guard let image = await page?.clearAreaSnapshot(), let pane, pane.superview === place, pane.frame.size == size,
-                  generation == frames.generation, let model, frames.shows(model).0 else { return }
+                  (pane as? AgentPaneView)?.isUntouchedNewTab == true, generation == frames.generation, let model, frames.shows(model).0 else { return }
             frames.store(image, size: size, appearance: appearance, generation: generation, theme: look.theme)
         }
     }
