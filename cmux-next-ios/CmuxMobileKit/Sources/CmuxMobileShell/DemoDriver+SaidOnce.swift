@@ -57,6 +57,8 @@ extension DemoDriver {
                 store.handleMacData(.received(count: store.workspaces.filter { $0.macID == mac.id }.count), macID: mac.id)
             }
             store.tracksMacData = true
+            // The live layer names it a teammate's (`LiveCoordinator.othersMacs`, from its owner).
+            store.teammateMacIDs = [Self.saidOnceTeammateMacID]
             shell.tab = .workspaces
         case "retry-said-once-home-kept":
             // Kept rows on screen, the Mac's own list still on its way (its link connecting).
