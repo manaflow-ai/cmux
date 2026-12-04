@@ -647,6 +647,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         hosts[tab.id]?.prepareCard()
     }
 
+    func refreshCardStill(for tab: WorkspaceTab) {
+        // Only a page still in a window has a frame to copy; one off screen keeps its still.
+        guard let model = hosts[tab.id]?.model, model.canCaptureCard, model.cardIsBehind else { return }
+        model.refreshCardSnapshot()
+    }
+
     func overviewWillAppear(inactive tabs: [WorkspaceTab]) {
         // A tab whose card was never built has no host yet: its card asks
         // when the grid builds it.
@@ -861,9 +867,10 @@ struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
     @Environment(\.workspaceTabCardInsets) private var pageInsets
+    @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame)
             .id(ObjectIdentifier(slot.host))
     }
 }

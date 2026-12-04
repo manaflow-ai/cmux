@@ -641,26 +641,41 @@ public struct WorkspacesList: View {
                 // The Mac's sidebar order when the phone knows it, else newest first.
                 entries.append(("title.recent", .title(inbox.isMacOrder ? "Workspaces" : "Recent")))
             }
-            for section in WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping) {
+            var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
+            if inbox.isMacOrder {
+                // The Mac's groups with no row here (none yet, every one needing you, or, while
+                // searching, none at all): a header each, where the Mac draws it (Group by Folder
+                // keeps them last, as its folders are the phone's own order).
+                var waiting: [String: [MacWorkspaceGroup]] = [:]
+                for macID in Set(inbox.recentSections.map(\.macID)).sorted() where !macID.isEmpty {
+                    let shown = input.searching
+                        ? Set(store.workspaces.filter { $0.macID == macID }.compactMap(\.group?.id))
+                        : Set(inbox.recentSections.filter { $0.macID == macID }.compactMap(\.group?.id))
+                    waiting[macID] = creator.groups(on: macID, without: shown)
+                }
+                if input.grouping == .none {
+                    sections = WorkspaceListGrouping.place(waiting, in: sections)
+                } else {
+                    for macID in waiting.keys.sorted() {
+                        for group in waiting[macID] ?? [] {
+                            sections.append(.init(id: "empty.\(group.id)", macID: macID, group: group, folder: nil, workspaces: []))
+                        }
+                    }
+                }
+            }
+            for section in sections {
                 if let bucket = section.folder {
                     entries.append(("folder.\(section.macID).\(bucket)", .folder(WorkspaceFolderHeaderModel(folder: bucket, count: section.workspaces.count))))
                     entries += rows(section.workspaces)
                 } else if let group = section.group {
-                    let canEdit = section.workspaces.first.map { !pending.contains($0.id) && rights[$0.macID]?.group == true } ?? false
+                    // A header with no rows (`empty.<id>`) can be edited where the Mac's groups can.
+                    let canEdit = section.workspaces.first.map { !pending.contains($0.id) && rights[$0.macID]?.group == true }
+                        ?? (rights[section.macID]?.group == true)
                     entries.append(("group.\(section.id)", .group(WorkspaceGroupHeaderModel(group: group, macID: section.macID,
                                                                                               count: section.workspaces.count, canEdit: canEdit))))
                     if !group.isCollapsed { entries += rows(section.workspaces) }
                 } else {
                     entries += rows(section.workspaces)
-                }
-            }
-            // Groups the Mac lists with no workspace yet (New Workspace Group): an empty header each.
-            if inbox.isMacOrder {
-                for macID in Set(inbox.recentSections.map(\.macID)).sorted() where !macID.isEmpty {
-                    for group in creator.emptyGroups(on: macID) {
-                        entries.append(("group.empty.\(group.id)", .group(WorkspaceGroupHeaderModel(group: group, macID: macID, count: 0,
-                                                                                                      canEdit: rights[macID]?.group == true))))
-                    }
                 }
             }
             add("recent", entries)
@@ -777,12 +792,12 @@ public struct WorkspacesList: View {
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
-    /// unfolds it (Collapse / Expand Workspace Group, on the Mac too); hold it
-    /// for the Mac's group actions.
+    /// unfolds it on this phone only (the Mac's sidebar keeps its own fold, so the
+    /// tap needs no Mac and cannot fail); hold it for the Mac's group actions.
     private func groupHeader(_ header: WorkspaceGroupHeaderModel) -> some View {
         let (group, canEdit) = (header.group, header.canEdit)
         return Button {
-            guard canEdit, header.count > 0 else { return }
+            guard header.count > 0 else { return }
             theme.haptics.selection()
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: header.macID, !group.isCollapsed) }
         } label: {
@@ -1072,12 +1087,11 @@ public struct WorkspacesList: View {
         switch MacEmptyState.resolve(isOnline: mac.isOnline, list: listState(mac.id), connection: store.macConnection[mac.id],
                                      tracksLive: store.tracksMacData, reach: linking?.reach(mac.id) ?? .none, canCreate: canCreate) {
         case .offline:
-            EmptyState(
-                symbol: "moon.zzz",
-                title: "\(displayName(mac)) is offline",
-                message: "\(RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt)). Open cmux on it to see its workspaces."
-            )
-            .accessibilityIdentifier("workspaces.empty.offline")
+            // Home's words for the same Mac (``MacOfflineCopy``).
+            let offline = MacOfflineCopy(macName: displayName(mac), shows: .workspaces,
+                                         lastSeen: RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt))
+            EmptyState(symbol: MacOfflineCopy.symbol, title: "\(offline.title)", message: "\(offline.message)")
+                .accessibilityIdentifier("workspaces.empty.offline")
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
