@@ -685,3 +685,28 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_err());
 }
+
+/// A background model probe yields to a turn under way (a chat's first reply on a 2-vCPU Cloud machine met a burst of
+/// eight to eleven probe agents): a running, waiting or just-accepted turn holds it; idle and closed rows do not.
+#[test]
+fn a_turn_under_way_holds_background_probes() {
+    assert!(!super::turn_running(&[]));
+    assert!(!super::turn_running(&[
+        json!({"status": "ready", "turn": null}),
+        json!({"status": "closed"})
+    ]));
+    assert!(super::turn_running(&[json!({"status": "ready"}), json!({"status": "running"})]));
+    assert!(super::turn_running(&[json!({"status": "waiting"})]));
+    assert!(super::turn_running(&[json!({"status": "ready", "turn": {"turnId": "t1"}})]));
+}
+
+/// With no turn under way, a background probe's yield ends at once; a probe someone waits on never yields.
+#[tokio::test(start_paused = true)]
+async fn an_idle_daemon_s_background_probe_does_not_wait_for_turns() {
+    let hub = hub(&["acme-acp"]);
+    let began = tokio::time::Instant::now();
+    hub.yield_to_running_turns().await;
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+    hub.wait_kept_list_probe(true).await;
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+}

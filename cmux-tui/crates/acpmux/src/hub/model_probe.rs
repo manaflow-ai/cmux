@@ -412,6 +412,25 @@ impl Hub {
         if wait {
             return;
         }
+        self.wait_kept_list_gate().await;
+        self.yield_to_running_turns().await;
+    }
+
+    /// A background probe starts one agent process per harness, all at once (eight to eleven on a
+    /// Cloud machine, half of them failing on sign-in), each holding most of a core for seconds. On a
+    /// 2-vCPU Cloud machine that burst landed on a chat's turn when one ran then (the first reply of
+    /// a chat started about a minute after its daemon restarted: 2026-12-04, s2r-1's log, probes at
+    /// 03:56:52-03:57:03 and 04:44:09-04:44:20, 61-65 s after each start). So a background probe
+    /// waits while a turn runs here, every [`PROBE_YIELD_STEP`], for at most [`PROBE_YIELD_BOUND`];
+    /// then it starts all the same. A probe someone waits on never yields (`wait_kept_list_probe`).
+    async fn yield_to_running_turns(&self) {
+        let began = tokio::time::Instant::now();
+        while began.elapsed() < PROBE_YIELD_BOUND && turn_running(&self.live_session_summaries()) {
+            tokio::time::sleep(PROBE_YIELD_STEP).await;
+        }
+    }
+
+    async fn wait_kept_list_gate(&self) {
         let mut open = self.kept_list_probes.subscribe();
         loop {
             if *open.borrow_and_update() {
@@ -772,6 +791,20 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest a background probe yields to running turns (`yield_to_running_turns`).
+pub(super) const PROBE_YIELD_BOUND: std::time::Duration = std::time::Duration::from_secs(45);
+/// How often a yielding background probe looks again.
+const PROBE_YIELD_STEP: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether one of `summaries` (`live_session_summaries` rows) has a turn under way: running, waiting
+/// on a person, or accepted while its agent starts (`turn` set), as `server/wait.rs`'s `running` reads it.
+pub(super) fn turn_running(summaries: &[Value]) -> bool {
+    summaries.iter().any(|row| {
+        matches!(row.get("status").and_then(Value::as_str), Some("running" | "waiting"))
+            || row.get("turn").is_some_and(|turn| !turn.is_null())
+    })
+}
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
