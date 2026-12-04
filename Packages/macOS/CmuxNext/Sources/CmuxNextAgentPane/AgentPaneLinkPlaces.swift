@@ -1,6 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextSettings
+import CmuxNextWakeups
 public import Foundation
 
 /// The workspaces, panes and tabs a pasted cmux link can name (`cmux-nightly://workspace/ws_…`, Copy
@@ -17,18 +18,28 @@ public import Foundation
 /// per turn and while nobody sees it (``AgentPaneShownPushes``). Ids and titles only, so a chip never
 /// asks per link.
 ///
-/// Each workspace has its own observation (``ObservedItems``; PATTERNS.md targeted observation): a
-/// title change in one workspace (an agent's title spinner) names that workspace's places only, and the
-/// list is joined when a page reads it. One observation over every workspace named every tab of the
-/// session again on each change, under tracking: ~85% of the NIGHTLY 85b099928a8a main thread.
+/// Each workspace has its own observation (PATTERNS.md targeted observation): a title change in one
+/// workspace (an agent's title spinner) names that workspace's places only, and the list is joined when a
+/// page reads it. One observation over every workspace named every tab of the session again on each change,
+/// under tracking: ~85% of the NIGHTLY 85b099928a8a main thread.
+///
+/// A workspace's observation only marks its places stale: they are named again when a page reads the list
+/// (a push to a page someone sees, a page's load), never on the change itself. A workspace's shown name and
+/// its tabs' titles read app-wide state (window selection, New Tab pages, Cloud-fronted chats, subagent
+/// names, settings), so one write of such state ends every workspace's observation at once. Each one named
+/// its workspace again at once, and observed again: in a session of about 1,200 workspaces that was 13% of
+/// the main thread's busy time, and single stalls past one second, with no page reading the result. Now
+/// such a write costs one stale mark per workspace, once (a stale workspace is not observed until it is
+/// named again), and the naming waits for a reader.
 @MainActor
 public final class AgentPaneLinkPlaces {
     /// The App's list is ``AgentPaneAttentionTabs/places``; a test may use its own.
     public init() {}
 
     /// The places, in the order the App walked them (local machine first), at most ``maximumPlaces``:
-    /// the workspaces' lists, joined on the first read after a change.
+    /// the workspaces' lists, joined on the first read after a change. Names the stale workspaces first.
     public var places: [Place] {
+        refresh()
         if let joined { return joined }
         let list = Array(slices.joined().prefix(Self.maximumPlaces))
         joined = list
@@ -51,12 +62,42 @@ public final class AgentPaneLinkPlaces {
     private var listedTwice: Set<String> = []
     /// The App's watch of the workspace list (``follow(_:titles:)``).
     private var watch: Task<Void, Never>?
-    /// One observation per workspace, by object and machine name (two machines' workspaces may share an id).
-    private var observed: ObservedItems<WorkspaceModel, [Place]>?
+    /// Counts the calls of ``follow(_:titles:)``: the watch of an earlier call changes nothing.
+    private var follows: UInt64 = 0
+    /// Each listed workspace's places as named last, by object (two machines' workspaces may share an id).
+    private var named: [ObjectIdentifier: Named] = [:]
+    /// The namings whose observation fired since they were made, by generation, and whether a hop to owe the
+    /// pages a push is on its way. Written inside the mutation that ends the observation.
+    private nonisolated let stale = Mutex<Stale>(Stale())
+    /// The generation of the last naming made.
+    private var lastGeneration: UInt64 = 0
+    /// The list changed since ``slices`` were made from it.
+    private var listChanged = false
     /// The workspaces listed last, in order, and the machine name of each (nil for this Mac).
     private var listed: [WorkspaceModel] = []
     private var hosts: [ObjectIdentifier: String] = [:]
     private var titles = Titles.records
+
+    /// One workspace's places, as named for its machine name `host`, and the generation of that naming.
+    @MainActor private final class Named {
+        weak var model: WorkspaceModel?
+        let host: String?
+        let generation: UInt64
+        var places: [Place] = []
+        /// The observation of what the naming read: it fires once, and is not armed again.
+        let tracking = SingleArmedTracking()
+
+        init(model: WorkspaceModel, host: String?, generation: UInt64) {
+            self.model = model
+            self.host = host
+            self.generation = generation
+        }
+    }
+
+    private nonisolated struct Stale: Sendable {
+        var generations: Set<UInt64> = []
+        var hopping = false
+    }
 
     /// Most places one push carries (the page keeps as many, `MAX_PLACES`).
     public static let maximumPlaces = 4_096
@@ -117,49 +158,115 @@ public final class AgentPaneLinkPlaces {
     /// Keeps ``places`` on `workspaces` (every machine's workspaces, each with its machine's name when it
     /// is not this Mac), named by `titles`, observed: nothing polls. The list is observed without reading
     /// any workspace's fields, and each workspace's places are their own observation, so a change in one
-    /// workspace names that workspace again and a list change names only the workspaces new to it.
-    /// Stops when `workspaces` answers nil (the App is gone) or the next call replaces it.
+    /// workspace names that workspace again (at the next read) and a list change names only the workspaces
+    /// new to it. Stops when `workspaces` answers nil (the App is gone) or the next call replaces it.
     public func follow(_ workspaces: @escaping @MainActor () -> [(WorkspaceModel, host: String?)]?, titles: Titles) {
         watch?.cancel()
-        observed?.cancelAll()
+        follows &+= 1
+        let current = follows
         self.titles = titles
-        let observed = ObservedItems<WorkspaceModel, [Place]>(
-            item: { [weak self] workspace in self?.places(of: workspace) }, same: { $0 == $1 },
-            changed: { [weak self] in self?.settle() })
-        self.observed = observed
+        // An earlier call's observations may still fire: their generations name no naming made from here.
+        named = [:]
+        listed = []
+        hosts = [:]
+        listChanged = true
         // task-owner: the App's AgentPaneAttentionTabs (one per app); ends when `workspaces` answers nil or on the next follow
         watch = Task { [weak self] in
             for await trigger in ObservationStream({ ObservationTrigger(workspaces()) }) {
-                guard let next = trigger.value, let self else {
-                    observed.cancelAll()
+                guard let self, self.follows == current else { return }
+                guard let next = trigger.value else {
+                    named = [:]
                     return
                 }
                 var hosts: [ObjectIdentifier: String] = [:]
                 for (workspace, host) in next { if let host { hosts[ObjectIdentifier(workspace)] = host } }
                 self.hosts = hosts
                 listed = next.map(\.0)
-                settle()
+                listChanged = true
+                // Only the workspaces new to the list are named here: a list change (a workspace made or closed) never
+                // names the stale ones, which wait for a reader.
+                if refresh(namingStale: false) { owePushes() }
             }
         }
     }
 
-    /// The listed workspaces' places now: only workspaces new to the list are named (their own
-    /// observations keep the rest), and the pages are owed a push when a list changed.
-    private func settle() {
-        guard let observed else { return }
-        // By object and machine name: a workspace whose machine is renamed is named again, no other.
-        let slices = observed.items(for: listed, id: { "\(ObjectIdentifier($0))\t\(hosts[ObjectIdentifier($0)] ?? "")" })
-        guard slices != self.slices else { return }
-        let renamed = Self.renamed(from: self.slices, to: slices)
-        self.slices = slices
+    /// Brings ``slices`` up to the listed workspaces: names each workspace new to the list (or listed under
+    /// another machine name) and, with `namingStale`, each one whose observation fired since its naming; keeps
+    /// every other naming. Notes what each page is owed and answers whether the places changed. Costs one
+    /// lock when nothing changed.
+    @discardableResult
+    private func refresh(namingStale: Bool = true) -> Bool {
+        var fired: Set<UInt64> = []
+        if namingStale {
+            fired = stale.withLock { stale in
+                defer { stale.generations.removeAll() }
+                return stale.generations
+            }
+        }
+        guard listChanged || !fired.isEmpty else { return false }
+        listChanged = false
+        var next: [[Place]] = []
+        next.reserveCapacity(listed.count)
+        var kept: [ObjectIdentifier: Named] = [:]
+        kept.reserveCapacity(listed.count)
+        for workspace in listed {
+            let key = ObjectIdentifier(workspace), host = hosts[key]
+            let naming: Named
+            if let was = named[key], was.model === workspace, was.host == host, !fired.contains(was.generation) {
+                naming = was
+            } else {
+                naming = name(workspace, host: host)
+            }
+            kept[key] = naming
+            next.append(naming.places)
+        }
+        named = kept
+        guard next != slices else { return false }
+        let renamed = Self.renamed(from: slices, to: next)
+        slices = next
         joined = nil
         if let renamed, byID != nil, !renamed.contains(where: { listedTwice.contains($0.id) }) {
             for place in renamed where byID?[place.id] != nil { byID?[place.id] = place }
         } else {
             byID = nil
         }
+        for view in views.allObjects { owed[ObjectIdentifier(view), default: .wholeList].note(renamed: renamed) }
+        return true
+    }
+
+    /// Names `workspace`'s places now, observed once: a change of anything the naming read marks this naming
+    /// stale and owes the pages a push (whose send names it again, ``refresh(namingStale:)``). Nothing is named
+    /// inside the change, and a stale naming is not observed again until it is named again.
+    private func name(_ workspace: WorkspaceModel, host: String?) -> Named {
+        lastGeneration &+= 1
+        let generation = lastGeneration, titles = self.titles
+        let naming = Named(model: workspace, host: host, generation: generation)
+        naming.places = naming.tracking.track(shape: []) {
+            Self.places(of: workspace, host: host, titles: titles)
+        } onChange: { [weak self] in self?.markStale(generation) }
+        return naming
+    }
+
+    /// Naming `generation`'s observation fired, inside the write: marks it stale and, once per burst of such
+    /// writes, owes the pages a push on the main queue's next turn. Names nothing.
+    private nonisolated func markStale(_ generation: UInt64) {
+        let hop = stale.withLock { stale in
+            stale.generations.insert(generation)
+            defer { stale.hopping = true }
+            return !stale.hopping
+        }
+        guard hop else { return }
+        MainDelivery().later { [weak self] in
+            guard let self else { return }
+            stale.withLock { $0.hopping = false }
+            owePushes()
+        }
+    }
+
+    /// Owes every page a push: each runs on a later turn and only while its page is seen
+    /// (``AgentPaneShownPushes``), names what went stale and sends what changed.
+    private func owePushes() {
         for view in views.allObjects {
-            owed[ObjectIdentifier(view), default: .wholeList].note(renamed: renamed)
             view.shownPushes.push("linkPlaces", to: view) { [weak self] in self?.send(to: $0) }
         }
     }
@@ -177,11 +284,6 @@ public final class AgentPaneLinkPlaces {
             }
         }
         return renamed
-    }
-
-    /// One listed workspace's places, by the titles ``follow(_:titles:)`` was given.
-    private func places(of workspace: WorkspaceModel) -> [Place] {
-        Self.places(of: workspace, host: hosts[ObjectIdentifier(workspace)], titles: titles)
     }
 
     /// The places of `workspace` on machine `host`, named by `titles`: the workspace by its shown name, a
@@ -216,6 +318,7 @@ public final class AgentPaneLinkPlaces {
 
     /// The list, read now, as a page host event; `view` then also gets every change.
     func event(for view: AgentPaneView) -> AgentPageEvent {
+        refresh()
         add(view)
         return .linkPlaces(places)
     }
@@ -234,6 +337,8 @@ public final class AgentPaneLinkPlaces {
 
     /// What `view` is owed since its last push: the renamed places, or the whole list.
     private func send(to view: AgentPaneView) {
+        // Names what went stale first: that notes what each page is owed, this one's too.
+        refresh()
         let key = ObjectIdentifier(view)
         let due = owed[key] ?? .wholeList
         if due.whole { return sendWhole(to: view) }
@@ -244,6 +349,7 @@ public final class AgentPaneLinkPlaces {
     }
 
     private func sendWhole(to view: AgentPaneView) {
+        refresh()
         owed[ObjectIdentifier(view)] = .current
         // A page gone since keeps no debt (an identifier is only reused by a page added anew).
         owed = owed.filter { key, _ in views.allObjects.contains { ObjectIdentifier($0) == key } }
@@ -253,6 +359,7 @@ public final class AgentPaneLinkPlaces {
 
     /// The places listed now under `ids` (a place past ``maximumPlaces`` no page holds is left out).
     func changedPlaces(_ ids: Set<String>) -> [Place]? {
+        refresh()
         if byID == nil {
             var index: [String: Place] = [:]
             var twice: Set<String> = []
