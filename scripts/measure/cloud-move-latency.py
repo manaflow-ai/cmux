@@ -167,7 +167,7 @@ def machines(cli: str, env: dict) -> tuple[list, dict]:
 def chat_machine(cli: str, env: dict, session: str) -> str | None:
     """The Cloud machine the app shows SESSION's chat on, else None: `cmux move SESSION --to here --dry-run` routes a
     chat on a Cloud machine to Bring Back Local and names that machine (agent_move_cloud.rs describe)."""
-    code, so, _ = run(cli, env, ["move", session, "--to", "here", "--dry-run", "--json"], 60)
+    code, so, _ = run(cli, env, ["--json", "move", session, "--to", "here", "--dry-run"], 60)
     moves = body_of(parsed(so)).get("moves") if code == 0 else None
     for m in moves if isinstance(moves, list) else []:
         if isinstance(m, dict) and m.get("path") == "bring_back" and isinstance(m.get("machine_id"), str):
@@ -175,12 +175,23 @@ def chat_machine(cli: str, env: dict, session: str) -> str | None:
     return None
 
 
+def bring_back(cli: str, env: dict, session: str, out: Path, tag: str) -> str:
+    """Puts SESSION's chat back on this Mac when a Cloud machine still has it: what it did, in a word."""
+    on = chat_machine(cli, env, session)
+    if not on:
+        return "here"
+    code, so, se = run(cli, env, ["--json", "move", session, "--to", "here"], MOVE_S)
+    (out / f"move-{tag}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
+    return "brought back" if code == 0 and not chat_machine(cli, env, session) else f"still on {on} (exit {code})"
+
+
 def one_move(cli: str, env: dict, sock: str, session: str, to: str, out: Path, tag: str, machine: str | None) -> dict:
     """One move and the first reply after it: the row with total_ms and phases."""
     direction = "to_cloud" if to != "here" else "to_local"
     row: dict = {"direction": direction, "target": to, "session": session}
     t0 = time.monotonic()
-    code, so, se = run(cli, env, ["move", session, "--to", to, "--timings", "--json"], MOVE_S)
+    # `--json` first: a cmux before cmux#73999 gave a trailing one to `--timings` ("unknown option --json").
+    code, so, se = run(cli, env, ["--json", "move", session, "--to", to, "--timings"], MOVE_S)
     move_ms = round((time.monotonic() - t0) * 1000)
     (out / f"move-{tag}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
     answer = body_of(parsed(so))
@@ -384,8 +395,12 @@ def main() -> int:
                 else:
                     failed += 1
                     print(f"CML FAIL {n:02d} {label} at {row.get('step')}: {row.get('why')}", flush=True)
-                    if row["direction"] == "to_cloud":
-                        break  # nothing to bring back this round
+                    # A failed leg can still leave the chat on the machine (the move landed, its first reply failed),
+                    # or here after a failed bring-back: the next round starts with it here, or every later L->C
+                    # refuses move.already_cloud (2026-12-03: 3 of 4 rounds lost that way).
+                    row["recovered"] = bring_back(cli, env, session, out, f"{n:02d}-r")
+                    print(f"CML recover {n:02d}: {row['recovered']}", flush=True)
+                    break
             (out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
             if failed >= 4:
                 print("CML stop: 4 failed moves", flush=True)
@@ -393,7 +408,7 @@ def main() -> int:
     finally:
         # The chat ends here, whatever happened: a chat left on the machine keeps it busy.
         if chat_machine(cli, env, session):
-            run(cli, env, ["move", session, "--to", "here", "--json"], 900)
+            run(cli, env, ["--json", "move", session, "--to", "here"], 900)
         if made:
             code, so, se = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--yes", "--json"], 300)
             if code != 0:
