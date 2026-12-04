@@ -67,6 +67,7 @@ public final class ChiefVoiceController {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
+        #if DEBUG
         let recorder = AudioSessionRecorder(session: .sharedInstance())
         return ChiefVoiceController(
             sources: sources, recorder: recorder, transcriber: OnDeviceSpeechTranscriber(locale: .current),
@@ -74,6 +75,16 @@ public final class ChiefVoiceController {
             noTranscript: { seconds in VoiceText.noTranscript(seconds: Int(seconds.rounded())) },
             interruptions: recorder.interruptions()
         )
+        #else
+        // Release has no microphone or speech (``VoiceBuild``): every note is refused as a denied
+        // microphone would be, and no audio API is linked.
+        return ChiefVoiceController(
+            sources: sources, recorder: CompiledOutRecorder(), transcriber: CompiledOutTranscriber(),
+            microphone: CompiledOutMicrophone(), notesRoot: directory,
+            noTranscript: { seconds in VoiceText.noTranscript(seconds: Int(seconds.rounded())) },
+            interruptions: AsyncStream { $0.finish() }
+        )
+        #endif
     }
 
     /// Selects the authenticated account and its private pending-note outbox.
