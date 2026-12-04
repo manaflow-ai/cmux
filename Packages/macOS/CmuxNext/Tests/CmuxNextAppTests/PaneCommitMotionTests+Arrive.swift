@@ -176,7 +176,7 @@ extension PaneCommitMotionTests {
     @Test(arguments: seams)
     func aSplitsNewPaneKeepsToBothNeighboursAtEveryPointOfItsMove(_ seam: Seam) throws {
         let trees = seam.trees
-        let harness = Commit.Harness(Commit.screen(trees.before), focused: "a", holds: false)
+        let harness = Commit.Harness(Commit.screen(trees.before), focused: "a", holds: false) { if seam.closed != nil { Self.drawLines($0) } }
         defer { harness.window.closeAfterTest() }
         Self.movePanes(harness)
         Commit.rest(harness)
@@ -188,6 +188,7 @@ extension PaneCommitMotionTests {
             try #require(Self.inFlight(screen), "SETUP: the close does not move")
             Self.committed(screen, ago: Self.closeRan)
         }
+        let lines = Set(screen.dividerViews.values.map(ObjectIdentifier.init))
         harness.model.apply(screens: Commit.screen(trees.after))
         harness.model.focus("n", notify: false)
         harness.root.syncWithModel()
@@ -199,8 +200,9 @@ extension PaneCommitMotionTests {
         }
         let new = try #require(moves["n"], "the frame that shows the split does not show the new pane")
         #expect(new.moves, "the new pane has no move: it shows whole in the frame that shows the split")
-        func lead(_ r: CGRect) -> CGFloat { seam.across ? r.minX : r.minY }
-        func trail(_ r: CGRect) -> CGFloat { seam.across ? r.maxX : r.maxY }
+        // From the raw origin and size: CGRect's minX and width standardize a size below zero.
+        func lead(_ r: CGRect) -> CGFloat { seam.across ? r.origin.x : r.origin.y }
+        func trail(_ r: CGRect) -> CGFloat { seam.across ? r.origin.x + r.size.width : r.origin.y + r.size.height }
         // The neighbours: the panes beside the new pane at rest, on each side of the axis of the split.
         let end = new.end
         let before = moves.filter { $0.key != "n" && abs(trail($0.value.end) - lead(end)) < 40 }
@@ -218,6 +220,36 @@ extension PaneCommitMotionTests {
                 let gap = lead(Self.drawn(layers[pane] ?? newLayer, at: time)) - trail(at), rest = lead(move.end) - trail(end)
                 #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new pane is \(gap) pt from \(pane) after it (at rest \(rest))")
             }
+            guard seam.closed != nil else { continue }
+            let misses = Self.newLineMisses(on: screen, before: lines, new: newLayer, at: time)
+            if time == 0 { try #require(!misses.isEmpty, "SETUP: the split made no line on an edge of the new pane") }
+            #expect(misses.allSatisfy { abs($0) < 1 }, "\(time) s into the move a new line is off the new pane's edge by \(misses) pt")
+        }
+    }
+
+    /// Lines between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say.
+    static func drawLines(_ model: LayoutModel) {
+        model.followsDesignMetrics = false
+        model.baseStyle.showsPaneBorder = false
+        model.baseStyle.paneSeparation = .dividers
+    }
+
+    /// How far, at `time`, each divider line that the act made (a view not in `before`) on an edge of the new pane's
+    /// layer `new` is off that edge: its move against the edge's move, across the line. Empty: no such line.
+    static func newLineMisses(on screen: ScreenContentView, before: Set<ObjectIdentifier>, new: CALayer, at time: Double) -> [CGFloat] {
+        let pane = new.frame, at = drawn(new, at: time)
+        let edges = (lead: at.origin, trail: CGPoint(x: at.origin.x + at.size.width, y: at.origin.y + at.size.height))
+        return screen.dividerViews.values.compactMap { view -> CGFloat? in
+            guard !view.isHidden, !before.contains(ObjectIdentifier(view)), let line = view.layer else { return nil }
+            let rest = line.frame, shown = drawn(line, at: time), reach = max(4, min(rest.width, rest.height))
+            if rest.height >= rest.width, rest.minY < pane.maxY, rest.maxY > pane.minY {
+                if abs(rest.midX - pane.minX) <= reach { return (shown.midX - rest.midX) - (edges.lead.x - pane.minX) }
+                if abs(rest.midX - pane.maxX) <= reach { return (shown.midX - rest.midX) - (edges.trail.x - pane.maxX) }
+            } else if rest.width > rest.height, rest.minX < pane.maxX, rest.maxX > pane.minX {
+                if abs(rest.midY - pane.minY) <= reach { return (shown.midY - rest.midY) - (edges.lead.y - pane.minY) }
+                if abs(rest.midY - pane.maxY) <= reach { return (shown.midY - rest.midY) - (edges.trail.y - pane.maxY) }
+            }
+            return nil
         }
     }
 
@@ -244,7 +276,7 @@ extension PaneCommitMotionTests {
     /// in which it has room. Before, it started on the place of that column at rest: under the part of that column
     /// that was still on its way.
     @Test func aNewColumnBesideAColumnThatStillMovesShowsOnlyOnItsDrawnEdge() throws {
-        let harness = Commit.Harness(Commit.strip([1, 2, 3]), focused: "p1", holds: false) { $0.rowsEnabledOverride = true }
+        let harness = Commit.Harness(Commit.strip([1, 2, 3]), focused: "p1", holds: false) { $0.rowsEnabledOverride = true; Self.drawLines($0) }
         defer { harness.window.closeAfterTest() }
         harness.model.newColumnWidthModeOverride = .matchCurrent
         Self.movePanes(harness)
@@ -255,6 +287,7 @@ extension PaneCommitMotionTests {
         for _ in 0..<2 { _ = harness.root.advanceFrame(Self.dt) }
         try #require(Self.inFlight(screen), "SETUP: the close shows in one frame")
         Self.committed(screen, ago: 2 * Self.dt)
+        let lines = Set(screen.dividerViews.values.map(ObjectIdentifier.init))
 
         harness.model.apply(screens: Commit.strip([1, 3, 4]))
         harness.model.focus("p4", notify: false)
@@ -265,17 +298,22 @@ extension PaneCommitMotionTests {
         let before = try #require(shown["p3"]?.layer, "SETUP: the column before the new one does not show")
         try #require(Self.move(of: before).moves, "SETUP: the column before the new one no longer moves from the close")
         let rest = new.frame.minX - before.frame.maxX
-        var showed = false
+        var showed = false, lined = false
         for frame in 0..<40 {
-            let time = Double(frame) * Self.dt, at = Self.drawn(new, at: time), shows = Self.opacity(new, at: time) > 0
-            if at.width < -0.5 { #expect(!shows, "\(time) s into the move the new column shows with \(at.width) pt of room") }
-            if at.width > 0.5 { #expect(shows, "\(time) s into the move the new column has \(at.width) pt of room and shows nothing") }
+            // The raw size: CGRect's width and minX standardize a size below zero.
+            let time = Double(frame) * Self.dt, at = Self.drawn(new, at: time), room = at.size.width, shows = Self.opacity(new, at: time) > 0
+            if room < -0.5 { #expect(!shows, "\(time) s into the move the new column shows with \(room) pt of room") }
+            if room > 0.5 { #expect(shows, "\(time) s into the move the new column has \(room) pt of room and shows nothing") }
+            let misses = Self.newLineMisses(on: screen, before: lines, new: new, at: time)
+            lined = lined || !misses.isEmpty
+            #expect(misses.allSatisfy { abs($0) < 1 }, "\(time) s into the move a new line is off the new column's edge by \(misses) pt")
             guard shows else { continue }
             showed = true
-            let gap = at.minX - Self.drawn(before, at: time).maxX
+            let gap = at.origin.x - Self.drawn(before, at: time).maxX
             #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new column is \(gap) pt from the column before it (at rest \(rest))")
         }
         #expect(showed, "the new column shows in no frame of its move")
+        #expect(lined, "SETUP: the new column came with no new line on its edge")
     }
 
     /// A close of the middle one of three panes in a row: the panes on both sides grow into its room. The left pane
