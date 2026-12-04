@@ -908,9 +908,9 @@ struct ShellView: View {
         .onAppear {
             if options.restoresLastLocation, NotificationRouter.shared.pending == nil { shell.beginRestore() }
         }
-        .onChange(of: shell.lastOpenLocation) { _, location in
-            shell.locationChanged(location)
-        }
+        // In its own view: the location names the open tab, which changes on every page the
+        // horizontal tabs land on; read here it re-ran this whole body for each one.
+        .background { LastOpenLocationObserver(shell: shell) }
         .modifier(WorkspaceDataObserver(shell: shell))
         .onChange(of: pushKinds, initial: true) { _, preferences in
             PushRegistration.shared.setPreferences(preferences)
@@ -966,6 +966,21 @@ private struct NotificationRouteObserver: ViewModifier {
 /// waiting notification route). Its own modifier: the reads re-run only this
 /// modifier's body, not ShellView's, which rebuilt the drawer, the tabs and
 /// every bar's toolbar on each Mac tree update.
+/// Saves where the person is (design/terminal P10) as it changes: the workspace and its open
+/// tab. A view of its own, so a new tab on screen re-runs this body only, not `ShellView`'s.
+private struct LastOpenLocationObserver: View {
+    let shell: ShellModel
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: shell.lastOpenLocation) { _, location in
+                shell.locationChanged(location)
+            }
+    }
+}
+
 private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
