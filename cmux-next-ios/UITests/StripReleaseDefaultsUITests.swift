@@ -60,6 +60,26 @@ final class StripReleaseDefaultsUITests: XCTestCase {
         print("CMUX_STRIP_RELEASE \(quickSlide) swipe \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
         shot(app, "\(quickSlide)-04-swipe")
         XCTAssertEqual(activeID(app), "t-strip-greeting", "\(quickSlide): a quick thumb swipe pages")
+
+        // A tab alone in its pane (most of a Mac's split workspaces have one): the strip lists that
+        // pane only, so it has the one chip and New Tab, and a swipe has nowhere to go.
+        let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        if tabs.waitForExistence(timeout: 5) { tabs.tap() }
+        pause(1.2)
+        let server = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'server'")).firstMatch
+        if server.waitForExistence(timeout: 5), server.isHittable { server.tap() }
+        pause(1.2)
+        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex.map(\.identifier)
+        print("CMUX_STRIP_RELEASE \(quickSlide) one-tab-pane chips=\(chips) active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-05-one-tab-pane")
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 150, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.2)
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) one-tab-pane right \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-06-one-tab-pane-right")
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.2)
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) one-tab-pane left \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-") menu=\(app.descendants(matching: .any)["tabs.newTabMenu"].exists)")
+        shot(app, "\(quickSlide)-07-one-tab-pane-left")
     }
 
     private func activeID(_ app: XCUIApplication) -> String? {
