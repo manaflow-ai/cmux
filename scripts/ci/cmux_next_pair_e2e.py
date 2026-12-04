@@ -1270,11 +1270,14 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
 # workspace on phone a long while ago"): the paired phone opens the Mac's terminal straight from a link
 # (it claims its size, so the Mac's grid narrows to the phone's), then leaves it each way a person does:
 # back out to another workspace, the app to the background, the app killed. Each must give the Mac its
-# grid back within the size lease (8 s, plus the phone's 1 s release debounce and a margin). The Mac's
+# grid back within the size lease (8 s, plus the phone's 1 s release debounce and a margin). Last, the
+# phone stays on the terminal and the Mac's person focuses it and types: the Mac takes its grid back at
+# once (SIZE_YIELD_RECLAIM), however long the phone keeps its claim fresh. The Mac's
 # grid is the app's own topology (`snapshot.get` tab `columns`/`rows`), the phone's screen a simctl
 # capture. Asked for with the commit trailer `Pair-E2E-Size-Yield: 1` (or CMUX_PAIR_E2E_SIZE_YIELD=1).
 SIZE_YIELD_BOUND = 12.0  # seconds: the 8 s lease, the 1 s debounce, and the topology's own lag
-SIZE_YIELD_PATHS = ("back-out", "background", "kill")
+SIZE_YIELD_RECLAIM = 3.0  # seconds: the Mac's own input takes the grid back with the phone still on it
+SIZE_YIELD_PATHS = ("back-out", "background", "kill", "mac-types")
 
 
 def _terminal_tabs(snap):
@@ -1307,6 +1310,12 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
         t = next((t for _, t in _terminal_tabs(snap) if _tab_link_id(t) == link), None)
         return (t.get("columns"), t.get("rows")) if t else (None, None)
 
+    def mac_shot(name):
+        path = os.path.join(out, "screens", f"{name}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
+        return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
+
     mac = grid()
     note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} before the phone opens it")
     video = os.path.join(out, "size-yield.mp4")
@@ -1327,7 +1336,20 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
                 ok = False
                 continue
             shot_claimed = phone_shot(f"size-yield-{path}-1-claimed")
-            if path == "back-out":
+            mac_claimed = mac_shot(f"size-yield-{path}-1-claimed-mac")
+            bound = SIZE_YIELD_BOUND
+            if path == "mac-types":
+                # The phone stays on the terminal, refreshing its claim; the Mac's person uses the tab.
+                time.sleep(SIZE_YIELD_BOUND)  # past the lease: the phone's claim must still hold
+                held = grid()
+                focus = rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True,
+                                           "target": f"tab:{tab.get('id')}", "args": {}}, timeout=60)
+                key = rpc("debug.key", {"key": "a"}, timeout=10)
+                how = (f"phone kept {held[0]}x{held[1]} for {SIZE_YIELD_BOUND:.0f} s; Mac focused the tab "
+                       f"({'ok' if isinstance(focus, dict) and not focus.get('error') else focus}) and typed "
+                       f"({'ok' if isinstance(key, dict) and not key.get('error') else key})")
+                bound = SIZE_YIELD_RECLAIM
+            elif path == "back-out":
                 target = f"cmux://workspace/{other.get('id')}" if other else None
                 done = subprocess.run(simctl + ["openurl", udid, target], capture_output=True, timeout=60) \
                     if target else None
@@ -1343,14 +1365,16 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
             restored = wait_for(lambda: grid()[0] == mac[0] or None, 30, every=0.25)
             took = time.monotonic() - left
             shot_after = phone_shot(f"size-yield-{path}-2-left")
-            passed = bool(restored) and took <= SIZE_YIELD_BOUND
+            mac_after = mac_shot(f"size-yield-{path}-2-left-mac")
+            passed = bool(restored) and took <= bound
             ok &= passed
             rows.append({"path": path, "how": how, "claimed": list(claimed), "mac": list(mac),
                          "restored": bool(restored), "seconds": round(took, 2),
-                         "shots": [shot_claimed, shot_after]})
+                         "bound_s": bound, "shots": [shot_claimed, shot_after],
+                         "mac_shots": [mac_claimed, mac_after]})
             note(f"- size-yield {path}: phone claimed {claimed[0]}x{claimed[1]}; {how}; the Mac's "
                  f"{mac[0]} columns back {'in %.1f s' % took if restored else 'NOT in 30 s'} "
-                 f"(bound {SIZE_YIELD_BOUND:.0f} s) -> {'PASS' if passed else 'FAIL'}")
+                 f"(bound {bound:.0f} s) -> {'PASS' if passed else 'FAIL'}")
     finally:
         rec.send_signal(2)  # SIGINT ends the file cleanly
         try:
