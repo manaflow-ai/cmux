@@ -9,9 +9,15 @@ import Foundation
 ///
 /// A frame is not judged while something the reader did moves the transcript: a finger on it, the
 /// keyboard moving, or the composer's top edge moving (the transcript then rides the composer,
-/// `ChatBottomPin`). The frame after one of those starts afresh.
+/// `ChatBottomPin`). The frame after one of those starts afresh. Nor is a frame in which the content's
+/// height changed: a streamed row that grows, or a new one, moves the rows above by its own height
+/// while the reader follows the newest row, which is the follow, not a shake. What is judged is a row
+/// that moves while the content under it stays the same size (I58, Aziz 2026-12-04: "a lot of the
+/// time the gui ui shakes near the bottom").
+///
+/// The same meter with no window (`window: .infinity`) judges every frame a chat shows.
 public struct ChatOpenStillMeter: Sendable {
-    /// How long after a chat appears its frames are judged, in seconds.
+    /// How long after a chat appears its frames are judged by default, in seconds.
     public static let window: Double = 3
     /// How far a row may move in one frame before it counts (0.5 pt).
     public static let tolerance: CGFloat = 0.5
@@ -28,10 +34,14 @@ public struct ChatOpenStillMeter: Sendable {
     public private(set) var travel: CGFloat = 0
     /// The latest moves, `seconds after the open:step`.
     public private(set) var log: [String] = []
+    /// How long after a chat appears its frames are judged, in seconds.
+    public let judged: Double
     private var openedAt: Double?
-    private var last: (row: Int, y: CGFloat)?
+    private var last: (row: Int, y: CGFloat, content: CGFloat)?
 
-    public init() {}
+    public init(window: Double = ChatOpenStillMeter.window) {
+        judged = window
+    }
 
     /// A chat appeared at `time` (seconds).
     public mutating func open(at time: Double) {
@@ -51,14 +61,16 @@ public struct ChatOpenStillMeter: Sendable {
     ///   - time: the frame's time, seconds.
     ///   - row: the newest row drawn (an index that names it while rows are not inserted above it).
     ///   - y: that row's top in its page's own coordinates.
+    ///   - content: the transcript's content height (nil: not known, never compared).
     ///   - still: false while a finger, the keyboard or the composer moves the transcript.
-    public mutating func add(time: Double, row: Int?, y: CGFloat?, still: Bool) {
-        guard let openedAt, time - openedAt <= Self.window, still, let row, let y else {
+    public mutating func add(time: Double, row: Int?, y: CGFloat?, content: CGFloat? = nil, still: Bool) {
+        guard let openedAt, time - openedAt <= judged, still, let row, let y else {
             last = nil
             return
         }
-        defer { last = (row, y) }
-        guard let last, last.row == row else { return }
+        let height = content ?? -1
+        defer { last = (row, y, height) }
+        guard let last, last.row == row, abs(last.content - height) <= Self.tolerance else { return }
         frames += 1
         let step = y - last.y
         guard abs(step) > Self.tolerance else { return }
@@ -69,7 +81,7 @@ public struct ChatOpenStillMeter: Sendable {
         if log.count > 8 { log.removeFirst(log.count - 8) }
     }
 
-    public mutating func reset() { self = ChatOpenStillMeter() }
+    public mutating func reset() { self = ChatOpenStillMeter(window: judged) }
 }
 
 private extension Double {
@@ -91,6 +103,21 @@ public enum ChatMotionLog {
     public static func note(_ line: @autoclosure () -> String) {
         guard let sink else { return }
         sink(line())
+    }
+
+    /// Whether anyone listens (a caller skips its own bookkeeping when not).
+    public static var isOn: Bool { sink != nil }
+
+    /// The frames that called the caller, nearest first: each as `image:symbol`, without the
+    /// address or the offset into the symbol (Swift symbols stay mangled; `swift demangle` reads them).
+    public static func callers(skip: Int = 2, count: Int = 8) -> String {
+        Thread.callStackSymbols.dropFirst(skip).prefix(count).map { line -> String in
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count > 3 else { return String(line) }
+            var symbol = parts.dropFirst(3).joined(separator: " ")
+            if let plus = symbol.range(of: " + ", options: .backwards) { symbol = String(symbol[..<plus.lowerBound]) }
+            return "\(parts[1]):\(symbol)"
+        }.joined(separator: " < ")
     }
 }
 #endif
