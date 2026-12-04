@@ -170,7 +170,7 @@ final class TopHomePageView: NSView {
             var picturedChiefs: Set<String>?
             // Each Chief's pet character is its avatar when it has none of its own: a new pick redraws the list.
             for await (all, archived, _, _, _, _, owned, _, _, _, _, _) in ObservationStream({
-                (store.rows, home.directory.hiddenChiefs, sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
+                (store.rows, home.directory.hiddenChiefs(keeping: home.chiefFollow.cloudAgent), sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
                  sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster, home.services.settings?.snapshot.homeChiefPetMascot,
                  // The team is read after the page opens: its teammates are rows once it lands.
                  home.directory.teamMembers,
@@ -314,7 +314,7 @@ final class TopHomePageView: NSView {
 
     /// The preferred Chief's conversation, unless Archive Chief hid it (``HomeArchivedChiefs/openable(_:listed:)``).
     static func chief(_ home: HomeService) -> String? {
-        HomeArchivedChiefs(home.directory.hiddenChiefs, me: home.homeStore.me?.id)
+        HomeArchivedChiefs(home.directory.hiddenChiefs(keeping: home.chiefFollow.cloudAgent), me: home.homeStore.me?.id)
             .openable(home.defaultChiefConversation, listed: home.homeStore.rows,
                       participants: { home.participants(of: $0).map(\.id) })
     }

@@ -25,7 +25,7 @@ extension HomeService {
         let me = homeStore.me?.id ?? homeSource.me.id
         let team = directory.teamMembers
         cloudSource.remember(team.map { Participant(id: $0.id, kind: .human, displayName: $0.name) })
-        let rows = HomeArchivedChiefs(directory.hiddenChiefs, me: me).visible(homeStore.rows)
+        let rows = HomeArchivedChiefs(directory.hiddenChiefs(keeping: chiefFollow.cloudAgent), me: me).visible(homeStore.rows)
         return HomeContact.merged(team: team, connections: HomeContact.connections(in: rows, me: me),
                                   agents: HomeContact.agents(in: rows, me: me))
     }
@@ -128,7 +128,7 @@ extension HomeService {
         let store = homeStore
         let source = HomeSidebarSource(
             store: HomePinStore(), inboxes: [homeInbox, homeCloudInbox], account: { [weak self] in self?.pinAccount ?? "local" },
-            rows: { [weak self] in HomeArchivedChiefs(self?.directory.hiddenChiefs ?? [], me: store.me?.id).visible(store.rows) },
+            rows: { [weak self] in HomeArchivedChiefs(self.map { $0.directory.hiddenChiefs(keeping: $0.chiefFollow.cloudAgent) } ?? [], me: store.me?.id).visible(store.rows) },
             me: { store.me?.id }, contacts: { [weak self] in self?.contacts() ?? [] },
             chiefAvatars: { [weak self] in self?.chiefFaces ?? [:] },
             defaultChiefAvatar: { .chiefDefault },  // never the default Chief's pick on another Chief's row
