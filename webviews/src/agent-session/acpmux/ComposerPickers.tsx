@@ -70,6 +70,7 @@ import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberHarnessPick, rememberPick, useLastModelLookup } from "./lastPick";
+import { chatStartPick, useChatStartPick } from "./chatStartPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -557,6 +558,13 @@ export function ComposerPickers({
     if (remembers) rememberPick(picked, folder ?? summary?.cwd);
     else if (picksHere) rememberHarnessPick(picked);
   };
+  // A split from this chat (Cmd+D, Cmd+Shift+D) starts its New Tab on this chat's agent, model and place
+  // (chatStartPick.ts); never this chat's remembered pick, so Cmd+N keeps the last pick.
+  useChatStartPick(
+    sessionId && !onNewTab && !startsChat && !switching && harness && current
+      ? chatStartPick({ harness, model: current, ...(currentEffort ? { effort: currentEffort } : {}) }, snapshot)
+      : undefined,
+  );
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts), so a combo's effort
   // and Fast go with it. An option with no row yet is held under its kind's id; the switch maps it

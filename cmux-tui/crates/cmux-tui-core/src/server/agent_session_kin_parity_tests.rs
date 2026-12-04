@@ -171,7 +171,8 @@ fn the_kin_read_fits_the_attach_workers_stack() {
             (hot.len(), cold.len(), rows.len())
         })
         .unwrap();
-    let (hot, cold, rows) = worker.join().expect("the kin read ran to its end on the worker's stack");
+    let (hot, cold, rows) =
+        worker.join().expect("the kin read ran to its end on the worker's stack");
     assert!(hot > 0 && cold >= hot && rows == cold, "hot {hot}, cold {cold}, rows {rows}");
 }
 

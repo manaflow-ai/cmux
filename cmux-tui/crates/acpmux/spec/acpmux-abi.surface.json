@@ -15631,6 +15631,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_join_apply": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_join_ssh": {
       "/*untyped*": {
         "ty": "json",
@@ -38023,6 +38029,12 @@
       }
     },
     "response:_acpmux/machine_info": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_join_apply": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
